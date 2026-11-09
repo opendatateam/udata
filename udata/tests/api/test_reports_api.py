@@ -138,6 +138,65 @@ class ReportsAPITest(APITestCase):
         self.assertEqual(str(user.id), reports[1]["by"]["id"])
         self.assertIsNotNone(reports[1]["subject_deleted_at"])
 
+    def test_reports_api_create_cannot_set_dismissal(self):
+        """The public POST must not create an already dismissed report in a moderator's name."""
+        moderator = AdminFactory()
+        dataset = DatasetFactory()
+
+        response = self.post(
+            url_for("api.reports"),
+            {
+                "subject": {"class": "Dataset", "id": dataset.id},
+                "reason": REASON_SPAM,
+                "message": "Spam",
+                "dismissed_at": datetime.now(UTC).isoformat(),
+                "dismissed_by": str(moderator.id),
+            },
+        )
+        self.assert201(response)
+
+        report = Report.objects.get()
+        self.assertIsNone(report.dismissed_at)
+        self.assertIsNone(report.dismissed_by)
+        self.assertEqual(Report.objects.unhandled().count(), 1)
+
+    def test_reports_api_create_cannot_use_auto_spam_reason(self):
+        """The spam detection skips subjects already having an `auto_spam` report, so
+        accepting this reason from the API would let anyone blind it on any object."""
+        dataset = DatasetFactory()
+
+        for user in (None, UserFactory(), AdminFactory()):
+            if user:
+                self.login(user)
+            response = self.post(
+                url_for("api.reports"),
+                {
+                    "subject": {"class": "Dataset", "id": dataset.id},
+                    "reason": REASON_AUTO_SPAM,
+                    "message": "Not a spam",
+                },
+            )
+            self.assert400(response)
+
+        self.assertEqual(Report.objects.count(), 0)
+
+    def test_reports_api_update_cannot_set_dismissal(self):
+        """Dismissing runs the held back callbacks: it only goes through `dismiss_report`."""
+        admin = AdminFactory()
+        other_admin = AdminFactory()
+        report = Report(subject=DatasetFactory(), reason=REASON_SPAM).save()
+
+        self.login(admin)
+        response = self.patch(
+            url_for("api.report", report=report),
+            {"dismissed_at": datetime.now(UTC).isoformat(), "dismissed_by": str(other_admin.id)},
+        )
+        self.assert200(response)
+
+        report.reload()
+        self.assertIsNone(report.dismissed_at)
+        self.assertIsNone(report.dismissed_by)
+
     def test_reports_api_create_with_user_subject(self):
         user = UserFactory()
 
@@ -310,18 +369,16 @@ class ReportsAPITest(APITestCase):
         spam_dataset = DatasetFactory.create(owner=user)
         report = Report(subject=spam_dataset, reason="spam").save()
 
-        dismiss_time = datetime.now(UTC).isoformat()
-
         # Should require admin
-        response = self.patch(url_for("api.report", report=report), {"dismissed_at": dismiss_time})
+        response = self.post(url_for("api.dismiss_report", report=report))
         self.assert401(response)
 
         self.login(user)
-        response = self.patch(url_for("api.report", report=report), {"dismissed_at": dismiss_time})
+        response = self.post(url_for("api.dismiss_report", report=report))
         self.assert403(response)
 
         self.login(admin)
-        response = self.patch(url_for("api.report", report=report), {"dismissed_at": dismiss_time})
+        response = self.post(url_for("api.dismiss_report", report=report))
         self.assert200(response)
 
         payload = response.json
@@ -332,53 +389,44 @@ class ReportsAPITest(APITestCase):
         self.assertIsNotNone(report.dismissed_at)
         self.assertEqual(report.dismissed_by.id, admin.id)
 
-    def test_reports_api_dismiss_with_non_object_body(self):
+    def test_reports_api_dismiss_keeps_first_dismissal(self):
+        first_admin = AdminFactory()
+        dismissed_at = datetime(2026, 1, 1)
+        report = Report(
+            subject=DatasetFactory(),
+            reason=REASON_SPAM,
+            dismissed_at=dismissed_at,
+            dismissed_by=first_admin,
+        ).save()
+
+        self.login(AdminFactory())
+        response = self.post(url_for("api.dismiss_report", report=report))
+        self.assert200(response)
+
+        report.reload()
+        self.assertEqual(report.dismissed_at, dismissed_at)
+        self.assertEqual(report.dismissed_by.id, first_admin.id)
+
+    def test_reports_api_dismiss_with_deleted_subject(self):
+        dataset = DatasetFactory()
+        report = Report(subject=dataset, reason=REASON_SPAM).save()
+        dataset.delete()
+
+        self.login(AdminFactory())
+        response = self.post(url_for("api.dismiss_report", report=report))
+        self.assert200(response)
+
+        report.reload()
+        self.assertIsNotNone(report.dismissed_at)
+
+    def test_reports_api_update_with_non_object_body(self):
         report = Report(subject=DatasetFactory(), reason=REASON_SPAM).save()
         self.login(AdminFactory())
 
-        for body in ([1, 2, 3], 1, "dismissed_at"):
+        for body in ([1, 2, 3], 1, "message"):
             response = self.patch(url_for("api.report", report=report), body)
             self.assert400(response)
             self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
-
-        report.reload()
-        self.assertIsNone(report.dismissed_at)
-
-    def test_reports_api_undismiss(self):
-        user = UserFactory()
-        admin = AdminFactory()
-
-        spam_dataset = DatasetFactory.create(owner=user)
-        report = Report(
-            subject=spam_dataset,
-            reason="spam",
-            dismissed_at=datetime.now(UTC),
-            dismissed_by=admin,
-        ).save()
-
-        # Verify report is dismissed
-        self.assertIsNotNone(report.dismissed_at)
-        self.assertIsNotNone(report.dismissed_by)
-
-        # Should require admin
-        response = self.patch(url_for("api.report", report=report), {"dismissed_at": None})
-        self.assert401(response)
-
-        self.login(user)
-        response = self.patch(url_for("api.report", report=report), {"dismissed_at": None})
-        self.assert403(response)
-
-        self.login(admin)
-        response = self.patch(url_for("api.report", report=report), {"dismissed_at": None})
-        self.assert200(response)
-
-        payload = response.json
-        self.assertIsNone(payload["dismissed_at"])
-        self.assertIsNone(payload["dismissed_by"])
-
-        report.reload()
-        self.assertIsNone(report.dismissed_at)
-        self.assertIsNone(report.dismissed_by)
 
     def test_reports_api_filter_by_handled(self):
         user = UserFactory()
@@ -603,11 +651,8 @@ class ReportsAPITest(APITestCase):
         self.assertNotIn("callbacks", response.json["data"][0])
         self.assertEqual(response.json["data"][0]["callbacks_count"], 1)
 
-        # PATCH dismiss — callbacks are executed and cleared
-        response = self.patch(
-            url_for("api.report", report=report),
-            {"dismissed_at": datetime.now(UTC).isoformat()},
-        )
+        # Dismiss — callbacks are executed and cleared
+        response = self.post(url_for("api.dismiss_report", report=report))
         self.assert200(response)
         self.assertEqual(response.json["callbacks_count"], 0)
 

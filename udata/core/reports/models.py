@@ -16,10 +16,12 @@ from mongoengine.fields import (
 
 from udata.api_fields import field, generate_fields
 from udata.core.user.models import User
+from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import UDataQuerySet
 
-from .constants import REPORT_REASONS_CHOICES, REPORTABLE_MODELS
+from .constants import REASON_AUTO_SPAM, REPORT_REASONS_CHOICES, REPORTABLE_MODELS
 
 
 class ReportQuerySet(UDataQuerySet):
@@ -44,6 +46,13 @@ def filter_by_handled(base_query, filter_value):
 
 def filter_by_subject_type(base_query, filter_value):
     return base_query.filter(__raw__={"subject._cls": filter_value})
+
+
+def check_reason_is_not_auto_spam(value, field, **_kwargs):
+    # Only the spam detection creates `auto_spam` reports, and it skips any subject that
+    # already has one: accepting it from the API would let anyone blind the detection.
+    if value == REASON_AUTO_SPAM:
+        raise FieldValidationError(_("This reason is reserved to the spam detection"), field=field)
 
 
 @generate_fields(
@@ -95,6 +104,7 @@ class Report(Document[ReportQuerySet]):
 
     reason = field(
         StringField(choices=REPORT_REASONS_CHOICES, required=True),
+        checks=[check_reason_is_not_auto_spam],
     )
     message = field(
         StringField(),
@@ -106,12 +116,16 @@ class Report(Document[ReportQuerySet]):
         sortable=True,
     )
 
+    # Dismissing is a moderation action with side effects (callbacks), set by the PATCH
+    # endpoint only: a writable field would let the public POST create a dismissed report.
     dismissed_at = field(
         DateTimeField(),
+        readonly=True,
     )
     dismissed_by = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),
         allow_null=True,
+        readonly=True,
     )
 
     subject_embed_id = field(
