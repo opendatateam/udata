@@ -419,6 +419,26 @@ class ReportsAPITest(APITestCase):
         report.reload()
         self.assertIsNotNone(report.dismissed_at)
 
+    def test_reports_api_update_requires_admin(self):
+        report = Report(subject=DatasetFactory(), reason=REASON_SPAM, message="Spam").save()
+
+        response = self.patch(url_for("api.report", report=report), {"message": "Edited"})
+        self.assert401(response)
+
+        self.login(UserFactory())
+        response = self.patch(url_for("api.report", report=report), {"message": "Edited"})
+        self.assert403(response)
+
+        report.reload()
+        self.assertEqual(report.message, "Spam")
+
+        self.login(AdminFactory())
+        response = self.patch(url_for("api.report", report=report), {"message": "Edited"})
+        self.assert200(response)
+
+        report.reload()
+        self.assertEqual(report.message, "Edited")
+
     def test_reports_api_update_with_non_object_body(self):
         report = Report(subject=DatasetFactory(), reason=REASON_SPAM).save()
         self.login(AdminFactory())
