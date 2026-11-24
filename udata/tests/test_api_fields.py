@@ -1,10 +1,13 @@
 from datetime import UTC, datetime
+from unittest.mock import ANY
 
 import factory
 import mongoengine
 import pytest
+from flask_restx import fields as restx_fields
 from flask_restx import marshal
 from flask_restx.reqparse import Argument, RequestParser
+from flask_restx.swagger import Swagger
 from flask_storage.mongo import ImageField
 from mongoengine import PULL, EmbeddedDocument
 from mongoengine.fields import (
@@ -21,7 +24,16 @@ from mongoengine.fields import (
 from werkzeug.exceptions import BadRequest
 
 from udata.api import api
-from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
+from udata.api_fields import (
+    classes_by_parents,
+    field,
+    generate_fields,
+    get_polymorphic_class,
+    patch,
+    patch_and_save,
+    rebuild_polymorphic_page,
+    required_if,
+)
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import License
 from udata.core.organization import constants as org_constants
@@ -416,6 +428,39 @@ class FakeWithFilteredList(Document):
     @property
     def visible_embeddeds(self) -> list[FakeEmbedded]:
         return [embedded for embedded in self.embeddeds if embedded.status == "active"]
+
+
+@generate_fields(polymorphic=True)
+class FakeShape(Document):
+    name = field(StringField(required=True), filterable={})
+
+    meta = {"collection": "fake_shape_api_fields", "allow_inheritance": True}
+
+
+@generate_fields()
+class FakeCircle(FakeShape):
+    radius = field(FloatField())
+
+
+@generate_fields()
+class FakeSquare(FakeShape):
+    side = field(FloatField())
+
+
+class FakeTriangle(FakeShape):
+    """Deliberately not decorated: its instances cannot be listed in a polymorphic page."""
+
+
+@generate_fields()
+class FakeRightTriangle(FakeTriangle):
+    """Decorated, below an undecorated intermediate class."""
+
+
+@generate_fields()
+class FakeInheritable(Document):
+    name = field(StringField())
+
+    meta = {"collection": "fake_inheritable_api_fields", "allow_inheritance": True}
 
 
 class IndexParserTest(PytestOnlyDBTestCase):
@@ -974,3 +1019,330 @@ class ListAttributeFieldTest(PytestOnlyDBTestCase):
         with app.test_request_context("/"):
             things = marshal(obj, FakeWithUntypedList.__read_fields__)["things"]
         assert things == ["a string", 42, {"a-key": "a-value"}]
+
+
+class PolymorphicDocumentTest(PytestOnlyDBTestCase):
+    def marshal_page(self, app, mask=None, **query_string) -> dict:
+        with app.test_request_context("/", query_string=query_string):
+            page = FakeShape.apply_pagination(FakeShape.apply_sort_filters(FakeShape.objects))
+            return marshal(page, FakeShape.__page_fields__, mask=mask)
+
+    def test_page_items_use_their_concrete_fields(self, app) -> None:
+        FakeCircle(name="c", radius=2).save()
+        FakeSquare(name="s", side=3).save()
+        FakeRightTriangle(name="r").save()
+        page = self.marshal_page(app)
+        by_name = {item["name"]: item for item in page["data"]}
+        assert by_name == {
+            "c": {"id": ANY, "name": "c", "radius": 2.0, "class": "FakeCircle"},
+            "s": {"id": ANY, "name": "s", "side": 3.0, "class": "FakeSquare"},
+            "r": {"id": ANY, "name": "r", "class": "FakeRightTriangle"},
+        }
+
+    def test_base_instance_has_the_class_key(self, app) -> None:
+        FakeShape(name="b").save()
+        page = self.marshal_page(app)
+        assert page["data"] == [{"id": ANY, "name": "b", "class": "FakeShape"}]
+
+    def test_undecorated_subclass_is_refused(self, app) -> None:
+        FakeTriangle(name="t").save()
+        with pytest.raises(ValueError, match="Unknown class: FakeTriangle"):
+            self.marshal_page(app)
+
+    def test_marshalling_twice_keeps_dispatching(self, app) -> None:
+        """The page model is deep-copied when resolved: the copy must keep dispatching."""
+        FakeCircle(name="c", radius=2).save()
+        self.marshal_page(app)
+        page = self.marshal_page(app)
+        assert page["data"][0]["radius"] == 2.0
+        item_field = FakeShape.__page_fields__.resolved["data"].container
+        assert set(item_field.mapping) == {FakeShape, FakeCircle, FakeSquare, FakeRightTriangle}
+
+    def test_mapping_holds_the_root_and_every_decorated_subclass(self) -> None:
+        assert FakeShape.__polymorphic_mapping__ == {
+            FakeShape: FakeShape.__read_fields__,
+            FakeCircle: FakeCircle.__read_fields__,
+            FakeSquare: FakeSquare.__read_fields__,
+            FakeRightTriangle: FakeRightTriangle.__read_fields__,
+        }
+        assert FakeTriangle not in FakeShape.__polymorphic_mapping__
+        assert "FakeShape (read)" in FakeRightTriangle.__read_fields__.ancestors
+
+    def test_decorated_subclass_of_a_decorated_subclass_is_refused(self) -> None:
+        deeper = type("FakeColoredCircle", (FakeCircle,), {"color": field(StringField())})
+        with pytest.raises(ValueError, match="only one level of decorated subclasses"):
+            generate_fields()(deeper)
+        assert deeper not in FakeShape.__polymorphic_mapping__
+
+    def test_subclass_model_holds_only_its_own_fields(self) -> None:
+        assert set(FakeCircle.__read_fields__) == {"radius"}
+        assert set(FakeCircle.__read_fields__.resolved) == {"id", "name", "class", "radius"}
+        assert set(FakeRightTriangle.__read_fields__) == set()
+
+    def test_subclass_registered_after_the_page_was_resolved(self, app) -> None:
+        """A page resolved before a subclass is decorated must not keep the stale mapping."""
+        FakeShape.__page_fields__.resolved  # noqa: B018 - populate the cache
+        late = type("FakeHexagon", (FakeShape,), {"sides": field(FloatField())})
+        try:
+            generate_fields()(late)
+            late(name="h", sides=6).save()
+            page = self.marshal_page(app)
+            assert page["data"] == [{"id": ANY, "name": "h", "sides": 6.0, "class": "FakeHexagon"}]
+            class_schema = FakeShape.__read_fields__.__schema__["properties"]["class"]
+            assert "FakeHexagon" in class_schema["enum"]
+        finally:
+            del FakeShape.__polymorphic_mapping__[late]
+            rebuild_polymorphic_page(FakeShape)
+            classes_by_parents[FakeShape].discard(late)
+            for name in ("read", "write"):
+                api.models.pop(f"FakeHexagon ({name})", None)
+            for name in ("FakeHexagonReference", "FakeHexagonPage"):
+                api.models.pop(name, None)
+
+    def test_mask_with_a_subclass_only_key_on_a_mixed_page(self, app) -> None:
+        FakeCircle(name="c", radius=2).save()
+        FakeSquare(name="s", side=3).save()
+        page = self.marshal_page(app, mask="data{name,radius}")
+        by_name = {item["name"]: item for item in page["data"]}
+        assert by_name == {"c": {"name": "c", "radius": 2.0}, "s": {"name": "s"}}
+
+    def test_swagger_registers_a_model_per_concrete_class(self, app) -> None:
+        swagger = Swagger(api)
+        swagger.register_model(FakeShape.__page_fields__)
+        assert {
+            "FakeShape (read)",
+            "FakeCircle (read)",
+            "FakeSquare (read)",
+            "FakeRightTriangle (read)",
+        } <= set(swagger._registered_models)
+        assert FakeCircle.__read_fields__.__schema__["allOf"][0] == {
+            "$ref": "#/definitions/FakeShape (read)"
+        }
+
+    def test_swagger_lists_the_class_values(self) -> None:
+        class_schema = FakeShape.__read_fields__.__schema__["properties"]["class"]
+        assert class_schema["enum"] == [
+            "FakeCircle",
+            "FakeRightTriangle",
+            "FakeSquare",
+        ]
+
+    def test_page_items_reference_the_root_model(self) -> None:
+        item_field = FakeShape.__page_fields__["data"].container
+        assert item_field.__schema__["$ref"] == "#/definitions/FakeShape (read)"
+
+    def test_parent_filters_apply_to_every_subclass(self, app) -> None:
+        FakeCircle(name="c", radius=2).save()
+        FakeSquare(name="s", side=3).save()
+        FakeRightTriangle(name="r").save()
+        filtered = self.marshal_page(app, name="c")
+        assert [item["class"] for item in filtered["data"]] == ["FakeCircle"]
+        unfiltered = self.marshal_page(app)
+        assert sorted(item["class"] for item in unfiltered["data"]) == [
+            "FakeCircle",
+            "FakeRightTriangle",
+            "FakeSquare",
+        ]
+
+    def test_inheritance_without_the_flag_is_not_polymorphic(self) -> None:
+        assert "class" not in FakeInheritable.__read_fields__
+        assert not hasattr(FakeInheritable, "__polymorphic_root__")
+
+    @pytest.mark.parametrize(
+        "mask_kwarg",
+        [
+            {"read_mask_exclude": ["name"]},
+            {"page_mask_exclude": ["name"]},
+            {"page_mask": "name"},
+        ],
+    )
+    def test_masks_are_refused_on_polymorphic_classes(self, mask_kwarg) -> None:
+        flagged_root = type(
+            "MaskedRoot",
+            (Document,),
+            {"meta": {"collection": "masked_root_api_fields", "allow_inheritance": True}},
+        )
+        with pytest.raises(ValueError, match="not supported on polymorphic classes"):
+            generate_fields(polymorphic=True, **mask_kwarg)(flagged_root)
+
+        inheriting = type("MaskedCircle", (FakeShape,), {})
+        with pytest.raises(ValueError, match="not supported on polymorphic classes"):
+            generate_fields(**mask_kwarg)(inheriting)
+        assert inheriting not in FakeShape.__polymorphic_mapping__
+
+    def test_redefined_field_is_refused(self) -> None:
+        """flask-restx resolves the parent's field over the subclass's: refuse the redefinition."""
+        redefining = type(
+            "RedefiningShape",
+            (FakeShape,),
+            {"name": field(IntField())},
+        )
+        with pytest.raises(ValueError, match="`name` redefines a field of FakeShape"):
+            generate_fields()(redefining)
+        assert redefining not in FakeShape.__polymorphic_mapping__
+
+    def test_undecorated_field_override_is_refused(self) -> None:
+        redefining = type("PlainRedefiningShape", (FakeShape,), {"name": IntField()})
+        with pytest.raises(ValueError, match="`name` redefines a field of FakeShape"):
+            generate_fields()(redefining)
+        assert redefining not in FakeShape.__polymorphic_mapping__
+
+    @pytest.mark.parametrize("api_key", ["name", "class"])
+    @pytest.mark.parametrize("info", [{}, {"attribute": "name"}], ids=["own", "root-attribute"])
+    def test_field_renamed_to_a_root_key_is_refused(self, api_key, info) -> None:
+        renaming = type(
+            f"Renaming{api_key.title()}{len(info)}Shape",
+            (FakeShape,),
+            {"nickname": field(StringField(), rename=api_key, **info)},
+        )
+        with pytest.raises(ValueError, match=f"`nickname` is exposed as `{api_key}`"):
+            generate_fields()(renaming)
+        assert renaming not in FakeShape.__polymorphic_mapping__
+
+    def test_subclass_may_override_the_attribute_a_root_field_reads(self) -> None:
+        root = generate_fields(polymorphic=True)(
+            type(
+                "AttributeRoot",
+                (Document,),
+                {
+                    "label": field(StringField(), readonly=True, attribute="display_label"),
+                    "display_label": property(lambda self: "root"),
+                    "meta": {"collection": "attribute_root_api_fields", "allow_inheritance": True},
+                },
+            )
+        )
+        child = generate_fields()(
+            type("AttributeChild", (root,), {"display_label": property(lambda self: "child")})
+        )
+        assert marshal(child(), child.__read_fields__)["label"] == "child"
+
+    def test_a_reused_decorator_makes_each_class_polymorphic(self) -> None:
+        decorator = generate_fields(polymorphic=True)
+        roots = [
+            decorator(
+                type(
+                    f"ReusedRoot{index}",
+                    (Document,),
+                    {
+                        "name": field(StringField()),
+                        "meta": {
+                            "collection": f"reused_root_{index}_api_fields",
+                            "allow_inheritance": True,
+                        },
+                    },
+                )
+            )
+            for index in range(2)
+        ]
+        assert all(root.__polymorphic_root__ is root for root in roots)
+
+    def test_root_field_renamed_to_class_is_refused(self) -> None:
+        root = type(
+            "ClassKeyRoot",
+            (Document,),
+            {
+                "kind": field(StringField(), rename="class"),
+                "meta": {"collection": "class_key_root_api_fields", "allow_inheritance": True},
+            },
+        )
+        with pytest.raises(ValueError, match="`class` is the key of the concrete class"):
+            generate_fields(polymorphic=True)(root)
+
+    def test_field_added_to_the_root_model_after_a_subclass_is_served(self) -> None:
+        """Decorating a subclass must not freeze a copy of the root's model."""
+        root = type(
+            "GrowingRoot",
+            (Document,),
+            {
+                "name": field(StringField()),
+                "meta": {"collection": "growing_root_api_fields", "allow_inheritance": True},
+            },
+        )
+        root = generate_fields(polymorphic=True)(root)
+        child = generate_fields()(type("GrowingChild", (root,), {}))
+        root.__read_fields__["extra"] = restx_fields.String(attribute=lambda obj: "added")
+        assert marshal(child(name="c"), child.__read_fields__)["extra"] == "added"
+
+    def test_overridden_getter_is_refused(self) -> None:
+        class GetterRoot(Document):
+            meta = {"collection": "getter_root_api_fields", "allow_inheritance": True}
+
+            @field()
+            def label(self) -> str:
+                return "root"
+
+        GetterRoot = generate_fields(polymorphic=True)(GetterRoot)
+
+        class GetterChild(GetterRoot):
+            @field()
+            def label(self) -> str:
+                return "child"
+
+        with pytest.raises(ValueError, match="`label` redefines a field of GetterRoot"):
+            generate_fields()(GetterChild)
+        assert GetterChild not in GetterRoot.__polymorphic_mapping__
+
+    def test_undecorated_getter_override_is_refused(self) -> None:
+        class PlainRoot(Document):
+            meta = {"collection": "plain_root_api_fields", "allow_inheritance": True}
+
+            @field()
+            def kind_label(self) -> str:
+                return "root"
+
+        PlainRoot = generate_fields(polymorphic=True)(PlainRoot)
+
+        class PlainChild(PlainRoot):
+            def kind_label(self) -> str:
+                return "child"
+
+        with pytest.raises(ValueError, match="`kind_label` redefines a field of PlainRoot"):
+            generate_fields()(PlainChild)
+        assert PlainChild not in PlainRoot.__polymorphic_mapping__
+
+    def test_nested_polymorphic_root_is_refused(self) -> None:
+        nested = type("NestedRoot", (FakeShape,), {})
+        with pytest.raises(ValueError, match="polymorphic=True on a subclass of"):
+            generate_fields(polymorphic=True)(nested)
+        assert nested not in FakeShape.__polymorphic_mapping__
+
+    def test_flag_needs_a_document_with_inheritance(self) -> None:
+        no_inheritance = type(
+            "NoInheritance", (Document,), {"meta": {"collection": "no_inheritance_api_fields"}}
+        )
+        with pytest.raises(ValueError, match="polymorphic=True needs a Document"):
+            generate_fields(polymorphic=True)(no_inheritance)
+
+    def test_patch_ignores_the_same_class(self) -> None:
+        circle = patch(FakeCircle(), {"class": "FakeCircle", "name": "c", "radius": 1})
+        assert circle.radius == 1
+
+    @pytest.mark.parametrize("value", ["FakeSquare", None])
+    def test_patch_refuses_another_class(self, value) -> None:
+        circle = FakeCircle(name="c")
+        with pytest.raises(FieldValidationError) as error:
+            patch(circle, {"class": value, "name": "x"})
+        assert error.value.field == "class"
+        assert str(error.value) == "`class` cannot be changed"
+        assert circle.name == "c"
+
+    def test_patch_ignores_class_on_non_polymorphic_documents(self) -> None:
+        patch(Fake(), {"class": "Other", "title": "t"})
+
+    @pytest.mark.parametrize("expected", [FakeCircle, FakeSquare, FakeRightTriangle])
+    def test_get_polymorphic_class(self, expected) -> None:
+        assert get_polymorphic_class(FakeShape, expected.__name__) is expected
+
+    @pytest.mark.parametrize("name", [None, "FakeTriangle", "FakeShape", "Dataset", 3, {}])
+    def test_get_polymorphic_class_refuses_a_name_outside_the_enum(self, name) -> None:
+        with pytest.raises(FieldValidationError) as error:
+            get_polymorphic_class(FakeShape, name)
+        assert error.value.field == "class"
+        assert str(error.value) == (
+            "`class` must be one of ['FakeCircle', 'FakeRightTriangle', 'FakeSquare']"
+        )
+
+    @pytest.mark.parametrize("root", [FakeCircle, Fake])
+    def test_get_polymorphic_class_refuses_a_class_that_is_not_a_root(self, root) -> None:
+        with pytest.raises(ValueError, match=f"{root.__name__} is not a polymorphic root"):
+            get_polymorphic_class(root, "FakeShape")
