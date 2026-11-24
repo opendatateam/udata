@@ -1081,7 +1081,8 @@ class PolymorphicDocumentTest(PytestOnlyDBTestCase):
 
     def test_subclass_registered_after_the_page_was_resolved(self, app) -> None:
         """A page resolved before a subclass is decorated must not keep the stale mapping."""
-        FakeShape.__page_fields__.resolved  # noqa: B018 - populate the cache
+        FakeShape.__page_fields__.resolved  # noqa: B018 - populate the caches
+        FakeShape.__read_fields__["class"].__schema__  # noqa: B018
         late = type("FakeHexagon", (FakeShape,), {"sides": field(FloatField())})
         try:
             generate_fields()(late)
@@ -1215,6 +1216,70 @@ class PolymorphicDocumentTest(PytestOnlyDBTestCase):
             type("AttributeChild", (root,), {"display_label": property(lambda self: "child")})
         )
         assert marshal(child(), child.__read_fields__)["label"] == "child"
+
+    def test_thumbnail_exposed_as_a_root_key_is_refused(self) -> None:
+        root = generate_fields(polymorphic=True)(
+            type(
+                "ThumbnailRoot",
+                (Document,),
+                {
+                    "logo_thumbnail": field(StringField()),
+                    "meta": {"collection": "thumbnail_root_api_fields", "allow_inheritance": True},
+                },
+            )
+        )
+        child = type(
+            "ThumbnailChild",
+            (root,),
+            {
+                "logo": field(
+                    ImageField(fs=images, basename=default_image_basename),
+                    readonly=True,
+                    thumbnail_info={"size": BIGGEST_IMAGE_SIZE},
+                )
+            },
+        )
+        with pytest.raises(ValueError, match="`logo` is exposed as `logo_thumbnail`"):
+            generate_fields()(child)
+
+    def test_subclass_outside_the_root_collection_is_refused(self) -> None:
+        # `Owned.meta` replaces the root's for its subclasses: they get their own collection.
+        root = generate_fields(polymorphic=True)(
+            type(
+                "OwnedRoot",
+                (Owned, Document),
+                {
+                    "name": field(StringField()),
+                    "meta": {"collection": "owned_root_api_fields", "allow_inheritance": True},
+                },
+            )
+        )
+        child = type("OwnedChild", (root,), {})
+        with pytest.raises(ValueError, match="not in `owned_root_api_fields`"):
+            generate_fields()(child)
+        assert child not in root.__polymorphic_mapping__
+
+    def test_a_reused_decorator_copies_its_lists(self) -> None:
+        sorts = [{"key": "extra", "value": "extra"}]
+        decorator = generate_fields(additional_sorts=sorts)
+        decorated = [
+            decorator(
+                type(
+                    f"SortedDoc{name.title()}",
+                    (Document,),
+                    {
+                        name: field(StringField(), sortable=True),
+                        "meta": {"collection": f"sorted_doc_{name}_api_fields"},
+                    },
+                )
+            )
+            for name in ("a", "b")
+        ]
+        assert sorts == [{"key": "extra", "value": "extra"}]
+        sort_choices = next(
+            arg.choices for arg in decorated[1].__index_parser__.args if arg.name == "sort"
+        )
+        assert "a" not in sort_choices and "-a" not in sort_choices
 
     def test_a_reused_decorator_makes_each_class_polymorphic(self) -> None:
         decorator = generate_fields(polymorphic=True)

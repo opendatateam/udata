@@ -26,6 +26,7 @@ Generated attributes on decorated classes:
 For field-specific metadata, see the `field()` function documentation.
 """
 
+import copy
 import functools
 import typing
 from collections.abc import Callable, Iterable
@@ -600,8 +601,15 @@ def check_polymorphic_subclass(cls) -> None:
     - Below another decorated subclass: that class's own page could not be polymorphic
       (`Polymorph` needs a single common ancestor among the models it maps).
     - Redefining a field of the root, or reusing one of its API keys: the root's would win.
+    - Stored outside the root's collection (a mixin's `meta` can replace the root's): the
+      root's queryset would never see it.
     """
     root = cls.__polymorphic_root__
+    if cls._get_collection_name() != root._get_collection_name():
+        raise ValueError(
+            f"{cls.__name__} is stored in `{cls._get_collection_name()}`, not in "
+            f"`{root._get_collection_name()}`, the collection of {root.__name__}"
+        )
     redefining = cls.__mro__[: cls.__mro__.index(root)]
     for klass in redefining[1:]:
         if "__read_fields__" in klass.__dict__:
@@ -648,8 +656,8 @@ def generate_fields(**options) -> Callable:
     """
 
     def wrapper(cls) -> Callable:
-        # The options are popped below: each decorated class gets its own copy.
-        kwargs = dict(options)
+        # The options are popped and their lists appended to below: each class gets its own copy.
+        kwargs = copy.deepcopy(options)
         # A polymorphic Document is serialized by the concrete class of each instance. Its
         # subclasses inherit the behavior without the flag, through `__polymorphic_root__`.
         polymorphic_flag: bool = kwargs.pop("polymorphic", False)
@@ -1203,12 +1211,16 @@ def patch(obj: _T, request) -> _T:
     api_key_to_attribute = getattr(obj.__class__, "__api_key_to_attribute__", {})
     pending_checks = []
 
-    if getattr(type(obj), "__polymorphic_root__", None):
-        # The concrete class is fixed at creation: it may be repeated, not changed.
-        if DEFAULT_GENERIC_KEY in data and data[DEFAULT_GENERIC_KEY] != type(obj).__name__:
-            raise FieldValidationError(
-                message=f"`{DEFAULT_GENERIC_KEY}` cannot be changed", field=DEFAULT_GENERIC_KEY
-            )
+    # The concrete class of a polymorphic document is fixed at creation: it may be repeated,
+    # not changed.
+    if (
+        getattr(type(obj), "__polymorphic_root__", None)
+        and DEFAULT_GENERIC_KEY in data
+        and data[DEFAULT_GENERIC_KEY] != type(obj).__name__
+    ):
+        raise FieldValidationError(
+            message=f"`{DEFAULT_GENERIC_KEY}` cannot be changed", field=DEFAULT_GENERIC_KEY
+        )
 
     for api_key, value in data.items():
         field = obj.__write_fields__.get(api_key)
