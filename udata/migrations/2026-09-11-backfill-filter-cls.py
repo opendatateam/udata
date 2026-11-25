@@ -10,13 +10,12 @@ groups on read and are never rewritten until the document is saved.
 
 import logging
 
-from udata.core.visualizations.models import Chart
-
 log = logging.getLogger(__name__)
 
 
 def migrate(db):
-    collection = Chart._get_collection()
+    # Raw collection: charts moved to `visualization` afterwards (2026-11-24 migration).
+    collection = db["chart"]
     query = {"series.filters.filters": {"$elemMatch": {"_cls": {"$exists": False}}}}
     fixed = 0
     for raw in collection.find(query):
