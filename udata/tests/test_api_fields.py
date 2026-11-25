@@ -29,6 +29,7 @@ from udata.api_fields import (
     field,
     generate_fields,
     get_polymorphic_class,
+    marshal_polymorphic,
     patch,
     patch_and_save,
     rebuild_polymorphic_page,
@@ -363,6 +364,13 @@ class FakeWithUntypedList(Document):
     things = field(ListField())
 
     meta = {"collection": "fake_with_untyped_list_api_fields"}
+
+
+@generate_fields()
+class FakeWithBoundedList(Document):
+    things = field(ListField(StringField(), max_length=3))
+
+    meta = {"collection": "fake_with_bounded_list_api_fields"}
 
 
 @generate_fields()
@@ -1027,6 +1035,10 @@ class ListAttributeFieldTest(PytestOnlyDBTestCase):
         assert embeddeds[0]["title"] == "shown"
         assert embeddeds[0]["description"] == "a description"
 
+    def test_list_documents_its_maximum_length(self) -> None:
+        for model in FakeWithBoundedList.__read_fields__, FakeWithBoundedList.__write_fields__:
+            assert model["things"].__schema__["maxItems"] == 3
+
     def test_untyped_list_keeps_heterogeneous_values(self, app) -> None:
         """An untyped `ListField()` has no inner field: its values go through as-is."""
         obj = FakeWithUntypedList(things=["a string", 42, {"a-key": "a-value"}])
@@ -1064,6 +1076,19 @@ class PolymorphicDocumentTest(PytestOnlyDBTestCase):
         FakeTriangle(name="t").save()
         with pytest.raises(ValueError, match="Unknown class: FakeTriangle"):
             self.marshal_page(app)
+
+    def test_marshal_polymorphic_uses_the_fields_of_the_returned_class(self, app) -> None:
+        @marshal_polymorphic(FakeShape.__read_fields__, code=201)
+        def create():
+            return FakeCircle(name="c", radius=2), 201
+
+        with app.test_request_context("/"):
+            assert create() == (
+                {"id": None, "name": "c", "radius": 2.0, "class": "FakeCircle"},
+                201,
+            )
+        with app.test_request_context("/", headers={"X-Fields": "radius"}):
+            assert create() == ({"radius": 2.0}, 201)
 
     def test_undecorated_subclasses(self) -> None:
         root = make_polymorphic_root("SurveyedRoot", name=field(StringField()))
