@@ -12,6 +12,7 @@ from udata.core.assistant.data_query import (
     filter_errors,
     model_choices,
 )
+from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.models import DataSeries, XAxis, YAxis
 
 NUMERIC_TYPES = frozenset({"int", "float"})
@@ -61,7 +62,7 @@ class CreateChartInput(BaseModel):
     description: StrippedText = Field(description="Description of the chart, not empty")
     type: ChartType
     x_axis: XAxisInput
-    series: list[SeriesInput] = Field(min_length=1, max_length=4)
+    series: list[SeriesInput] = Field(min_length=1, max_length=MAX_CHART_SERIES)
     filters: GenericFilter | None = None
     y_axis: YAxisInput | None = None
 

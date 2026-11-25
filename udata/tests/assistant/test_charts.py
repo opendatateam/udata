@@ -12,6 +12,7 @@ from udata.core.assistant.charts import (
     unknown_column_errors,
     validate_create,
 )
+from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.models import Chart
 from udata.tests.api import PytestOnlyAPITestCase
 
@@ -32,6 +33,13 @@ def make(**overrides):
 
 def test_valid_create_has_no_errors():
     assert validate_create(make(), COLUMNS) == []
+
+
+def test_series_are_capped_like_the_chart_model():
+    series = [{"column_y": "n_cum_dose1", "aggregate_y": "max"}]
+    assert len(make(series=series * MAX_CHART_SERIES).series) == MAX_CHART_SERIES
+    with pytest.raises(ValidationError):
+        make(series=series * (MAX_CHART_SERIES + 1))
 
 
 @pytest.mark.parametrize(
