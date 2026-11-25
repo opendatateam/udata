@@ -1913,7 +1913,11 @@ msgstr "Editor del sito"
 msgid "Site moderator"
 msgstr "Moderatore del sito"
 
-#: udata/core/visualizations/models.py:228
+#: udata/core/visualizations/models.py:244
+msgid "visualization"
+msgstr ""
+
+#: udata/core/visualizations/models.py:270
 msgid "chart"
 msgstr ""
 

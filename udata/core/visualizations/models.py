@@ -32,7 +32,7 @@ from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.slug_fields import SlugField
 from udata.uris import cdata_url
 
-from .constants import IMAGE_MAX_SIZE
+from .constants import IMAGE_MAX_SIZE, MAX_CHART_SERIES
 
 visualization_permissions_fields = api.model(
     "VisualizationPermissions",
@@ -43,12 +43,29 @@ visualization_permissions_fields = api.model(
 )
 
 
-class ChartQuerySet(OwnedQuerySet):
+class VisualizationQuerySet(OwnedQuerySet):
     def visible(self):
         return self(deleted_at=None, private=False)
 
     def hidden(self):
         return self(Q(private=True) | Q(deleted_at__ne=None))
+
+
+def visualization_types() -> dict[str, type]:
+    """`?type=` value of the API -> decorated Visualization subclass (`chart` -> Chart)."""
+    return {
+        cls.__name__.lower(): cls
+        for cls in Visualization.__polymorphic_mapping__
+        if cls is not Visualization
+    }
+
+
+# The `?type=` choices: filled at the end of this module, once the subclasses are decorated.
+VISUALIZATION_TYPES: list[str] = []
+
+
+def filter_by_type(base_query: VisualizationQuerySet, value: str) -> VisualizationQuerySet:
+    return base_query.filter(_cls__in=visualization_types()[value]._subclasses)
 
 
 @generate_fields()
@@ -140,8 +157,21 @@ class YAxis(EmbeddedDocument):
     unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
 
 
-@generate_fields()
-class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[ChartQuerySet]):
+@generate_fields(
+    polymorphic=True,
+    standalone_filters=[
+        {
+            "key": "type",
+            "type": str,
+            "choices": VISUALIZATION_TYPES,
+            "query": filter_by_type,
+            "help": "Filter visualizations by type",
+        }
+    ],
+)
+class Visualization(
+    Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[VisualizationQuerySet]
+):
     title = field(
         StringField(required=True),
         sortable=True,
@@ -166,10 +196,6 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
         readonly=True,
         auditable=False,
     )
-
-    x_axis = field(EmbeddedDocumentField(XAxis, required=True))
-    y_axis = field(EmbeddedDocumentField(YAxis))
-    series = field(EmbeddedDocumentListField(DataSeries, required=True))
 
     image = field(
         ImageField(
@@ -210,6 +236,8 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
     ]
 
     meta = {
+        "collection": "visualization",
+        "allow_inheritance": True,
         "indexes": [
             "$title",
             "created_at",
@@ -217,7 +245,7 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
         ]
         + Owned.meta["indexes"],
         "ordering": ["-created_at"],
-        "queryset_class": ChartQuerySet,
+        "queryset_class": VisualizationQuerySet,
         "auto_create_index_on_save": True,
     }
 
@@ -225,14 +253,19 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
     on_create = Signal()
     on_update = Signal()
 
-    verbose_name = _("chart")
+    verbose_name = _("visualization")
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # One connection per class, for the reason given in `SlugField.connect_document_signals`.
+        post_delete.connect(Visualization.clean_image_on_delete, sender=cls)
 
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
-        """Clean up image files when a Chart is deleted"""
+        """Clean up image files when a visualization is deleted"""
         from udata.core.storages import images
 
-        if sender == Chart and document.image.filename is not None:
+        if document.image.filename is not None:
             storage = images
             storage.delete(document.image.filename)
             storage.delete(document.image.original)
@@ -240,4 +273,23 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
                 storage.delete(value)
 
 
-post_delete.connect(Chart.clean_image_on_delete, sender=Chart)
+# MongoEngine moves `meta` into `_meta`, so subclasses would read `Owned.meta` through the MRO
+# and get their own collection: point them at the root's resolved meta instead.
+Visualization.meta = Visualization._meta
+
+
+@generate_fields()
+class Chart(Visualization):
+    x_axis = field(EmbeddedDocumentField(XAxis, required=True))
+    y_axis = field(EmbeddedDocumentField(YAxis))
+    series = field(
+        EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
+    )
+
+    verbose_name = _("chart")
+
+
+# The subclasses connect themselves in `__init_subclass__`.
+post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)
+
+VISUALIZATION_TYPES.extend(visualization_types())

@@ -2039,9 +2039,13 @@ msgstr "Editorialiste"
 msgid "Site moderator"
 msgstr "Moderateur"
 
-#: udata/core/visualizations/models.py:228
-msgid "chart"
+#: udata/core/visualizations/models.py:244
+msgid "visualization"
 msgstr "visualisation"
+
+#: udata/core/visualizations/models.py:270
+msgid "chart"
+msgstr "graphique"
 
 #: udata/features/notifications/events.py:325
 #, python-format

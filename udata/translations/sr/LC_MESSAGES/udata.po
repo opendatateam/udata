@@ -1916,7 +1916,11 @@ msgstr "Колумниста на сајту"
 msgid "Site moderator"
 msgstr "Модератор сајта"
 
-#: udata/core/visualizations/models.py:228
+#: udata/core/visualizations/models.py:244
+msgid "visualization"
+msgstr ""
+
+#: udata/core/visualizations/models.py:270
 msgid "chart"
 msgstr ""
 
