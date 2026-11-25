@@ -38,24 +38,33 @@ class SlugField(StringField):
         self.separator = separator
         self.follow = follow
         self.instance = None
+        self.pre_save_connected = False
         super().__init__(**kwargs)
 
-    def register_signals(self, owner):
-        # We register signals handlers here to have a owner reference
-        if not hasattr(self, "owner"):
-            self.owner = owner
-            pre_save.connect(self.populate_on_pre_save, sender=owner)
-            if self.follow:
-                post_delete.connect(self.cleanup_on_delete, sender=owner)
+    def register_signals(self):
+        # On first use of the field, start filling the slug of the documents that hold it.
+        if not self.pre_save_connected:
+            self.pre_save_connected = True
+            pre_save.connect(self.populate_on_pre_save)
+
+    def connect_document_signals(self, document_class):
+        """Connect the deletion handler for one class holding this field.
+
+        A handler connected for a class does not run for its subclasses, so each class
+        connects its own. Connecting it once for all classes is not an option: MongoEngine
+        would then delete documents one by one in every bulk delete, whatever the model.
+        """
+        if self.follow:
+            post_delete.connect(self.cleanup_on_delete, sender=document_class)
 
     def __get__(self, instance, owner):
         # mongoengine calls this after document initialization
-        self.register_signals(owner)
+        self.register_signals()
         return super().__get__(instance, owner)
 
     def __set__(self, instance, value):
         # mongoengine calls this on document update
-        self.register_signals(instance.__class__)
+        self.register_signals()
         return super().__set__(instance, value)
 
     def __deepcopy__(self, memo):
@@ -102,16 +111,15 @@ class SlugField(StringField):
         """
         Clean up slug redirections on object deletion
         """
-        if not self.follow or sender is not self.owner_document:
-            return
         slug = getattr(document, self.db_field)
         namespace = self.owner_document.__name__
         SlugFollow.objects(namespace=namespace, new_slug=slug).delete()
 
     def populate_on_pre_save(self, sender, document, **kwargs):
-        field = document._fields.get(self.name)
-        if field:
-            populate_slug(document, field)
+        # Every saved document reaches this handler: only act on the documents of this field.
+        # They hold it, or a copy of it when loaded with `no_dereference()`.
+        if isinstance(document, self.owner_document):
+            populate_slug(document, document._fields[self.name])
 
 
 class SlugFollow(UDataDocument):
@@ -242,9 +250,9 @@ def populate_slug(instance, field):
         if is_uuid(slug):
             slug = f"{slug}-uuid"
 
-    # Track old slugs for this class
+    # Track old slugs under the class declaring the field, the namespace `latest()` reads
     if field.follow and old_slug != slug:
-        ns = instance.__class__.__name__
+        ns = field.owner_document.__name__
         # Destroy redirections from this new slug
         SlugFollow.objects(namespace=ns, old_slug=slug).delete()
 

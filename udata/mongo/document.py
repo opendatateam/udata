@@ -55,6 +55,16 @@ class UDataDocument(Document, Generic[QS]):
     DoesNotExist: ClassVar[type[Exception]]
     id: "ObjectId"
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # Imported here because `slug_fields` is built on top of this module.
+        from .slug_fields import SlugField
+
+        # Each class holding a slug connects its deletion handler (see the method).
+        for field in cls._fields.values():
+            if isinstance(field, SlugField):
+                field.connect_document_signals(cls)
+
     def save(self, *args, **kwargs):
         # A SlugField picks a free suffix by querying the collection, which leaves a window
         # for a concurrent writer to insert that very slug before we do. No client-side check

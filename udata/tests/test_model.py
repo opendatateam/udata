@@ -15,8 +15,9 @@ from mongoengine.fields import (
     IntField,
     StringField,
 )
-from mongoengine.signals import pre_save
+from mongoengine.signals import post_delete, pre_save
 
+from udata.core.activity.models import Activity
 from udata.errors import ConfigError
 from udata.i18n import _
 from udata.models import Dataset
@@ -24,7 +25,7 @@ from udata.mongo import build_test_config, db, validate_config
 from udata.mongo.datetime_fields import DateField, DateRange, Datetimed
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.extras_fields import ExtrasField
-from udata.mongo.slug_fields import SlugField, populate_slug
+from udata.mongo.slug_fields import SlugField, SlugFollow, populate_slug
 from udata.mongo.url_field import URLField
 from udata.mongo.uuid_fields import AutoUUIDField
 from udata.settings import Defaults
@@ -71,6 +72,16 @@ class DateTesterWithDefault(Document):
 
 class InheritedSlugTester(SlugTester):
     other = StringField()
+
+
+class SlugInheritedBase(Document):
+    title = StringField()
+    slug = SlugField(populate_from="title", update=True, follow=True)
+    meta = {"allow_inheritance": True, "collection": "slug_inherited_tester"}
+
+
+class SlugInheritedChild(SlugInheritedBase):
+    pass
 
 
 class DatetimedTester(Datetimed, Document):
@@ -121,36 +132,37 @@ class AutoUUIDFieldTest(PytestOnlyDBTestCase):
 class SlugFieldTest(PytestOnlyDBTestCase):
     def test_populate_on_pre_save_signal_is_registered(self):
         """populate_on_pre_save signal should be registered"""
+        # Read the field without the descriptor, which would register the handler
+        field = SlugUpdateTester._fields["slug"]
+
+        def is_registered():
+            # Handlers have no sender, so look for this very field's one
+            return any(
+                getattr(receiver, "__self__", None) is field
+                for receiver in pre_save.receivers_for(SlugUpdateTester)
+            )
+
         # It isn't registered on startup
         startup_receivers = copy(pre_save.receivers)
-        assert not any(
-            getattr(receiver, "__func__", None) == SlugField.populate_on_pre_save
-            for receiver in pre_save.receivers_for(SlugUpdateTester)
-        )
+        assert not is_registered()
 
         tester = SlugUpdateTester.objects.create(title="A Title")
 
         # It is registered when initializing a new SlugUpdateTester with a SlugField
-        assert any(
-            getattr(receiver, "__func__", None) == SlugField.populate_on_pre_save
-            for receiver in pre_save.receivers_for(SlugUpdateTester)
-        )
-        assert hasattr(SlugUpdateTester.slug, "owner")
+        assert is_registered()
+        assert SlugUpdateTester.slug.pre_save_connected
         assert tester.slug == "a-title"
 
         # Clear pre_save receivers
         pre_save.receivers = startup_receivers
-        del SlugUpdateTester.slug.owner
+        field.pre_save_connected = False
 
         tester = SlugUpdateTester.objects(title="A Title").first()
         tester.title = "Other title"
         tester.save()
 
         # It is also registered when updating an existing SlugUpdateTester with a SlugField
-        assert any(
-            getattr(receiver, "__func__", None) == SlugField.populate_on_pre_save
-            for receiver in pre_save.receivers_for(SlugUpdateTester)
-        )
+        assert is_registered()
         assert tester.slug == "other-title"
 
     def test_validate(self):
@@ -263,6 +275,46 @@ class SlugFieldTest(PytestOnlyDBTestCase):
         obj = SlugTester.objects.create(title="title")
         inherited = InheritedSlugTester.objects.create(title="title")
         assert obj.slug != inherited.slug
+
+    def test_slug_is_populated_on_a_subclass_whatever_the_first_access(self):
+        _ = SlugInheritedBase.slug  # the base touches the field first, as a URL converter does
+        child = SlugInheritedChild.objects.create(title="A Title")
+        assert child.slug == "a-title"
+
+    def test_slug_redirection_of_a_subclass_resolves_through_the_base(self):
+        child = SlugInheritedChild.objects.create(title="A Title")
+        child.title = "Other"
+        child.save()
+        assert SlugInheritedBase.slug.latest("a-title") == child
+        assert SlugFollow.objects.get(old_slug="a-title").namespace == "SlugInheritedBase"
+
+    def test_slug_redirections_of_a_deleted_subclass_document_are_cleaned(self):
+        child = SlugInheritedChild.objects.create(title="A Title")
+        child.title = "Other"
+        child.save()
+        assert SlugFollow.objects.count() == 1
+        child.delete()
+        assert SlugFollow.objects.count() == 0
+
+    def test_slug_redirection_cleanup_does_not_slow_down_bulk_deletes(self):
+        SlugInheritedChild.objects.create(title="A Title")
+        assert post_delete.has_receivers_for(SlugInheritedBase)
+        assert post_delete.has_receivers_for(SlugInheritedChild)
+        # MongoEngine deletes one document at a time any model with a `post_delete` receiver
+        assert not post_delete.has_receivers_for(Activity)
+
+    def test_slug_is_updated_on_a_document_loaded_without_dereference(self):
+        tester = SlugUpdateTester.objects.create(title="A Title")
+        tester = SlugUpdateTester.objects.no_dereference().get(id=tester.id)
+        tester.title = "Other title"
+        tester.save()
+        assert tester.slug == "other-title"
+
+    def test_slug_handlers_ignore_unrelated_documents(self):
+        _ = SlugInheritedBase.slug  # its handlers are connected before the unrelated save
+        with patch("udata.mongo.slug_fields.populate_slug") as populate:
+            tester = SlugTester.objects.create(title="A Title")
+        populate.assert_called_once_with(tester, SlugTester.slug)
 
     def test_crop(self):
         """SlugField should truncate itself on save if not set"""
