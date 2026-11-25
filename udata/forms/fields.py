@@ -568,20 +568,15 @@ class NestedModelList(fields.FieldList):
                     for key, value in initial.items():
                         if key not in formdata:
                             formdata[key] = value
-                else:
-                    try:
-                        self.nested_model.id.validate(id)
-                    except MongoValidationError:
-                        # Keep the malformed id so the nested form rejects the whole payload
-                        pass
-                    else:
-                        # The id is well-formed but matches no existing entry, e.g. a client
-                        # sending back an entry deleted in the meantime. Drop it so the entry
-                        # is created with a server-generated id: resource ids are resolved
-                        # globally by `/datasets/r/<id>`, so honouring a client-chosen one
-                        # would let anyone squat another dataset's permalink.
-                        del formdata[idkey]
-        return super()._add_entry(formdata, data, index)
+        entry = super()._add_entry(formdata, data, index)
+        if formdata and "id" in entry.form:
+            # The submitted id is only read, to match an existing entry above: the id
+            # written is always the matched entry's, or a server-generated one. Resource
+            # ids are resolved globally by `/datasets/r/<id>`, so writing a client-chosen
+            # one, in any shape (e.g. a JSON list), would let anyone squat another
+            # dataset's permalink.
+            entry.form.id.data = data.id if data is not None else None
+        return entry
 
 
 class DatasetListField(ModelList, Field):
