@@ -411,6 +411,7 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         assert len(outputs) == 2
         created, updated = outputs
         assert created["status"] == "ok"
+        assert created["chart"]["class"] == "Chart"
         series = created["chart"]["series"][0]
         assert series["resource_id"] == str(resource.id)
         assert series["filters"]["_cls"] == "Filter"

@@ -1,7 +1,7 @@
 """Declarative chart tool inputs, validation and conversion to the chart model."""
 
 from collections.abc import Iterable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -134,6 +134,10 @@ class SeriesOutput(BaseModel):
 class ChartOutput(BaseModel):
     """The chart handed to cdata, in the shape of the visualizations API."""
 
+    # The Vercel AI adapter dumps tool returns without `by_alias`.
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    class_: Literal["Chart"] = Field("Chart", alias="class")
     title: str
     description: str
     x_axis: XAxisInput

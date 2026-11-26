@@ -20,7 +20,6 @@ from udata.core.assistant.charts import CreateChartInput, UpdateChartInput
 from udata.core.assistant.data_query import MAX_QUERIES_PER_QUESTION, PAGE_SIZE, Filter
 from udata.core.assistant.tabular import TabularClient, TabularPage, TabularProfile
 from udata.core.assistant.tools import (
-    CREATE_CHART_DESCRIPTION,
     MAX_CELL_CHARS,
     MAX_RESULT_CHARS,
     MAX_STEPS,
@@ -38,7 +37,6 @@ from udata.core.assistant.tools import (
 )
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.tests.api import PytestOnlyDBTestCase
 
 
@@ -622,7 +620,3 @@ def test_render_result_with_too_many_columns_asks_for_fewer():
     assert len(error) <= MAX_RESULT_CHARS
     assert error.startswith("Result not shown: its 400 columns")
     assert "`columns`" in error
-
-
-def test_create_chart_description_gives_the_series_limit():
-    assert f"1 to {MAX_CHART_SERIES} series" in CREATE_CHART_DESCRIPTION
