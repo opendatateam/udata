@@ -32,6 +32,7 @@ from udata.api_fields import (
     marshal_polymorphic,
     patch,
     patch_and_save,
+    polymorphic_subclasses,
     rebuild_polymorphic_page,
     required_if,
     undecorated_subclasses,
@@ -1212,6 +1213,9 @@ class PolymorphicDocumentTest(PytestOnlyDBTestCase):
 
     def test_patch_ignores_class_on_non_polymorphic_documents(self) -> None:
         patch(Fake(), {"class": "Other", "title": "t"})
+
+    def test_polymorphic_subclasses_lists_the_decorated_subclasses(self) -> None:
+        assert polymorphic_subclasses(FakeShape) == [FakeCircle, FakeSquare, FakeRightTriangle]
 
     @pytest.mark.parametrize("expected", [FakeCircle, FakeSquare, FakeRightTriangle])
     def test_get_polymorphic_class(self, expected) -> None:

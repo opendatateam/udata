@@ -14,10 +14,10 @@ from mongoengine.fields import (
     StringField,
     UUIDField,
 )
-from mongoengine.signals import post_delete
+from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
-from udata.api_fields import field, generate_fields
+from udata.api_fields import field, generate_fields, polymorphic_subclasses
 from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
@@ -53,11 +53,7 @@ class VisualizationQuerySet(OwnedQuerySet):
 
 def visualization_types() -> dict[str, type]:
     """`?type=` value of the API -> decorated Visualization subclass (`chart` -> Chart)."""
-    return {
-        cls.__name__.lower(): cls
-        for cls in Visualization.__polymorphic_mapping__
-        if cls is not Visualization
-    }
+    return {cls.__name__.lower(): cls for cls in polymorphic_subclasses(Visualization)}
 
 
 # The `?type=` choices: filled at the end of this module, once the subclasses are decorated.
@@ -157,6 +153,14 @@ class YAxis(EmbeddedDocument):
     unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
 
 
+# Out of the class body: MongoEngine removes `meta` from the class, and the subclasses need these.
+VISUALIZATION_INDEXES = [
+    "$title",
+    "created_at",
+    "last_modified",
+] + Owned.meta["indexes"]
+
+
 @generate_fields(
     polymorphic=True,
     standalone_filters=[
@@ -238,12 +242,7 @@ class Visualization(
     meta = {
         "collection": "visualization",
         "allow_inheritance": True,
-        "indexes": [
-            "$title",
-            "created_at",
-            "last_modified",
-        ]
-        + Owned.meta["indexes"],
+        "indexes": VISUALIZATION_INDEXES,
         "ordering": ["-created_at"],
         "queryset_class": VisualizationQuerySet,
         "auto_create_index_on_save": True,
@@ -252,6 +251,7 @@ class Visualization(
     after_save = Signal()
     on_create = Signal()
     on_update = Signal()
+    on_delete = Signal()
 
     verbose_name = _("visualization")
 
@@ -259,6 +259,8 @@ class Visualization(
         super().__init_subclass__(**kwargs)
         # One connection per class, for the reason given in `SlugField.connect_document_signals`.
         post_delete.connect(Visualization.clean_image_on_delete, sender=cls)
+        # `cls.post_save` so that the auditable fields are the subclass's, `series` included.
+        post_save.connect(cls.post_save, sender=cls)
 
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
@@ -273,9 +275,9 @@ class Visualization(
                 storage.delete(value)
 
 
-# MongoEngine moves `meta` into `_meta`, so subclasses would read `Owned.meta` through the MRO
-# and get their own collection: point them at the root's resolved meta instead.
-Visualization.meta = Visualization._meta
+# A subclass merges each base's `meta` (`Owned.meta` for the root, through the MRO), adding up their
+# indexes: give it the root's resolved meta with only the indexes the root declares itself.
+Visualization.meta = {**Visualization._meta, "indexes": VISUALIZATION_INDEXES}
 
 
 @generate_fields()
@@ -291,5 +293,6 @@ class Chart(Visualization):
 
 # The subclasses connect themselves in `__init_subclass__`.
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)
+post_save.connect(Visualization.post_save, sender=Visualization)
 
 VISUALIZATION_TYPES.extend(visualization_types())

@@ -550,6 +550,11 @@ def save_class_by_parents(cls):
         classes_by_parents.setdefault(parent, set()).add(cls)
 
 
+def polymorphic_subclasses(root: type) -> list[type]:
+    """The decorated subclasses of the polymorphic `root`, in decoration order, root excluded."""
+    return [cls for cls in root.__polymorphic_mapping__ if cls is not root]
+
+
 def rebuild_polymorphic_page(root: type) -> None:
     """Point the root's page at every class decorated so far, and list them in the `class` enum.
 
@@ -557,9 +562,7 @@ def rebuild_polymorphic_page(root: type) -> None:
     enum: the API never creates it.
     """
     class_field = root.__read_fields__[DEFAULT_GENERIC_KEY]
-    class_field.enum = sorted(
-        cls.__name__ for cls in root.__polymorphic_mapping__ if cls is not root
-    )
+    class_field.enum = sorted(cls.__name__ for cls in polymorphic_subclasses(root))
     # The field's `__schema__` is cached like the page's `resolved` below.
     class_field.__dict__.pop("__schema__", None)
     page_fields = root.__page_fields__
@@ -632,8 +635,8 @@ def marshal_polymorphic(documented_fields, code: int = 200, description: str | N
     """`api.marshal_with` for a polymorphic document: serialize the returned document with
     the fields of its own class, which a model fixed at declaration cannot do.
 
-    Same arguments as `api.marshal_with`. The response may be a document or a
-    `(document, code)` tuple; the Swagger documents it with `documented_fields`.
+    `documented_fields` is the model the Swagger shows, `code` and `description` those of the
+    documented response. The response may be a document or a `(document, code)` tuple.
     """
 
     def decorator(func):
@@ -1474,8 +1477,9 @@ def get_polymorphic_class(root: type, name: object) -> type:
     """
     if getattr(root, "__polymorphic_root__", None) is not root:
         raise ValueError(f"{root.__name__} is not a polymorphic root")
-    allowed = [cls for cls in root.__polymorphic_mapping__ if cls is not root]
-    return resolve_class_name(name, allowed, DEFAULT_GENERIC_KEY, DEFAULT_GENERIC_KEY)
+    return resolve_class_name(
+        name, polymorphic_subclasses(root), DEFAULT_GENERIC_KEY, DEFAULT_GENERIC_KEY
+    )
 
 
 def is_value_modified(old_value, new_value) -> bool:
