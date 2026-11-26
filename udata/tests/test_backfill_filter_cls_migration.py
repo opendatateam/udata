@@ -1,23 +1,16 @@
 from mongoengine.connection import get_db
 
-from udata.core.visualizations.factories import ChartFactory, FilterFactory
+from udata.core.visualizations.factories import FilterFactory
 from udata.core.visualizations.models import AndFilters
 from udata.db import migrations
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.helpers import insert_raw_chart
 
 MIGRATION = "2026-09-11-backfill-filter-cls.py"
 
 
 def migrate():
     migrations.get(MIGRATION).migrate(get_db())
-
-
-def insert_raw_chart(collection="chart", **kwargs):
-    """Store a chart the way it was when this migration ran: in `chart`, without `_cls`."""
-    raw = ChartFactory.build(**kwargs).to_mongo().to_dict()
-    raw.pop("_cls")
-    raw.pop("_id", None)
-    return get_db()[collection].insert_one(raw).inserted_id
 
 
 def strip_cls(chart_id, *indexes, collection="chart"):

@@ -10,9 +10,11 @@ import pytest
 from _pytest.mark import ParameterSet
 from flask import current_app, json
 from flask_security.babel import FsDomain
+from mongoengine.connection import get_db
 from PIL import Image
 
 from udata.core.spatial.factories import GeoZoneFactory
+from udata.core.visualizations.factories import ChartFactory
 from udata.mail import mail_sent
 
 requires_search_service = pytest.mark.skipif(
@@ -276,3 +278,11 @@ def argvalues(
         return [pytest.param(*values, id=param_id) for *values, param_id in argvalues]
 
     return [pytest.param(*values, id=ids(values)) for values in argvalues]
+
+
+def insert_raw_chart(collection="chart", **kwargs):
+    """Store a chart the way it was before it became a Visualization: no `_cls`, in `collection`."""
+    raw = ChartFactory.build(**kwargs).to_mongo().to_dict()
+    raw.pop("_cls")
+    raw.pop("_id", None)
+    return get_db()[collection].insert_one(raw).inserted_id
