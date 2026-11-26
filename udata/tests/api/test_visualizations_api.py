@@ -10,7 +10,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
 from udata.core.user.factories import UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
-from udata.core.visualizations.factories import ChartFactory, FilterFactory
+from udata.core.visualizations.factories import ChartFactory, DataSeriesFactory, FilterFactory
 from udata.core.visualizations.models import AndFilters, Filter, OrFilters, Visualization
 from udata.tests.helpers import create_test_image
 
@@ -420,6 +420,23 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         visualization.reload()
         assert visualization.deleted_at is not None
 
+    def test_visualization_api_delete_emits_on_delete_only(self):
+        # `deleted_at` is `auditable=False`, so the soft delete is not reported as an update.
+        user = self.login()
+        visualization = ChartFactory(owner=user)
+        deleted = []
+        updated = []
+
+        with (
+            Visualization.on_delete.connected_to(lambda sender, **kw: deleted.append(sender)),
+            Visualization.on_update.connected_to(lambda sender, **kw: updated.append(sender)),
+        ):
+            response = self.delete(url_for("api.visualization", visualization=visualization))
+
+        assert response.status_code == 204
+        assert deleted == [visualization]
+        assert updated == []
+
     def test_visualization_api_delete_requires_permission(self):
         """It should require permission to delete"""
         self.login()
@@ -428,6 +445,23 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
 
         response = self.delete(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 403
+
+    def test_delete_a_chart_over_the_series_limit(self):
+        user = self.login()
+        chart = ChartFactory.build(
+            owner=user,
+            series=[DataSeriesFactory.build() for _ in range(MAX_CHART_SERIES + 1)],
+        )
+        # Raw insert: model validation refuses this chart, as it predates the limit
+        inserted = get_db()["visualization"].insert_one(chart.to_mongo())
+
+        response = self.delete(
+            url_for("api.visualization", visualization=str(inserted.inserted_id))
+        )
+
+        assert response.status_code == 204
+        raw = get_db()["visualization"].find_one({"_id": inserted.inserted_id})
+        assert raw["deleted_at"] is not None
 
     def test_list_items_carry_their_class(self):
         ChartFactory()
@@ -438,7 +472,8 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
 
     def test_list_filters_on_type(self):
         chart = ChartFactory()
-        # Another type, as a later udata or a newer worker would store it
+        # A registered non-chart class: MongoEngine drops an unregistered `_cls` (`Visualization.Map`)
+        # by itself, so only the root class makes the type filter matter
         get_db()["visualization"].insert_one(
             {"_cls": "Visualization", "title": "Autre", "description": "Autre", "slug": "autre"}
         )
@@ -482,11 +517,18 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 201
         assert response.json["class"] == "Chart"
 
-    @pytest.mark.parametrize("cls", ["Map", "Visualization", 3, None])
+    @pytest.mark.parametrize("cls", ["Map", "Visualization", 3])
     def test_create_with_an_unknown_class_is_refused(self, cls):
         response = self.post(url_for("api.visualizations"), self.chart_payload(**{"class": cls}))
         assert response.status_code == 400
         assert response.json["errors"]["class"] == "`class` must be one of ['Chart']"
+        assert Visualization.objects.count() == 0
+
+    def test_create_rejects_a_null_class(self):
+        # `null` is not an absent field: only a missing `class` defaults to a chart
+        response = self.post(url_for("api.visualizations"), self.chart_payload(**{"class": None}))
+        assert response.status_code == 400
+        assert "`class` must be one of" in response.json["errors"]["class"]
         assert Visualization.objects.count() == 0
 
     def test_patch_with_the_same_class(self):

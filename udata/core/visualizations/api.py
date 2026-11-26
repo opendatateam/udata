@@ -110,7 +110,8 @@ class VisualizationAPI(API):
         visualization.permissions["delete"].test()
 
         visualization.deleted_at = datetime.now(UTC)
-        visualization.save()
+        # A chart stored before the series limit must stay deletable.
+        visualization.save(validate=False)
         return "", 204
 
 
