@@ -1,4 +1,3 @@
-from copy import copy
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -18,6 +17,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_delete, pre_save
 
 from udata.core.activity.models import Activity
+from udata.core.visualizations.models import Chart
 from udata.errors import ConfigError
 from udata.i18n import _
 from udata.models import Dataset
@@ -130,41 +130,6 @@ class AutoUUIDFieldTest(PytestOnlyDBTestCase):
 
 
 class SlugFieldTest(PytestOnlyDBTestCase):
-    def test_populate_on_pre_save_signal_is_registered(self):
-        """populate_on_pre_save signal should be registered"""
-        # Read the field without the descriptor, which would register the handler
-        field = SlugUpdateTester._fields["slug"]
-
-        def is_registered():
-            # Handlers have no sender, so look for this very field's one
-            return any(
-                getattr(receiver, "__self__", None) is field
-                for receiver in pre_save.receivers_for(SlugUpdateTester)
-            )
-
-        # It isn't registered on startup
-        startup_receivers = copy(pre_save.receivers)
-        assert not is_registered()
-
-        tester = SlugUpdateTester.objects.create(title="A Title")
-
-        # It is registered when initializing a new SlugUpdateTester with a SlugField
-        assert is_registered()
-        assert SlugUpdateTester.slug.pre_save_connected
-        assert tester.slug == "a-title"
-
-        # Clear pre_save receivers
-        pre_save.receivers = startup_receivers
-        field.pre_save_connected = False
-
-        tester = SlugUpdateTester.objects(title="A Title").first()
-        tester.title = "Other title"
-        tester.save()
-
-        # It is also registered when updating an existing SlugUpdateTester with a SlugField
-        assert is_registered()
-        assert tester.slug == "other-title"
-
     def test_validate(self):
         """SlugField should validate if not set"""
         obj = SlugTester(title="A Title")
@@ -311,10 +276,23 @@ class SlugFieldTest(PytestOnlyDBTestCase):
         assert tester.slug == "other-title"
 
     def test_slug_handlers_ignore_unrelated_documents(self):
-        _ = SlugInheritedBase.slug  # its handlers are connected before the unrelated save
         with patch("udata.mongo.slug_fields.populate_slug") as populate:
             tester = SlugTester.objects.create(title="A Title")
         populate.assert_called_once_with(tester, SlugTester.slug)
+
+    def test_slug_handlers_only_listen_to_their_classes(self):
+        def slug_field_receivers(sender):
+            return [
+                receiver
+                for receiver in pre_save.receivers_for(sender)
+                if isinstance(getattr(receiver, "__self__", None), SlugField)
+            ]
+
+        # Saving a slug document must not connect a handler for every sender.
+        SlugTester.objects.create(title="A Title")
+        # `receivers_for` also yields the receivers connected for any sender
+        assert slug_field_receivers(DateTester) == []
+        assert slug_field_receivers(Chart) == [Chart._fields["slug"].populate_on_pre_save]
 
     def test_crop(self):
         """SlugField should truncate itself on save if not set"""

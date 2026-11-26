@@ -38,34 +38,20 @@ class SlugField(StringField):
         self.separator = separator
         self.follow = follow
         self.instance = None
-        self.pre_save_connected = False
         super().__init__(**kwargs)
 
-    def register_signals(self):
-        # On first use of the field, start filling the slug of the documents that hold it.
-        if not self.pre_save_connected:
-            self.pre_save_connected = True
-            pre_save.connect(self.populate_on_pre_save)
-
     def connect_document_signals(self, document_class):
-        """Connect the deletion handler for one class holding this field.
+        """Connect the slug handlers for one class holding this field.
 
+        Only `UDataDocument` subclasses get these handlers: each connects them on creation.
         A handler connected for a class does not run for its subclasses, so each class
-        connects its own. Connecting it once for all classes is not an option: MongoEngine
-        would then delete documents one by one in every bulk delete, whatever the model.
+        connects its own. Connecting them once for all classes is not an option: every saved
+        document would reach them, and MongoEngine would delete documents one by one in every
+        bulk delete, whatever the model.
         """
+        pre_save.connect(self.populate_on_pre_save, sender=document_class)
         if self.follow:
             post_delete.connect(self.cleanup_on_delete, sender=document_class)
-
-    def __get__(self, instance, owner):
-        # mongoengine calls this after document initialization
-        self.register_signals()
-        return super().__get__(instance, owner)
-
-    def __set__(self, instance, value):
-        # mongoengine calls this on document update
-        self.register_signals()
-        return super().__set__(instance, value)
 
     def __deepcopy__(self, memo):
         # Fixes no_dereference by avoiding deep copying instance attribute
@@ -116,10 +102,8 @@ class SlugField(StringField):
         SlugFollow.objects(namespace=namespace, new_slug=slug).delete()
 
     def populate_on_pre_save(self, sender, document, **kwargs):
-        # Every saved document reaches this handler: only act on the documents of this field.
-        # They hold it, or a copy of it when loaded with `no_dereference()`.
-        if isinstance(document, self.owner_document):
-            populate_slug(document, document._fields[self.name])
+        # A document loaded with `no_dereference()` holds a copy of this field, so use its own.
+        populate_slug(document, document._fields[self.name])
 
 
 class SlugFollow(UDataDocument):
