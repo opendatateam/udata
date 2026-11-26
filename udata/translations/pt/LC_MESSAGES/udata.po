@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-11-26 13:12+0100\n"
+"POT-Creation-Date: 2026-11-26 14:19+0100\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: pt\n"
@@ -1935,12 +1935,16 @@ msgstr "Editor do site"
 msgid "Site moderator"
 msgstr "Moderador do site"
 
-#: udata/core/visualizations/models.py:255
+#: udata/core/visualizations/models.py:256
 msgid "visualization"
 msgstr ""
 
-#: udata/core/visualizations/models.py:288
+#: udata/core/visualizations/models.py:291
 msgid "chart"
+msgstr ""
+
+#: udata/core/visualizations/models.py:312
+msgid "key figure"
 msgstr ""
 
 #: udata/features/notifications/events.py:325

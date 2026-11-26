@@ -869,7 +869,7 @@ def generate_fields(**kwargs) -> Callable:
                     DEFAULT_GENERIC_KEY: restx_fields.String(
                         attribute=lambda obj: type(obj).__name__,
                         readonly=True,
-                        required=True,
+                        discriminator=True,
                         description="The concrete class of the object",
                     ),
                 },

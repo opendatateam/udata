@@ -34,7 +34,7 @@ class VisualizationModelTest(PytestOnlyDBTestCase):
         assert isinstance(Chart.objects, VisualizationQuerySet)
         assert isinstance(Visualization.objects, VisualizationQuerySet)
 
-    def test_subclasses_share_the_root_indexes(self):
+    def test_chart_has_exactly_the_root_indexes(self):
         root = [spec["fields"] for spec in Visualization._meta["index_specs"]]
         assert [spec["fields"] for spec in Chart._meta["index_specs"]] == root
 
@@ -52,7 +52,7 @@ class VisualizationModelTest(PytestOnlyDBTestCase):
 
     def test_type_filter_offers_every_subclass(self):
         # Filled at the end of models.py: a subclass decorated elsewhere would be missing.
-        assert VISUALIZATION_TYPES == list(visualization_types()) == ["chart"]
+        assert VISUALIZATION_TYPES == list(visualization_types()) == ["chart", "indicator"]
 
     def test_every_subclass_is_serialized_polymorphically(self):
         # An undecorated subclass would make the list endpoint answer 400 `Unknown class`.

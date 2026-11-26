@@ -1068,6 +1068,11 @@ class PolymorphicDocumentTest(PytestOnlyDBTestCase):
             "r": {"id": ANY, "name": "r", "class": "FakeRightTriangle"},
         }
 
+    def test_root_read_model_documents_class_as_its_discriminator(self) -> None:
+        schema = FakeShape.__read_fields__.__schema__
+        assert schema["discriminator"] == "class"
+        assert "class" in schema["required"]
+
     def test_base_instance_has_the_class_key(self, app) -> None:
         FakeShape(name="b").save()
         page = self.marshal_page(app)

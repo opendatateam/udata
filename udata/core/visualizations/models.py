@@ -1,7 +1,7 @@
 from blinker import Signal
 from flask.helpers import url_for
 from flask_storage.mongo import ImageField
-from mongoengine import EmbeddedDocument, Q
+from mongoengine import EmbeddedDocument, Q, ValidationError
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
@@ -289,6 +289,36 @@ class Chart(Visualization):
     )
 
     verbose_name = _("chart")
+
+
+COLUMN_AGGREGATES = ("sum", "avg", "min", "max")
+INDICATOR_COLUMN_REQUIRED = "The sum, avg, min and max aggregates need a column."
+
+
+@generate_fields()
+class Indicator(Visualization):
+    resource_id = field(UUIDField(required=True, binary=False))
+    # `count` needs no column: the viewer counts the rows.
+    column = field(StringField())
+    aggregate = field(StringField(choices=["count", *COLUMN_AGGREGATES], required=True))
+    filters = field(
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
+        generic=True,
+        generic_key="_cls",
+    )
+    unit = field(StringField())
+    unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
+
+    verbose_name = _("key figure")
+
+    meta = {"indexes": ["resource_id"]}
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.column, str) and not self.column.strip():
+            self.column = None
+        if self.aggregate in COLUMN_AGGREGATES and not self.column:
+            raise ValidationError(INDICATOR_COLUMN_REQUIRED)
 
 
 # The subclasses connect themselves in `__init_subclass__`.

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from udata.core import storages
-from udata.core.visualizations.factories import ChartFactory
+from udata.core.visualizations.factories import ChartFactory, IndicatorFactory
 from udata.core.visualizations.models import Visualization
 from udata.core.visualizations.tasks import purge_visualizations
 from udata.tests.api import PytestOnlyDBTestCase
@@ -39,3 +39,8 @@ class VisualizationTasksTest(PytestOnlyDBTestCase):
 
         assert Visualization.objects(id=kept.id).count() == 1
         assert Visualization.objects(id=purged.id).count() == 0
+
+    def test_purge_removes_a_deleted_indicator(self):
+        indicator = IndicatorFactory(deleted_at=datetime.now(UTC))
+        purge_visualizations()
+        assert Visualization.objects(id=indicator.id).count() == 0

@@ -10,8 +10,20 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
 from udata.core.user.factories import UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
-from udata.core.visualizations.factories import ChartFactory, DataSeriesFactory, FilterFactory
-from udata.core.visualizations.models import AndFilters, Filter, OrFilters, Visualization
+from udata.core.visualizations.factories import (
+    ChartFactory,
+    DataSeriesFactory,
+    FilterFactory,
+    IndicatorFactory,
+)
+from udata.core.visualizations.models import (
+    INDICATOR_COLUMN_REQUIRED,
+    AndFilters,
+    Filter,
+    Indicator,
+    OrFilters,
+    Visualization,
+)
 from udata.tests.helpers import create_test_image
 
 from . import PytestOnlyAPITestCase
@@ -472,13 +484,24 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
 
     def test_list_filters_on_type(self):
         chart = ChartFactory()
-        # A registered non-chart class: MongoEngine drops an unregistered `_cls` (`Visualization.Map`)
-        # by itself, so only the root class makes the type filter matter
+        # A registered non-chart document: MongoEngine already drops an unregistered `_cls`.
         get_db()["visualization"].insert_one(
             {"_cls": "Visualization", "title": "Autre", "description": "Autre", "slug": "autre"}
         )
         response = self.get(url_for("api.visualizations", type="chart"))
         assert [item["id"] for item in response.json["data"]] == [str(chart.id)]
+
+    def test_list_filters_by_type_and_lists_every_type_without_filter(self):
+        chart, indicator = ChartFactory(), IndicatorFactory()
+
+        def by_type(type):
+            response = self.get(url_for("api.visualizations", type=type))
+            return [(item["id"], item["class"]) for item in response.json["data"]]
+
+        assert by_type("indicator") == [(str(indicator.id), "Indicator")]
+        assert by_type("chart") == [(str(chart.id), "Chart")]
+        response = self.get(url_for("api.visualizations"))
+        assert {item["class"] for item in response.json["data"]} == {"Chart", "Indicator"}
 
     def test_list_rejects_an_unknown_type(self):
         assert self.get(url_for("api.visualizations", type="map")).status_code == 400
@@ -521,7 +544,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_create_with_an_unknown_class_is_refused(self, cls):
         response = self.post(url_for("api.visualizations"), self.chart_payload(**{"class": cls}))
         assert response.status_code == 400
-        assert response.json["errors"]["class"] == "`class` must be one of ['Chart']"
+        assert response.json["errors"]["class"] == "`class` must be one of ['Chart', 'Indicator']"
         assert Visualization.objects.count() == 0
 
     def test_create_rejects_a_null_class(self):
@@ -563,6 +586,115 @@ class ChartAPITest(PytestOnlyAPITestCase):
         response = self.get(url_for("api.visualization", visualization=chart))
         assert response.status_code == 200
         assert response.json["title"] == chart.title
+
+
+def indicator_payload(**overrides) -> dict:
+    """A sum with a filter, a unit and a prefix, so that every indicator field is sent."""
+    indicator = IndicatorFactory.build(
+        aggregate="sum",
+        column="logements",
+        filters=FilterFactory.build(),
+        unit="€",
+        unit_position="prefix",
+    )
+    return {**indicator.to_dict(), "class": "Indicator"} | overrides
+
+
+class IndicatorAPITest(PytestOnlyAPITestCase):
+    def test_indicator_api_create(self):
+        user = self.login()
+        response = self.post(url_for("api.visualizations"), indicator_payload())
+        assert response.status_code == 201
+        assert response.json["class"] == "Indicator"
+        assert response.json["filters"]["_cls"] == "Filter"
+        assert response.json["unit_position"] == "prefix"
+        assert "x_axis" not in response.json
+        assert Indicator.objects.get().owner == user
+
+    def test_indicator_api_create_count_without_column_defaults_unit_position_to_suffix(self):
+        self.login()
+        payload = indicator_payload(aggregate="count")
+        for key in "column", "unit_position", "filters":
+            del payload[key]
+        response = self.post(url_for("api.visualizations"), payload)
+        assert response.status_code == 201
+        assert response.json["column"] is None
+        assert response.json["unit_position"] == "suffix"
+
+    @pytest.mark.parametrize("aggregate", ["sum", "avg", "min", "max"])
+    def test_indicator_api_rejects_aggregate_without_column(self, aggregate):
+        self.login()
+        response = self.post(
+            url_for("api.visualizations"), indicator_payload(aggregate=aggregate, column=None)
+        )
+        assert response.status_code == 400
+        assert response.json["errors"]["__all__"] == INDICATOR_COLUMN_REQUIRED
+        assert Visualization.objects.count() == 0
+
+    @pytest.mark.parametrize("column", [3, True, ["logements"], {"name": "logements"}])
+    def test_indicator_api_rejects_a_non_string_column(self, column):
+        self.login()
+        response = self.post(url_for("api.visualizations"), indicator_payload(column=column))
+        assert response.status_code == 400
+        assert "column" in response.json["errors"]
+        assert Visualization.objects.count() == 0
+
+    def test_indicator_api_rejects_unknown_aggregate(self):
+        self.login()
+        response = self.post(url_for("api.visualizations"), indicator_payload(aggregate="median"))
+        assert response.status_code == 400
+        assert "aggregate" in response.json["errors"]
+
+    def test_indicator_api_requires_resource_id(self):
+        self.login()
+        payload = indicator_payload()
+        del payload["resource_id"]
+        response = self.post(url_for("api.visualizations"), payload)
+        assert response.status_code == 400
+        assert "resource_id" in response.json["errors"]
+
+    def test_indicator_api_get(self):
+        indicator = IndicatorFactory()
+        response = self.get(url_for("api.visualization", visualization=indicator))
+        assert response.status_code == 200
+        assert response.json["class"] == "Indicator"
+        assert response.json["aggregate"] == "count"
+        assert response.json["column"] is None
+
+    def test_indicator_api_get_by_slug(self):
+        IndicatorFactory(title="Taux")
+        response = self.get(url_for("api.visualization", visualization="taux"))
+        assert response.status_code == 200
+        assert response.json["class"] == "Indicator"
+
+    def test_indicator_api_update(self):
+        user = self.login()
+        indicator = IndicatorFactory(owner=user)
+        response = self.patch(
+            url_for("api.visualization", visualization=indicator),
+            {"class": "Indicator", "unit": "%"},
+        )
+        assert response.status_code == 200
+        assert response.json["unit"] == "%"
+
+    def test_indicator_api_update_rejects_column_removal(self):
+        user = self.login()
+        indicator = IndicatorFactory(owner=user, aggregate="sum", column="logements")
+        response = self.patch(
+            url_for("api.visualization", visualization=indicator), {"column": None}
+        )
+        assert response.status_code == 400
+        assert response.json["errors"]["__all__"] == INDICATOR_COLUMN_REQUIRED
+        assert Indicator.objects.get(id=indicator.id).column == "logements"
+
+    def test_indicator_api_cannot_become_a_chart(self):
+        user = self.login()
+        indicator = IndicatorFactory(owner=user)
+        response = self.patch(
+            url_for("api.visualization", visualization=indicator), {"class": "Chart"}
+        )
+        assert response.status_code == 400
+        assert response.json["errors"]["class"] == "`class` cannot be changed"
 
 
 class VisualizationImageAPITest(PytestOnlyAPITestCase):
@@ -633,20 +765,27 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 400
 
 
-CHART_READ_REF = "#/definitions/Chart%20%28read%29"
+VISUALIZATION_READ_REF = "#/definitions/Visualization%20%28read%29"
 
 
 class VisualizationSwaggerTest(PytestOnlyAPITestCase):
     def specs(self):
         return self.get(url_for("api.specs")).json
 
-    def test_detail_documents_the_chart_fields(self):
+    def test_detail_documents_the_base_model_and_names_each_class_model(self):
         specs = self.specs()
         detail = specs["paths"]["/visualizations/{visualization}/"]
-        for method, code in ("get", "200"), ("patch", "200"):
-            assert detail[method]["responses"][code]["schema"]["$ref"] == CHART_READ_REF
         create = specs["paths"]["/visualizations/"]["post"]
-        assert create["responses"]["201"]["schema"]["$ref"] == CHART_READ_REF
+        responses = [
+            detail["get"]["responses"]["200"],
+            detail["patch"]["responses"]["200"],
+            create["responses"]["201"],
+        ]
+        for response in responses:
+            assert response["schema"]["$ref"] == VISUALIZATION_READ_REF
+            assert "`Chart (read)` for `Chart`" in response["description"]
+            assert "`Indicator (read)` for `Indicator`" in response["description"]
+        assert specs["definitions"]["Visualization (read)"]["discriminator"] == "class"
 
     def test_detail_documents_the_fields_mask(self):
         detail = self.specs()["paths"]["/visualizations/{visualization}/"]
@@ -668,5 +807,23 @@ class VisualizationSwaggerTest(PytestOnlyAPITestCase):
     def test_creation_class_lists_the_decorated_subclasses(self):
         definitions = self.specs()["definitions"]
         properties = definitions["VisualizationCreate"]["allOf"][-1]["properties"]
-        assert properties["class"]["enum"] == ["Chart"]
+        assert properties["class"]["enum"] == ["Chart", "Indicator"]
         assert properties["class"]["default"] == "Chart"
+
+    def test_swagger_documents_every_visualization_model(self):
+        specs = self.specs()
+        assert {"Indicator (read)", "Indicator (write)", "Chart (write)"} <= set(
+            specs["definitions"]
+        )
+        create = specs["paths"]["/visualizations/"]["post"]
+        update = specs["paths"]["/visualizations/{visualization}/"]["patch"]
+
+        def payload(operation):
+            body = next(param for param in operation["parameters"] if param["in"] == "body")
+            return body["schema"]["$ref"]
+
+        assert payload(create) == "#/definitions/VisualizationCreate"
+        assert payload(update) == "#/definitions/Chart%20%28write%29"
+        for operation in create, update:
+            assert "`Indicator (write)`" in operation["description"]
+            assert "`Chart (write)`" in operation["description"]

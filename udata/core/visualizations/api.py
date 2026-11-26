@@ -14,16 +14,36 @@ from udata.core.storages.api import (
 )
 
 from .constants import DEFAULT_VISUALIZATION_CLASS
-from .models import Visualization
+from .models import Visualization, visualization_types
 
 ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
 
-# The Swagger documents the detail as a chart: flask-restx cannot describe a response
-# whose shape depends on the type. TODO: name the other types once there is a second one.
+# Swagger 2, flask-restx's only version, has no `oneOf`: the base model, then each class's in text.
 default_class = get_polymorphic_class(Visualization, DEFAULT_VISUALIZATION_CLASS)
-visualization_read_fields = default_class.__read_fields__
+visualization_read_fields = Visualization.__read_fields__
+read_models_description = (
+    "The response follows the read model of the visualization class: "
+    + ", ".join(
+        f"`{cls.__read_fields__.name}` for `{cls.__name__}`"
+        for cls in visualization_types().values()
+    )
+    + "."
+)
+
+# flask-restx documents the last expected model as the body and only registers the others.
+other_write_models = [
+    cls.__write_fields__ for cls in visualization_types().values() if cls is not default_class
+]
+write_models_description = (
+    "The body follows the write model of the visualization class: "
+    + ", ".join(
+        f"`{cls.__write_fields__.name}` for `{cls.__name__}`"
+        for cls in visualization_types().values()
+    )
+    + "."
+)
 
 # The write model has no `class`: the creation picks the subclass with it.
 visualization_create_fields = api.inherit(
@@ -56,9 +76,13 @@ class VisualizationsAPI(API):
         return Visualization.apply_pagination(Visualization.apply_sort_filters(query))
 
     @api.secure
-    @api.doc("create_visualization", responses={400: "Validation error"})
-    @api.expect(visualization_create_fields)
-    @marshal_polymorphic(visualization_read_fields, code=201)
+    @api.doc(
+        "create_visualization",
+        responses={400: "Validation error"},
+        description=write_models_description,
+    )
+    @api.expect(*other_write_models, visualization_create_fields)
+    @marshal_polymorphic(visualization_read_fields, code=201, description=read_models_description)
     def post(self):
         """Create a new visualization, a chart unless `class` names another type"""
         data = api.json_payload()
@@ -75,7 +99,7 @@ class VisualizationsAPI(API):
 @ns.route("/<visualization:visualization>/", endpoint="visualization", doc=common_doc)
 class VisualizationAPI(API):
     @api.doc("get_visualization")
-    @marshal_polymorphic(visualization_read_fields)
+    @marshal_polymorphic(visualization_read_fields, description=read_models_description)
     def get(self, visualization):
         """Get a visualization given its identifier"""
         if not visualization.permissions["read"].can():
@@ -85,9 +109,13 @@ class VisualizationAPI(API):
         return visualization
 
     @api.secure
-    @api.doc("update_visualization", responses={400: "Validation error"})
-    @api.expect(default_class.__write_fields__)
-    @marshal_polymorphic(visualization_read_fields)
+    @api.doc(
+        "update_visualization",
+        responses={400: "Validation error"},
+        description=write_models_description,
+    )
+    @api.expect(*other_write_models, default_class.__write_fields__)
+    @marshal_polymorphic(visualization_read_fields, description=read_models_description)
     def patch(self, visualization):
         """Update a visualization given its identifier"""
         if visualization.deleted_at:

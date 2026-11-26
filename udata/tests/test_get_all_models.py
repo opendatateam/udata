@@ -8,7 +8,8 @@ from mongoengine.fields import (
     ReferenceField,
 )
 
-from udata.core.visualizations.models import Chart, Visualization
+from udata.api_fields import polymorphic_subclasses
+from udata.core.visualizations.models import Visualization
 from udata.mongo.document import get_all_models
 
 REFERENCE_FIELDS = (
@@ -44,7 +45,8 @@ def polymorphic_roots():
 def test_a_polymorphic_collection_is_listed_once_by_its_root():
     models = get_all_models()
     assert Visualization in models
-    assert Chart not in models
+    for subclass in polymorphic_subclasses(Visualization):
+        assert subclass not in models
 
 
 def test_the_subclasses_left_out_hold_no_reference_their_root_lacks():
