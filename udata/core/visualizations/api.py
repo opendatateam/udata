@@ -1,11 +1,19 @@
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import mongoengine
 from flask import request
 from flask_login import current_user
+from flask_restx.model import Model
 
 from udata.api import API, api, fields
-from udata.api_fields import DEFAULT_GENERIC_KEY, get_polymorphic_class, marshal_polymorphic, patch
+from udata.api_fields import (
+    DEFAULT_GENERIC_KEY,
+    get_polymorphic_class,
+    marshal_polymorphic,
+    patch,
+    polymorphic_subclasses,
+)
 from udata.core.storages import images
 from udata.core.storages.api import (
     image_parser,
@@ -14,43 +22,41 @@ from udata.core.storages.api import (
 )
 
 from .constants import DEFAULT_VISUALIZATION_CLASS
-from .models import Visualization, visualization_types
+from .models import Visualization
 
 ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
 
-# Swagger 2, flask-restx's only version, has no `oneOf`: the base model, then each class's in text.
 default_class = get_polymorphic_class(Visualization, DEFAULT_VISUALIZATION_CLASS)
-visualization_read_fields = Visualization.__read_fields__
-read_models_description = (
-    "The response follows the read model of the visualization class: "
-    + ", ".join(
-        f"`{cls.__read_fields__.name}` for `{cls.__name__}`"
-        for cls in visualization_types().values()
+
+
+# Swagger 2, flask-restx's only version, has no `oneOf`: the base model, then each class's in text.
+def models_description(subject: str, models_of: Callable[[type], Model]) -> str:
+    """Name, for each visualization class, the model `subject` follows, given by `models_of`."""
+    models = ", ".join(
+        f"`{models_of(cls).name}` for `{cls.__name__}`"
+        for cls in polymorphic_subclasses(Visualization)
     )
-    + "."
-)
+    return f"The {subject} follows the model of the visualization class: {models}."
+
+
+read_models_description = models_description("response", lambda cls: cls.__read_fields__)
+write_models_description = models_description("body", lambda cls: cls.__write_fields__)
 
 # flask-restx documents the last expected model as the body and only registers the others.
 other_write_models = [
-    cls.__write_fields__ for cls in visualization_types().values() if cls is not default_class
+    cls.__write_fields__
+    for cls in polymorphic_subclasses(Visualization)
+    if cls is not default_class
 ]
-write_models_description = (
-    "The body follows the write model of the visualization class: "
-    + ", ".join(
-        f"`{cls.__write_fields__.name}` for `{cls.__name__}`"
-        for cls in visualization_types().values()
-    )
-    + "."
-)
 
 # The write model has no `class`: the creation picks the subclass with it.
 visualization_create_fields = api.inherit(
     "VisualizationCreate",
     default_class.__write_fields__,
     {
-        "class": fields.String(
+        DEFAULT_GENERIC_KEY: fields.String(
             # The creatable classes, as listed for the read `class` by `rebuild_polymorphic_page`
             enum=Visualization.__read_fields__[DEFAULT_GENERIC_KEY].enum,
             default=DEFAULT_VISUALIZATION_CLASS,
@@ -82,12 +88,14 @@ class VisualizationsAPI(API):
         description=write_models_description,
     )
     @api.expect(*other_write_models, visualization_create_fields)
-    @marshal_polymorphic(visualization_read_fields, code=201, description=read_models_description)
+    @marshal_polymorphic(
+        Visualization.__read_fields__, code=201, description=read_models_description
+    )
     def post(self):
         """Create a new visualization, a chart unless `class` names another type"""
         data = api.json_payload()
         visualization_class = get_polymorphic_class(
-            Visualization, data.get("class", DEFAULT_VISUALIZATION_CLASS)
+            Visualization, data.get(DEFAULT_GENERIC_KEY, DEFAULT_VISUALIZATION_CLASS)
         )
         visualization = patch(visualization_class(), data)
         if not visualization.owner and not visualization.organization:
@@ -99,7 +107,7 @@ class VisualizationsAPI(API):
 @ns.route("/<visualization:visualization>/", endpoint="visualization", doc=common_doc)
 class VisualizationAPI(API):
     @api.doc("get_visualization")
-    @marshal_polymorphic(visualization_read_fields, description=read_models_description)
+    @marshal_polymorphic(Visualization.__read_fields__, description=read_models_description)
     def get(self, visualization):
         """Get a visualization given its identifier"""
         if not visualization.permissions["read"].can():
@@ -115,7 +123,7 @@ class VisualizationAPI(API):
         description=write_models_description,
     )
     @api.expect(*other_write_models, default_class.__write_fields__)
-    @marshal_polymorphic(visualization_read_fields, description=read_models_description)
+    @marshal_polymorphic(Visualization.__read_fields__, description=read_models_description)
     def patch(self, visualization):
         """Update a visualization given its identifier"""
         if visualization.deleted_at:

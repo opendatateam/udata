@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-11-26 14:19+0100\n"
+"POT-Creation-Date: 2026-11-27 16:05+0100\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: sr\n"
@@ -1939,16 +1939,12 @@ msgstr "Колумниста на сајту"
 msgid "Site moderator"
 msgstr "Модератор сајта"
 
-#: udata/core/visualizations/models.py:256
-msgid "visualization"
+#: udata/core/visualizations/activities.py:18
+msgid "created a visualization"
 msgstr ""
 
-#: udata/core/visualizations/models.py:291
-msgid "chart"
-msgstr ""
-
-#: udata/core/visualizations/models.py:312
-msgid "key figure"
+#: udata/core/visualizations/activities.py:24
+msgid "updated a visualization"
 msgstr ""
 
 #: udata/features/notifications/events.py:325
@@ -2618,5 +2614,8 @@ msgstr ""
 #~ "Assistant is enabled but the AI "
 #~ "provider API key (AI_API_KEY) is not "
 #~ "configured."
+#~ msgstr ""
+
+#~ msgid "chart"
 #~ msgstr ""
 

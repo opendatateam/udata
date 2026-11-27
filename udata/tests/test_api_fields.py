@@ -35,7 +35,6 @@ from udata.api_fields import (
     polymorphic_subclasses,
     rebuild_polymorphic_page,
     required_if,
-    undecorated_subclasses,
 )
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import License
@@ -53,6 +52,7 @@ from udata.mongo.queryset import DBPaginator, UDataQuerySet
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.taglist_field import TagListField
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.helpers import undecorated_subclasses
 from udata.utils import faker
 
 BIGGEST_IMAGE_SIZE: int = 500

@@ -3,21 +3,20 @@ from mongoengine import ValidationError
 from mongoengine.connection import get_db
 from mongoengine.signals import post_delete, post_save
 
-from udata.api_fields import undecorated_subclasses
+from udata.api_fields import DEFAULT_GENERIC_KEY, polymorphic_subclasses
 from udata.core import storages
 from udata.core.activity.models import Activity
 from udata.core.user.factories import UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import ChartFactory
 from udata.core.visualizations.models import (
-    VISUALIZATION_TYPES,
+    VISUALIZATION_CLASSES,
     Chart,
     Visualization,
     VisualizationQuerySet,
-    visualization_types,
 )
 from udata.tests.api import PytestOnlyDBTestCase
-from udata.tests.helpers import create_test_image
+from udata.tests.helpers import create_test_image, undecorated_subclasses
 
 
 class VisualizationModelTest(PytestOnlyDBTestCase):
@@ -50,9 +49,10 @@ class VisualizationModelTest(PytestOnlyDBTestCase):
             chart.validate()
         assert list(excinfo.value.errors) == ["series"]
 
-    def test_type_filter_offers_every_subclass(self):
+    def test_class_filter_offers_every_subclass(self):
         # Filled at the end of models.py: a subclass decorated elsewhere would be missing.
-        assert VISUALIZATION_TYPES == list(visualization_types()) == ["chart", "indicator"]
+        class_enum = Visualization.__read_fields__[DEFAULT_GENERIC_KEY].enum
+        assert VISUALIZATION_CLASSES == class_enum == ["Chart", "Indicator"]
 
     def test_every_subclass_is_serialized_polymorphically(self):
         # An undecorated subclass would make the list endpoint answer 400 `Unknown class`.
@@ -131,7 +131,7 @@ class VisualizationModelTest(PytestOnlyDBTestCase):
             chart.save()
         assert received == []
 
-    @pytest.mark.parametrize("cls", [Visualization, *visualization_types().values()])
+    @pytest.mark.parametrize("cls", [Visualization, *polymorphic_subclasses(Visualization)])
     def test_every_visualization_class_is_audited_by_its_own_receiver(self, cls):
         # blinker matches the exact sender class: a subclass without its own connection is silent.
         assert cls.post_save in list(post_save.receivers_for(cls))

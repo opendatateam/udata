@@ -9,6 +9,10 @@ from udata.core import storages
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
 from udata.core.user.factories import UserFactory
+from udata.core.visualizations.activities import (
+    UserCreatedVisualization,
+    UserUpdatedVisualization,
+)
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import (
     ChartFactory,
@@ -482,29 +486,34 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         assert "x_axis" in item
         assert "series" in item
 
-    def test_list_filters_on_type(self):
+    def test_list_filter_on_class_skips_documents_of_another_class(self):
         chart = ChartFactory()
         # A registered non-chart document: MongoEngine already drops an unregistered `_cls`.
         get_db()["visualization"].insert_one(
             {"_cls": "Visualization", "title": "Autre", "description": "Autre", "slug": "autre"}
         )
-        response = self.get(url_for("api.visualizations", type="chart"))
+        response = self.get(url_for("api.visualizations", **{"class": "Chart"}))
         assert [item["id"] for item in response.json["data"]] == [str(chart.id)]
 
-    def test_list_filters_by_type_and_lists_every_type_without_filter(self):
+    def test_list_filters_by_class_and_lists_every_class_without_filter(self):
         chart, indicator = ChartFactory(), IndicatorFactory()
 
-        def by_type(type):
-            response = self.get(url_for("api.visualizations", type=type))
+        def by_class(name):
+            response = self.get(url_for("api.visualizations", **{"class": name}))
             return [(item["id"], item["class"]) for item in response.json["data"]]
 
-        assert by_type("indicator") == [(str(indicator.id), "Indicator")]
-        assert by_type("chart") == [(str(chart.id), "Chart")]
+        assert by_class("Indicator") == [(str(indicator.id), "Indicator")]
+        assert by_class("Chart") == [(str(chart.id), "Chart")]
         response = self.get(url_for("api.visualizations"))
         assert {item["class"] for item in response.json["data"]} == {"Chart", "Indicator"}
 
-    def test_list_rejects_an_unknown_type(self):
-        assert self.get(url_for("api.visualizations", type="map")).status_code == 400
+    @pytest.mark.parametrize("name", ["Nope", "chart", "Visualization"])
+    def test_list_rejects_a_class_outside_the_enum(self, name):
+        response = self.get(url_for("api.visualizations", **{"class": name}))
+        assert response.status_code == 400
+        assert response.json["errors"]["class"] == (
+            f"Filter visualizations by class. The value '{name}' is not a valid choice for 'class'."
+        )
 
     def test_get_carries_the_class(self):
         chart = ChartFactory()
@@ -697,6 +706,37 @@ class IndicatorAPITest(PytestOnlyAPITestCase):
         assert response.json["errors"]["class"] == "`class` cannot be changed"
 
 
+class VisualizationActivityAPITest(PytestOnlyAPITestCase):
+    def test_creating_then_updating_a_user_owned_indicator_records_both_activities(self):
+        user = self.login()
+        created = self.post(url_for("api.visualizations"), indicator_payload()).json
+        self.patch(url_for("api.visualization", visualization=created["id"]), {"unit": "%"})
+
+        creation = UserCreatedVisualization.objects.get(related_to=created["id"])
+        update = UserUpdatedVisualization.objects.get(related_to=created["id"])
+        assert (creation.actor, creation.organization) == (user, None)
+        assert (update.actor, update.organization, update.changes) == (user, None, ["unit"])
+        response = self.get(url_for("api.activity", related_to=created["id"]))
+        assert response.status_code == 200
+        assert sorted((item["key"], item["related_to_kind"]) for item in response.json["data"]) == [
+            ("visualization:created", "Indicator"),
+            ("visualization:updated", "Indicator"),
+        ]
+
+    def test_updating_an_org_chart_without_creation_activity_records_the_organization(self):
+        user = UserFactory()
+        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        chart = ChartFactory(organization=org)  # nobody logged in: no actor, no activity
+        self.login(user)
+
+        response = self.patch(url_for("api.visualization", visualization=chart), {"title": "New"})
+
+        assert response.status_code == 200
+        assert not UserCreatedVisualization.objects(related_to=chart.id)
+        update = UserUpdatedVisualization.objects.get(related_to=chart.id)
+        assert (update.actor, update.organization, update.changes) == (user, org, ["title"])
+
+
 class VisualizationImageAPITest(PytestOnlyAPITestCase):
     def test_upload_image_success(self):
         """It should upload an image to a visualization"""
@@ -803,6 +843,13 @@ class VisualizationSwaggerTest(PytestOnlyAPITestCase):
                 or definitions[model]["allOf"][-1]["properties"]
             )
             assert properties["series"]["maxItems"] == MAX_CHART_SERIES
+
+    def test_list_documents_the_class_filter_with_the_class_enum(self):
+        operation = self.specs()["paths"]["/visualizations/"]["get"]
+        params = {param["name"]: param for param in operation["parameters"]}
+        assert "type" not in params
+        assert params["class"]["enum"] == ["Chart", "Indicator"]
+        assert params["class"]["description"] == "Filter visualizations by class."
 
     def test_creation_class_lists_the_decorated_subclasses(self):
         definitions = self.specs()["definitions"]

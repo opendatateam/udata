@@ -39,6 +39,11 @@ class IndicatorModelTest(PytestOnlyDBTestCase):
         indicator = IndicatorFactory(aggregate="count", column="  ")
         assert Indicator.objects.get(id=indicator.id).column is None
 
+    @pytest.mark.parametrize("aggregate", ["count", "sum"])
+    def test_column_is_stored_without_surrounding_spaces(self, aggregate):
+        indicator = IndicatorFactory(aggregate=aggregate, column=" code ")
+        assert get_db()["visualization"].find_one({"_id": indicator.id})["column"] == "code"
+
     def test_count_accepts_a_column(self):
         indicator = IndicatorFactory(aggregate="count", column="code")
         assert Indicator.objects.get(id=indicator.id).column == "code"

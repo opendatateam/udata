@@ -5,6 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from udata.core import storages
+from udata.core.user.factories import UserFactory
+from udata.core.visualizations.activities import UserUpdatedVisualization
 from udata.core.visualizations.factories import ChartFactory, IndicatorFactory
 from udata.core.visualizations.models import Visualization
 from udata.core.visualizations.tasks import purge_visualizations
@@ -44,3 +46,14 @@ class VisualizationTasksTest(PytestOnlyDBTestCase):
         indicator = IndicatorFactory(deleted_at=datetime.now(UTC))
         purge_visualizations()
         assert Visualization.objects(id=indicator.id).count() == 0
+
+    def test_purge_removes_the_activities_of_the_purged_visualization(self):
+        kept = ChartFactory()
+        purged = ChartFactory(deleted_at=datetime.now(UTC))
+        for chart in kept, purged:
+            UserUpdatedVisualization.objects.create(actor=UserFactory(), related_to=chart)
+
+        purge_visualizations()
+
+        assert not UserUpdatedVisualization.objects(related_to=purged.id)
+        assert UserUpdatedVisualization.objects(related_to=kept.id).count() == 1

@@ -11,3 +11,4 @@ def init_app(app):
     import udata.core.reuse.activities  # noqa
     import udata.core.organization.activities  # noqa
     import udata.core.topic.activities  # noqa
+    import udata.core.visualizations.activities  # noqa
