@@ -10,22 +10,26 @@ then given any url.
 A resource whose url still targets its stored file is switched to file: it is
 the only holder of that file, the links sharing it with another dataset resource
 being unset by `2026-11-25-backfilled-links-unset-fs-filename.py`. A resource
-whose url targets something else, or whose file is held by a community resource
+whose url targets something else, or whose file is hosted by a community resource
 (the 2020 backfill set a `fs_filename` on those links too), is a link: its
 `fs_filename` is unset, the file is left untouched on the storage.
 
-Community resources follow the same rule on their url: a reupload onto a remote
-community resource left it remote too.
+Community resources follow the same rule: a reupload onto a remote community
+resource left it remote too. One whose file is also held by a dataset resource or
+another community resource is a backfilled link and loses its `fs_filename`.
 """
 
 import logging
+from collections import Counter
 
 log = logging.getLogger(__name__)
 
 
 def migrate(db):
     community_fs_filenames = set(
-        db.community_resource.distinct("fs_filename", {"fs_filename": {"$ne": None}})
+        db.community_resource.distinct(
+            "fs_filename", {"filetype": "file", "fs_filename": {"$ne": None}}
+        )
     )
     switched = 0
     unset = 0
@@ -64,12 +68,25 @@ def migrate(db):
                 update,
                 array_filters=[{"resource._id": resource["_id"]}],
             )
+    # Read after the dataset pass: a dataset resource still holding a fs_filename is
+    # now the local resource of that file.
+    dataset_fs_filenames = set(db.dataset.distinct("resources.fs_filename")) - {None}
+    community_holders = Counter(
+        community["fs_filename"]
+        for community in db.community_resource.find(
+            {"fs_filename": {"$ne": None}}, {"fs_filename": 1}
+        )
+    )
     communities = db.community_resource.find(
         {"filetype": "remote", "fs_filename": {"$ne": None}}, {"fs_filename": 1, "url": 1}
     )
     for community in communities:
         fs_filename = community["fs_filename"]
-        if (community.get("url") or "").endswith(f"/{fs_filename}"):
+        if (
+            fs_filename not in dataset_fs_filenames
+            and community_holders[fs_filename] == 1
+            and (community.get("url") or "").endswith(f"/{fs_filename}")
+        ):
             update = {"$set": {"filetype": "file"}}
             log.info(
                 f"Switched to file: community resource {community['_id']}, "

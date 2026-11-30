@@ -101,6 +101,47 @@ class RemoteResourcesWithUploadMigrationTest(PytestOnlyDBTestCase):
         assert community.filetype == "remote"
         assert community.fs_filename is None
 
+    def test_community_link_to_an_upload_left_remote_loses_its_fs_filename(self):
+        uploaded = ResourceFactory(filetype="remote", fs_filename=FS_FILENAME, url=URL)
+        dataset = DatasetFactory(resources=[uploaded])
+        link = CommunityResourceFactory(filetype="remote", fs_filename=FS_FILENAME, url=URL)
+
+        migrate()
+
+        dataset.reload()
+        link.reload()
+        assert dataset.resources[0].filetype == "file"
+        assert dataset.resources[0].fs_filename == FS_FILENAME
+        assert link.filetype == "remote"
+        assert link.fs_filename is None
+        assert link.url == URL
+
+    def test_community_link_to_a_dataset_file_loses_its_fs_filename(self):
+        hosted = ResourceFactory(filetype="file", fs_filename=FS_FILENAME, url=URL)
+        dataset = DatasetFactory(resources=[hosted])
+        link = CommunityResourceFactory(filetype="remote", fs_filename=FS_FILENAME, url=URL)
+
+        migrate()
+
+        dataset.reload()
+        link.reload()
+        assert dataset.resources[0].fs_filename == FS_FILENAME
+        assert link.filetype == "remote"
+        assert link.fs_filename is None
+
+    def test_community_link_to_a_community_file_loses_its_fs_filename(self):
+        hosted = CommunityResourceFactory(filetype="file", fs_filename=FS_FILENAME, url=URL)
+        link = CommunityResourceFactory(filetype="remote", fs_filename=FS_FILENAME, url=URL)
+
+        migrate()
+
+        hosted.reload()
+        link.reload()
+        assert hosted.filetype == "file"
+        assert hosted.fs_filename == FS_FILENAME
+        assert link.filetype == "remote"
+        assert link.fs_filename is None
+
     def test_each_resource_of_a_dataset_is_migrated(self):
         dataset = DatasetFactory(
             resources=[
