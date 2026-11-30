@@ -16,6 +16,7 @@ The `@generate_fields` decorator parameters:
 - page_mask: explicit mask string applied to `__page_fields__` (e.g. "*,datasets{id,title}").
 - read_mask_exclude: list of field names to exclude from `__read_fields__` default response.
 - page_mask_exclude: list of field names to exclude from `__page_fields__` (paginated list) default response.
+- polymorphic: boolean, if True, a Document with `allow_inheritance` is listed by the concrete class of each item, with a `class` key. Every concrete subclass must be decorated, stored in the root's collection, with no decorated class between it and the root, and without exposing a key of the root (see `check_polymorphic_subclass` and `check_polymorphic_keys`).
 
 Generated attributes on decorated classes:
 - ref_fields: Minimal fields for embedded/referenced documents
@@ -547,6 +548,77 @@ def save_class_by_parents(cls):
         classes_by_parents.setdefault(parent, set()).add(cls)
 
 
+def polymorphic_subclasses(root: type) -> list[type]:
+    """The decorated subclasses of the polymorphic `root`, in decoration order, root excluded."""
+    return [cls for cls in root.__polymorphic_mapping__ if cls is not root]
+
+
+def rebuild_polymorphic_page(root: type) -> None:
+    """Point the root's page at every class decorated so far, and list them in the `class` enum.
+
+    The root stays in the mapping (`Polymorph` needs their common ancestor) but not in the
+    enum: the API never creates it.
+    """
+    class_field = root.__read_fields__[DEFAULT_GENERIC_KEY]
+    class_field.enum = sorted(cls.__name__ for cls in polymorphic_subclasses(root))
+    # The field's `__schema__` is cached like the page's `resolved` below.
+    class_field.__dict__.pop("__schema__", None)
+    page_fields = root.__page_fields__
+    page_fields["data"] = restx_fields.List(
+        restx_fields.Polymorph(root.__polymorphic_mapping__),
+        attribute="objects",
+        description="The page data",
+    )
+    # `resolved` is cached on first marshalling: drop a copy made before this subclass.
+    page_fields.__dict__.pop("resolved", None)
+
+
+def check_polymorphic_subclass(cls) -> None:
+    """Refuse a subclass that cannot be served with its root.
+
+    - Stored outside the root's collection (a mixin's `meta` can replace the root's): the
+      root's queryset would never see it.
+    - Below another decorated subclass: that class's own page could not be polymorphic
+      (`Polymorph` needs a single common ancestor among the models it maps).
+    """
+    root = cls.__polymorphic_root__
+    if cls._get_collection_name() != root._get_collection_name():
+        raise ValueError(
+            f"{cls.__name__} is stored in `{cls._get_collection_name()}`, not in "
+            f"`{root._get_collection_name()}`, the collection of {root.__name__}"
+        )
+    for ancestor in below_polymorphic_root(cls)[1:]:
+        if "__read_fields__" in ancestor.__dict__:
+            raise ValueError(
+                f"{cls.__name__}: only one level of decorated subclasses is supported below "
+                f"the polymorphic class {root.__name__}, and {ancestor.__name__} is decorated"
+            )
+
+
+def below_polymorphic_root(cls) -> tuple[type, ...]:
+    """`cls` and the classes between it and its polymorphic root (mixins included)."""
+    return cls.__mro__[: cls.__mro__.index(cls.__polymorphic_root__)]
+
+
+def defined_below_polymorphic_root(cls, name: str) -> bool:
+    return any(name in ancestor.__dict__ for ancestor in below_polymorphic_root(cls))
+
+
+def check_polymorphic_keys(cls, exposed: list[tuple[str, str]]) -> None:
+    """Refuse a subclass attribute exposed under an API key of the root: the root's would win.
+
+    `exposed` lists the (API key, attribute name) pairs the read fields were built from, so
+    a redefined field, a renamed field or getter, a thumbnail and a mixin are all covered.
+    """
+    root = cls.__polymorphic_root__
+    for api_key, name in exposed:
+        if api_key in root.__read_fields__ and defined_below_polymorphic_root(cls, name):
+            raise ValueError(
+                f"{cls.__name__}: `{name}` is exposed as `{api_key}`, a key of "
+                f"{root.__name__}, which a polymorphic subclass cannot do"
+            )
+
+
 def generate_fields(**kwargs) -> Callable:
     """Mongoengine document decorator.
 
@@ -561,6 +633,24 @@ def generate_fields(**kwargs) -> Callable:
     """
 
     def wrapper(cls) -> Callable:
+        # A polymorphic Document is serialized by the concrete class of each instance. Its
+        # subclasses inherit the behavior without the flag, through `__polymorphic_root__`.
+        polymorphic_flag: bool = kwargs.pop("polymorphic", False)
+        polymorphic_root: type | None = (
+            cls if polymorphic_flag else getattr(cls, "__polymorphic_root__", None)
+        )
+        # Masks are computed from this class's fields: they would drop the fields of its
+        # subclasses from the response.
+        mask_kwargs = ("read_mask_exclude", "page_mask_exclude", "page_mask")
+        if polymorphic_root and any(kwargs.get(name) is not None for name in mask_kwargs):
+            raise ValueError(
+                f"{cls.__name__}: read_mask_exclude, page_mask_exclude and page_mask "
+                "are not supported on polymorphic classes"
+            )
+
+        if polymorphic_root and not polymorphic_flag:
+            check_polymorphic_subclass(cls)
+
         read_fields: dict = {}
         write_fields: dict = {}
         ref_fields: dict = {}
@@ -572,10 +662,10 @@ def generate_fields(**kwargs) -> Callable:
         nested_filters: dict[str, dict] = get_fields_with_nested_filters(
             kwargs.get("nested_filters", {})
         )
+        # (API key, attribute name) of each read field, for `check_polymorphic_keys`.
+        exposed: list[tuple[str, str]] = []
         if issubclass(cls, mongoengine.Document) or issubclass(cls, mongoengine.DynamicDocument):
             read_fields["id"] = restx_fields.String(required=True, readonly=True)
-
-        save_class_by_parents(cls)
 
         for key, field, info in get_fields(cls):
             sortable_key: bool = info.get("sortable", False)
@@ -649,6 +739,8 @@ def generate_fields(**kwargs) -> Callable:
 
             if read:
                 read_fields[api_key] = read
+                # A thumbnail reads its image field: the image is what a subclass declares.
+                exposed.append((api_key, info["attribute"] if info.get("is_thumbnail") else key))
             if write:
                 write_fields[api_key] = write
 
@@ -695,8 +787,14 @@ def generate_fields(**kwargs) -> Callable:
             read_fields[api_method_key] = field_constructor(
                 attribute=attribute, **{"readonly": True, **additional_field_info}
             )
+            exposed.append((api_method_key, method_name))
             if additional_field_info.get("show_as_ref", False):
                 ref_fields[api_method_key] = read_fields[api_method_key]
+
+        # Registered only once the class is accepted: a refused class must leave no trace.
+        if polymorphic_root and not polymorphic_flag:
+            check_polymorphic_keys(cls, exposed)
+        save_class_by_parents(cls)
 
         # Masks allow excluding heavy fields from responses (e.g. blocs on list endpoints)
         # without removing them from the model entirely — clients can still request them
@@ -722,9 +820,41 @@ def generate_fields(**kwargs) -> Callable:
         if read_mask_exclude:
             read_mask = ",".join(k for k in read_fields if k not in read_mask_exclude)
 
-        cls.__read_fields__ = api.model(
-            f"{cls.__name__} (read)", read_fields, mask=read_mask, **kwargs
-        )
+        if polymorphic_root is cls:
+            if DEFAULT_GENERIC_KEY in read_fields:
+                raise ValueError(
+                    f"{cls.__name__}: `{DEFAULT_GENERIC_KEY}` is the key of the concrete class "
+                    "on a polymorphic class, no field can use it"
+                )
+            cls.__read_fields__ = api.model(
+                f"{cls.__name__} (read)",
+                {
+                    **read_fields,
+                    DEFAULT_GENERIC_KEY: restx_fields.String(
+                        attribute=lambda obj: type(obj).__name__,
+                        readonly=True,
+                        discriminator=True,
+                        description="The concrete class of the object",
+                    ),
+                },
+                **kwargs,
+            )
+            cls.__polymorphic_root__ = cls
+            cls.__polymorphic_mapping__ = {cls: cls.__read_fields__}
+        elif polymorphic_root:
+            root_model = polymorphic_root.__read_fields__
+            # Swagger composes the subclass model with the root's (`allOf`): only the fields
+            # the root does not already have belong to the subclass model.
+            own_fields = {
+                name: value for name, value in read_fields.items() if name not in root_model
+            }
+            cls.__read_fields__ = api.inherit(f"{cls.__name__} (read)", root_model, own_fields)
+            cls.__read_fields__.__apidoc__.update(kwargs)
+            polymorphic_root.__polymorphic_mapping__[cls] = cls.__read_fields__
+        else:
+            cls.__read_fields__ = api.model(
+                f"{cls.__name__} (read)", read_fields, mask=read_mask, **kwargs
+            )
         cls.__write_fields__ = api.model(f"{cls.__name__} (write)", write_fields, **kwargs)
         cls.__ref_fields__ = api.inherit(f"{cls.__name__}Reference", base_reference, ref_fields)
 
@@ -740,6 +870,8 @@ def generate_fields(**kwargs) -> Callable:
             mask=page_mask,
             **kwargs,
         )
+        if polymorphic_root:
+            rebuild_polymorphic_page(polymorphic_root)
 
         # Parser for index sort/filters
         paginable: bool = kwargs.get("paginable", True)
@@ -1067,6 +1199,17 @@ def patch(obj: _T, request) -> _T:
     api_key_to_attribute = getattr(obj.__class__, "__api_key_to_attribute__", {})
     pending_checks = []
 
+    # The concrete class of a polymorphic document is fixed at creation: it may be repeated,
+    # not changed.
+    if (
+        getattr(type(obj), "__polymorphic_root__", None)
+        and DEFAULT_GENERIC_KEY in data
+        and data[DEFAULT_GENERIC_KEY] != type(obj).__name__
+    ):
+        raise FieldValidationError(
+            message=f"`{DEFAULT_GENERIC_KEY}` cannot be changed", field=DEFAULT_GENERIC_KEY
+        )
+
     for api_key, value in data.items():
         field = obj.__write_fields__.get(api_key)
         if field is not None and not field.readonly:
@@ -1269,20 +1412,38 @@ def resolve_generic_class(value, generic_key: str, allowed_classes: Iterable, fi
     """
     from udata.mongo.engine import db
 
-    allowed = {
-        cls.__name__: cls
-        for cls in (db.resolve_model(c) if isinstance(c, str) else c for c in allowed_classes)
-    }
     name = value.get(generic_key)
     if not isinstance(name, str):
         raise FieldValidationError(
             message=f"Expected an object with a `{generic_key}` key", field=field
         )
-    if name not in allowed:
-        raise FieldValidationError(
-            message=f"`{generic_key}` must be one of {sorted(allowed)}", field=field
-        )
+    return resolve_class_name(
+        name,
+        (db.resolve_model(c) if isinstance(c, str) else c for c in allowed_classes),
+        generic_key,
+        field,
+    )
+
+
+def resolve_class_name(name: object, allowed_classes: Iterable[type], key: str, field: str) -> type:
+    """Return the class among `allowed_classes` whose name a client sent under `key`."""
+    allowed = {cls.__name__: cls for cls in allowed_classes}
+    if not isinstance(name, str) or name not in allowed:
+        raise FieldValidationError(message=f"`{key}` must be one of {sorted(allowed)}", field=field)
     return allowed[name]
+
+
+def get_polymorphic_class(root: type, name: object) -> type:
+    """Return the decorated subclass of the polymorphic `root` named by a client.
+
+    The names are those of the Swagger enum of `class`: the root is not one of them, and
+    neither is `None` (an endpoint with a default class passes its name when `class` is absent).
+    """
+    if getattr(root, "__polymorphic_root__", None) is not root:
+        raise ValueError(f"{root.__name__} is not a polymorphic root")
+    return resolve_class_name(
+        name, polymorphic_subclasses(root), DEFAULT_GENERIC_KEY, DEFAULT_GENERIC_KEY
+    )
 
 
 def is_value_modified(old_value, new_value) -> bool:
