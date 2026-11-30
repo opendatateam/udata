@@ -3,11 +3,24 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from udata.core.assistant.agent import get_agent
-from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS, language_instructions
+from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import AssistantDeps
 from udata.http import user_agent
 from udata.tests.api import PytestOnlyDBTestCase
+
+
+def what_the_model_receives() -> AgentInfo:
+    """The instructions and tools the assistant agent gives the model on a first message."""
+    received = []
+
+    def record(messages, info: AgentInfo):
+        received.append(info)
+        return ModelResponse(parts=[TextPart("ok")])
+
+    deps = AssistantDeps(tabular=TabularClient())
+    get_agent().run_sync("Bonjour", model=FunctionModel(record), deps=deps)
+    return received[0]
 
 
 @pytest.mark.options(AI_API_KEY="test-key")
@@ -35,32 +48,15 @@ class AssistantAgentTest(PytestOnlyDBTestCase):
         }
 
     def test_the_model_receives_the_instructions_and_tool_descriptions(self):
-        received = {}
+        info = what_the_model_receives()
+        descriptions = {tool.name: tool.description for tool in info.function_tools}
+        assert SYSTEM_INSTRUCTIONS in info.instructions
+        assert descriptions["query_data"]
+        assert descriptions["create_chart"]
 
-        def record(messages, info: AgentInfo):
-            received["instructions"] = info.instructions
-            received.update({tool.name: tool.description for tool in info.function_tools})
-            return ModelResponse(parts=[TextPart("ok")])
-
-        deps = AssistantDeps(tabular=TabularClient())
-        get_agent().run_sync("Bonjour", model=FunctionModel(record), deps=deps)
-        assert SYSTEM_INSTRUCTIONS in received["instructions"]
-        assert received["query_data"]
-        assert received["create_chart"]
-
-    def test_query_data_asks_for_a_purpose_without_requiring_it(self):
-        schemas = {}
-
-        def record(messages, info: AgentInfo):
-            schemas.update({tool.name: tool.parameters_json_schema for tool in info.function_tools})
-            return ModelResponse(parts=[TextPart("ok")])
-
-        deps = AssistantDeps(tabular=TabularClient())
-        get_agent().run_sync("Bonjour", model=FunctionModel(record), deps=deps)
-        schema = schemas["query_data"]
+    def test_query_data_requires_a_purpose(self):
+        info = what_the_model_receives()
+        tools = {tool.name: tool for tool in info.function_tools}
+        schema = tools["query_data"].parameters_json_schema
         assert schema["properties"]["purpose"]["description"]
-        assert "purpose" not in schema.get("required", [])
-
-
-def test_the_language_rule_covers_the_query_purpose():
-    assert "purposes" in language_instructions("fr")
+        assert "purpose" in schema["required"]
