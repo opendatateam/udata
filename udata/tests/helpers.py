@@ -10,6 +10,7 @@ import pytest
 from _pytest.mark import ParameterSet
 from flask import current_app, json
 from flask_security.babel import FsDomain
+from mongoengine.base import get_document
 from PIL import Image
 
 from udata.core.spatial.factories import GeoZoneFactory
@@ -276,3 +277,13 @@ def argvalues(
         return [pytest.param(*values, id=param_id) for *values, param_id in argvalues]
 
     return [pytest.param(*values, id=ids(values)) for values in argvalues]
+
+
+def undecorated_subclasses(root: type) -> list[type]:
+    """The concrete subclasses of the polymorphic `root` that cannot be served: not decorated."""
+    subclasses = (get_document(name) for name in root._subclasses)
+    return [
+        cls
+        for cls in subclasses
+        if cls not in root.__polymorphic_mapping__ and not cls._meta.get("abstract")
+    ]
