@@ -1,7 +1,7 @@
 from blinker import Signal
 from flask.helpers import url_for
 from flask_storage.mongo import ImageField
-from mongoengine import EmbeddedDocument, Q
+from mongoengine import EmbeddedDocument, Q, ValidationError
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
@@ -100,22 +100,35 @@ class AndFilters(EmbeddedDocument):
 # validation and (de)serialization can use it.
 OrFilters._fields["filters"].field.choices = [Filter, AndFilters]
 
+COLUMN_AGGREGATES = ("sum", "avg", "min", "max")
+AGGREGATES = ("count", *COLUMN_AGGREGATES)
+UNIT_POSITIONS = ("prefix", "suffix")
+
+
+def filters_field():
+    return field(
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
+        generic=True,
+        generic_key="_cls",
+    )
+
+
+def unit_fields():
+    """The unit of a value and the side it is written on."""
+    return field(StringField()), field(StringField(choices=UNIT_POSITIONS, default="suffix"))
+
 
 @generate_fields()
 class DataSeries(EmbeddedDocument):
     type = field(StringField(choices=["line", "histogram"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
-    aggregate_y = field(StringField(choices=["avg", "sum", "count", "min", "max"], required=False))
+    aggregate_y = field(StringField(choices=AGGREGATES, required=False))
     resource_id = field(UUIDField(required=True, binary=False))
     # if the column x name in this resource does not match the one from XAxis
     column_x_name_override = field(StringField())
 
-    filters = field(
-        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
-        generic=True,
-        generic_key="_cls",
-    )
+    filters = filters_field()
 
     @property
     def resource(self):
@@ -143,8 +156,7 @@ class YAxis(EmbeddedDocument):
     min = field(FloatField())
     max = field(FloatField())
     label = field(StringField())
-    unit = field(StringField())
-    unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
+    unit, unit_position = unit_fields()
 
 
 # Out of the class body: MongoEngine removes `meta` from the class, and the subclasses need these.
@@ -276,6 +288,28 @@ class Chart(Visualization):
     series = field(
         EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
     )
+
+
+INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
+
+
+@generate_fields()
+class Indicator(Visualization):
+    resource_id = field(UUIDField(required=True, binary=False))
+    # `count` needs no column: the viewer counts the rows.
+    column = field(StringField())
+    aggregate = field(StringField(choices=AGGREGATES, required=True))
+    filters = filters_field()
+    unit, unit_position = unit_fields()
+
+    meta = {"indexes": ["resource_id"]}
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.column, str):
+            self.column = self.column.strip() or None
+        if self.aggregate in COLUMN_AGGREGATES and not self.column:
+            raise ValidationError(INDICATOR_COLUMN_REQUIRED)
 
 
 # The subclasses connect themselves in `__init_subclass__`.
