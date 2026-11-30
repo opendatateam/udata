@@ -35,6 +35,7 @@ from udata.rdf import (
     DQV,
     EUFORMAT,
     EUFREQ,
+    FOAF,
     FREQ,
     GEODCAT,
     GEOSPARQL,
@@ -258,6 +259,7 @@ def ogc_service_to_rdf(
     service.set(RDF.type, DCAT.DataService)
     service.set(DCT.title, Literal(resource.title))
     service.set(DCAT.endpointURL, URIRef(resource.url.split("?")[0]))
+    service.set(FOAF.page, URIRef(resource.url))
     if "request=getcapabilities" in resource.url.lower():
         service.set(DCAT.endpointDescription, URIRef(resource.url))
     if ogc_service_type:

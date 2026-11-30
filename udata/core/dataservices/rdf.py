@@ -10,6 +10,7 @@ from udata.rdf import (
     DCAT,
     DCATAP,
     DCT,
+    FOAF,
     HVD_LEGISLATION,
     TAG_TO_EU_HVD_CATEGORIES,
     contact_points_from_rdf,
@@ -52,6 +53,9 @@ def dataservice_from_rdf(
 
     # TODO detect if it's human-readable or not?
     dataservice.machine_documentation_url = url_from_rdf(d, DCAT.endpointDescription)
+
+    # TODO also load FOAF.page in technical or machine documentation URL once
+    # we have real-world examples to map.
 
     owner = dataservice.organization or dataservice.owner
     roles = [  # Imbricated list of contact points for each role
@@ -137,7 +141,7 @@ def dataservice_to_rdf(dataservice: Dataservice, graph=None):
         id = BNode()
 
     # Expose upstream identifier if present
-    if dataservice.harvest:
+    if dataservice.harvest and dataservice.harvest.remote_id:
         identifier = dataservice.harvest.remote_id
     else:
         identifier = dataservice.id
@@ -170,6 +174,13 @@ def dataservice_to_rdf(dataservice: Dataservice, graph=None):
 
     if dataservice.machine_documentation_url:
         d.set(DCAT.endpointDescription, URIRef(dataservice.machine_documentation_url))
+
+    for documentation_url in {
+        dataservice.technical_documentation_url,
+        dataservice.business_documentation_url,
+    }:
+        if documentation_url:
+            d.add(FOAF.page, URIRef(documentation_url))
 
     # Add DCAT-AP HVD properties if the dataservice is tagged hvd.
     # See https://semiceu.github.io/DCAT-AP/releases/2.2.0-hvd/
