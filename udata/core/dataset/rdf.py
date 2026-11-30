@@ -185,14 +185,26 @@ def access_right_to_rdf(dataset: Dataset, graph: Graph | None = None):
         return node
 
 
-def license_to_rdf(dataset: Dataset):
+def license_to_rdf(dataset: Dataset, graph: Graph | None = None) -> URIRef | None:
     """
     Build the license from a dataset.
     Cardinality is 0..1 for license.
+
+    When the license carries a mapping to EU Vocabularies Licence NAL concepts,
+    the matching triples (skos:exactMatch / skos:narrowMatch) are added to the graph.
+
     See also `rights_to_rdf` for license without a url.
     """
     if dataset.license and dataset.license.url:
-        return URIRef(dataset.license.url)
+        license = URIRef(dataset.license.url)
+        if graph is not None:
+            rdf_license = graph.resource(license)
+            rdf_license.add(RDF.type, DCT.LicenseDocument)
+            if dataset.license.skos_exact_match:
+                rdf_license.add(SKOS.exactMatch, URIRef(dataset.license.skos_exact_match))
+            if dataset.license.skos_narrow_match:
+                rdf_license.add(SKOS.narrowMatch, URIRef(dataset.license.skos_narrow_match))
+        return license
 
 
 def rights_to_rdf(dataset: Dataset, graph: Graph | None = None):
@@ -270,7 +282,7 @@ def ogc_service_to_rdf(
         for right in rights_to_rdf(dataset, graph):
             service.add(DCT.rights, right)
 
-        if license := license_to_rdf(dataset):
+        if license := license_to_rdf(dataset, graph):
             service.add(DCT.license, license)
 
         if dataset.contact_points:
@@ -317,7 +329,7 @@ def resource_to_rdf(
     if dataset:
         for right in rights_to_rdf(dataset, graph):
             r.add(DCT.rights, right)
-        if license := license_to_rdf(dataset):
+        if license := license_to_rdf(dataset, graph):
             r.add(DCT.license, license)
     if resource.filesize is not None:
         r.add(DCAT.byteSize, Literal(resource.filesize))

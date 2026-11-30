@@ -2065,6 +2065,51 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
         assert access_right and access_right.identifier == URIRef(AccessType.OPEN.url)
         assert license == URIRef("https://example.com/license")
 
+    def test_license_to_rdf_with_skos_exact_match(self, app):
+        dataset = DatasetFactory(
+            license=LicenseFactory(
+                title="the license title",
+                url="https://example.com/license",
+                skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            ),
+        )
+        graph = Graph()
+        license = license_to_rdf(dataset, graph)
+
+        assert license == URIRef("https://example.com/license")
+        assert (license, RDF.type, DCT.LicenseDocument) in graph
+        assert (
+            license,
+            SKOS.exactMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
+        ) in graph
+
+    def test_license_to_rdf_with_skos_narrow_match(self, app):
+        dataset = DatasetFactory(
+            license=LicenseFactory(
+                title="the license title",
+                url="https://example.com/license",
+                skos_narrow_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            ),
+        )
+        graph = Graph()
+        license = license_to_rdf(dataset, graph)
+
+        assert license == URIRef("https://example.com/license")
+        assert (
+            license,
+            SKOS.narrowMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
+        ) in graph
+
+    def test_license_to_rdf_without_skos_matching(self, app):
+        dataset = DatasetFactory(
+            license=LicenseFactory(title="the license title", url="https://example.com/license"),
+        )
+        license = license_to_rdf(dataset)
+
+        assert license == URIRef("https://example.com/license")
+
     def test_rights_to_rdf_with_license_without_url_and_access_type_open(self, app):
         license_without_url = LicenseFactory(url=None)
         dataset = DatasetFactory(license=license_without_url, access_type=AccessType.OPEN)

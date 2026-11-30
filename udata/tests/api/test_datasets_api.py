@@ -3138,6 +3138,27 @@ class DatasetReferencesAPITest(APITestCase):
         self.assert200(response)
         self.assertEqual(len(response.json), len(licenses))
 
+    def test_dataset_licenses_list_exposes_skos_mapping(self):
+        """It should expose the SKOS HVD mapping fields on the licenses API"""
+        mapped_license = LicenseFactory(
+            skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+        )
+        unmapped_license = LicenseFactory()
+
+        response = self.get(url_for("api.licenses"))
+        self.assert200(response)
+
+        mapped = next(l for l in response.json if l["id"] == mapped_license.id)
+        self.assertEqual(
+            mapped["skos_exact_match"],
+            "http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+        )
+        self.assertIsNone(mapped["skos_narrow_match"])
+
+        unmapped = next(l for l in response.json if l["id"] == unmapped_license.id)
+        self.assertIsNone(unmapped["skos_exact_match"])
+        self.assertIsNone(unmapped["skos_narrow_match"])
+
     def test_dataset_frequencies_list(self):
         """It should fetch the dataset frequencies list from the API"""
         response = self.get(url_for("api.dataset_frequencies"))
