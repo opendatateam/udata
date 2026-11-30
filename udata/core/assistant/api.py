@@ -36,7 +36,7 @@ from pydantic_ai.exceptions import (
     RunTimedOut,
     UsageLimitExceeded,
 )
-from pydantic_ai.messages import ModelMessage, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ThinkingPart, ThinkingPartDelta, UserPromptPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.ui import SSE_CONTENT_TYPE
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
@@ -266,6 +266,7 @@ class AssistantEventStream(VercelAIEventStream):
     """Vercel AI event stream whose error and abort events carry localized messages.
 
     Raw failures ("Connection error.", provider error bodies) stay in the server logs.
+    The model's raw reasoning is not streamed: the client shows only what is written for it.
     """
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
@@ -292,6 +293,22 @@ class AssistantEventStream(VercelAIEventStream):
             yield ErrorChunk(error_text=_("The response took too long and was interrupted."))
         else:
             yield AbortChunk(reason=_("The response was interrupted."))
+
+    async def handle_thinking_start(
+        self, part: ThinkingPart, follows_thinking: bool = False
+    ) -> AsyncIterator[BaseChunk]:
+        return
+        yield
+
+    async def handle_thinking_delta(self, delta: ThinkingPartDelta) -> AsyncIterator[BaseChunk]:
+        return
+        yield
+
+    async def handle_thinking_end(
+        self, part: ThinkingPart, followed_by_thinking: bool = False
+    ) -> AsyncIterator[BaseChunk]:
+        return
+        yield
 
 
 class AssistantAdapter(VercelAIAdapter):
