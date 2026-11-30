@@ -51,13 +51,7 @@ from pydantic_ai.ui.vercel_ai.response_types import (
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from udata.api import API, api, fields
-from udata.core.assistant.agent import (
-    UnknownModel,
-    default_model,
-    find_model,
-    get_agent,
-    offered_models,
-)
+from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.prompts import language_instructions
@@ -137,10 +131,17 @@ class ConcurrentFirstTurn(Exception):
     """Another first turn of the same chat saved the conversation first."""
 
 
-def _conversation_model(conversation: AssistantConversation, requested: dict | None) -> dict:
+def _new_conversation_model(requested: str | None) -> AIModel:
+    if requested is None:
+        return default_model()
+    try:
+        return find_model(requested)
+    except UnknownModel:
+        api.abort(400, _("Unknown assistant model."))
+
+
+def _conversation_model(conversation: AssistantConversation, requested: str | None) -> AIModel:
     """The model of the turn: the conversation's own, which a request can only confirm."""
-    if not conversation.ai_model:
-        return requested or default_model()
     try:
         model = find_model(conversation.ai_model)
     except UnknownModel:
@@ -151,7 +152,7 @@ def _conversation_model(conversation: AssistantConversation, requested: dict | N
             ),
         )
     # Keeps the stored history from mixing models, whatever the client.
-    if requested and requested["name"] != model["name"]:
+    if requested is not None and requested != model.name:
         api.abort(409, _("This conversation uses another model. Start a new one."))
     return model
 
@@ -160,10 +161,8 @@ def _save_conversation(
     conversation: AssistantConversation,
     messages: list[ModelMessage],
     active: ActiveResource | None,
-    model_name: str,
 ) -> None:
     conversation.messages = AssistantConversation.stored_messages(messages)
-    conversation.ai_model = model_name
     conversation.subject = active.dataset if active else None
     try:
         conversation.save()
@@ -199,14 +198,8 @@ class ChatContext(BaseModel):
 
     resource_id: UUID | None = None
     visualization: dict | None = None
-    # The AI_MODELS entry the client names; absent, the conversation's model or the default one.
-    model: dict | None = None
-
-    @field_validator("model", mode="before")
-    @classmethod
-    def _configured(cls, name: object) -> dict | None:
-        # Any other value than a configured name, a number or a list included, is unknown.
-        return None if name is None else find_model(name)
+    # Only typed here: resolved once the conversation is loaded, whose own model prevails.
+    model: str | None = None
 
     @field_validator("visualization")
     @classmethod
@@ -218,7 +211,7 @@ class ChatContext(BaseModel):
         return visualization
 
 
-def _extract_context(extra: dict | None) -> tuple[str | None, dict | None, dict | None]:
+def _extract_context(extra: dict | None) -> ChatContext:
     """The validated context of the body: a 400 if a field is invalid."""
     try:
         context = ChatContext.model_validate(extra or {})
@@ -228,8 +221,7 @@ def _extract_context(extra: dict | None) -> tuple[str | None, dict | None, dict 
         if error.errors()[0]["loc"] == ("model",):
             api.abort(400, _("Unknown assistant model."))
         api.abort(400, _("Invalid visualization context."))
-    resource_id = str(context.resource_id) if context.resource_id else None
-    return resource_id, context.visualization, context.model
+    return context
 
 
 def _escape_untrusted(text: str) -> str:
@@ -463,10 +455,6 @@ def _stream_in_thread(
             log.warning("Assistant chat stream still running after the client left")
 
 
-def _assistant_enabled() -> bool:
-    return bool(current_app.config["AI_BASE_URL"])
-
-
 def _missing_setting() -> str | None:
     """The setting an enabled assistant lacks to answer, if any."""
     for setting in ("AI_API_KEY", "AI_MODELS"):
@@ -478,7 +466,9 @@ def _missing_setting() -> str | None:
 model_fields = api.model(
     "AssistantModel",
     {
-        "id": fields.String(description="The identifier to send as `model` to the chat"),
+        "id": fields.String(
+            attribute="name", description="The identifier to send as `model` to the chat"
+        ),
         "label": fields.String(description="The name to display to the user"),
     },
 )
@@ -494,7 +484,7 @@ class AssistantModelsAPI(API):
 
         The first one is the default model.
         """
-        return offered_models()
+        return [AIModel.from_config(entry) for entry in current_app.config["AI_MODELS"]]
 
 
 chat_fields = api.model(
@@ -536,7 +526,8 @@ class AssistantChatAPI(API):
         """Stream an assistant reply as Vercel AI SSE events"""
         # One byte over: werkzeug cuts a chunked body at the limit instead of refusing it.
         request.max_content_length = MAX_REQUEST_BYTES + 1
-        if not _assistant_enabled():
+        # Without AI_BASE_URL the assistant is off; without a key or a model it is misconfigured.
+        if not current_app.config["AI_BASE_URL"]:
             api.abort(503, _("The assistant is not available."))
         if missing := _missing_setting():
             log.error("Assistant enabled without its %s setting", missing)
@@ -553,20 +544,26 @@ class AssistantChatAPI(API):
             run_input = VercelAIAdapter.build_run_input(body)
         except ValidationError:
             api.abort(400, _("Invalid request body."))
-        resource_id, visualization, requested_model = _extract_context(run_input.model_extra)
+        chat_context = _extract_context(run_input.model_extra)
         run_input.messages = _check_new_turn(run_input.messages)
         chat_id = run_input.id
         if not 0 < len(chat_id) <= MAX_CHAT_ID_LENGTH:
             api.abort(400, _("Invalid conversation id."))
         user = current_user._get_current_object()
-        conversation = AssistantConversation.objects(
-            user=user, chat_id=chat_id
-        ).first() or AssistantConversation(user=user, chat_id=chat_id)
+        conversation = AssistantConversation.objects(user=user, chat_id=chat_id).first()
+        if conversation is None:
+            model = _new_conversation_model(chat_context.model)
+            conversation = AssistantConversation(user=user, chat_id=chat_id, ai_model=model.name)
+        else:
+            model = _conversation_model(conversation, chat_context.model)
         message_history = _stored_history(conversation)
-        model = _conversation_model(conversation, requested_model)
 
         tabular = TabularClient()
-        active = load_active_resource(resource_id, tabular) if resource_id else None
+        active = (
+            load_active_resource(str(chat_context.resource_id), tabular)
+            if chat_context.resource_id
+            else None
+        )
         deps = AssistantDeps(
             tabular=tabular,
             resource_id=active.resource.id if active else None,
@@ -581,7 +578,7 @@ class AssistantChatAPI(API):
             allowed_file_url_schemes=frozenset(),
             manage_message_history="server",
         )
-        context = build_context(active, visualization)
+        context = build_context(active, chat_context.visualization)
         cancellation_token = CancellationToken()
         instructions = language_instructions(get_locale())
 
@@ -591,7 +588,7 @@ class AssistantChatAPI(API):
                 capabilities=[_context_hook(context)] if context else None,
                 # A failed or interrupted run is not kept: the client drops that turn too.
                 on_complete=lambda result: _save_conversation(
-                    conversation, compact_history(result.all_messages()), active, model["name"]
+                    conversation, compact_history(result.all_messages()), active
                 ),
                 deps=deps,
                 instructions=instructions,

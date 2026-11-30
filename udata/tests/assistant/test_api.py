@@ -31,7 +31,7 @@ from werkzeug.wrappers import Request
 
 from udata.core.api_token.models import ApiToken
 from udata.core.assistant import api as api_module
-from udata.core.assistant.agent import default_model, get_agent
+from udata.core.assistant.agent import AIModel, default_model, get_agent
 from udata.core.assistant.api import MAX_REQUEST_BYTES, MAX_USER_MESSAGE_CHARS, usage_metadata
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.tools import MODEL_REQUEST_LIMIT
@@ -1111,8 +1111,10 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
             response.get_data()
         return response
 
-    def _get_agent(self, mocker):
-        return mocker.patch("udata.core.assistant.api.get_agent", return_value=agent_with_model())
+    def _get_agent(self, mocker, model=None):
+        return mocker.patch(
+            "udata.core.assistant.api.get_agent", return_value=agent_with_model(model)
+        )
 
     def test_the_models_are_listed(self):
         self.app.config["AI_MODELS"] = MODELS
@@ -1129,7 +1131,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         get_agent = self._get_agent(mocker)
         self.login()
         assert self._chat("second").status_code == 200
-        get_agent.assert_called_once_with(MODELS[1])
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[1]))
 
     @pytest.mark.parametrize("model", [..., None], ids=["absent", "null"])
     def test_a_new_conversation_without_model_uses_the_first_one(self, mocker, model):
@@ -1137,7 +1139,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         get_agent = self._get_agent(mocker)
         self.login()
         assert self._chat(model).status_code == 200
-        get_agent.assert_called_once_with(MODELS[0])
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
         assert AssistantConversation.objects.get().ai_model == "first"
 
     @pytest.mark.parametrize("model", [..., None], ids=["absent", "null"])
@@ -1148,29 +1150,33 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         user = self.login()
         AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="first").save()
         assert self._chat(model).status_code == 200
-        get_agent.assert_called_once_with(MODELS[0])
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
         assert AssistantConversation.objects.get(user=user).ai_model == "first"
 
-    @pytest.mark.parametrize("model", [..., "first"], ids=["absent", "the-default"])
+    @pytest.mark.parametrize(
+        "model", [..., "first", "retired"], ids=["absent", "the-default", "its-own"]
+    )
     def test_a_conversation_whose_model_was_removed_cannot_continue(self, mocker, model):
         self.app.config["AI_MODELS"] = MODELS
         get_agent = self._get_agent(mocker)
+        tabular = mocker.patch("udata.core.assistant.api.TabularClient")
+        load_resource = mocker.patch("udata.core.assistant.api.load_active_resource")
         user = self.login()
         AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="retired").save()
-        response = self._chat(model)
+        response = self._chat(model, resource_id=str(uuid4()))
         assert response.status_code == 409
         assert response.json["message"] == (
             "Cette conversation ne peut pas continuer : son modèle n'est plus proposé."
             " Démarrez-en une nouvelle."
         )
         get_agent.assert_not_called()
+        tabular.assert_not_called()
+        load_resource.assert_not_called()
 
     @pytest.mark.parametrize("model", ["third", "", 42, ["first"]])
-    def test_chat_rejects_an_unknown_model(self, mocker, model):
+    def test_a_new_conversation_rejects_an_unknown_model(self, mocker, model):
         self.app.config["AI_MODELS"] = MODELS
         get_agent = self._get_agent(mocker)
-        # The refusal comes before every backend: Mongo, api-tabular, the resource lookup.
-        conversations = mocker.patch("udata.core.assistant.api.AssistantConversation")
         tabular = mocker.patch("udata.core.assistant.api.TabularClient")
         load_resource = mocker.patch("udata.core.assistant.api.load_active_resource")
         self.login()
@@ -1178,12 +1184,12 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         assert response.status_code == 400
         assert response.json["message"] == "Modèle inconnu pour l'assistant."
         get_agent.assert_not_called()
-        conversations.objects.assert_not_called()
-        conversations.assert_not_called()
         tabular.assert_not_called()
         load_resource.assert_not_called()
+        assert AssistantConversation.objects.count() == 0
 
-    def test_a_conversation_keeps_its_model(self, mocker):
+    @pytest.mark.parametrize("other_model", ["second", "third"], ids=["offered", "unknown"])
+    def test_a_conversation_keeps_its_model(self, mocker, other_model):
         self.app.config["AI_MODELS"] = MODELS
         get_agent = self._get_agent(mocker)
         user = self.login()
@@ -1191,7 +1197,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         assert AssistantConversation.objects.get(user=user).ai_model == "first"
         get_agent.reset_mock()
 
-        other = self._chat("second", msg_id="msg-2")
+        other = self._chat(other_model, msg_id="msg-2")
         assert other.status_code == 409
         assert other.json["message"] == (
             "Cette conversation utilise un autre modèle. Démarrez-en une nouvelle."
@@ -1199,7 +1205,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         get_agent.assert_not_called()
 
         assert self._chat("first", msg_id="msg-3").status_code == 200
-        get_agent.assert_called_once_with(MODELS[0])
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
 
     def test_a_conversation_is_never_stored_without_its_model(self):
         user = self.login()
@@ -1215,14 +1221,8 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
             AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="first").save()
             yield "Bonjour"
 
-        model = FunctionModel(stream_function=answer_after_a_concurrent_first_turn)
-        mocker.patch("udata.core.assistant.api.get_agent", return_value=agent_with_model(model))
-        body = self._chat("second").get_data(as_text=True)
-        chunks = [
-            json.loads(line.removeprefix("data: "))
-            for line in body.splitlines()
-            if line.startswith("data: {")
-        ]
+        self._get_agent(mocker, FunctionModel(stream_function=answer_after_a_concurrent_first_turn))
+        chunks = sse_chunks(self._chat("second"))
         [error] = [chunk for chunk in chunks if chunk["type"] == "error"]
         assert error["errorText"] == (
             "Cette conversation a été poursuivie ailleurs entre-temps. Démarrez-en une nouvelle."
@@ -1238,20 +1238,11 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         resource = ResourceFactory(title="Subventions 2025")
         DatasetFactory(title="Aides aux communes", resources=[resource])
         tabular.add_resource(resource.id, {"dep": "string"})
-        mocker.patch(
-            "udata.core.assistant.api.get_agent",
-            return_value=agent_with_model(RecordingModel(call_tools=["query_data"])),
-        )
+        self._get_agent(mocker, RecordingModel(call_tools=["query_data"]))
         user = self.login()
-        response = self.post(
-            url_for("api.assistant_chat"), data={**PAYLOAD, "resource_id": str(resource.id)}
-        )
+        response = self._chat(resource_id=str(resource.id))
         assert response.status_code == 200
-        chunks = [
-            json.loads(line.removeprefix("data: "))
-            for line in response.get_data(as_text=True).splitlines()
-            if line.startswith("data: {")
-        ]
+        chunks = sse_chunks(response)
         types = [chunk["type"] for chunk in chunks]
         assert types.count("message-metadata") == 1
         assert types.index("message-metadata") < types.index("finish")
@@ -1275,17 +1266,10 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
                     streamed._usage_received = False
                     yield streamed
 
-        mocker.patch(
-            "udata.core.assistant.api.get_agent", return_value=agent_with_model(WithoutUsage())
-        )
+        self._get_agent(mocker, WithoutUsage())
         self.login()
-        response = self.post(url_for("api.assistant_chat"), data=PAYLOAD)
+        response = self._chat()
         assert response.status_code == 200
-        metadata = [
-            json.loads(line.removeprefix("data: "))
-            for line in response.get_data(as_text=True).splitlines()
-            if line.startswith("data: {")
-        ]
-        (chunk,) = [c for c in metadata if c["type"] == "message-metadata"]
+        (chunk,) = [c for c in sse_chunks(response) if c["type"] == "message-metadata"]
         assert chunk["messageMetadata"]["usage"] is None
         assert "timestamp" in chunk["messageMetadata"]["pydantic_ai"]

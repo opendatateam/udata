@@ -5,6 +5,8 @@ Build it with :func:`get_agent` inside an application context: the chat
 endpoint streams it through pydantic-ai's Vercel AI adapter.
 """
 
+from dataclasses import dataclass
+
 from flask import current_app
 from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
@@ -24,31 +26,42 @@ class UnknownModel(ValueError):
     """The requested model is not one of the configured `AI_MODELS`."""
 
 
-def find_model(name: str) -> dict:
+@dataclass(frozen=True)
+class AIModel:
+    """An `AI_MODELS` entry, its missing settings defaulted (see docs/adapting-settings.md)."""
+
+    name: str
+    label: str
+    max_output_tokens: int | None
+    reasoning_effort: str | None
+
+    @classmethod
+    def from_config(cls, entry: dict) -> "AIModel":
+        return cls(
+            name=entry["name"],
+            label=entry.get("label") or entry["name"],
+            max_output_tokens=entry.get("max_output_tokens"),
+            reasoning_effort=entry.get("reasoning_effort"),
+        )
+
+
+def find_model(name: str) -> AIModel:
     """Return the `AI_MODELS` entry named `name`."""
-    for model_config in current_app.config["AI_MODELS"]:
-        if model_config["name"] == name:
-            return model_config
+    for entry in current_app.config["AI_MODELS"]:
+        if entry["name"] == name:
+            return AIModel.from_config(entry)
     raise UnknownModel(name)
 
 
-def default_model() -> dict:
+def default_model() -> AIModel:
     """The first `AI_MODELS` entry."""
-    return current_app.config["AI_MODELS"][0]
+    return AIModel.from_config(current_app.config["AI_MODELS"][0])
 
 
-def offered_models() -> list[dict]:
-    """The models offered to the user, in `AI_MODELS` order, the first being the default."""
-    return [
-        {"id": m["name"], "label": m.get("label") or m["name"]}
-        for m in current_app.config["AI_MODELS"]
-    ]
-
-
-def get_agent(model_config: dict) -> Agent[AssistantDeps, str]:
+def get_agent(ai_model: AIModel) -> Agent[AssistantDeps, str]:
     """Build the assistant agent for an `AI_MODELS` entry."""
     model = OpenAIChatModel(
-        model_config["name"],
+        ai_model.name,
         provider=OpenAIProvider(
             base_url=current_app.config["AI_BASE_URL"],
             api_key=current_app.config["AI_API_KEY"],
@@ -58,10 +71,10 @@ def get_agent(model_config: dict) -> Agent[AssistantDeps, str]:
     model_settings: OpenAIChatModelSettings = {
         "extra_headers": {"User-Agent": user_agent("assistant")}
     }
-    if max_tokens := model_config.get("max_output_tokens"):
-        model_settings["max_tokens"] = max_tokens
-    if effort := model_config.get("reasoning_effort"):
-        model_settings["openai_reasoning_effort"] = effort
+    if ai_model.max_output_tokens:
+        model_settings["max_tokens"] = ai_model.max_output_tokens
+    if ai_model.reasoning_effort:
+        model_settings["openai_reasoning_effort"] = ai_model.reasoning_effort
     agent: Agent[AssistantDeps, str] = Agent(
         model,
         output_type=str,
