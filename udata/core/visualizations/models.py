@@ -1,7 +1,7 @@
 from blinker import Signal
 from flask.helpers import url_for
 from flask_storage.mongo import ImageField
-from mongoengine import EmbeddedDocument, Q
+from mongoengine import EmbeddedDocument, Q, ValidationError
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
@@ -17,7 +17,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
-from udata.api_fields import field, generate_fields, polymorphic_subclasses
+from udata.api_fields import DEFAULT_GENERIC_KEY, field, generate_fields, get_polymorphic_class
 from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
@@ -25,7 +25,6 @@ from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.storages import default_image_basename, images
-from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument
 from udata.mongo.extras_fields import ExtrasField
@@ -51,17 +50,12 @@ class VisualizationQuerySet(OwnedQuerySet):
         return self(Q(private=True) | Q(deleted_at__ne=None))
 
 
-def visualization_types() -> dict[str, type]:
-    """`?type=` value of the API -> decorated Visualization subclass (`chart` -> Chart)."""
-    return {cls.__name__.lower(): cls for cls in polymorphic_subclasses(Visualization)}
+# The `?class=` choices: filled at the end of this module, once the subclasses are decorated.
+VISUALIZATION_CLASSES: list[str] = []
 
 
-# The `?type=` choices: filled at the end of this module, once the subclasses are decorated.
-VISUALIZATION_TYPES: list[str] = []
-
-
-def filter_by_type(base_query: VisualizationQuerySet, value: str) -> VisualizationQuerySet:
-    return base_query.filter(_cls__in=visualization_types()[value]._subclasses)
+def filter_by_class(base_query: VisualizationQuerySet, name: str) -> VisualizationQuerySet:
+    return base_query.filter(_cls__in=get_polymorphic_class(Visualization, name)._subclasses)
 
 
 @generate_fields()
@@ -106,22 +100,35 @@ class AndFilters(EmbeddedDocument):
 # validation and (de)serialization can use it.
 OrFilters._fields["filters"].field.choices = [Filter, AndFilters]
 
+COLUMN_AGGREGATES = ("sum", "avg", "min", "max")
+AGGREGATES = ("count", *COLUMN_AGGREGATES)
+UNIT_POSITIONS = ("prefix", "suffix")
+
+
+def filters_field():
+    return field(
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
+        generic=True,
+        generic_key="_cls",
+    )
+
+
+def unit_fields():
+    """The unit of a value and the side it is written on."""
+    return field(StringField()), field(StringField(choices=UNIT_POSITIONS, default="suffix"))
+
 
 @generate_fields()
 class DataSeries(EmbeddedDocument):
     type = field(StringField(choices=["line", "histogram"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
-    aggregate_y = field(StringField(choices=["avg", "sum", "count", "min", "max"], required=False))
+    aggregate_y = field(StringField(choices=AGGREGATES, required=False))
     resource_id = field(UUIDField(required=True, binary=False))
     # if the column x name in this resource does not match the one from XAxis
     column_x_name_override = field(StringField())
 
-    filters = field(
-        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
-        generic=True,
-        generic_key="_cls",
-    )
+    filters = filters_field()
 
     @property
     def resource(self):
@@ -149,8 +156,7 @@ class YAxis(EmbeddedDocument):
     min = field(FloatField())
     max = field(FloatField())
     label = field(StringField())
-    unit = field(StringField())
-    unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
+    unit, unit_position = unit_fields()
 
 
 # Out of the class body: MongoEngine removes `meta` from the class, and the subclasses need these.
@@ -165,11 +171,11 @@ VISUALIZATION_INDEXES = [
     polymorphic=True,
     standalone_filters=[
         {
-            "key": "type",
+            "key": DEFAULT_GENERIC_KEY,
             "type": str,
-            "choices": VISUALIZATION_TYPES,
-            "query": filter_by_type,
-            "help": "Filter visualizations by type",
+            "choices": VISUALIZATION_CLASSES,
+            "query": filter_by_class,
+            "help": "Filter visualizations by class.",
         }
     ],
 )
@@ -253,8 +259,6 @@ class Visualization(
     on_update = Signal()
     on_delete = Signal()
 
-    verbose_name = _("visualization")
-
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
         # One connection per class, for the reason given in `SlugField.connect_document_signals`.
@@ -265,14 +269,11 @@ class Visualization(
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
         """Clean up image files when a visualization is deleted"""
-        from udata.core.storages import images
-
         if document.image.filename is not None:
-            storage = images
-            storage.delete(document.image.filename)
-            storage.delete(document.image.original)
+            images.delete(document.image.filename)
+            images.delete(document.image.original)
             for value in document.image.thumbnails.values():
-                storage.delete(value)
+                images.delete(value)
 
 
 # A subclass merges each base's `meta` (`Owned.meta` for the root, through the MRO), adding up their
@@ -288,11 +289,31 @@ class Chart(Visualization):
         EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
     )
 
-    verbose_name = _("chart")
+
+INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
+
+
+@generate_fields()
+class Indicator(Visualization):
+    resource_id = field(UUIDField(required=True, binary=False))
+    # `count` needs no column: the viewer counts the rows.
+    column = field(StringField())
+    aggregate = field(StringField(choices=AGGREGATES, required=True))
+    filters = filters_field()
+    unit, unit_position = unit_fields()
+
+    meta = {"indexes": ["resource_id"]}
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.column, str):
+            self.column = self.column.strip() or None
+        if self.aggregate in COLUMN_AGGREGATES and not self.column:
+            raise ValidationError(INDICATOR_COLUMN_REQUIRED)
 
 
 # The subclasses connect themselves in `__init_subclass__`.
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)
 post_save.connect(Visualization.post_save, sender=Visualization)
 
-VISUALIZATION_TYPES.extend(visualization_types())
+VISUALIZATION_CLASSES.extend(Visualization.__read_fields__[DEFAULT_GENERIC_KEY].enum)

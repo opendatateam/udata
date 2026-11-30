@@ -35,7 +35,6 @@ from udata.api_fields import (
     polymorphic_subclasses,
     rebuild_polymorphic_page,
     required_if,
-    undecorated_subclasses,
 )
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import License
@@ -53,6 +52,7 @@ from udata.mongo.queryset import DBPaginator, UDataQuerySet
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.taglist_field import TagListField
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.helpers import undecorated_subclasses
 from udata.utils import faker
 
 BIGGEST_IMAGE_SIZE: int = 500
@@ -1067,6 +1067,11 @@ class PolymorphicDocumentTest(PytestOnlyDBTestCase):
             "s": {"id": ANY, "name": "s", "side": 3.0, "class": "FakeSquare"},
             "r": {"id": ANY, "name": "r", "class": "FakeRightTriangle"},
         }
+
+    def test_root_read_model_documents_class_as_its_discriminator(self) -> None:
+        schema = FakeShape.__read_fields__.__schema__
+        assert schema["discriminator"] == "class"
+        assert "class" in schema["required"]
 
     def test_base_instance_has_the_class_key(self, app) -> None:
         FakeShape(name="b").save()

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-11-26 13:12+0100\n"
+"POT-Creation-Date: 2026-11-27 16:05+0100\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -2062,13 +2062,13 @@ msgstr "Editorialiste"
 msgid "Site moderator"
 msgstr "Moderateur"
 
-#: udata/core/visualizations/models.py:255
-msgid "visualization"
-msgstr "visualisation"
+#: udata/core/visualizations/activities.py:18
+msgid "created a visualization"
+msgstr "a créé une visualisation"
 
-#: udata/core/visualizations/models.py:288
-msgid "chart"
-msgstr "graphique"
+#: udata/core/visualizations/activities.py:24
+msgid "updated a visualization"
+msgstr "a mis à jour une visualisation"
 
 #: udata/features/notifications/events.py:325
 #, python-format
@@ -2771,4 +2771,7 @@ msgstr "Suppression de votre compte {site} inactif"
 #~ "L'assistant est activé mais la clé "
 #~ "d'API du fournisseur d'IA (AI_API_KEY) "
 #~ "n'est pas configurée."
+
+#~ msgid "chart"
+#~ msgstr "graphique"
 

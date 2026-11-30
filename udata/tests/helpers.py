@@ -10,6 +10,7 @@ import pytest
 from _pytest.mark import ParameterSet
 from flask import current_app, json
 from flask_security.babel import FsDomain
+from mongoengine.base import get_document
 from mongoengine.connection import get_db
 from PIL import Image
 
@@ -286,3 +287,13 @@ def insert_raw_chart(collection="chart", **kwargs):
     raw.pop("_cls")
     raw.pop("_id", None)
     return get_db()[collection].insert_one(raw).inserted_id
+
+
+def undecorated_subclasses(root: type) -> list[type]:
+    """The concrete subclasses of the polymorphic `root` that cannot be served: not decorated."""
+    subclasses = (get_document(name) for name in root._subclasses)
+    return [
+        cls
+        for cls in subclasses
+        if cls not in root.__polymorphic_mapping__ and not cls._meta.get("abstract")
+    ]

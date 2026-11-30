@@ -41,7 +41,6 @@ from flask_restx import marshal
 from flask_restx.inputs import boolean
 from flask_restx.reqparse import RequestParser
 from flask_storage.mongo import ImageField as FlaskStorageImageField
-from mongoengine.base import get_document
 
 import udata.api.fields as custom_restx_fields
 from udata.api import add_pagination_arguments, api, base_reference, geojson
@@ -621,16 +620,6 @@ def check_polymorphic_keys(cls, exposed: list[tuple[str, str]]) -> None:
             )
 
 
-def undecorated_subclasses(root: type) -> list[type]:
-    """The concrete subclasses of the polymorphic `root` that cannot be served: not decorated."""
-    subclasses = (get_document(name) for name in root._subclasses)
-    return [
-        cls
-        for cls in subclasses
-        if cls not in root.__polymorphic_mapping__ and not cls._meta.get("abstract")
-    ]
-
-
 def marshal_polymorphic(documented_fields, code: int = 200, description: str | None = None):
     """`api.marshal_with` for a polymorphic document: serialize the returned document with
     the fields of its own class, which a model fixed at declaration cannot do.
@@ -869,7 +858,7 @@ def generate_fields(**kwargs) -> Callable:
                     DEFAULT_GENERIC_KEY: restx_fields.String(
                         attribute=lambda obj: type(obj).__name__,
                         readonly=True,
-                        required=True,
+                        discriminator=True,
                         description="The concrete class of the object",
                     ),
                 },
