@@ -29,6 +29,13 @@ suggest_parser.add_argument(
 suggest_parser.add_argument(
     "size", type=int, help="The amount of suggestion to fetch", location="args", default=10
 )
+suggest_parser.add_argument(
+    "level",
+    type=str,
+    action="append",
+    location="args",
+    help="Only suggest zones of this level, repeat it to accept several levels",
+)
 
 
 def payload_name(name):
@@ -56,9 +63,16 @@ class SuggestZonesAPI(API):
         geozones = GeoZone.objects(
             Q(name__icontains=args["q"]) | Q(code__icontains=args["q"]) | Q(id__icontains=args["q"])
         )
-
         # We're manually sorting based on zone level int (cause we don't have the int value directly in mongo document)
         level_id_to_int_level = {level.id: level.admin_level for level in GeoLevel.objects()}
+
+        levels = [level for level in args["level"] or [] if level]
+        unknown_levels = [level for level in levels if level not in level_id_to_int_level]
+        if unknown_levels:
+            api.abort(400, "Unknown levels: {}".format(", ".join(unknown_levels)))
+        if levels:
+            geozones = geozones.filter(level__in=levels)
+
         geozones = sorted(geozones, key=lambda zone: level_id_to_int_level[zone.level])
 
         return [

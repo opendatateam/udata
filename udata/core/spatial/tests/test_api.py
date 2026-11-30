@@ -107,6 +107,42 @@ class SpatialApiTest(APITestCase):
         self.assertEqual((response.json[0]["id"]), country_zone.id)
         self.assertEqual((response.json[1]["id"]), region_zone.id)
 
+    def test_suggest_zones_filtered_by_level(self):
+        """It should only suggest zones of the requested levels"""
+        country_level = GeoLevelFactory(id="country", name="country", admin_level=10)
+        region_level = GeoLevelFactory(id="region", name="region", admin_level=20)
+        commune_level = GeoLevelFactory(id="commune", name="commune", admin_level=80)
+        country_zone = GeoZoneFactory(name="name-test-country", level=country_level.id)
+        region_zone = GeoZoneFactory(name="name-test-region", level=region_level.id)
+        GeoZoneFactory(name="name-test-commune", level=commune_level.id)
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region"))
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
+
+        # Filtering after the size cut would keep only the country and return nothing.
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region", size=1))
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
+
+        response = self.get(
+            url_for("api.suggest_zones", q="name-test", level=["country", "region"])
+        )
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [country_zone.id, region_zone.id])
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level=""))
+        self.assert200(response)
+        self.assertEqual(len(response.json), 3)
+
+    def test_suggest_zones_unknown_level(self):
+        """It should reject an unknown level"""
+        GeoLevelFactory(id="fr:region", name="region", admin_level=20)
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region"))
+        self.assert400(response)
+        self.assertIn("region", response.json["message"])
+
     def test_suggest_zones_on_code(self):
         """It should suggest zones based on its code"""
         for i in range(4):
