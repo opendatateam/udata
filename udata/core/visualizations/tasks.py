@@ -1,21 +1,15 @@
-from udata.core import storages
+from udata.core.activity.models import Activity
 from udata.tasks import get_logger, job
 
-from .models import Chart
+from .models import Visualization
 
 log = get_logger(__name__)
 
 
 @job("purge-visualizations")
 def purge_visualizations(self) -> None:
-    """Purge permanently deleted chart visualizations and their image files"""
-    for chart in Chart.objects(deleted_at__ne=None):
-        log.info(f"Purging visualization {chart}")
-        # Remove chart's image in all sizes
-        if chart.image.filename is not None:
-            storage = storages.images
-            storage.delete(chart.image.filename)
-            storage.delete(chart.image.original)
-            for value in chart.image.thumbnails.values():
-                storage.delete(value)
-        chart.delete()
+    """Purge permanently the deleted visualizations (their `post_delete` handler removes images)"""
+    for visualization in Visualization.objects(deleted_at__ne=None):
+        log.info(f"Purging visualization {visualization}")
+        Activity.objects(related_to=visualization).delete()
+        visualization.delete()

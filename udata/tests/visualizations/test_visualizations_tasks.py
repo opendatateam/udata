@@ -1,58 +1,54 @@
-from datetime import datetime
-from unittest.mock import MagicMock, patch
+from collections import Counter
+from datetime import UTC, datetime
+from unittest.mock import patch
 
-from pytz import UTC
+import pytest
 
+from udata.core import storages
 from udata.core.user.factories import UserFactory
+from udata.core.visualizations.activities import UserUpdatedVisualization
 from udata.core.visualizations.factories import ChartFactory
-from udata.core.visualizations.models import Chart
+from udata.core.visualizations.models import Visualization
 from udata.core.visualizations.tasks import purge_visualizations
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.helpers import create_test_image
 
 
 class VisualizationTasksTest(PytestOnlyDBTestCase):
+    @pytest.mark.usefixtures("instance_path")
     def test_purge_visualization_with_image(self):
-        """It should purge a deleted visualization and its image files"""
-        from udata.core.visualizations import tasks
-
-        user = UserFactory()
-        chart = ChartFactory(owner=user)
-        chart.deleted_at = datetime.now(UTC)
+        """It should purge a deleted visualization and delete each of its image files once"""
+        chart = ChartFactory(deleted_at=datetime.now(UTC))
+        chart.image.save(create_test_image(), filename="chart.png")
         chart.save()
-        chart_id = chart.id
+        filenames = [chart.image.filename, chart.image.original]
 
-        tasks.purge_visualizations()
-
-        # Chart should be deleted
-        assert Chart.objects.filter(id=chart_id).count() == 0
-
-    def test_purge_visualization_without_image(self):
-        """It should purge a deleted visualization without image files"""
-        user = UserFactory()
-        chart = ChartFactory(owner=user, image=None)
-        chart.deleted_at = datetime.now(UTC)
-        chart.save()
-
-        mock_storage = MagicMock()
-
-        with (
-            patch("udata.core.visualizations.tasks.storages.images", mock_storage),
-            patch.object(Chart, "objects") as mock_query,
-        ):
-            mock_query.return_value = [chart]
+        with patch.object(storages.images, "delete", wraps=storages.images.delete) as delete:
             purge_visualizations()
 
-        assert mock_storage.delete.call_count == 0
+        assert Visualization.objects(id=chart.id).count() == 0
+        assert not any(storages.images.exists(filename) for filename in filenames)
+        deleted = Counter(call.args[0] for call in delete.call_args_list)
+        assert set(filenames) <= set(deleted)
+        assert set(deleted.values()) == {1}
 
-    def test_purge_no_deleted_visualizations(self):
-        """It should handle no deleted visualizations gracefully"""
-        mock_storage = MagicMock()
+    def test_purge_keeps_visualizations_not_deleted(self):
+        """It should only purge the deleted visualizations"""
+        kept = ChartFactory()
+        purged = ChartFactory(deleted_at=datetime.now(UTC))
 
-        with (
-            patch("udata.core.visualizations.tasks.storages.images", mock_storage),
-            patch.object(Chart, "objects") as mock_query,
-        ):
-            mock_query.return_value = []
-            purge_visualizations()
+        purge_visualizations()
 
-        assert mock_storage.delete.call_count == 0
+        assert Visualization.objects(id=kept.id).count() == 1
+        assert Visualization.objects(id=purged.id).count() == 0
+
+    def test_purge_removes_the_activities_of_the_purged_visualization(self):
+        kept = ChartFactory()
+        purged = ChartFactory(deleted_at=datetime.now(UTC))
+        for chart in kept, purged:
+            UserUpdatedVisualization.objects.create(actor=UserFactory(), related_to=chart)
+
+        purge_visualizations()
+
+        assert not UserUpdatedVisualization.objects(related_to=purged.id)
+        assert UserUpdatedVisualization.objects(related_to=kept.id).count() == 1

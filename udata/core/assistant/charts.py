@@ -1,7 +1,7 @@
 """Declarative chart tool inputs, validation and conversion to the chart model."""
 
 from collections.abc import Iterable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -12,6 +12,7 @@ from udata.core.assistant.data_query import (
     filter_errors,
     model_choices,
 )
+from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.models import DataSeries, XAxis, YAxis
 
 NUMERIC_TYPES = frozenset({"int", "float"})
@@ -61,7 +62,7 @@ class CreateChartInput(BaseModel):
     description: StrippedText = Field(description="Description of the chart, not empty")
     type: ChartType
     x_axis: XAxisInput
-    series: list[SeriesInput] = Field(min_length=1, max_length=4)
+    series: list[SeriesInput] = Field(min_length=1, max_length=MAX_CHART_SERIES)
     filters: GenericFilter | None = None
     y_axis: YAxisInput | None = None
 
@@ -133,6 +134,10 @@ class SeriesOutput(BaseModel):
 class ChartOutput(BaseModel):
     """The chart handed to cdata, in the shape of the visualizations API."""
 
+    # The Vercel AI adapter dumps tool returns without `by_alias`.
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    class_: Literal["Chart"] = Field("Chart", alias="class")
     title: str
     description: str
     x_axis: XAxisInput

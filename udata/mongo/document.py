@@ -41,7 +41,8 @@ def get_all_models():
             if isinstance(model, type) and issubclass(model, (UDataDocument)):
                 all_models.add(model)
 
-    return all_models
+    # The polymorphic root's queryset already returns the documents of its subclasses.
+    return {model for model in all_models if getattr(model, "__polymorphic_root__", model) is model}
 
 
 class UDataDocument(Document, Generic[QS]):
@@ -54,6 +55,16 @@ class UDataDocument(Document, Generic[QS]):
     objects: QS
     DoesNotExist: ClassVar[type[Exception]]
     id: "ObjectId"
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # Imported here because `slug_fields` is built on top of this module.
+        from .slug_fields import SlugField
+
+        # Each class holding a slug connects its slug handlers (see the method).
+        for field in cls._fields.values():
+            if isinstance(field, SlugField):
+                field.connect_document_signals(cls)
 
     def save(self, *args, **kwargs):
         # A SlugField picks a free suffix by querying the collection, which leaves a window

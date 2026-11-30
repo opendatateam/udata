@@ -1,9 +1,10 @@
 from mongoengine.connection import get_db
 
-from udata.core.visualizations.factories import ChartFactory, FilterFactory
-from udata.core.visualizations.models import AndFilters, Chart
+from udata.core.visualizations.factories import FilterFactory
+from udata.core.visualizations.models import AndFilters
 from udata.db import migrations
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.helpers import insert_raw_chart
 
 MIGRATION = "2026-09-11-backfill-filter-cls.py"
 
@@ -12,39 +13,51 @@ def migrate():
     migrations.get(MIGRATION).migrate(get_db())
 
 
-def strip_cls(chart, *indexes):
+def strip_cls(chart_id, *indexes, collection="chart"):
     """Rewrite a chart's stored filter group elements without their `_cls`,
     as they were before nested filter groups existed."""
     group = {"_cls": "AndFilters", "filters": []}
     for i in indexes:
         group["filters"].append({"column": f"col{i}", "condition": "exact", "value": str(i)})
-    Chart._get_collection().update_one({"_id": chart.id}, {"$set": {"series.0.filters": group}})
+    get_db()[collection].update_one({"_id": chart_id}, {"$set": {"series.0.filters": group}})
+
+
+def stored_filters(chart_id, collection="chart"):
+    return get_db()[collection].find_one({"_id": chart_id})["series"][0]["filters"]
 
 
 class BackfillFilterClsMigrationTest(PytestOnlyDBTestCase):
     def test_elements_without_cls_get_filter_cls(self):
-        chart = ChartFactory()
+        chart_id = insert_raw_chart()
 
-        strip_cls(chart, 1, 2)
+        strip_cls(chart_id, 1, 2)
         migrate()
 
-        group = Chart._get_collection().find_one({"_id": chart.id})["series"][0]["filters"]
+        group = stored_filters(chart_id)
         assert [f["_cls"] for f in group["filters"]] == ["Filter", "Filter"]
 
     def test_elements_already_having_cls_are_left_alone(self):
-        chart = ChartFactory(series__0__filters=AndFilters(filters=[FilterFactory()]))
+        chart_id = insert_raw_chart(series__0__filters=AndFilters(filters=[FilterFactory()]))
 
         migrate()
 
-        stored = Chart._get_collection().find_one({"_id": chart.id})["series"][0]["filters"]
-        assert stored["filters"][0]["_cls"] == "Filter"
+        assert stored_filters(chart_id)["filters"][0]["_cls"] == "Filter"
 
     def test_other_chart_fields_are_untouched(self):
-        chart = ChartFactory()
+        chart_id = insert_raw_chart(title="Ancien")
 
-        strip_cls(chart, 1)
+        strip_cls(chart_id, 1)
         migrate()
 
-        reloaded = Chart.objects.get(id=chart.id)
-        assert reloaded.title == chart.title
-        assert reloaded.series[0].filters.filters[0].column == "col1"
+        raw = get_db()["chart"].find_one({"_id": chart_id})
+        assert raw["title"] == "Ancien"
+        assert raw["series"][0]["filters"]["filters"][0]["column"] == "col1"
+
+    def test_visualization_collection_is_not_read(self):
+        # It runs before the charts move to `visualization`, which it must not touch
+        chart_id = insert_raw_chart(collection="visualization")
+
+        strip_cls(chart_id, 1, collection="visualization")
+        migrate()
+
+        assert "_cls" not in stored_filters(chart_id, collection="visualization")["filters"][0]

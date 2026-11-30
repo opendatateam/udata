@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 from flask import url_for
 from pydantic import ValidationError
+from pydantic_ai.messages import tool_return_ta
 
 from udata.core.assistant.charts import (
     CreateChartInput,
@@ -32,6 +33,14 @@ def make(**overrides):
 
 def test_valid_create_has_no_errors():
     assert validate_create(make(), COLUMNS) == []
+
+
+def test_series_are_capped_like_the_chart_model():
+    limit = Chart._fields["series"].max_length
+    series = [{"column_y": "n_cum_dose1", "aggregate_y": "max"}]
+    assert len(make(series=series * limit).series) == limit
+    with pytest.raises(ValidationError):
+        make(series=series * (limit + 1))
 
 
 @pytest.mark.parametrize(
@@ -155,6 +164,13 @@ def test_unknown_column_errors_are_deduplicated_in_order_and_skip_empty_names():
         "Unknown column: b.",
         "Unknown column: a.",
     ]
+
+
+def test_output_reaches_the_client_with_the_chart_class():
+    # How the Vercel AI adapter dumps a tool return for cdata: no `by_alias`.
+    out = tool_return_ta.dump_python(to_chart_output(make(), "rid"), mode="json")
+    assert out["class"] == "Chart"
+    assert "class_" not in out
 
 
 def test_output_without_filters_has_none():

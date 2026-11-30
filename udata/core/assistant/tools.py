@@ -48,6 +48,7 @@ from udata.core.assistant.tabular import (
     has_more_rows,
 )
 from udata.core.dataset.models import Dataset, Resource, get_dataset_and_resource_by_id
+from udata.core.visualizations.constants import MAX_CHART_SERIES
 
 log = logging.getLogger(__name__)
 
@@ -339,7 +340,8 @@ CREATE_CHART_DESCRIPTION = f"""\
 Create a chart on the active resource, replacing the structure of the current chart.
 
 Only call it after a check with `query_data`. Types: line or histogram,
-1 to 4 series. Returns the validated chart or the list of errors to fix.
+1 to {MAX_CHART_SERIES} series. Returns the validated chart or the list of errors
+to fix.
 `more_groups` is true when a series has more than {PAGE_SIZE} points (groups,
 or rows without aggregate) and the chart only shows the first {PAGE_SIZE}: tell
 the user and suggest a filter or an aggregate. It is false with an X sort and a

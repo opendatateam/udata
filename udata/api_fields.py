@@ -36,7 +36,7 @@ import flask_restx.fields as restx_fields
 import mongoengine
 import mongoengine.fields as mongo_fields
 from bson import DBRef, ObjectId
-from flask import Request, request
+from flask import Request, current_app, request
 from flask_restx import marshal
 from flask_restx.inputs import boolean
 from flask_restx.reqparse import RequestParser
@@ -261,6 +261,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
             constructor = custom_restx_fields.ImageField
 
     elif isinstance(field, mongo_fields.ListField):
+        params["max_items"] = field.max_length
         # For lists, we can expose them only by showing a link to the API
         # with the results of the list to avoid listing a lot of sub-ressources
         # (for example for a dataservices with thousands of datasets).
@@ -617,6 +618,30 @@ def check_polymorphic_keys(cls, exposed: list[tuple[str, str]]) -> None:
                 f"{cls.__name__}: `{name}` is exposed as `{api_key}`, a key of "
                 f"{root.__name__}, which a polymorphic subclass cannot do"
             )
+
+
+def marshal_polymorphic(documented_fields, code: int = 200, description: str | None = None):
+    """`api.marshal_with` for a polymorphic document: serialize the returned document with
+    the fields of its own class, which a model fixed at declaration cannot do.
+
+    `documented_fields` is the model the Swagger shows, `code` and `description` those of the
+    documented response. The response may be a document or a `(document, code)` tuple.
+    """
+
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            result = func(*args, **kwargs)
+            document, *rest = result if isinstance(result, tuple) else (result,)
+            mask = request.headers.get(current_app.config.get("RESTX_MASK_HEADER", "X-Fields"))
+            data = marshal(document, type(document).__read_fields__, mask=mask)
+            return (data, *rest) if rest else data
+
+        return api.doc(responses={str(code): (description, documented_fields)}, __mask__=True)(
+            wrapper
+        )
+
+    return decorator
 
 
 def generate_fields(**kwargs) -> Callable:
