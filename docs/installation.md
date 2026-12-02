@@ -1,6 +1,6 @@
 # Installation for production
 
-This page document how to perform a native deployement on a Debian-like environment,
+This page documents how to perform a native deployment on a Debian-like environment,
 for a `udata` user with home in `/srv/udata`.
 These steps require the [system dependencies](system-dependencies.md) to be installed.
 
