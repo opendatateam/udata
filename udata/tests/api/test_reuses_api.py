@@ -44,6 +44,22 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert200(response)
         assert len(response.json["data"]) == len(reuses)
 
+    def test_reuse_api_list_embeds_lightweight_datasets(self):
+        """A dataset with thousands of resources must not be serialized whole in each reuse"""
+        dataset = DatasetFactory(nb_resources=3)
+        ReuseFactory(datasets=[dataset])
+
+        response = self.get(url_for("api.reuses"))
+        assert200(response)
+
+        [embedded] = response.json["data"][0]["datasets"]
+        assert embedded == {
+            "id": str(dataset.id),
+            "title": dataset.title,
+            "uri": dataset.self_api_url(),
+            "page": dataset.self_web_url(),
+        }
+
     def test_reuse_image_upload(self):
         """The reuse owner should upload an image into the images storage"""
         user = self.login()
@@ -610,7 +626,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -621,7 +637,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to feature an already featured reuse"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -632,7 +648,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -643,7 +659,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to unfeature a not featured reuse"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -690,7 +706,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should suggest reuses"""
         for i in range(3):
             ReuseFactory(
-                title="arealtestprefix-{0}".format(i) if i % 2 else faker.word(),
+                title=f"arealtestprefix-{i}" if i % 2 else faker.word(),
                 visible=True,
                 metrics={"followers": i},
             )
@@ -715,7 +731,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
     def test_suggest_reuses_api_unicode(self):
         """It should suggest reuses with special characters"""
         for i in range(4):
-            ReuseFactory(title="testé-{0}".format(i) if i % 2 else faker.word(), visible=True)
+            ReuseFactory(title=f"testé-{i}" if i % 2 else faker.word(), visible=True)
 
         response = self.get(url_for("api.suggest_reuses", q="testé", size=5))
         assert200(response)

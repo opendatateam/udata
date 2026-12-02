@@ -1,6 +1,6 @@
 import logging
 from copy import copy
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
@@ -30,6 +30,7 @@ from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
+from udata.core.organization.constants import CERTIFIED
 from udata.core.spam.models import SpamMixin
 from udata.core.storages import avatars, default_image_basename
 from udata.features.notifications.constants import MailCadence
@@ -45,7 +46,7 @@ from udata.uris import cdata_url
 from . import mails
 from .constants import AVATAR_SIZES, BIGGEST_AVATAR_SIZE
 
-__all__ = ("User", "Role", "datastore")
+__all__ = ("Role", "User", "datastore")
 
 log = logging.getLogger(__name__)
 
@@ -78,20 +79,9 @@ def _visible_email(user):
     return f"***@{domain}"
 
 
-def _admin_or_self(name: str):
-    """An `attribute` giving the field `name` only to a sysadmin or to the user
-    themselves, `None` otherwise."""
-
-    def visible(user):
-        return getattr(user, name) if current_user_is_admin_or_self() else None
-
-    return visible
-
-
-def _visible_login_date(user):
-    if current_user_is_admin_or_self() or _is_org_private_context():
-        return user.current_login_at
-    return None
+def _admin_or_self(_user) -> bool:
+    """A `visible_if` for the fields only a sysadmin or the user themselves may read."""
+    return current_user_is_admin_or_self()
 
 
 # TODO: use simple text for role
@@ -143,7 +133,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         # Stricter than `_visible_email`, which always yields at least a domain: the user
         # API (`/me`, `/users/`, `/users/<id>`) never hands a third party anything at all,
         # whereas `_visible_email` serves the org contexts where members may reach out.
-        attribute=_admin_or_self("email"),
+        visible_if=_admin_or_self,
         # The address is an identity: `Organization.create_invitation` resolves one into
         # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
         # the `/change-email` flow carries that proof over, by mailing a token to the new
@@ -203,13 +193,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         DateTimeField(),
         auditable=False,
         readonly=True,
-        attribute=_admin_or_self("password_rotation_demanded"),
+        visible_if=_admin_or_self,
     )
     password_rotation_performed = field(
         DateTimeField(),
         auditable=False,
         readonly=True,
-        attribute=_admin_or_self("password_rotation_performed"),
+        visible_if=_admin_or_self,
     )
 
     # The 5 fields below are required for Flask-security when SECURITY_TRACKABLE is True.
@@ -221,7 +211,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         DateTimeField(),
         auditable=False,
         readonly=True,
-        attribute=_visible_login_date,
+        attribute="current_login_at",
+        visible_if=lambda _user: current_user_is_admin_or_self() or _is_org_private_context(),
     )
     current_login_at = DateTimeField()
     last_login_ip = StringField()
@@ -239,7 +230,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         allow_null=True,
         auditable=False,
         readonly=True,
-        attribute=_admin_or_self("proconnect"),
+        visible_if=_admin_or_self,
     )
 
     deleted = field(
@@ -260,13 +251,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     # them is decided by their `NotificationSetting` rules; this is only the rhythm.
     mail_cadence = field(
         EnumField(MailCadence, default=MailCadence.IMMEDIATE, required=True),
-        attribute=_admin_or_self("mail_cadence"),
+        visible_if=_admin_or_self,
     )
     # "Turn everything off": nothing reaches the user but what asks for an action. A
     # field rather than a rule, so that no rule, however precise, can bring anything back.
     notifications_paused = field(
         BooleanField(default=False),
-        attribute=_admin_or_self("notifications_paused"),
+        visible_if=_admin_or_self,
     )
 
     before_save = Signal()
@@ -321,13 +312,21 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
 
     @property
     def sysadmin(self):
+        """Whether the user holds the role. What the current request may do as one is
+        `admin_permission`: an API key can withhold the role."""
         return self.has_role("admin")
 
     @property
     def two_factor_required_by_policy(self) -> bool:
         """Whether the configuration requires a second factor from this account, set up or not."""
-        return current_app.config["SECURITY_TWO_FACTOR_REQUIRED"] or (
-            current_app.config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin
+        config = current_app.config
+        return (
+            config["SECURITY_TWO_FACTOR_REQUIRED"]
+            or (config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin)
+            or (
+                config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]
+                and self.organizations.filter(badges__kind=CERTIFIED).first() is not None
+            )
         )
 
     @property
@@ -351,22 +350,29 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether this session may drop the password and the udata 2FA of the account",
         allow_null=True,
+        visible_if=_admin_or_self,
     )
     def can_switch_to_proconnect_only(self) -> bool:
         # Circular import: the ProConnect login imports this model.
         from udata.auth.proconnect import can_switch_to_proconnect_only
 
-        if not current_user_is_admin_or_self():
-            return None
         return not self.signs_in_with_proconnect_only and can_switch_to_proconnect_only(self)
 
-    @field(description="Whether the account can sign in with a password", allow_null=True)
+    @field(
+        description="Whether the account can sign in with a password",
+        allow_null=True,
+        visible_if=_admin_or_self,
+    )
     def has_password(self) -> bool:
-        return bool(self.password) if current_user_is_admin_or_self() else None
+        return bool(self.password)
 
-    @field(description="Whether the account has set up the udata 2FA", allow_null=True)
+    @field(
+        description="Whether the account has set up the udata 2FA",
+        allow_null=True,
+        visible_if=_admin_or_self,
+    )
     def has_two_factor(self) -> bool:
-        return bool(self.tf_primary_method) if current_user_is_admin_or_self() else None
+        return bool(self.tf_primary_method)
 
     def check_tf_required(
         self, tf_setup_methods: list[tuple[str, str]], tf_fresh: bool
@@ -383,9 +389,10 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
         This is called AFTER the user has successfully authenticated.
         """
-        if self.two_factor_required_by_policy or len(tf_setup_methods) > 0:
-            if current_app.config["SECURITY_TWO_FACTOR_ALWAYS_VALIDATE"] or not tf_fresh:
-                return True, tf_setup_methods
+        if (self.two_factor_required_by_policy or len(tf_setup_methods) > 0) and (
+            current_app.config["SECURITY_TWO_FACTOR_ALWAYS_VALIDATE"] or not tf_fresh
+        ):
+            return True, tf_setup_methods
         return False, tf_setup_methods
 
     def check_tf_required_setup(self) -> bool:
@@ -510,14 +517,14 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
                 storage = storages.avatars
                 storage.delete(self.avatar.filename)
                 storage.delete(self.avatar.original)
-                for key, value in self.avatar.thumbnails.items():
+                for value in self.avatar.thumbnails.values():
                     storage.delete(value)
             except FileNotFoundError as e:
                 log.error(f"File not found while deleting user #{self.id} avatar: {e}")
 
         copied_user = copy(self)
-        self.email = "{}@deleted".format(self.id)
-        self.slug = "deleted-{}".format(self.id)
+        self.email = f"{self.id}@deleted"
+        self.slug = f"deleted-{self.id}"
         self.password = None
         self.active = False
         self.first_name = "DELETED"
@@ -531,9 +538,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         self.save()
         from udata.core.api_token.models import ApiToken
 
-        ApiToken.objects(user=self, revoked_at=None).update(
-            set__revoked_at=datetime.now(timezone.utc)
-        )
+        ApiToken.objects(user=self, revoked_at=None).update(set__revoked_at=datetime.now(UTC))
         from udata.geopf.auth import revoke_token
         from udata.geopf.models import GeopfToken
 
@@ -565,6 +570,9 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
                     if message.posted_by == self:
                         message.content = "DELETED"
                 discussion.save()
+        from udata.core.assistant.models import AssistantConversation
+
+        AssistantConversation.objects(user=self).delete()
         from udata.models import Follow  # Circular imports.
 
         Follow.objects(follower=self).delete()

@@ -25,7 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.14"]
-        mongo-version: ["7.0.28", "8.0.34"]
+        mongo-version: ["7.0.48", "8.0.38"]
         elasticsearch-version: ["8.19.13", "9.5.5"]
     env:
       UDATA_TEST_SEARCH_INTEGRATION: "1"
@@ -44,7 +44,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:alpine@sha256:71885d8cc6e42f2bc0aa2eb853bfc4be200b5108a46ac50e117ae1df0531fb80
+        image: redis:alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
         ports:
           - 6379:6379
         options: >-
@@ -53,7 +53,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       s3:
-        image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+        image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
         env:
           RUSTFS_ACCESS_KEY: udata
           RUSTFS_SECRET_KEY: udata-secret
@@ -86,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
@@ -119,6 +119,27 @@ jobs:
           name: reports-py${{ matrix.python-version }}-es${{ matrix.elasticsearch-version }}
           path: reports/
 
+  translations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+
+      - name: Install Python dependencies
+        run: uv sync --frozen
+
+      - name: Check French translations are complete
+        # Catalogs are regenerated first: a string added in the code without
+        # running `inv i18n --update` is not in the .po yet, so it would not
+        # count as untranslated
+        run: |
+          uv run inv i18n --update
+          uv run pybabel compile -D udata -d udata/translations -l fr --statistics 2>&1 | grep -F "(100%)"
+
   dist:
     needs: python
     runs-on: ubuntu-latest
@@ -128,7 +149,7 @@ jobs:
           # setuptools_scm derives the version from the tag history
           fetch-depth: 0
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
@@ -151,7 +172,7 @@ jobs:
           name: dist
           path: dist/
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Publish on PyPI
         env:

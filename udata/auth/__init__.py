@@ -1,8 +1,10 @@
 import logging
 import typing as t
+from functools import wraps
 
-from flask import render_template
+from flask import current_app, g, render_template
 from flask_mail import Message
+from flask_principal import Identity, identity_changed
 from flask_principal import Permission as BasePermission
 from flask_principal import PermissionDenied as PermissionDenied
 from flask_principal import RoleNeed as RoleNeed
@@ -13,6 +15,7 @@ from flask_security import current_user as current_user
 from flask_security import login_required as login_required
 from flask_security import login_user as login_user
 from flask_security import mail_util
+from flask_security.utils import check_and_update_authn_fresh
 
 from udata.mail import mail_sent
 
@@ -32,10 +35,54 @@ def render_security_template(template_name_or_list, **kwargs):
 class Permission(BasePermission):
     def __init__(self, *needs):
         """Let administrator bypass all permissions"""
-        super(Permission, self).__init__(RoleNeed("admin"), *needs)
+        super().__init__(RoleNeed("admin"), *needs)
 
 
 admin_permission = Permission()
+
+
+def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
+    """Authenticate `user` for this request only.
+
+    An API key or an OAuth2 token stands for its holder on the request it comes with. Unlike
+    `login_user`, nothing goes in the session: its cookie would let whoever sent the
+    credential in without it, after its revocation and fresh for the sensitive operations.
+    Nor is it a login: `current_login_at` stays the date of the last one, the token records
+    its own use.
+
+    `drop_sysadmin_permission` withholds a sysadmin's rights from the request: a sysadmin can
+    hand a script a key that does no more than what they could do as a plain user. It has
+    no default so that each credential says whether it grants them.
+
+    Flask-Security has no public API for this: these two calls are the ones its own basic auth
+    makes (`flask_security.decorators._check_http_auth`).
+    """
+    if not user.active:
+        return False
+    current_app.extensions["security"].login_manager._update_request_context_with_user(user)
+    # Sent synchronously: the identity is loaded, with the user's roles, once it returns.
+    identity_changed.send(current_app._get_current_object(), identity=Identity(user.fs_uniquifier))
+    if drop_sysadmin_permission:
+        g.identity.provides.discard(RoleNeed("admin"))
+    return True
+
+
+def fresh_session_required(func):
+    """Answer with flask-security's reauthentication request unless the user authenticated
+    recently: the user must already be authenticated (`login_required` / `api.secure` first),
+    this only checks how long ago.
+
+    A request authenticated by an API key is never fresh: a key can't stand for a login."""
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        within = current_app.config["SECURITY_FRESHNESS"]
+        grace = current_app.config["SECURITY_FRESHNESS_GRACE_PERIOD"]
+        if not check_and_update_authn_fresh(within, grace):
+            return current_app.extensions["security"]._reauthn_handler(within, grace)
+        return func(*args, **kwargs)
+
+    return wrapper
 
 
 class NoopMailUtil(mail_util.MailUtil):
@@ -44,9 +91,9 @@ class NoopMailUtil(mail_util.MailUtil):
         template: str,
         subject: str,
         recipient: str,
-        sender: t.Union[str, tuple],
+        sender: str | tuple,
         body: str,
-        html: t.Optional[str],
+        html: str | None,
         **kwargs: t.Any,
     ) -> None:
         log.debug(f"Sending mail {subject} to {recipient}")

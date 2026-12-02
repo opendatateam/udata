@@ -25,6 +25,7 @@ from udata.mail import MailCTA, MailMessage
 from udata.uris import cdata_url
 
 if TYPE_CHECKING:
+    from udata.core.api_token.models import ApiToken
     from udata.core.user.models import User
 
 log = logging.getLogger(__name__)
@@ -60,14 +61,14 @@ def render_mail_template(template_name_or_list: str | list[str], **kwargs):
         case "two_factor_rescue":
             mail_message = two_factor_rescue(**kwargs)
         case _:
-            raise Exception(f"Unknown mail message template: {name}")
+            raise LookupError(f"Unknown mail message template: {name}")
 
     if format == "txt":
         return mail_message.text(kwargs.get("user"))
     elif format == "html":
         return mail_message.html(kwargs.get("user"))
     else:
-        raise Exception(f"Mail message with unknown format: {name} (txt or html supported)")
+        raise LookupError(f"Mail message with unknown format: {name} (txt or html supported)")
 
 
 def welcome(confirmation_link: str, **kwargs) -> MailMessage:
@@ -162,11 +163,41 @@ def change_notice(**kwargs) -> MailMessage:
     )
 
 
+def email_changed(new_email: str) -> MailMessage:
+    return MailMessage(
+        subject=_("The email address of your account has changed"),
+        paragraphs=[
+            _(
+                "The email address of your %(site)s account is now %(email)s.",
+                site=current_app.config["SITE_TITLE"],
+                email=new_email,
+            ),
+            _("If this wasn't you, contact us right away."),
+        ],
+    )
+
+
 def two_factor_rescue(user, **kwargs) -> MailMessage:
     return MailMessage(
         subject=_("User can't access mail account"),
         paragraphs=[
             _("%(email)s can not access mail account", email=user.email),
+        ],
+    )
+
+
+def api_token_created(token: ApiToken) -> MailMessage:
+    return MailMessage(
+        subject=_("A new API key was created on your account"),
+        paragraphs=[
+            _(
+                "A new API key, %(name)s, was created on your %(site)s account. It acts "
+                "on your behalf until it is revoked.",
+                name=token.name or token.token_prefix,
+                site=current_app.config["SITE_TITLE"],
+            ),
+            _("If this wasn't you, revoke it right away and contact us."),
+            MailCTA(_("Manage your API keys"), cdata_url("/admin/me/profile")),
         ],
     )
 

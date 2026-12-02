@@ -2,6 +2,8 @@ import pytest
 
 # Those imports seem mandatory for the csv adapters to be registered.
 # This might be because of the decorator mechanism.
+import udata.core.dataset.activities  # noqa: F401  (connects the activity handlers)
+from udata.core.assistant.models import AssistantConversation
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset import tasks
 from udata.core.dataset.csv import DatasetCsvAdapter, ResourcesCsvAdapter  # noqa
@@ -41,6 +43,8 @@ class DatasetTasksTest(PytestOnlyDBTestCase):
         )
 
         discussion = DiscussionFactory(subject=datasets[0])
+        for d in datasets:
+            AssistantConversation.objects.create(chat_id=str(d.id), user=user, subject=d)
 
         follower = Follow.objects.create(follower=user, following=datasets[0])
 
@@ -57,6 +61,7 @@ class DatasetTasksTest(PytestOnlyDBTestCase):
         assert topic_element.element is None
 
         assert Discussion.objects.filter(id=discussion.id).count() == 0
+        assert [c.subject.id for c in AssistantConversation.objects] == [datasets[1].id]
         assert Follow.objects.filter(id=follower.id).count() == 0
         assert HarvestJob.objects.filter(items__dataset=datasets[0].id).count() == 0
         assert Dataservice.objects.filter(datasets=datasets[0].id).count() == 0
@@ -100,6 +105,13 @@ class DatasetTasksTest(PytestOnlyDBTestCase):
         post.reload()
         assert len(post.datasets) == 1
         assert post.datasets[0].id == dataset_keep.id
+
+    def test_purge_datasets_with_resources(self):
+        dataset = DatasetFactory(nb_resources=1, deleted="2016-01-01")
+
+        tasks.purge_datasets()
+
+        assert Dataset.objects(id=dataset.id).count() == 0
 
     def test_purge_datasets_community(self):
         dataset = Dataset.objects.create(title="delete me", deleted="2016-01-01")

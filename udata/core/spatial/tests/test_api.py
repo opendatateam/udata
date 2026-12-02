@@ -67,7 +67,7 @@ class SpatialApiTest(APITestCase):
     def test_suggest_zones_on_name(self):
         """It should suggest zones based on its name"""
         for i in range(4):
-            GeoZoneFactory(name="name-test-{0}".format(i) if i % 2 else faker.word())
+            GeoZoneFactory(name=f"name-test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_zones", q="name-test", size=5))
         self.assert200(response)
@@ -107,10 +107,46 @@ class SpatialApiTest(APITestCase):
         self.assertEqual((response.json[0]["id"]), country_zone.id)
         self.assertEqual((response.json[1]["id"]), region_zone.id)
 
+    def test_suggest_zones_filtered_by_level(self):
+        """It should only suggest zones of the requested levels"""
+        country_level = GeoLevelFactory(id="country", name="country", admin_level=10)
+        region_level = GeoLevelFactory(id="region", name="region", admin_level=20)
+        commune_level = GeoLevelFactory(id="commune", name="commune", admin_level=80)
+        country_zone = GeoZoneFactory(name="name-test-country", level=country_level.id)
+        region_zone = GeoZoneFactory(name="name-test-region", level=region_level.id)
+        GeoZoneFactory(name="name-test-commune", level=commune_level.id)
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region"))
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
+
+        # Filtering after the size cut would keep only the country and return nothing.
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region", size=1))
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
+
+        response = self.get(
+            url_for("api.suggest_zones", q="name-test", level=["country", "region"])
+        )
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [country_zone.id, region_zone.id])
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level=""))
+        self.assert200(response)
+        self.assertEqual(len(response.json), 3)
+
+    def test_suggest_zones_unknown_level(self):
+        """It should reject an unknown level"""
+        GeoLevelFactory(id="fr:region", name="region", admin_level=20)
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region"))
+        self.assert400(response)
+        self.assertIn("region", response.json["message"])
+
     def test_suggest_zones_on_code(self):
         """It should suggest zones based on its code"""
         for i in range(4):
-            GeoZoneFactory(code="code-test-{0}".format(i) if i % 2 else faker.word())
+            GeoZoneFactory(code=f"code-test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_zones", q="code-test", size=5))
         self.assert200(response)
@@ -128,7 +164,7 @@ class SpatialApiTest(APITestCase):
     def test_suggest_zones_no_match(self):
         """It should not provide zones suggestions if no match"""
         for i in range(3):
-            GeoZoneFactory(name=5 * "{0}".format(i), code=3 * "{0}".format(i))
+            GeoZoneFactory(name=5 * f"{i}", code=3 * f"{i}")
 
         response = self.get(url_for("api.suggest_zones", q="xxxxxx", size=5))
         self.assert200(response)
@@ -137,7 +173,7 @@ class SpatialApiTest(APITestCase):
     def test_suggest_zones_unicode(self):
         """It should suggest zones based on its name"""
         for i in range(4):
-            GeoZoneFactory(name="name-testé-{0}".format(i) if i % 2 else faker.word())
+            GeoZoneFactory(name=f"name-testé-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_zones", q="name-testé", size=5))
         self.assert200(response)
@@ -173,13 +209,13 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), len(levels) + 2)
 
     def test_zone_datasets_empty(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         response = self.get(url_for("api.zone_datasets", id=paca.id))
         self.assert200(response)
         self.assertEqual(response.json, [])
 
     def test_zone_datasets(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -191,7 +227,7 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 3)
 
     def test_zone_datasets_with_size(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -203,7 +239,7 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 2)
 
     def test_zone_datasets_with_dynamic(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -216,7 +252,7 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 3)
 
     def test_zone_datasets_with_dynamic_and_size(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(

@@ -1,11 +1,15 @@
 import json
 import random
 from datetime import date, datetime, timedelta
+from io import BytesIO
 
 import pytest
 from mongoengine.connection import get_db
 
+from udata.core import storages
 from udata.core.dataset.constants import UpdateFrequency
+from udata.core.dataset.factories import ResourceFactory
+from udata.core.dataset.models import Checksum
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.spatial.factories import GeoZoneFactory
 from udata.harvest import actions
@@ -107,7 +111,7 @@ def kwargs(harvest_ckan):
 def job_item_for(job, result):
     """Get the job item for a given result"""
     remote_id = result["result"]["id"]
-    return [i for i in job.items if i.remote_id == remote_id][0]
+    return next(i for i in job.items if i.remote_id == remote_id)
 
 
 def dataset_for(result):
@@ -448,7 +452,7 @@ class CkanBackendTest(PytestOnlyDBTestCase):
         dataset = dataset_for(result)
         assert dataset.title == data["title"]
         assert dataset.description == data["notes"]
-        assert set(dataset.tags) == set([t["name"] for t in data["tags"]])
+        assert set(dataset.tags) == {t["name"] for t in data["tags"]}
         assert dataset.harvest.remote_id == result["result"]["id"]
         assert dataset.harvest.domain == "localhost"
         assert dataset.harvest.ckan_name == data["name"]
@@ -532,6 +536,52 @@ class CkanBackendTest(PytestOnlyDBTestCase):
         assert len(dataset.resources) == 1
         assert dataset.resources[0].id == resource_id
 
+    @pytest.mark.ckan_data("minimal")
+    def test_reharvesting_turns_an_uploaded_resource_back_into_a_link(
+        self, source, result, kwargs, instance_path
+    ):
+        dataset = dataset_for(result)
+        fs_filename = storages.resources.save(BytesIO(b"uploaded"), filename="uploaded.csv")
+        resource = dataset.resources[0]
+        resource.filetype = "file"
+        resource.fs_filename = fs_filename
+        resource.url = storages.resources.url(fs_filename, external=True)
+        resource.checksum = Checksum(type="sha1", value="a" * 40)
+        resource.filesize = 8
+        dataset.save()
+
+        actions.run(source)
+
+        dataset.reload()
+        assert dataset.resources[0].filetype == "remote"
+        assert dataset.resources[0].fs_filename is None
+        assert dataset.resources[0].checksum is None
+        assert dataset.resources[0].filesize is None
+        assert dataset.resources[0].url == kwargs["resource_url"]
+        assert not storages.resources.exists(fs_filename)
+        item = job_item_for(source.get_last_job(), result)
+        assert item.status == "done"
+        assert [log.level for log in item.logs if fs_filename in log.message] == ["WARNING"]
+
+    @pytest.mark.ckan_data("minimal")
+    def test_reharvesting_keeps_the_file_of_another_resource(self, source, result, instance_path):
+        dataset = dataset_for(result)
+        fs_filename = storages.resources.save(BytesIO(b"uploaded"), filename="uploaded.csv")
+        dataset.resources.append(
+            ResourceFactory(
+                filetype="file",
+                fs_filename=fs_filename,
+                url=storages.resources.url(fs_filename, external=True),
+            )
+        )
+        dataset.save()
+
+        actions.run(source)
+
+        dataset.reload()
+        assert dataset.resources[1].fs_filename == fs_filename
+        assert storages.resources.exists(fs_filename)
+
     @pytest.mark.ckan_data("two_resources")
     def test_reharvesting_correlates_on_the_remote_id_not_the_position(
         self, source, result, ckan, rmock
@@ -612,7 +662,7 @@ class CkanBackendTest(PytestOnlyDBTestCase):
     @pytest.mark.ckan_data("ckan_url_is_a_string")
     def test_ckan_url_is_string(self, ckan, data, result):
         dataset = dataset_for(result)
-        expected_url = "{0}/dataset/{1}".format(ckan.BASE_URL, data["name"])
+        expected_url = "{}/dataset/{}".format(ckan.BASE_URL, data["name"])
         assert dataset.harvest.remote_url == expected_url
         assert dataset.harvest.ckan_source == data["url"]
 
@@ -690,9 +740,9 @@ class CkanBackendEdgeCasesTest(PytestOnlyDBTestCase):
     def test_minimal_ckan_response(self, rmock):
         """CKAN Harvester should accept the minimum dataset payload"""
         CKAN_URL = "https://harvest.me/"
-        API_URL = "{}api/3/action/".format(CKAN_URL)
-        PACKAGE_LIST_URL = "{}package_list".format(API_URL)
-        PACKAGE_SHOW_URL = "{}package_show".format(API_URL)
+        API_URL = f"{CKAN_URL}api/3/action/"
+        PACKAGE_LIST_URL = f"{API_URL}package_list"
+        PACKAGE_SHOW_URL = f"{API_URL}package_show"
 
         name = faker.unique_string()
         json = {
@@ -719,9 +769,9 @@ class CkanBackendEdgeCasesTest(PytestOnlyDBTestCase):
     def test_flawed_ckan_response(self, rmock):
         """CKAN Harvester should report item error with id == remote_id in item"""
         CKAN_URL = "https://harvest.me/"
-        API_URL = "{}api/3/action/".format(CKAN_URL)
-        PACKAGE_LIST_URL = "{}package_list".format(API_URL)
-        PACKAGE_SHOW_URL = "{}package_show".format(API_URL)
+        API_URL = f"{CKAN_URL}api/3/action/"
+        PACKAGE_LIST_URL = f"{API_URL}package_list"
+        PACKAGE_SHOW_URL = f"{API_URL}package_show"
 
         name = faker.unique_string()
         _id = faker.uuid4()
@@ -772,9 +822,9 @@ class CkanBackendEdgeCasesTest(PytestOnlyDBTestCase):
     def test_max_items(self, app, rmock):
         """CKAN Harvester should report item error with id == remote_id in item"""
         CKAN_URL = "https://harvest.me/"
-        API_URL = "{}api/3/action/".format(CKAN_URL)
-        PACKAGE_LIST_URL = "{}package_list".format(API_URL)
-        PACKAGE_SHOW_URL = "{}package_show".format(API_URL)
+        API_URL = f"{CKAN_URL}api/3/action/"
+        PACKAGE_LIST_URL = f"{API_URL}package_list"
+        PACKAGE_SHOW_URL = f"{API_URL}package_show"
 
         name_a = faker.unique_string()
         name_b = faker.unique_string()
@@ -817,25 +867,23 @@ class CkanBackendEdgeCasesTest(PytestOnlyDBTestCase):
         # extras and revision_id are not always present so we exclude them
         # from the minimal payload
         return {
-            **{
-                "id": faker.uuid4(),
-                "name": faker.uuid4(),
-                "title": faker.sentence(),
-                "maintainer": faker.name(),
-                "tags": [],
-                "private": False,
-                "maintainer_email": faker.email(),
-                "license_id": None,
-                "metadata_created": faker.iso8601(),
-                "organization": None,
-                "metadata_modified": faker.iso8601(),
-                "author": None,
-                "author_email": None,
-                "notes": faker.paragraph(),
-                "license_title": None,
-                "state": None,
-                "type": "dataset",
-                "resources": [],
-            },
+            "id": faker.uuid4(),
+            "name": faker.uuid4(),
+            "title": faker.sentence(),
+            "maintainer": faker.name(),
+            "tags": [],
+            "private": False,
+            "maintainer_email": faker.email(),
+            "license_id": None,
+            "metadata_created": faker.iso8601(),
+            "organization": None,
+            "metadata_modified": faker.iso8601(),
+            "author": None,
+            "author_email": None,
+            "notes": faker.paragraph(),
+            "license_title": None,
+            "state": None,
+            "type": "dataset",
+            "resources": [],
             **kwargs,
         }

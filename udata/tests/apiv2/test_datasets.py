@@ -285,6 +285,18 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["next_page"] is None
         assert data["previous_page"] is None
 
+    def test_get_resources_of_a_dataset_whose_resources_were_emptied(self):
+        """Saving a dataset with no resources left removes the field: the list is empty, not a 500"""
+        dataset = DatasetFactory(resources=[ResourceFactory()])
+        dataset.resources = []
+        dataset.save()
+        assert "resources" not in Dataset._get_collection().find_one({"_id": dataset.id})
+
+        response = self.get(url_for("apiv2.resources", dataset=dataset.id))
+        self.assert200(response)
+        assert response.json["data"] == []
+        assert response.json["total"] == 0
+
     def test_get_next_page(self):
         """Should fetch 2 pages of resources from the API"""
         resources = [ResourceFactory() for _ in range(80)]
@@ -397,9 +409,9 @@ class DatasetResourceAPIV2Test(APITestCase):
         resources = [ResourceFactory() for _ in range(40)]
         for i in range(nb_resources_with_specific_title):
             resources += [
-                ResourceFactory(title="primary-{0}".format(i))
+                ResourceFactory(title=f"primary-{i}")
                 if i % 2
-                else ResourceFactory(title="secondary-{0}".format(i))
+                else ResourceFactory(title=f"secondary-{i}")
             ]
         dataset = DatasetFactory(resources=resources)
 
