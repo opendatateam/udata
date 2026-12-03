@@ -143,6 +143,10 @@ dev = [
     "ruff >= 0.11.0, < 1",
 ]
 
+[tool.uv]
+# watchdog 7 broke werkzeug's reloader: its "*.py" pattern no longer matches absolute paths
+constraint-dependencies = ["watchdog < 7"]
+
 [tool.setuptools_scm]
 version_scheme = "guess-next-dev"
 local_scheme = "no-local-version"
