@@ -4,13 +4,19 @@ This module centralize udata-wide RDF helpers and configuration
 
 import logging
 import re
+from collections.abc import Iterator
+from email.message import Message
 from html.parser import HTMLParser
-from typing import Iterator, cast
-from urllib.parse import quote
+from io import BytesIO
+from typing import BinaryIO, TextIO, cast
+from urllib.parse import quote, urlsplit
+from urllib.request import Request
+from urllib.response import addinfourl
 
 import mongoengine
 from flask import abort, current_app, request, url_for
 from rdflib import BNode, Graph, Literal, URIRef
+from rdflib import parser as rdflib_parser
 from rdflib.namespace import (
     DCTERMS,
     FOAF,
@@ -23,6 +29,7 @@ from rdflib.namespace import (
     NamespaceManager,
     split_uri,
 )
+from rdflib.parser import InputSource
 from rdflib.resource import Resource as RdfResource
 from rdflib.term import _is_valid_uri
 from rdflib.util import SUFFIX_FORMAT_MAP
@@ -35,8 +42,10 @@ from udata.core.owned import ownership_filter
 from udata.core.user.models import User
 from udata.frontend.markdown import parse_html
 from udata.harvest.filters import normalize_tag
+from udata.http import ssrf_policy, ssrf_session
 from udata.models import Schema
 from udata.mongo.errors import FieldValidationError
+from udata.ssrf import BlockedAddressError
 from udata.tags import slug as slugify_tag
 from udata.utils import uniquify
 
@@ -49,7 +58,7 @@ DCATAP = Namespace("http://data.europa.eu/r5r/")
 DCT = DCTERMS  # More common usage
 DQV = Namespace("http://www.w3.org/ns/dqv#")
 EUFORMAT = Namespace("http://publications.europa.eu/resource/authority/file-type/")
-EUFREQ = Namespace("http://publications.europa.eu/resource/authority/frequency/")  # noqa: E501
+EUFREQ = Namespace("http://publications.europa.eu/resource/authority/frequency/")
 FREQ = Namespace("http://purl.org/cld/freq/")
 GEODCAT = Namespace("http://data.europa.eu/930/")
 GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")
@@ -83,6 +92,46 @@ FORMAT_MAP = SUFFIX_FORMAT_MAP.copy()
 FORMAT_MAP["json"] = "json-ld"
 FORMAT_MAP["jsonld"] = "json-ld"
 FORMAT_MAP["xml"] = "xml"
+
+
+# Whenever rdflib is handed a location instead of data (`Graph.parse(<url>)`, a remote JSON-LD
+# `@context` or `@import`), it opens it itself. Those locations come from harvested catalogs, so
+# rdflib's two ways of opening them are guarded, and the rest of its loader is left untouched:
+# - `_create_input_source_from_location` reads local paths and `file://` URIs with `open()`:
+#   only the schemes the SSRF policy allows get through to it;
+# - `_urlopen`, its only network call, fetches the request rdflib built through the
+#   SSRF-guarded session.
+_create_input_source_from_location = rdflib_parser._create_input_source_from_location
+
+
+def _create_input_source_from_allowed_location(
+    file: BinaryIO | TextIO | None,
+    format: str | None,
+    input_source: InputSource | None,
+    location: str,
+) -> tuple[URIRef, bool, BinaryIO | TextIO | None, InputSource | None]:
+    scheme = urlsplit(location).scheme
+    if scheme not in ssrf_policy().allowed_schemes:
+        raise BlockedAddressError(f"scheme {scheme!r} is not allowed")
+    return _create_input_source_from_location(file, format, input_source, location)
+
+
+def _guarded_urlopen(request: Request) -> addinfourl:
+    response = ssrf_session().request(
+        request.get_method(),
+        request.full_url,
+        headers=dict(request.header_items()),
+        data=request.data,
+    )
+    response.raise_for_status()
+    headers = Message()
+    for name, value in response.headers.items():
+        headers[name] = value
+    return addinfourl(BytesIO(response.content), headers, response.url, response.status_code)
+
+
+rdflib_parser._create_input_source_from_location = _create_input_source_from_allowed_location
+rdflib_parser._urlopen = _guarded_urlopen  # pyright: ignore[reportPrivateImportUsage]
 
 # Map serialization formats to MIME types
 RDF_MIME_TYPES = {
@@ -167,6 +216,8 @@ CONTACT_POINT_ENTITY_TO_ROLE = {
     predicate: role for role, predicate in AGENT_ROLE_TO_RDF_PREDICATE.items()
 }
 
+URN_UUID_PREFIX = "urn:uuid:"
+
 
 def localname(uriref: URIRef) -> str:
     return split_uri(uriref)[1]
@@ -250,15 +301,16 @@ def serialize_value(value: RdfResource | URIRef | Literal, unwrap: list[URIRef] 
     If the value is a RdfResource:
         - if `unwrap` is set, look for children of the RdfResource in the order they are listed in
           `unwrap`, and return the value of the first matching element (if any),
-        - otherwise return the identifier of the RdfResource.
+        - else if the RdfResource identifier is a URIRef or a Literal, return it as a string.
     """
-    if isinstance(value, (URIRef, Literal)):
-        return value.toPython()
-    elif isinstance(value, RdfResource):
+    if isinstance(value, RdfResource):
         for uriref in unwrap or []:
             if val := rdf_value(value, uriref):
                 return val
-        return value.identifier.toPython()
+        value = value.identifier
+    if isinstance(value, (URIRef, Literal)):
+        return value.toPython()
+    return None
 
 
 def rdf_unique_values(
@@ -548,63 +600,73 @@ def contact_points_to_rdf(contacts, graph=None):
         yield node, role
 
 
-def primary_topic_identifier_from_rdf(graph: Graph, resource: RdfResource):
+def record_id_from_rdf(resource: RdfResource) -> str | None:
+    """Extract the record ID of a DCAT resource, if any.
+
+    The record's `dct:identifier` is looked up through its primary topic: either an inner
+    `foaf:isPrimaryTopicOf` on the resource pointing to the CatalogRecord, or an outer
+    `foaf:primaryTopic` from the CatalogRecord back to the resource. In DCAT, the primary topic
+    should be a unique CatalogRecord (if any), but nothing here prevents it from being something
+    else.
     """
-    Extract the dct:identifier from a primaryTopic of a RdfResource `resource` via an RDF `graph`.
-    The primary topic might be identified by a FOAF:isPrimaryTopicOf from the Resource, or by a FOAF:primaryTopic to the Resource.
-    In DCAT, the primary topic should be a unique CatalogRecord (if any), but nothing here prevents it to be something else.
-    """
-    # look for "inner" primaryTopic linking to Dataset via isPrimaryTopicOf
-    is_primary_topic_of = graph.value(subject=resource.identifier, predicate=FOAF.isPrimaryTopicOf)
-    if is_primary_topic_of:
-        return graph.value(is_primary_topic_of, DCT.identifier)
-    # look for "outer" primaryTopic linking to Dataset via primaryTopic
-    primary_topic = graph.value(predicate=FOAF.primaryTopic, object=resource.identifier)
-    if primary_topic:
-        return graph.value(primary_topic, DCT.identifier)
+    graph = resource.graph
+    identifier = None
+    if is_primary_topic_of := graph.value(
+        subject=resource.identifier, predicate=FOAF.isPrimaryTopicOf
+    ):
+        identifier = graph.value(is_primary_topic_of, DCT.identifier)
+    elif primary_topic := graph.value(predicate=FOAF.primaryTopic, object=resource.identifier):
+        identifier = graph.value(primary_topic, DCT.identifier)
+
+    if identifier is None:
+        return None
+
+    # Some ISO-19115-3 GeoNetwork templates set a codeSpace for the record ID (e.g. the
+    # geodata-multilingual.xml template), meaning we have:
+    # - mdb:metadataIdentifier/mcc:MD_Identifier/mcc:code = the record ID,
+    # - mdb:metadataIdentifier/mcc:MD_Identifier/mcc:codeSpace = "urn:uuid".
+    #
+    # That codeSpace ends up collapsed in the record dct:identifier. This means dct:identifier
+    # differs (by the codeSpace) from the record ID that GeoNetwork uses internally, including for
+    # its URLs. So we need to extract the original record ID from dct:identifier to expose a stable
+    # record id (e.g. for parent resolution) and build a valid remote_url in remote_url_from_rdf.
+    #
+    # URN parsing rules depend on the namespace of the URN (urn:<namespace>:...), so there is no
+    # generic way to extract the codeSpace. Here we only handle the "uuid" namespace (RFC-4122),
+    # which is used in the wild by GeoNetwork (e.g. OFB, Sextant, and likely most future
+    # ISO-19115-3 catalogs that use the default templates).
+    #
+    # Note that the `datatype == xsd:anyURI` test is important. Some *ISO-19139* catalogs are
+    # using "urn:...:" prefixes in their gmd:fileIdentifier (e.g. Geo2France), but ISO-19139 has
+    # no concept of codeSpace, it's simply a string. So in ISO-19139, what looks like a "prefix"
+    # is just an arbitrary part the plain string identifier, with no special meaning.
+    if isinstance(identifier, Literal):  # GeoNetwork uses `Literal`
+        val = str(identifier).strip()
+        if identifier.datatype == XSD.anyURI and val.startswith(URN_UUID_PREFIX):
+            val = val.removeprefix(URN_UUID_PREFIX)
+        identifier = val
+
+    return str(identifier)
 
 
-def remote_url_from_rdf(rdf: RdfResource, graph: Graph, remote_url_prefix: str | None = None):
-    """
-    Compute from `remote_url_prefix` if provided and primaryTopic identifier if found.
+def remote_url_from_rdf(resource: RdfResource, remote_url_prefix: str | None = None) -> str | None:
+    """Compute from `remote_url_prefix` if provided and primaryTopic identifier if found.
     Otherwise, use DCAT.landingPage if found and uri validation succeeds.
     In this latter case, use RDF identifier as fallback if uri validation succeeds.
     """
-    if remote_url_prefix and (identifier := primary_topic_identifier_from_rdf(graph, rdf)):
-        # Some ISO-19115-3 GeoNetwork templates set a codeSpace for the record ID (e.g. the
-        # geodata-multilingual.xml template), meaning we have:
-        # - mdb:metadataIdentifier/mcc:MD_Identifier/mcc:code = the record ID,
-        # - mdb:metadataIdentifier/mcc:MD_Identifier/mcc:codeSpace = "urn:uuid".
-        #
-        # That codeSpace ends up collapsed in the record dct:identifier. This means dct:identifier
-        # differs (by the codeSpace) from the record ID that GeoNetwork uses internally, including
-        # for its URLs. So we need to extract the original record ID from dct:identifier to build a
-        # valid remote_url.
-        #
-        # URN parsing rules depend on the namespace of the URN (urn:<namespace>:...), so there is no
-        # generic way to extract the codeSpace. Here we only handle the "uuid" namespace (RFC-4122),
-        # which is used in the wild by GeoNetwork (e.g. OFB, Sextant, and likely most future
-        # ISO-19115-3 catalogs that use the default templates).
-        #
-        # Note that the datatype == xsd:anyURI test is important. Some *ISO-19139* catalogs are
-        # using "urn:...:" prefixes in their gmd:fileIdentifier (e.g. Geo2France), but ISO-19139 has
-        # no concept of codeSpace, it's simply a string. So in ISO-19139, what looks like a "prefix"
-        # is just an arbitrary part the plain string identifier, with no special meaning.
-        uuid_prefix = "urn:uuid:"
-        if identifier.datatype == XSD.anyURI and identifier.value.startswith(uuid_prefix):
-            offset = len(uuid_prefix)
-            identifier = identifier.value[offset:]
+    if remote_url_prefix and (identifier := record_id_from_rdf(resource)):
         return f"{remote_url_prefix.rstrip('/')}/{identifier}"
 
-    landing_page = url_from_rdf(rdf, DCAT.landingPage)
-    uri = rdf.identifier.toPython()
+    landing_page = url_from_rdf(resource, DCAT.landingPage)
+    uri = resource.identifier.toPython()
     for candidate in [landing_page, uri]:
         if candidate:
             try:
                 uris.validate(candidate)
-                return candidate
+                return str(candidate)
             except uris.ValidationError:
-                pass
+                continue
+    return None
 
 
 def schema_from_rdf(rdf):

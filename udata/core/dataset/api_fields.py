@@ -4,7 +4,7 @@ from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
 from udata.core.organization.constants import BIGGEST_LOGO_SIZE
 from udata.core.organization.models import Organization
-from udata.core.spatial.api_fields import spatial_coverage_fields
+from udata.core.spatial.models import SpatialCoverage
 from udata.core.user.models import User
 
 from .constants import DEFAULT_LICENSE, UpdateFrequency
@@ -17,6 +17,9 @@ dataset_harvest_fields = api.model(
         "domain": fields.String(description="The harvested domain", allow_null=True),
         "source_id": fields.String(description="The harvester id", allow_null=True),
         "source_url": fields.String(description="The harvester source url", allow_null=True),
+        "record_id": fields.String(
+            description="The dataset record id on the source portal", allow_null=True
+        ),
         "remote_id": fields.String(
             description="The dataset remote id on the source portal", allow_null=True
         ),
@@ -305,7 +308,7 @@ dataset_fields = api.model(
             description="The temporal coverage",
         ),
         "spatial": fields.Nested(
-            spatial_coverage_fields, allow_null=True, description="The spatial coverage"
+            SpatialCoverage.__read_fields__, allow_null=True, description="The spatial coverage"
         ),
         "license": fields.String(
             attribute="license.id", default=DEFAULT_LICENSE["id"], description="The dataset license"
@@ -348,7 +351,7 @@ dataset_fields = api.model(
 )
 
 dataset_page_fields = api.model(
-    "DatasetPage", fields.pager(dataset_fields), mask="data{{{0}}},*".format(DEFAULT_MASK)
+    "DatasetPage", fields.pager(dataset_fields), mask=f"data{{{DEFAULT_MASK}}},*"
 )
 
 

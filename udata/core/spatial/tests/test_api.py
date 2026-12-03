@@ -1,5 +1,7 @@
+import pytest
 from flask import url_for
 
+from udata.core.dataset.constants import FULL_OBJECTS_HEADER
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.dataset.models import Dataset
 from udata.core.organization.factories import OrganizationFactory
@@ -9,10 +11,11 @@ from udata.core.spatial.factories import (
     GeoZoneFactory,
     SpatialCoverageFactory,
 )
-from udata.core.spatial.models import spatial_granularities
+from udata.core.spatial.models import GeoZone, spatial_granularities
 from udata.core.spatial.tasks import compute_geozones_metrics
-from udata.tests.api import APITestCase
-from udata.tests.helpers import create_geozones_fixtures
+from udata.core.topic.factories import TopicFactory
+from udata.tests.api import APITestCase, PytestOnlyAPITestCase
+from udata.tests.helpers import assert200, create_geozones_fixtures
 from udata.utils import faker
 
 
@@ -64,7 +67,7 @@ class SpatialApiTest(APITestCase):
     def test_suggest_zones_on_name(self):
         """It should suggest zones based on its name"""
         for i in range(4):
-            GeoZoneFactory(name="name-test-{0}".format(i) if i % 2 else faker.word())
+            GeoZoneFactory(name=f"name-test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_zones", q="name-test", size=5))
         self.assert200(response)
@@ -104,10 +107,46 @@ class SpatialApiTest(APITestCase):
         self.assertEqual((response.json[0]["id"]), country_zone.id)
         self.assertEqual((response.json[1]["id"]), region_zone.id)
 
+    def test_suggest_zones_filtered_by_level(self):
+        """It should only suggest zones of the requested levels"""
+        country_level = GeoLevelFactory(id="country", name="country", admin_level=10)
+        region_level = GeoLevelFactory(id="region", name="region", admin_level=20)
+        commune_level = GeoLevelFactory(id="commune", name="commune", admin_level=80)
+        country_zone = GeoZoneFactory(name="name-test-country", level=country_level.id)
+        region_zone = GeoZoneFactory(name="name-test-region", level=region_level.id)
+        GeoZoneFactory(name="name-test-commune", level=commune_level.id)
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region"))
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
+
+        # Filtering after the size cut would keep only the country and return nothing.
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region", size=1))
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
+
+        response = self.get(
+            url_for("api.suggest_zones", q="name-test", level=["country", "region"])
+        )
+        self.assert200(response)
+        self.assertEqual([zone["id"] for zone in response.json], [country_zone.id, region_zone.id])
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level=""))
+        self.assert200(response)
+        self.assertEqual(len(response.json), 3)
+
+    def test_suggest_zones_unknown_level(self):
+        """It should reject an unknown level"""
+        GeoLevelFactory(id="fr:region", name="region", admin_level=20)
+
+        response = self.get(url_for("api.suggest_zones", q="name-test", level="region"))
+        self.assert400(response)
+        self.assertIn("region", response.json["message"])
+
     def test_suggest_zones_on_code(self):
         """It should suggest zones based on its code"""
         for i in range(4):
-            GeoZoneFactory(code="code-test-{0}".format(i) if i % 2 else faker.word())
+            GeoZoneFactory(code=f"code-test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_zones", q="code-test", size=5))
         self.assert200(response)
@@ -125,7 +164,7 @@ class SpatialApiTest(APITestCase):
     def test_suggest_zones_no_match(self):
         """It should not provide zones suggestions if no match"""
         for i in range(3):
-            GeoZoneFactory(name=5 * "{0}".format(i), code=3 * "{0}".format(i))
+            GeoZoneFactory(name=5 * f"{i}", code=3 * f"{i}")
 
         response = self.get(url_for("api.suggest_zones", q="xxxxxx", size=5))
         self.assert200(response)
@@ -134,7 +173,7 @@ class SpatialApiTest(APITestCase):
     def test_suggest_zones_unicode(self):
         """It should suggest zones based on its name"""
         for i in range(4):
-            GeoZoneFactory(name="name-testé-{0}".format(i) if i % 2 else faker.word())
+            GeoZoneFactory(name=f"name-testé-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_zones", q="name-testé", size=5))
         self.assert200(response)
@@ -170,13 +209,13 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), len(levels) + 2)
 
     def test_zone_datasets_empty(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         response = self.get(url_for("api.zone_datasets", id=paca.id))
         self.assert200(response)
         self.assertEqual(response.json, [])
 
     def test_zone_datasets(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -188,7 +227,7 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 3)
 
     def test_zone_datasets_with_size(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -200,7 +239,7 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 2)
 
     def test_zone_datasets_with_dynamic(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -213,7 +252,7 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 3)
 
     def test_zone_datasets_with_dynamic_and_size(self):
-        paca, bdr, arles = create_geozones_fixtures()
+        paca, _bdr, _arles = create_geozones_fixtures()
         organization = OrganizationFactory()
         for _ in range(3):
             DatasetFactory(
@@ -310,3 +349,107 @@ class DatasetsSpatialAPITest(APITestCase):
         response = self.post(url_for("api.datasets"), data)
         self.assert400(response)
         self.assertEqual(Dataset.objects.count(), 0)
+
+
+SPATIAL_ENDPOINTS = [
+    ("api.dataset", "dataset", DatasetFactory),
+    ("apiv2.dataset", "dataset", DatasetFactory),
+    ("apiv2.topic", "topic", TopicFactory),
+]
+
+
+class SpatialCoverageOutputTest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize("endpoint,arg,factory", SPATIAL_ENDPOINTS)
+    def test_zones_as_ids_by_default(self, endpoint, arg, factory):
+        level = GeoLevelFactory(id="country", name="Pays")
+        zone = GeoZoneFactory(level=level.id)
+        obj = factory(spatial=SpatialCoverageFactory(zones=[zone.id], granularity=level.id))
+
+        response = self.get(url_for(endpoint, **{arg: obj}))
+
+        assert200(response)
+        assert response.json["spatial"] == {
+            "geom": None,
+            "zones": [zone.id],
+            "granularity": "country",
+        }
+
+    @pytest.mark.parametrize("endpoint,arg,factory", SPATIAL_ENDPOINTS)
+    def test_zones_as_objects_with_full_objects_header(self, endpoint, arg, factory):
+        level = GeoLevelFactory(id="country", name="Pays")
+        zone = GeoZoneFactory(level=level.id)
+        obj = factory(spatial=SpatialCoverageFactory(zones=[zone.id], granularity=level.id))
+
+        response = self.get(url_for(endpoint, **{arg: obj}), headers={FULL_OBJECTS_HEADER: "True"})
+
+        assert200(response)
+        assert response.json["spatial"] == {
+            "geom": None,
+            "zones": [
+                {
+                    "id": zone.id,
+                    "class": "GeoZone",
+                    "name": zone.name,
+                    "slug": zone.slug,
+                    "code": zone.code,
+                    "level": "country",
+                    "uri": zone.uri,
+                }
+            ],
+            "granularity": {"id": "country", "name": "Pays"},
+        }
+
+    @pytest.mark.parametrize("endpoint,arg,factory", SPATIAL_ENDPOINTS)
+    @pytest.mark.parametrize(
+        "headers,granularity",
+        [({}, "other"), ({FULL_OBJECTS_HEADER: "True"}, {"id": "other", "name": "Autre"})],
+    )
+    def test_geom_without_granularity(self, endpoint, arg, factory, headers, granularity):
+        obj = factory(spatial=SpatialCoverageFactory(geom=SAMPLE_GEOM, zones=[], granularity=None))
+
+        response = self.get(url_for(endpoint, **{arg: obj}), headers=headers)
+
+        assert200(response)
+        assert response.json["spatial"] == {
+            "geom": SAMPLE_GEOM,
+            "zones": [],
+            "granularity": granularity,
+        }
+
+    @pytest.mark.parametrize("endpoint,arg,factory", SPATIAL_ENDPOINTS)
+    def test_fields_mask_on_full_objects(self, endpoint, arg, factory):
+        level = GeoLevelFactory(id="country", name="Pays")
+        zone = GeoZoneFactory(level=level.id)
+        obj = factory(spatial=SpatialCoverageFactory(zones=[zone.id], granularity=level.id))
+
+        response = self.get(
+            url_for(endpoint, **{arg: obj}),
+            headers={
+                FULL_OBJECTS_HEADER: "True",
+                "X-Fields": "spatial{zones{id,name},granularity{name}}",
+            },
+        )
+
+        assert200(response)
+        assert response.json == {
+            "spatial": {
+                "zones": [{"id": zone.id, "name": zone.name}],
+                "granularity": {"name": "Pays"},
+            }
+        }
+
+    @pytest.mark.parametrize("endpoint,arg,factory", SPATIAL_ENDPOINTS)
+    @pytest.mark.parametrize("headers", [{}, {FULL_OBJECTS_HEADER: "True"}])
+    def test_deleted_zones_are_left_out(self, endpoint, arg, factory, headers):
+        # `udata spatial load --drop` replaces the GeoZone collection, leaving references
+        # to zones that no longer exist, and nothing cleans them up on topics.
+        kept = GeoZoneFactory()
+        gone = GeoZoneFactory()
+        obj = factory(spatial=SpatialCoverageFactory(zones=[kept.id, gone.id]))
+        GeoZone.objects(id=gone.id).delete()
+
+        response = self.get(url_for(endpoint, **{arg: obj}), headers=headers)
+
+        assert200(response)
+        zones = response.json["spatial"]["zones"]
+        assert [zone if isinstance(zone, str) else zone["id"] for zone in zones] == [kept.id]
