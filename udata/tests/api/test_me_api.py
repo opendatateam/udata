@@ -1,24 +1,26 @@
 import struct
 import zlib
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
+import pytest
 from flask import url_for
 
 from udata.core import storages
+from udata.core.api_token.models import ApiToken
 from udata.core.dataset.activities import UserCreatedDataset
 from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory
 from udata.core.discussions.models import Message as DiscMsg
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.reuse.factories import ReuseFactory
-from udata.core.user.factories import UserFactory
+from udata.core.user.factories import AdminFactory, UserFactory
 from udata.i18n import _
 from udata.models import Discussion, Follow, Member, User
 from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
-from . import APITestCase
+from . import APITestCase, PytestOnlyAPITestCase, SessionCookieMixin
 
 
 class MeAPITest(APITestCase):
@@ -77,6 +79,33 @@ class MeAPITest(APITestCase):
 
         user.reload()
         self.assertEqual(user.avatar.bbox, [10, 10, 40, 40])
+
+    def test_my_avatar_upload_rejects_invalid_bbox(self):
+        """It should reject a bbox that is not four pixel coordinates"""
+        self.login()
+        for bbox in ("1e400,0,1,1", "nan,0,1,1", "a,b,c,d", "10,10,40", "10,10,40,40,40"):
+            with self.subTest(bbox=bbox):
+                response = self.post(
+                    url_for("api.my_avatar"),
+                    {"file": (create_test_image(), "test.png"), "bbox": bbox},
+                    json=False,
+                )
+                self.assert400(response)
+
+    def test_my_avatar_upload_rejects_bbox_outside_of_the_image(self):
+        """It should reject a bbox that does not fit in the uploaded image"""
+        # Pillow pads a crop reaching outside of the image instead of failing: cropping
+        # a 50x50 avatar to 20000x20000 allocates the whole padded surface.
+        self.login()
+        # `create_test_image` is 50x50: an empty and a reversed box are degenerate too.
+        for bbox in ("0,0,20000,20000", "-10,10,40,40", "10,10,10,40", "40,10,10,40"):
+            with self.subTest(bbox=bbox):
+                response = self.post(
+                    url_for("api.my_avatar"),
+                    {"file": (create_test_image(), "test.png"), "bbox": bbox},
+                    json=False,
+                )
+                self.assert400(response)
 
     def test_my_avatar_upload_stores_the_whole_file(self):
         """It should store the complete file, not just what the format check left"""
@@ -166,6 +195,17 @@ class MeAPITest(APITestCase):
         self.assertEqual(self.user.about, "new about")
         self.assertTrue(self.user.active)
 
+    def test_update_profile_cannot_mark_as_deleted(self):
+        """An account is deleted through `DELETE /me`, which anonymises it and purges
+        what it owns. A patch would only raise the flag, leaving the data behind."""
+        self.login()
+        data = self.user.to_dict()
+        data["deleted"] = "2026-01-01T00:00:00+00:00"
+        response = self.put(url_for("api.me"), data)
+        self.assert200(response)
+        self.user.reload()
+        self.assertIsNone(self.user.deleted)
+
     def test_update_profile_rejects_urls_in_name(self):
         """It should reject URLs embedded in first_name/last_name"""
         self.login()
@@ -180,6 +220,17 @@ class MeAPITest(APITestCase):
         response = self.put(url_for("api.me"), data)
         self.assert400(response)
         assert "last_name" in response.json["errors"]
+
+    @pytest.mark.options(SPAM_ALLOWED_LANGS=["fr"])
+    def test_update_profile_with_a_long_website(self):
+        """The spam check runs on `website`, but a URL has no language to detect."""
+        self.login()
+        data = self.user.to_dict()
+        data["website"] = "https://example.com/organizations/centre-de-la-propriete"
+        response = self.put(url_for("api.me"), data)
+        self.assert200(response)
+        self.user.reload()
+        self.assertEqual(self.user.website, data["website"])
 
     def test_get_profile_exposes_creation_date_as_since(self):
         """`since` should expose the registration date (created_at), not null"""
@@ -198,6 +249,7 @@ class MeAPITest(APITestCase):
         self.assert400(response)
         assert "email" in response.json["errors"]
 
+    @pytest.mark.options(DEFAULT_LANGUAGE="en")
     def test_update_profile_cannot_change_email(self):
         """A new address is only granted by the `/change-email` confirmation flow"""
         self.login()
@@ -206,7 +258,7 @@ class MeAPITest(APITestCase):
         data["email"] = "someone.else@example.org"
         response = self.put(url_for("api.me"), data)
         self.assert400(response)
-        assert "email" in response.json["errors"]
+        assert response.json["errors"]["email"] == "Cannot modify email after creation"
         self.user.reload()
         self.assertEqual(self.user.email, previous_email)
 
@@ -403,12 +455,53 @@ class MeAPITest(APITestCase):
         self.assertIn("token_prefix", response.json)
         self.assertTrue(response.json["token"].startswith("udata_"))
 
+    def test_create_token_with_non_object_body(self):
+        self.login()
+
+        for body in ([1, 2, 3], 1, "name"):
+            response = self.post(url_for("api.my_api_tokens"), body)
+            self.assert400(response)
+            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        response = self.get(url_for("api.my_api_tokens"))
+        self.assertEqual(response.json, [])
+
     def test_create_token_with_name(self):
         """It should create a named API token on POST"""
         self.login()
         response = self.post(url_for("api.my_api_tokens"), {"name": "My CI token"})
         self.assert201(response)
         self.assertEqual(response.json["name"], "My CI token")
+
+    def test_create_token_scopes(self):
+        self.login(AdminFactory())
+
+        default = self.post(url_for("api.my_api_tokens"))
+        sysadmin = self.post(url_for("api.my_api_tokens"), {"scopes": ["sysadmin"]})
+        unknown = self.post(url_for("api.my_api_tokens"), {"scopes": ["admin"]})
+
+        self.assert201(sysadmin)
+        self.assertEqual(ApiToken.objects.get(id=default.json["id"]).scopes, [])
+        self.assertEqual(ApiToken.objects.get(id=sysadmin.json["id"]).scopes, ["sysadmin"])
+        self.assert400(unknown)
+
+    def test_create_token_with_sysadmin_scope_as_a_plain_user(self):
+        user = self.login()
+
+        response = self.post(url_for("api.my_api_tokens"), {"scopes": ["sysadmin"]})
+
+        self.assert403(response)
+        self.assertEqual(ApiToken.objects(user=user).count(), 0)
+
+    def test_create_token_with_scopes_not_a_list(self):
+        user = self.login()
+
+        number = self.post(url_for("api.my_api_tokens"), {"scopes": 5})
+        string = self.post(url_for("api.my_api_tokens"), {"scopes": "sysadmin"})
+
+        self.assert400(number)
+        self.assert400(string)
+        self.assertEqual(ApiToken.objects(user=user).count(), 0)
 
     def test_create_token_with_expiration(self):
         """It should create a token with an expiration date"""
@@ -535,7 +628,7 @@ class MeAPITest(APITestCase):
         with capture_mails() as mails:
             response = self.delete(url_for("api.me"))
         self.assertEqual(len(mails), 1)
-        self.assertEqual(mails[0].send_to, set([user_email]))
+        self.assertEqual(mails[0].send_to, {user_email})
         self.assertEqual(mails[0].subject, _("Account deletion"))
         self.assert204(response)
 
@@ -555,7 +648,7 @@ class MeAPITest(APITestCase):
             followed.reload()
 
         # The personal data of the user are anonymized
-        self.assertEqual(user.email, "{}@deleted".format(user.id))
+        self.assertEqual(user.email, f"{user.id}@deleted")
         self.assertEqual(user.password, None)
         self.assertEqual(user.active, False)
         self.assertEqual(user.first_name, "DELETED")
@@ -594,8 +687,8 @@ class MeAPITest(APITestCase):
         from udata.core.api_token.models import ApiToken
 
         user = UserFactory()
-        expired = datetime.now(timezone.utc) - timedelta(hours=1)
-        token, plaintext = ApiToken.generate(user, expires_at=expired)
+        expired = datetime.now(UTC) - timedelta(hours=1)
+        _token, plaintext = ApiToken.generate(user, expires_at=expired)
 
         response = self.get(url_for("api.me"), headers={"X-API-KEY": plaintext})
         self.assert401(response)
@@ -610,7 +703,7 @@ class MeAPITest(APITestCase):
         # Without the timezone fix, this would raise:
         # TypeError: can't compare offset-naive and offset-aware datetimes
         future_naive = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=30)
-        token, plaintext = ApiToken.generate(user, expires_at=future_naive)
+        _token, plaintext = ApiToken.generate(user, expires_at=future_naive)
 
         result, error = ApiToken.authenticate(plaintext)
         self.assertIsNotNone(result)
@@ -618,7 +711,7 @@ class MeAPITest(APITestCase):
 
         # Also verify the expired naive case
         past_naive = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
-        token2, plaintext2 = ApiToken.generate(user, expires_at=past_naive)
+        _token2, plaintext2 = ApiToken.generate(user, expires_at=past_naive)
 
         result2, error2 = ApiToken.authenticate(plaintext2)
         self.assertIsNone(result2)
@@ -650,3 +743,94 @@ class MeAPITest(APITestCase):
         # Second revocation returns 410
         response = self.delete(url_for("api.my_api_token", api_token=token_id))
         self.assert410(response)
+
+
+@pytest.mark.options(
+    CAPTCHETAT_BASE_URL=None,
+    SESSION_COOKIE_SECURE=False,
+    SESSION_COOKIE_DOMAIN=None,
+    CDATA_BASE_URL="http://cdata.test",
+    SECURITY_FRESHNESS=timedelta(hours=24),
+)
+class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
+    def test_a_fresh_session_passes_the_freshness_check(self):
+        self.sign_in_with_password()
+
+        self.assertStatus(self.get(url_for("api.my_session_freshness")), 204)
+
+    def test_a_stale_session_fails_the_freshness_check(self):
+        self.sign_in_with_password(signed_in_ago=timedelta(days=2))
+
+        # As cdata asks: without it, flask-security redirects to its verify view.
+        response = self.get(
+            url_for("api.my_session_freshness"), headers={"Accept": "application/json"}
+        )
+
+        self.assert401(response)
+        assert response.json["response"]["reauth_required"]
+
+    def test_creating_a_token_mails_the_account_holder(self):
+        user = self.sign_in_with_password()
+
+        with capture_mails() as mails:
+            response = self.post(url_for("api.my_api_tokens"), {"name": "My CI token"})
+
+        self.assert201(response)
+        assert [mail.recipients for mail in mails] == [["jane@example.org"]]
+        assert "My CI token" in mails[0].body
+        # The mail leads to the revocation, should the key not be the account holder's.
+        assert "http://cdata.test/admin/me/profile" in mails[0].body
+        assert ApiToken.objects(user=user).count() == 1
+
+    def test_the_mail_names_an_unnamed_token_by_its_prefix(self):
+        self.sign_in_with_password()
+
+        with capture_mails() as mails:
+            response = self.post(url_for("api.my_api_tokens"), {})
+
+        self.assert201(response)
+        assert response.json["token_prefix"] in mails[0].body
+
+    def test_creating_a_token_requires_a_fresh_session(self):
+        user = self.sign_in_with_password(signed_in_ago=timedelta(days=2))
+
+        with capture_mails() as mails:
+            response = self.post(url_for("api.my_api_tokens"), {"name": "My CI token"})
+
+        self.assert401(response)
+        assert response.json["response"]["reauth_required"]
+        assert mails == []
+        assert ApiToken.objects(user=user).count() == 0
+
+    def test_creating_a_token_after_reauthentication(self):
+        user = self.sign_in_with_password(signed_in_ago=timedelta(days=2))
+        self.assert200(self.post(url_for("security.verify"), {"password": "password"}))
+
+        self.assert201(self.post(url_for("api.my_api_tokens"), {"name": "My CI token"}))
+
+        assert ApiToken.objects(user=user).count() == 1
+
+    def test_an_api_key_cannot_create_another_one(self):
+        user = UserFactory()
+        plaintext = ApiToken.generate(user)[1]
+
+        with capture_mails() as mails:
+            response = self.post(
+                url_for("api.my_api_tokens"),
+                {"name": "Another key"},
+                headers={"X-API-KEY": plaintext},
+            )
+            self.assert401(response)
+            assert response.json["response"]["reauth_required"]
+
+            # The client keeps the cookies of the first request: none must make the second pass.
+            response = self.post(
+                url_for("api.my_api_tokens"),
+                {"name": "Another key"},
+                headers={"X-API-KEY": plaintext},
+            )
+            self.assert401(response)
+            assert response.json["response"]["reauth_required"]
+
+        assert mails == []
+        assert ApiToken.objects(user=user).count() == 1

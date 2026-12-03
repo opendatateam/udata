@@ -1,9 +1,9 @@
 import logging
-import urllib.parse
 from functools import wraps
 
 import mongoengine
 from babel import Locale, UnknownLocaleError
+from bson import ObjectId
 from flask import (
     Blueprint,
     current_app,
@@ -15,18 +15,23 @@ from flask import (
     url_for,
 )
 from flask_restx import Api, Resource
-from flask_restx.inputs import positive
+from flask_restx.inputs import int_range, positive
 from flask_restx.reqparse import RequestParser
 from flask_storage import UnauthorizedFileType
 
-from udata import tracking
 from udata.app import csrf
-from udata.auth import Permission, PermissionDenied, RoleNeed, current_user, login_user
+from udata.auth import (
+    Permission,
+    PermissionDenied,
+    RoleNeed,
+    admin_permission,
+    authenticate_request,
+    current_user,
+)
 from udata.i18n import get_locale
-from udata.utils import safe_unicode
+from udata.mongo import db
 
 from . import fields
-from .signals import on_api_call
 
 log = logging.getLogger(__name__)
 
@@ -37,17 +42,21 @@ DEFAULT_PAGE_SIZE = 50
 HEADER_API_KEY = "X-API-KEY"
 
 
-def add_pagination_arguments(parser: RequestParser, *, page_size: int = 20) -> RequestParser:
+def add_pagination_arguments(
+    parser: RequestParser, *, page_size: int = 20, max_page_size: int | None = None
+) -> RequestParser:
     """Add the standard ``page``/``page_size`` query arguments to ``parser``.
 
     Both are validated as strictly positive integers, so an out-of-range value
     (``0`` or negative) yields a clean 400 instead of failing deeper down — e.g.
     a negative length reaching a Mongo ``$slice`` aggregation, which is a 500.
+    ``max_page_size`` bounds ``page_size`` the same way, for endpoints whose
+    response cost grows too much with the page size.
     """
     parser.add_argument("page", type=positive, default=1, location="args", help="The page to fetch")
     parser.add_argument(
         "page_size",
-        type=positive,
+        type=positive if max_page_size is None else int_range(1, max_page_size),
         default=page_size,
         location="args",
         help="The page size to fetch",
@@ -59,7 +68,7 @@ class UDataApi(Api):
     def __init__(self, app=None, **kwargs):
         decorators = kwargs.pop("decorators", []) or []
         kwargs["decorators"] = [self.authentify] + decorators
-        super(UDataApi, self).__init__(app, **kwargs)
+        super().__init__(app, **kwargs)
         self.authorizations = {"apikey": {"type": "apiKey", "in": "header", "name": HEADER_API_KEY}}
 
     def secure(self, func):
@@ -87,7 +96,7 @@ class UDataApi(Api):
         def wrapper(*args, **kwargs):
             if (
                 not current_user.is_anonymous
-                and not current_user.sysadmin
+                and not admin_permission.can()
                 and current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
             ):
@@ -132,8 +141,14 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                if not login_user(api_token.user, False):
+                drop_sysadmin_permission = "sysadmin" not in api_token.scopes
+                if not authenticate_request(
+                    api_token.user, drop_sysadmin_permission=drop_sysadmin_permission
+                ):
                     self.abort(401, "Inactive user")
+                # Authenticating the owner is what grants the token their rights; the
+                # token itself is kept so that what it does is attributed to it.
+                g.api_credential = api_token
                 api_token.update_usage(request.headers.get("User-Agent"))
                 g.api_token = api_token
             else:
@@ -156,6 +171,36 @@ class UDataApi(Api):
             self.abort(400, errors={"request": "expecting a JSON object"})
         return data
 
+    def resolve_reference(self, reference, field_name: str, allowed_classes):
+        """Resolve a `{"class": …, "id": …}` reference into a document, errors reported on
+        `field_name`.
+
+        Both parts come straight from the request, and both are checked before anything
+        reaches MongoDB. `class` is matched against `allowed_classes` rather than resolved
+        against the whole document registry, because a generic reference only validates its
+        choices on save — long after the lookup below has run. And `id` has to be an object
+        id: a dict reaches MongoDB as a set of operators (`{"$regex": …}`) selecting an
+        arbitrary document, which MongoEngine rejects on an `ObjectId` primary key but not on
+        a `StringField` one.
+        """
+        if not isinstance(reference, dict):
+            self.abort(400, errors={field_name: "Expected an object with `class` and `id` keys"})
+
+        class_name = reference.get("class")
+        if class_name not in allowed_classes:
+            expected = ", ".join(allowed_classes)
+            self.abort(400, errors={field_name: f"`class` must be one of: {expected}"})
+
+        object_id = reference.get("id")
+        if not ObjectId.is_valid(object_id):
+            self.abort(400, errors={field_name: "`id` must be an identifier"})
+
+        model = db.resolve_model(class_name)
+        try:
+            return model.objects.get(id=object_id)
+        except model.DoesNotExist:
+            self.abort(400, errors={field_name: f'Unknown {field_name} id "{object_id}"'})
+
     def validate(self, form_cls, obj=None):
         """Validate a form from the request and handle errors"""
         if "application/json" not in request.headers.get("Content-Type", ""):
@@ -174,13 +219,26 @@ class UDataApi(Api):
     def unauthorized(self, response):
         """Override to change the WWW-Authenticate challenge"""
         realm = current_app.config.get("HTTP_OAUTH_REALM", "uData")
-        challenge = 'Bearer realm="{0}"'.format(realm)
+        challenge = f'Bearer realm="{realm}"'
 
         response.headers["WWW-Authenticate"] = challenge
         return response
 
     def page_parser(self) -> RequestParser:
         return add_pagination_arguments(self.parser())
+
+    @property
+    def __schema__(self) -> dict:
+        """Add the `schemes` flask-restx never emits to the generated specifications.
+
+        Swagger 2.0 falls back to the scheme the specifications were served with when
+        `schemes` is missing, but documentation renderers and generated clients default
+        to `http` instead. The API only answers in HTTPS: a plain HTTP call is answered
+        with a redirection, which turns a documented POST into a bodyless GET.
+        """
+        schema = super().__schema__
+        schema["schemes"] = ["https"]
+        return schema
 
 
 api = UDataApi(
@@ -236,27 +294,6 @@ def set_api_language():
     g.lang_code = lang or get_locale()
 
 
-def extract_name_from_path(path):
-    """Return a readable name from a URL path.
-
-    Useful to log requests on Piwik with categories tree structure.
-    See: http://piwik.org/faq/how-to/#faq_62
-    """
-    base_path, query_string = path.split("?")
-    infos = base_path.strip("/").split("/")[2:]  # Removes api/version.
-    if (
-        base_path == "/api/1/" or base_path == "/api/2/"
-    ):  # The API root endpoint redirects to swagger doc.
-        return safe_unicode("apidoc")
-    if len(infos) > 1:  # This is an object.
-        name = "{category} / {name}".format(
-            category=infos[0].title(), name=infos[1].replace("-", " ").title()
-        )
-    else:  # This is a collection.
-        name = "{category}".format(category=infos[0].title())
-    return safe_unicode(name)
-
-
 @apiv1_blueprint.after_request
 @apiv2_blueprint.after_request
 def record_api_token_error(response):
@@ -269,19 +306,6 @@ def record_api_token_error(response):
             path=request.full_path,
             body=response.get_data(as_text=True),
         )
-    return response
-
-
-@apiv1_blueprint.after_request
-@apiv2_blueprint.after_request
-def collect_stats(response):
-    action_name = extract_name_from_path(request.full_path)
-    blacklist = current_app.config.get("TRACKING_BLACKLIST", [])
-    if not current_app.config["TESTING"] and request.endpoint not in blacklist:
-        extras = {
-            "action_name": urllib.parse.quote(action_name),
-        }
-        tracking.send_signal(on_api_call, request, current_user, **extras)
     return response
 
 
@@ -309,9 +333,7 @@ def handle_value_error(error):
 def handle_unauthorized_file_type(error):
     """Error occuring when the user try to upload a non-allowed file type"""
     url = url_for("api.allowed_extensions", _external=True)
-    msg = ("This file type is not allowed.The allowed file type list is available at {url}").format(
-        url=url
-    )
+    msg = f"This file type is not allowed.The allowed file type list is available at {url}"
     return {"message": msg}, 400
 
 
@@ -386,6 +408,18 @@ base_reference = api.model(
     description="Base model for reference field, aka. inline model reference",
 )
 
+GEOM_TYPES = ("Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon")
+
+geojson = api.model(
+    "GeoJSON",
+    {
+        "type": fields.String(description="The GeoJSON Type", required=True, enum=GEOM_TYPES),
+        "coordinates": fields.List(
+            fields.Raw(), description="The geometry as coordinates lists", required=True
+        ),
+    },
+)
+
 
 def marshal_page(page, page_fields):
     return api.marshal(page, fields.pager(page_fields))
@@ -416,15 +450,18 @@ def init_app(app):
     import udata.core.followers.api  # noqa
     import udata.core.jobs.api  # noqa
     import udata.core.reports.api  # noqa
+    import udata.core.assistant.api  # noqa
     import udata.core.site.api  # noqa
     import udata.core.tags.api  # noqa
     import udata.core.topic.apiv2  # noqa
     import udata.core.post.api  # noqa
     import udata.core.post.apiv2  # noqa
+    import udata.core.storages.api  # noqa
     import udata.core.contact_point.api  # noqa
     import udata.features.transfer.api  # noqa
     import udata.features.notifications.api  # noqa
     import udata.core.avatars.api  # noqa
+    import udata.geopf.api  # noqa
     import udata.harvest.api  # noqa
 
     # api.init_app(app)

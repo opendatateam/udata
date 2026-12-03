@@ -2,14 +2,13 @@ import csv
 import logging
 from datetime import UTC, datetime, timedelta
 from tempfile import NamedTemporaryFile
+from unittest.mock import patch
 
 import pytest
-from flask import current_app
-from mock import patch
 
 from udata.core.activity.models import new_activity
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataservices.models import HarvestMetadata as HarvestDataserviceMetadata
+from udata.core.dataservices.models import HarvestDataserviceMetadata
 from udata.core.dataset.activities import UserCreatedDataset
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.dataset.models import HarvestDatasetMetadata, HarvestResourceMetadata
@@ -27,7 +26,6 @@ from ..models import (
     VALIDATION_ACCEPTED,
     VALIDATION_REFUSED,
     HarvestError,
-    HarvestItem,
     HarvestJob,
     HarvestSource,
 )
@@ -222,33 +220,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         org.reload()
         assert org.metrics["datasets"] == 0
 
-    def test_get_job_by_id(self):
-        job = HarvestJobFactory()
-        assert actions.get_job(str(job.id)) == job
-
-    def test_get_job_by_objectid(self):
-        job = HarvestJobFactory()
-        assert actions.get_job(job.id) == job
-
-    def test_get_job_never_loads_data_blob(self):
-        """The heavy `data` blob is never serialized by the read endpoints, so
-        `get_job` must always exclude it from the query — with or without items —
-        to avoid loading it for nothing (it dominates the document size)."""
-        job = HarvestJobFactory(
-            data={"raw": "a very heavy blob"},
-            items=[HarvestItem(remote_id="1"), HarvestItem(remote_id="2")],
-        )
-
-        with_items = actions.get_job(job.id)
-        without_items = actions.get_job(job.id, with_items=False)
-
-        # Excluded from the projection: the field falls back to its default.
-        assert with_items.data == {}
-        assert without_items.data == {}
-        # `with_items` still loads the items, `with_items=False` drops them too.
-        assert len(with_items.items) == 2
-        assert without_items.items == []
-
     def test_schedule(self):
         source = HarvestSourceFactory()
         with assert_emit(signals.harvest_source_scheduled):
@@ -359,7 +330,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         assert PeriodicTask.objects.filter(id=periodic_task.id).count() == 0
         assert HarvestJob.objects(id=harvest_job.id).count() == 0
 
-        assert dataset_to_archive.harvest.archived == "harvester-deleted"
         # MongoEngine returns naive datetimes, so normalize before comparison
         archived_at_naive = (
             dataset_to_archive.harvest.archived_at.replace(tzinfo=None)
@@ -375,8 +345,8 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         after_naive = after.replace(tzinfo=None)
         assert before_naive <= archived_at_naive <= after_naive
         assert before_naive <= archived_naive <= after_naive
+        assert dataset_to_archive.harvest.archived_reason == "harvester-deleted"
 
-        assert dataservice_to_archive.harvest.archived_reason == "harvester-deleted"
         dataservice_archived_at_naive = (
             dataservice_to_archive.harvest.archived_at.replace(tzinfo=None)
             if dataservice_to_archive.harvest.archived_at.tzinfo
@@ -389,6 +359,7 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
             else dataservice_to_archive.archived_at
         )
         assert before_naive <= dataservice_archived_naive <= after_naive
+        assert dataservice_to_archive.harvest.archived_reason == "harvester-deleted"
 
     @pytest.mark.options(HARVEST_JOBS_RETENTION_DAYS=2)
     def test_purge_jobs(self):
@@ -451,7 +422,7 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
 
             result = actions.attach("test.org", csvfile.name)
 
-        dbcount = Dataset.objects(**{"harvest__remote_id__exists": True}).count()
+        dbcount = Dataset.objects(harvest__remote_id__exists=True).count()
         assert result.success == len(datasets)
         assert dbcount == result.success
         for index, dataset in enumerate(datasets):
@@ -654,18 +625,16 @@ class ExecutionTestMixin(MockBackendsMixin, PytestOnlyDBTestCase):
         self.action(source)
         assert len(Dataset.objects) == 5
 
-    @pytest.mark.options(HARVEST_ACTIVITY_USER_ID="68b860182728e27218dd7c72")
     def test_harvest_emit_activity(self):
         # We need to init dataset activities module
         import udata.core.dataset.activities  # noqa
 
-        user = UserFactory(id=current_app.config["HARVEST_ACTIVITY_USER_ID"])
         source = HarvestSourceFactory(backend="factory")
         with assert_emit(Dataset.on_create, new_activity):
             self.action(source)
 
-        # We have an activity for each dataset created by the source action
-        activities = UserCreatedDataset.objects(actor=user)
+        # We have an activity for each dataset created by the source action, done by it
+        activities = UserCreatedDataset.objects(actor=source)
         assert activities.count() == Dataset.objects().count()
 
         # On a second run, we don't expect any signal sent (no creation, update or deletion)

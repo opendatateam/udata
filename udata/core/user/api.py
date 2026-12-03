@@ -7,7 +7,7 @@ from slugify import slugify
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission
+from udata.auth import admin_permission, fresh_session_required
 from udata.core.api_token.api import apitoken_created_fields
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import community_resource_fields, dataset_fields
@@ -16,6 +16,7 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
+from udata.core.organization.assignment import Assignment
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import (
     image_parser,
@@ -23,7 +24,8 @@ from udata.core.storages.api import (
     uploaded_image_fields,
 )
 from udata.core.user.models import Role, datastore
-from udata.models import CommunityResource, Dataset, Reuse, User
+from udata.core.user.tasks import notify_api_token_created
+from udata.models import CommunityResource, Dataset, MembershipRequest, Organization, Reuse, User
 from udata.mongo.errors import FieldValidationError
 
 from .api_fields import (
@@ -224,6 +226,20 @@ class MyOrgDiscussionsAPI(API):
         return list(discussions)
 
 
+@me.route("/fresh/", endpoint="my_session_freshness")
+class SessionFreshnessAPI(API):
+    @api.secure
+    @fresh_session_required
+    @api.doc("check_session_freshness")
+    @api.response(204, "The session is fresh")
+    @api.response(401, "The session must be reauthenticated")
+    def get(self):
+        """Check that the session may perform a sensitive operation, before asking for it.
+
+        A form can then send the user to reauthenticate before they fill it in."""
+        return "", 204
+
+
 @me.route("/api_tokens/", endpoint="my_api_tokens")
 class ApiTokenListAPI(API):
     @api.secure
@@ -234,21 +250,34 @@ class ApiTokenListAPI(API):
         return list(ApiToken.objects(user=current_user.id, revoked_at=None))
 
     @api.secure
+    # A key outlives the session that creates it: whoever got hold of one would keep the
+    # account once it is closed. A key, never fresh, can't create another one either.
+    @fresh_session_required
     @api.doc("create_api_token")
     @api.expect(ApiToken.__write_fields__)
     @api.marshal_with(apitoken_created_fields, code=201)
+    @api.response(401, "The session must be reauthenticated")
+    @api.response(403, "Only a sysadmin can create a token with the sysadmin scope")
     def post(self):
         """Create a new API token. The plaintext token is returned only once."""
-        data = request.json or {}
+        data = api.json_payload()
+        scopes = data.get("scopes") or []
+        ApiToken.scopes.validate(scopes)
+        # The scope would hand the token the sysadmin rights on a later promotion of its
+        # owner, rights nobody granted it then.
+        if "sysadmin" in scopes and not admin_permission.can():
+            api.abort(403, "Only a sysadmin can create a token with the sysadmin scope")
         user = current_user._get_current_object()
         expires_at = parse_future_datetime(data["expires_at"]) if data.get("expires_at") else None
         token, plaintext = ApiToken.generate(
             user,
             name=data.get("name"),
             expires_at=expires_at,
-            scopes=data.get("scopes"),
+            scopes=scopes,
         )
         token._plaintext = plaintext
+        # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
+        notify_api_token_created.delay(str(token.id))
         return token, 201
 
 
@@ -276,8 +305,6 @@ class MyOrgInvitationsAPI(API):
     @api.marshal_list_with(pending_invitation_fields)
     def get(self):
         """List pending organization invitations for current user."""
-        from udata.core.organization.models import Organization
-
         user = current_user._get_current_object()
         invitations = []
 
@@ -309,9 +336,6 @@ class AcceptOrgInvitationAPI(API):
     @api.response(404, "Invitation not found")
     def post(self, id):
         """Accept an organization invitation."""
-        from udata.core.organization.assignment import Assignment
-        from udata.core.organization.models import Member, MembershipRequest, Organization
-
         user = current_user._get_current_object()
 
         for org in Organization.objects(requests__id=id):
@@ -319,15 +343,7 @@ class AcceptOrgInvitationAPI(API):
                 if req.id == id and req.kind == "invitation" and req.user == user:
                     if req.status != "pending":
                         api.abort(400, "Invitation is not pending")
-
-                    req.status = "accepted"
-                    req.handled_by = user
-                    req.handled_on = datetime.now(UTC)
-
-                    member = Member(user=user, role=req.role)
-                    org.members.append(member)
-                    org.count_members()
-                    org.save()
+                    org.accept_membership_request(req, handled_by=user)
 
                     if req.assignments:
                         for subject in req.assignments:
@@ -341,7 +357,6 @@ class AcceptOrgInvitationAPI(API):
                                 subject=subject,
                             ).save()
 
-                    MembershipRequest.after_handle.send(req, org=org)
                     notify_membership_invitation_response.delay(str(org.id), str(req.id))
 
                     return {"message": "Invitation accepted"}, 200
@@ -358,8 +373,6 @@ class RefuseOrgInvitationAPI(API):
     @api.response(404, "Invitation not found")
     def post(self, id):
         """Refuse an organization invitation."""
-        from udata.core.organization.models import MembershipRequest, Organization
-
         user = current_user._get_current_object()
 
         for org in Organization.objects(requests__id=id):
@@ -411,7 +424,7 @@ class UserListAPI(API):
     @api.response(400, "Validation error")
     def post(self):
         """Create a new user"""
-        data = request.json or {}
+        data = api.json_payload()
         user = patch(User(), data)
         _apply_admin_only_fields(user, data)
         user.save()
@@ -459,7 +472,7 @@ class UserAPI(API):
     @api.marshal_with(User.__read_fields__)
     def get(self, user):
         """Get a user given its identifier"""
-        if current_user.is_anonymous or not current_user.sysadmin:
+        if not admin_permission.can():
             if not user.active:
                 api.abort(410, "User is not active")
             if user.deleted:
@@ -473,7 +486,7 @@ class UserAPI(API):
     @api.response(400, "Validation error")
     def put(self, user):
         """Update a user given its identifier"""
-        data = request.json or {}
+        data = api.json_payload()
         user = patch(user, data)
         _apply_admin_only_fields(user, data)
         user.save()
@@ -522,6 +535,7 @@ contact_point_parser = ContactPoint.__index_parser__
 @ns.route("/<user:user>/contacts/", endpoint="user_contact_points")
 class OrgContactAPI(API):
     @api.doc("get_user_contact_point")
+    @api.expect(contact_point_parser)
     @api.marshal_with(ContactPoint.__page_fields__)
     def get(self, user):
         """List all user contact points"""
@@ -544,7 +558,7 @@ class FollowUserAPI(FollowAPI):
         """Follow a user given its ID"""
         if id == str(current_user.id):
             api.abort(403, "You can't follow yourself")
-        return super(FollowUserAPI, self).post(id)
+        return super().post(id)
 
 
 suggest_parser = api.parser()

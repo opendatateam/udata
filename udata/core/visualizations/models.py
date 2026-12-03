@@ -9,6 +9,8 @@ from mongoengine.fields import (
     EmbeddedDocumentListField,
     FloatField,
     GenericEmbeddedDocumentField,
+    IntField,
+    ListField,
     StringField,
     UUIDField,
 )
@@ -16,7 +18,7 @@ from mongoengine.signals import post_delete
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.core.activity.models import Auditable
+from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
 from udata.core.linkable import Linkable
@@ -71,8 +73,25 @@ class Filter(EmbeddedDocument):
 
 
 @generate_fields()
+class OrFilters(EmbeddedDocument):
+    filters = field(
+        ListField(GenericEmbeddedDocumentField(choices=[Filter, "AndFilters"])),
+        generic_key="_cls",
+    )
+
+
+@generate_fields()
 class AndFilters(EmbeddedDocument):
-    filters = field(EmbeddedDocumentListField(Filter))
+    filters = field(
+        ListField(GenericEmbeddedDocumentField(choices=[Filter, OrFilters])),
+        generic_key="_cls",
+    )
+
+
+# The two group classes reference each other; now that both are defined, replace
+# the string reference in OrFilters' choices with the concrete class so MongoEngine
+# validation and (de)serialization can use it.
+OrFilters._fields["filters"].field.choices = [Filter, AndFilters]
 
 
 @generate_fields()
@@ -86,7 +105,7 @@ class DataSeries(EmbeddedDocument):
     column_x_name_override = field(StringField())
 
     filters = field(
-        GenericEmbeddedDocumentField(choices=[AndFilters, Filter], allow_null=True),
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
         generic=True,
         generic_key="_cls",
     )
@@ -109,6 +128,7 @@ class XAxis(EmbeddedDocument):
             choices=["discrete", "continuous"], required=True
         )  # can be deduced based on the column type, but an int could actually be discrete (code postal)
     )
+    limit = field(IntField(min_value=1, max_value=50))
 
 
 @generate_fields()
@@ -216,7 +236,7 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
             storage = images
             storage.delete(document.image.filename)
             storage.delete(document.image.original)
-            for key, value in document.image.thumbnails.items():
+            for value in document.image.thumbnails.values():
                 storage.delete(value)
 
 
