@@ -146,6 +146,16 @@ license_fields = api.model(
         "alternate_titles": fields.List(
             fields.String, description="Same alternative known titles (improve rematch)"
         ),
+        "skos_exact_match": fields.String(
+            description=("EU Vocabularies Licence NAL concept considered equally permissive"),
+            allow_null=True,
+        ),
+        "skos_narrow_match": fields.String(
+            description=(
+                "EU Vocabularies Licence NAL concept this license is less permissive than"
+            ),
+            allow_null=True,
+        ),
     },
 )
 

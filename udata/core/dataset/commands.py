@@ -55,6 +55,8 @@ def licenses(source=DEFAULT_LICENSE_FILE):
             active=json_license.get("active", False),
             alternate_urls=json_license.get("alternate_urls", []),
             alternate_titles=json_license.get("alternate_titles", []),
+            skos_exact_match=json_license.get("skos_exact_match") or None,
+            skos_narrow_match=json_license.get("skos_narrow_match") or None,
         )
         log.info('Added license "%s"', license.title)
     try:
