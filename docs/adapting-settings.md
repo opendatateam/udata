@@ -559,8 +559,18 @@ API key sent to the provider. The chat endpoint answers `503` when `AI_BASE_URL`
 
 ```python
 [
-    {"name": "gpt-oss-120b", "label": "GPT-OSS-120B", "max_output_tokens": 8192, "reasoning_effort": None},
-    {"name": "mistral-medium-3-5", "label": "Mistral Medium 3.5", "max_output_tokens": 8192, "reasoning_effort": None},
+    {
+        "name": "gpt-oss-120b",
+        "label": "GPT-OSS-120B",
+        "max_output_tokens": 8192,
+        "reasoning_effort": None,
+    },
+    {
+        "name": "mistral-medium-3-5",
+        "label": "Mistral Medium 3.5",
+        "max_output_tokens": 8192,
+        "reasoning_effort": None,
+    },
 ]
 ```
 
