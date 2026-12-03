@@ -6,6 +6,7 @@ from rdflib import BNode, Literal, URIRef
 from rdflib.namespace import RDF
 from rdflib.resource import Resource as RdfResource
 
+from udata.core.access_type.constants import AccessType, InspireLimitationCategory
 from udata.core.constants import HVD
 from udata.core.dataservices.factories import DataserviceFactory, HarvestMetadataFactory
 from udata.core.dataservices.rdf import dataservice_to_rdf
@@ -98,6 +99,26 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
 
         assert d.value(DCT.license) is None
         assert d.value(DCT.rights) == Literal("custom terms")
+
+    def test_access_rights(self):
+        """Access rights are exposed on the dataservice node"""
+        dataservice = DataserviceFactory(access_type=AccessType.OPEN)
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCT.accessRights).identifier == URIRef(AccessType.OPEN.url)
+
+    def test_access_rights_restricted(self):
+        """A restricted dataservice exposes its access rights and INSPIRE limitation"""
+        dataservice = DataserviceFactory(
+            access_type=AccessType.RESTRICTED,
+            access_type_reason_category=InspireLimitationCategory.PUBLIC_AUTHORITIES,
+        )
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCT.accessRights).identifier == URIRef(AccessType.RESTRICTED.url)
+        rights = list(d.objects(DCT.rights))
+        assert len(rights) == 1
+        assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
 
     def test_hvd_dataservice(self):
         """Test that a dataservice tagged hvd has appropriate DCAT-AP HVD properties"""

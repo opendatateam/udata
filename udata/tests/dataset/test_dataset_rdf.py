@@ -27,6 +27,7 @@ from udata.core.dataset.rdf import (
     FREQ_TERM_TO_UDATA,
     access_right_to_rdf,
     access_rights_from_rdf,
+    add_legal_info_to_rdf,
     dataset_from_rdf,
     dataset_to_rdf,
     format_from_rdf,
@@ -2175,7 +2176,7 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
         graph = Graph()
         rights = list(rights_to_rdf(dataset, graph))
         access_right = access_right_to_rdf(dataset, graph)
-        license = license_to_rdf(dataset)
+        license = license_to_rdf(dataset, graph)
 
         assert len(rights) == 0  # the license is exposed as DCT.license
         assert access_right and access_right.identifier == URIRef(AccessType.OPEN.url)
@@ -2218,14 +2219,6 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
             URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
         ) in graph
 
-    def test_license_to_rdf_without_skos_matching(self, app):
-        dataset = DatasetFactory(
-            license=LicenseFactory(title="the license title", url="https://example.com/license"),
-        )
-        license = license_to_rdf(dataset)
-
-        assert license == URIRef("https://example.com/license")
-
     def test_license_to_rdf_types_license_document_even_without_skos(self, app):
         """The license node is always typed dct:LicenseDocument (DCAT-AP 3.0 range of dct:license)"""
         dataset = DatasetFactory(
@@ -2236,8 +2229,8 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
 
         assert license == URIRef("https://example.com/license")
         assert (license, RDF.type, DCT.LicenseDocument) in graph
-        assert (license, SKOS.exactMatch, None) not in graph
-        assert (license, SKOS.narrowMatch, None) not in graph
+        assert list(graph.triples((license, SKOS.exactMatch, None))) == []
+        assert list(graph.triples((license, SKOS.narrowMatch, None))) == []
 
     def test_rights_to_rdf_with_license_without_url_and_access_type_open(self, app):
         license_without_url = LicenseFactory(url=None)
@@ -2245,7 +2238,7 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
         graph = Graph()
         rights = list(rights_to_rdf(dataset, graph))
         access_right = access_right_to_rdf(dataset, graph)
-        license = license_to_rdf(dataset)
+        license = license_to_rdf(dataset, graph)
 
         assert len(rights) == 1
         assert rights[0] == Literal(license_without_url.title)
@@ -2286,6 +2279,47 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
 
         assert len(rights) == 1
         assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
+
+    def test_add_legal_info_to_rdf_without_access_rights(self, app):
+        """The helper does not emit dct:accessRights by default (resource-like nodes)"""
+        dataset = DatasetFactory(
+            license=LicenseFactory(
+                title="the license title",
+                url="https://example.com/license",
+                skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            ),
+        )
+        graph = Graph()
+        node = graph.resource(BNode())
+        add_legal_info_to_rdf(node, dataset, graph)
+
+        assert node.value(DCT.license).identifier == URIRef("https://example.com/license")
+        assert (
+            node.value(DCT.license).identifier,
+            RDF.type,
+            DCT.LicenseDocument,
+        ) in graph
+        assert (
+            node.value(DCT.license).identifier,
+            SKOS.exactMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
+        ) in graph
+        # dct:accessRights is not emitted by default, even though the access type is set
+        assert node.value(DCT.accessRights) is None
+
+    def test_add_legal_info_to_rdf_with_access_rights(self, app):
+        """dct:accessRights is emitted when with_access_rights=True (dataservice nodes)"""
+        dataservice = DataserviceFactory(
+            license=LicenseFactory(title="custom terms", url=None),
+            access_type=AccessType.RESTRICTED,
+        )
+        graph = Graph()
+        node = graph.resource(BNode())
+        add_legal_info_to_rdf(node, dataservice, graph, with_access_rights=True)
+
+        assert node.value(DCT.accessRights).identifier == URIRef(AccessType.RESTRICTED.url)
+        assert node.value(DCT.license) is None
+        assert node.value(DCT.rights) == Literal("custom terms")
 
 
 class RdfToDatasetUtilsTest(PytestOnlyDBTestCase):

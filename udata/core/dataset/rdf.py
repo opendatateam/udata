@@ -177,24 +177,24 @@ def frequency_to_rdf(frequency: UpdateFrequency | None, graph: Graph | None = No
     return UDATA_FREQ_ID_TO_TERM.get(frequency)
 
 
-def access_right_to_rdf(dataset: Dataset, graph: Graph | None = None):
+def access_right_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None):
     """
-    Build the access rights from a dataset.
+    Build the access rights from a dataset or dataservice.
     Cardinality is 0..1 for accessRights.
     """
-    if dataset.access_type:
+    if obj.access_type:
         graph = graph or Graph(namespace_manager=namespace_manager)
-        node = graph.resource(URIRef(AccessType(dataset.access_type).url))
+        node = graph.resource(URIRef(AccessType(obj.access_type).url))
         node.set(RDF.type, DCT.RightsStatement)
         return node
 
 
-def license_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None) -> URIRef | None:
+def license_to_rdf(obj: "Dataset | Dataservice", graph: Graph) -> URIRef | None:
     """
     Build the license from a dataset or dataservice.
     Cardinality is 0..1 for license.
 
-    When a graph is provided, the license node is typed as ``dct:LicenseDocument``.
+    The license node is typed as ``dct:LicenseDocument``.
 
     When the license carries a mapping to EU Vocabularies Licence NAL concepts,
     the matching triples (skos:exactMatch / skos:narrowMatch) are added to the graph
@@ -204,13 +204,12 @@ def license_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None) -> 
     """
     if obj.license and obj.license.url:
         license = URIRef(obj.license.url)
-        if graph is not None:
-            rdf_license = graph.resource(license)
-            rdf_license.add(RDF.type, DCT.LicenseDocument)
-            if obj.license.skos_exact_match:
-                rdf_license.add(SKOS.exactMatch, URIRef(obj.license.skos_exact_match))
-            if obj.license.skos_narrow_match:
-                rdf_license.add(SKOS.narrowMatch, URIRef(obj.license.skos_narrow_match))
+        rdf_license = graph.resource(license)
+        rdf_license.add(RDF.type, DCT.LicenseDocument)
+        if obj.license.skos_exact_match:
+            rdf_license.add(SKOS.exactMatch, URIRef(obj.license.skos_exact_match))
+        if obj.license.skos_narrow_match:
+            rdf_license.add(SKOS.narrowMatch, URIRef(obj.license.skos_narrow_match))
         return license
 
 
@@ -232,6 +231,31 @@ def rights_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None):
             Literal(category.definition),
         )
         yield node
+
+
+def add_legal_info_to_rdf(
+    node: RdfResource,
+    obj: "Dataset | Dataservice",
+    graph: Graph,
+    with_access_rights: bool = False,
+) -> None:
+    """
+    Add the legal information (dct:accessRights, dct:rights, dct:license) of a
+    dataset or dataservice to an RDF node.
+
+    `dct:accessRights` is only added when explicitly requested, to preserve the
+    existing behavior of distribution-like nodes (resources, OGC services,
+    accessService distributions).
+
+    `dct:license` is 0..1 cardinality: `set` (not `add`) is used so that a
+    pre-existing license on the node is replaced rather than duplicated.
+    """
+    if with_access_rights and (access_right := access_right_to_rdf(obj, graph)):
+        node.set(DCT.accessRights, access_right)
+    for right in rights_to_rdf(obj, graph):
+        node.add(DCT.rights, right)
+    if license := license_to_rdf(obj, graph):
+        node.set(DCT.license, license)
 
 
 def owner_to_rdf(dataset: Dataset, graph: Graph | None = None) -> RdfResource | None:
@@ -286,11 +310,10 @@ def ogc_service_to_rdf(
         )
 
     if dataset:
-        for right in rights_to_rdf(dataset, graph):
-            service.add(DCT.rights, right)
-
-        if license := license_to_rdf(dataset, graph):
-            service.add(DCT.license, license)
+        # The OGC service is an access route to the dataset: it carries the dataset
+        # legal info (license + rights) but deliberately no `dct:accessRights` of its
+        # own, unlike first-class dataservices (see `add_legal_info_to_rdf`).
+        add_legal_info_to_rdf(service, dataset, graph)
 
         if dataset.contact_points:
             for contact_point, predicate in contact_points_to_rdf(dataset.contact_points, graph):
@@ -334,10 +357,7 @@ def resource_to_rdf(
     set_harvested_date(resource, r, DCT.modified, "modified_at", fallback=resource.last_modified)
     # add appropriate rights and license
     if dataset:
-        for right in rights_to_rdf(dataset, graph):
-            r.add(DCT.rights, right)
-        if license := license_to_rdf(dataset, graph):
-            r.add(DCT.license, license)
+        add_legal_info_to_rdf(r, dataset, graph)
     if resource.filesize is not None:
         r.add(DCAT.byteSize, Literal(resource.filesize))
     if resource.mime:
