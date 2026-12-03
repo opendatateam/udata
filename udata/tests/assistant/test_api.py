@@ -4,12 +4,14 @@ import json
 import logging
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
 from flask import url_for
 from flask.testing import EnvironBuilder
+from mongoengine.errors import ValidationError as MongoValidationError
 from pydantic_ai.exceptions import (
     IncompleteToolCall,
     ModelAuthenticationError,
@@ -24,12 +26,13 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
 from werkzeug.wrappers import Request
 
 from udata.core.api_token.models import ApiToken
 from udata.core.assistant import api as api_module
-from udata.core.assistant.agent import get_agent
-from udata.core.assistant.api import MAX_REQUEST_BYTES, MAX_USER_MESSAGE_CHARS
+from udata.core.assistant.agent import AIModel, default_model, get_agent
+from udata.core.assistant.api import MAX_REQUEST_BYTES, MAX_USER_MESSAGE_CHARS, usage_metadata
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.tools import MODEL_REQUEST_LIMIT
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
@@ -81,8 +84,8 @@ def sse_chunks(response):
 
 
 def agent_with_model(model=None):
-    """get_agent() with the model swapped for a TestModel."""
-    agent = get_agent()
+    """The default model's agent with the model swapped for a TestModel."""
+    agent = get_agent(default_model())
     agent.model = model or TestModel()
     return agent
 
@@ -102,6 +105,22 @@ def test_escape_untrusted_neutralizes_the_tags(text):
 )
 def test_escape_untrusted_keeps_other_text(text):
     assert api_module._escape_untrusted(text) == text
+
+
+def test_usage_metadata_counts_the_tokens_of_the_turn():
+    assert usage_metadata(RunUsage(input_tokens=1200, output_tokens=300)) == {
+        "inputTokens": 1200,
+        "outputTokens": 300,
+    }
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [RunUsage(input_tokens=1200, output_tokens=300, unmeasured_requests=1), RunUsage()],
+    ids=["a-response-omitted-it", "nothing-counted"],
+)
+def test_usage_metadata_is_none_unless_every_token_is_counted(usage):
+    assert usage_metadata(usage) is None
 
 
 class AssistantChatAPITest(PytestOnlyAPITestCase):
@@ -1074,3 +1093,183 @@ class AssistantChatDisconnectTest(PytestOnlyAPITestCase):
         release.set()
         assert elapsed < 1
         assert any("still running" in r.getMessage() for r in caplog.records)
+
+
+MODELS = [{"name": "first", "label": "First"}, {"name": "second", "label": "Second"}]
+
+
+class AssistantChatModelTest(PytestOnlyAPITestCase):
+    """The user picks one of AI_MODELS; a conversation stays on its model."""
+
+    def _chat(self, model=..., msg_id="msg-1", **extra):
+        """One turn of the PAYLOAD conversation; `model` is left out of the body by default."""
+        body = {**PAYLOAD, "messages": [user_message("Bonjour", msg_id)], **extra}
+        if model is not ...:
+            body["model"] = model
+        response = self.post(url_for("api.assistant_chat"), data=body)
+        if response.status_code == 200:
+            response.get_data()
+        return response
+
+    def _get_agent(self, mocker, model=None):
+        return mocker.patch(
+            "udata.core.assistant.api.get_agent", return_value=agent_with_model(model)
+        )
+
+    def test_the_models_are_listed(self):
+        self.app.config["AI_MODELS"] = MODELS
+        self.login()
+        response = self.get(url_for("api.assistant_models"))
+        assert response.status_code == 200
+        assert response.json == [
+            {"id": "first", "label": "First"},
+            {"id": "second", "label": "Second"},
+        ]
+
+    def test_chat_uses_the_requested_model(self, mocker):
+        self.app.config["AI_MODELS"] = MODELS
+        get_agent = self._get_agent(mocker)
+        self.login()
+        assert self._chat("second").status_code == 200
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[1]))
+
+    @pytest.mark.parametrize("model", [..., None], ids=["absent", "null"])
+    def test_a_new_conversation_without_model_uses_the_first_one(self, mocker, model):
+        self.app.config["AI_MODELS"] = MODELS
+        get_agent = self._get_agent(mocker)
+        self.login()
+        assert self._chat(model).status_code == 200
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
+        assert AssistantConversation.objects.get().ai_model == "first"
+
+    @pytest.mark.parametrize("model", [..., None], ids=["absent", "null"])
+    def test_a_conversation_without_model_in_the_request_keeps_its_own(self, mocker, model):
+        """Even when the default model changed since: AI_MODELS reordered by a deployment."""
+        self.app.config["AI_MODELS"] = list(reversed(MODELS))
+        get_agent = self._get_agent(mocker)
+        user = self.login()
+        AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="first").save()
+        assert self._chat(model).status_code == 200
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
+        assert AssistantConversation.objects.get(user=user).ai_model == "first"
+
+    @pytest.mark.parametrize(
+        "model", [..., "first", "retired"], ids=["absent", "the-default", "its-own"]
+    )
+    def test_a_conversation_whose_model_was_removed_cannot_continue(self, mocker, model):
+        self.app.config["AI_MODELS"] = MODELS
+        get_agent = self._get_agent(mocker)
+        tabular = mocker.patch("udata.core.assistant.api.TabularClient")
+        load_resource = mocker.patch("udata.core.assistant.api.load_active_resource")
+        user = self.login()
+        AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="retired").save()
+        response = self._chat(model, resource_id=str(uuid4()))
+        assert response.status_code == 409
+        assert response.json["message"] == (
+            "Cette conversation ne peut pas continuer : son modèle n'est plus proposé."
+            " Démarrez-en une nouvelle."
+        )
+        get_agent.assert_not_called()
+        tabular.assert_not_called()
+        load_resource.assert_not_called()
+
+    @pytest.mark.parametrize("model", ["third", "", 42, ["first"]])
+    def test_a_new_conversation_rejects_an_unknown_model(self, mocker, model):
+        self.app.config["AI_MODELS"] = MODELS
+        get_agent = self._get_agent(mocker)
+        tabular = mocker.patch("udata.core.assistant.api.TabularClient")
+        load_resource = mocker.patch("udata.core.assistant.api.load_active_resource")
+        self.login()
+        response = self._chat(model, resource_id=str(uuid4()))
+        assert response.status_code == 400
+        assert response.json["message"] == "Modèle inconnu pour l'assistant."
+        get_agent.assert_not_called()
+        tabular.assert_not_called()
+        load_resource.assert_not_called()
+        assert AssistantConversation.objects.count() == 0
+
+    @pytest.mark.parametrize("other_model", ["second", "third"], ids=["offered", "unknown"])
+    def test_a_conversation_keeps_its_model(self, mocker, other_model):
+        self.app.config["AI_MODELS"] = MODELS
+        get_agent = self._get_agent(mocker)
+        user = self.login()
+        assert self._chat("first").status_code == 200
+        assert AssistantConversation.objects.get(user=user).ai_model == "first"
+        get_agent.reset_mock()
+
+        other = self._chat(other_model, msg_id="msg-2")
+        assert other.status_code == 409
+        assert other.json["message"] == (
+            "Cette conversation utilise un autre modèle. Démarrez-en une nouvelle."
+        )
+        get_agent.assert_not_called()
+
+        assert self._chat("first", msg_id="msg-3").status_code == 200
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
+
+    def test_a_conversation_is_never_stored_without_its_model(self):
+        user = self.login()
+        with pytest.raises(MongoValidationError):
+            AssistantConversation(user=user, chat_id=PAYLOAD["id"]).save()
+
+    def test_a_concurrent_first_turn_keeps_the_conversation_and_its_model(self, mocker, caplog):
+        """Two first turns of one chat: the one saved first wins, the other is not kept."""
+        self.app.config["AI_MODELS"] = MODELS
+        user = self.login()
+
+        async def answer_after_a_concurrent_first_turn(messages, info):
+            AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="first").save()
+            yield "Bonjour"
+
+        self._get_agent(mocker, FunctionModel(stream_function=answer_after_a_concurrent_first_turn))
+        chunks = sse_chunks(self._chat("second"))
+        [error] = [chunk for chunk in chunks if chunk["type"] == "error"]
+        assert error["errorText"] == (
+            "Cette conversation a été poursuivie ailleurs entre-temps. Démarrez-en une nouvelle."
+        )
+        stored = AssistantConversation.objects.get(user=user)
+        assert stored.ai_model == "first"
+        assert stored.messages == []
+        [record] = [r for r in caplog.records if r.name == "udata.core.assistant.api"]
+        assert record.levelno == logging.WARNING
+
+    def test_chat_reports_the_usage_of_the_whole_turn(self, mocker, tabular):
+        """The tokens of every model request of the turn, not those of the last response."""
+        resource = ResourceFactory(title="Subventions 2025")
+        DatasetFactory(title="Aides aux communes", resources=[resource])
+        tabular.add_resource(resource.id, {"dep": "string"})
+        self._get_agent(mocker, RecordingModel(call_tools=["query_data"]))
+        user = self.login()
+        response = self._chat(resource_id=str(resource.id))
+        assert response.status_code == 200
+        chunks = sse_chunks(response)
+        types = [chunk["type"] for chunk in chunks]
+        assert types.count("message-metadata") == 1
+        assert types.index("message-metadata") < types.index("finish")
+        metadata = chunks[types.index("message-metadata")]["messageMetadata"]
+        assert "timestamp" in metadata["pydantic_ai"]
+
+        stored = AssistantConversation.objects.get(user=user).model_messages()
+        responses = [m for m in stored if isinstance(m, ModelResponse)]
+        assert len(responses) == 2  # before and after the tool call
+        input_tokens = sum(r.usage.input_tokens for r in responses)
+        output_tokens = sum(r.usage.output_tokens for r in responses)
+        assert metadata["usage"] == {"inputTokens": input_tokens, "outputTokens": output_tokens}
+
+    def test_a_turn_with_a_response_without_usage_reports_a_null_usage(self, mocker):
+        class WithoutUsage(TestModel):
+            """Streams its answers like a provider that reports no usage."""
+
+            @asynccontextmanager
+            async def request_stream(self, *args, **kwargs):
+                async with super().request_stream(*args, **kwargs) as streamed:
+                    streamed._usage_received = False
+                    yield streamed
+
+        self._get_agent(mocker, WithoutUsage())
+        self.login()
+        response = self._chat()
+        assert response.status_code == 200
+        (chunk,) = [c for c in sse_chunks(response) if c["type"] == "message-metadata"]
+        assert chunk["messageMetadata"]["usage"] is None
+        assert "timestamp" in chunk["messageMetadata"]["pydantic_ai"]

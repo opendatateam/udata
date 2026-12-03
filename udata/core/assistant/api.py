@@ -17,8 +17,9 @@ from uuid import UUID
 
 from flask import Response, current_app, request, stream_with_context
 from flask_login import current_user
+from mongoengine.errors import NotUniqueError
 from pydantic import BaseModel, ValidationError, field_validator
-from pydantic_ai import Agent, CancellationToken, RunContext
+from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, RunContext
 from pydantic_ai.capabilities import Hooks
 from pydantic_ai.exceptions import (
     AgentRunError,
@@ -41,11 +42,16 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.ui import SSE_CONTENT_TYPE
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
 from pydantic_ai.ui.vercel_ai.request_types import TextUIPart, UIMessage
-from pydantic_ai.ui.vercel_ai.response_types import AbortChunk, BaseChunk, ErrorChunk
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.ui.vercel_ai.response_types import (
+    AbortChunk,
+    BaseChunk,
+    ErrorChunk,
+    MessageMetadataChunk,
+)
+from pydantic_ai.usage import RunUsage, UsageLimits
 
-from udata.api import API, api
-from udata.core.assistant.agent import get_agent
+from udata.api import API, api, fields
+from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.prompts import language_instructions
@@ -121,6 +127,36 @@ def _stored_history(conversation: AssistantConversation) -> list[ModelMessage]:
         api.abort(409, _("This conversation can no longer be read. Start a new one."))
 
 
+class ConcurrentFirstTurn(Exception):
+    """Another first turn of the same chat saved the conversation first."""
+
+
+def _new_conversation_model(requested: str | None) -> AIModel:
+    if requested is None:
+        return default_model()
+    try:
+        return find_model(requested)
+    except UnknownModel:
+        api.abort(400, _("Unknown assistant model."))
+
+
+def _conversation_model(conversation: AssistantConversation, requested: str | None) -> AIModel:
+    """The model of the turn: the conversation's own, which a request can only confirm."""
+    try:
+        model = find_model(conversation.ai_model)
+    except UnknownModel:
+        api.abort(
+            409,
+            _(
+                "This conversation cannot continue: its model is no longer offered. Start a new one."
+            ),
+        )
+    # Keeps the stored history from mixing models, whatever the client.
+    if requested is not None and requested != model.name:
+        api.abort(409, _("This conversation uses another model. Start a new one."))
+    return model
+
+
 def _save_conversation(
     conversation: AssistantConversation,
     messages: list[ModelMessage],
@@ -128,7 +164,11 @@ def _save_conversation(
 ) -> None:
     conversation.messages = AssistantConversation.stored_messages(messages)
     conversation.subject = active.dataset if active else None
-    conversation.save()
+    try:
+        conversation.save()
+    except NotUniqueError as error:
+        # Only an insert clashes: a first turn of the same chat was saved meanwhile.
+        raise ConcurrentFirstTurn(conversation.chat_id) from error
 
 
 def _context_hook(context: str) -> Hooks:
@@ -154,10 +194,12 @@ def _context_hook(context: str) -> Hooks:
 
 
 class ChatContext(BaseModel):
-    """The ``resource_id`` and ``visualization`` of the body, outside the Vercel AI protocol."""
+    """The ``resource_id``, ``visualization`` and ``model`` the body adds to the protocol."""
 
     resource_id: UUID | None = None
     visualization: dict | None = None
+    # Only typed here: resolved once the conversation is loaded, whose own model prevails.
+    model: str | None = None
 
     @field_validator("visualization")
     @classmethod
@@ -169,16 +211,17 @@ class ChatContext(BaseModel):
         return visualization
 
 
-def _extract_context(extra: dict | None) -> tuple[str | None, dict | None]:
+def _extract_context(extra: dict | None) -> ChatContext:
     """The validated context of the body: a 400 if a field is invalid."""
     try:
         context = ChatContext.model_validate(extra or {})
     except ValidationError as error:
         if error.errors()[0]["loc"] == ("resource_id",):
             api.abort(400, _("Invalid resource_id: a resource UUID is expected."))
+        if error.errors()[0]["loc"] == ("model",):
+            api.abort(400, _("Unknown assistant model."))
         api.abort(400, _("Invalid visualization context."))
-    resource_id = str(context.resource_id) if context.resource_id else None
-    return resource_id, context.visualization
+    return context
 
 
 def _escape_untrusted(text: str) -> str:
@@ -259,15 +302,36 @@ def _error_message(error: Exception) -> str:
         return _("The AI service is temporarily unavailable. Try again later.")
     if isinstance(error, ModelContextWindowExceededError):
         return _("The conversation is too long for the assistant. Start a new one.")
+    if isinstance(error, ConcurrentFirstTurn):
+        return _("This conversation was continued elsewhere in the meantime. Start a new one.")
     return _("An error occurred while generating the response.")
+
+
+def usage_metadata(usage: RunUsage) -> dict[str, int] | None:
+    """The tokens of a turn as the AI SDK names them, None unless they are all known."""
+    # A response without usage makes the totals lower bounds: better none than a wrong one.
+    if usage.unmeasured_requests or not usage.total_tokens:
+        return None
+    return {"inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens}
 
 
 class AssistantEventStream(VercelAIEventStream):
     """Vercel AI event stream whose error and abort events carry localized messages.
 
     Raw failures ("Connection error.", provider error bodies) stay in the server logs.
+    The end-of-turn metadata also carries the turn's token usage.
     The model's raw reasoning is not streamed: the client shows only what is written for it.
     """
+
+    async def handle_run_result(self, event: AgentRunResultEvent) -> AsyncIterator[BaseChunk]:
+        usage = usage_metadata(event.result.usage)
+        async for chunk in super().handle_run_result(event):
+            if isinstance(chunk, MessageMetadataChunk):
+                # Null rather than left out: the usage is reported, as unknown.
+                chunk = MessageMetadataChunk(
+                    message_metadata={**chunk.message_metadata, "usage": usage}
+                )
+            yield chunk
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         # Configuration problems and bugs go to Sentry, provider hiccups and limits do not.
@@ -278,7 +342,7 @@ class AssistantEventStream(VercelAIEventStream):
             | ModelQuotaExceededError
             | IncompleteToolCall,
         )
-        operational = isinstance(error, AgentRunError) and not misconfigured
+        operational = isinstance(error, AgentRunError | ConcurrentFirstTurn) and not misconfigured
         level = logging.WARNING if operational else logging.ERROR
         log.log(level, "Assistant agent run failed: %s", error, exc_info=error)
         async for chunk in super().on_error(error):
@@ -391,19 +455,82 @@ def _stream_in_thread(
             log.warning("Assistant chat stream still running after the client left")
 
 
+def _missing_setting() -> str | None:
+    """The setting an enabled assistant lacks to answer, if any."""
+    for setting in ("AI_API_KEY", "AI_MODELS"):
+        if not current_app.config[setting]:
+            return setting
+    return None
+
+
+model_fields = api.model(
+    "AssistantModel",
+    {
+        "id": fields.String(
+            attribute="name", description="The identifier to send as `model` to the chat"
+        ),
+        "label": fields.String(description="The name to display to the user"),
+    },
+)
+
+
+@ns.route("/models/", endpoint="assistant_models")
+class AssistantModelsAPI(API):
+    @api.secure
+    @api.doc("assistant_models")
+    @api.marshal_list_with(model_fields)
+    def get(self):
+        """List the models offered to the user by the assistant
+
+        The first one is the default model.
+        """
+        return [AIModel.from_config(entry) for entry in current_app.config["AI_MODELS"]]
+
+
+chat_fields = api.model(
+    "AssistantChat",
+    {
+        "id": fields.String(required=True, description="The conversation id, unique per user"),
+        "messages": fields.List(
+            fields.Raw,
+            required=True,
+            description="The Vercel AI UI messages; only the user's new turn is read",
+        ),
+        "resource_id": fields.String(description="The UUID of the resource the user explores"),
+        "visualization": fields.Raw(description="The current state of the user's chart"),
+        "model": fields.String(
+            description=(
+                "The `id` of a model listed by `/assistant/models/`. Absent, the conversation's"
+                " model, or the default one for a new conversation"
+            )
+        ),
+    },
+)
+
+
 @ns.route("/chat/", endpoint="assistant_chat")
 class AssistantChatAPI(API):
     @api.secure
     @api.doc("assistant_chat")
+    @api.expect(chat_fields)
+    @api.response(400, "Invalid body, context, model or conversation id")
+    @api.response(
+        409,
+        "The conversation uses another model, its model is no longer offered,"
+        " or it can no longer be read",
+    )
+    @api.response(413, "Body or user message too long")
+    @api.response(415, "The body is not JSON")
+    @api.response(503, "The assistant is disabled or a setting is missing")
     def post(self):
         """Stream an assistant reply as Vercel AI SSE events"""
         # One byte over: werkzeug cuts a chunked body at the limit instead of refusing it.
         request.max_content_length = MAX_REQUEST_BYTES + 1
-        # Without AI_BASE_URL the assistant is off; without a key it is misconfigured.
+        # Without AI_BASE_URL the assistant is off; without a key or a model it is misconfigured.
         if not current_app.config["AI_BASE_URL"]:
             api.abort(503, _("The assistant is not available."))
-        if not current_app.config["AI_API_KEY"]:
-            log.error("Assistant enabled without an AI provider API key (AI_API_KEY)")
+        if missing := _missing_setting():
+            log.error("Assistant enabled without its %s setting", missing)
             api.abort(503, _("The assistant is not available."))
 
         # Requiring JSON blocks cross-site form posts: this API has no CSRF token.
@@ -417,26 +544,33 @@ class AssistantChatAPI(API):
             run_input = VercelAIAdapter.build_run_input(body)
         except ValidationError:
             api.abort(400, _("Invalid request body."))
-        resource_id, visualization = _extract_context(run_input.model_extra)
+        chat_context = _extract_context(run_input.model_extra)
         run_input.messages = _check_new_turn(run_input.messages)
         chat_id = run_input.id
         if not 0 < len(chat_id) <= MAX_CHAT_ID_LENGTH:
             api.abort(400, _("Invalid conversation id."))
         user = current_user._get_current_object()
-        conversation = AssistantConversation.objects(
-            user=user, chat_id=chat_id
-        ).first() or AssistantConversation(user=user, chat_id=chat_id)
+        conversation = AssistantConversation.objects(user=user, chat_id=chat_id).first()
+        if conversation is None:
+            model = _new_conversation_model(chat_context.model)
+            conversation = AssistantConversation(user=user, chat_id=chat_id, ai_model=model.name)
+        else:
+            model = _conversation_model(conversation, chat_context.model)
         message_history = _stored_history(conversation)
 
         tabular = TabularClient()
-        active = load_active_resource(resource_id, tabular) if resource_id else None
+        active = (
+            load_active_resource(str(chat_context.resource_id), tabular)
+            if chat_context.resource_id
+            else None
+        )
         deps = AssistantDeps(
             tabular=tabular,
             resource_id=active.resource.id if active else None,
             columns=active.profile.columns() if active and active.profile else None,
             profile_error=active.profile_error if active else None,
         )
-        agent = get_agent()
+        agent = get_agent(model)
         adapter = AssistantAdapter(
             agent,
             run_input,
@@ -444,7 +578,7 @@ class AssistantChatAPI(API):
             allowed_file_url_schemes=frozenset(),
             manage_message_history="server",
         )
-        context = build_context(active, visualization)
+        context = build_context(active, chat_context.visualization)
         cancellation_token = CancellationToken()
         instructions = language_instructions(get_locale())
 
