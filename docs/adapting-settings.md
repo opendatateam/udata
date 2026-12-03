@@ -76,7 +76,7 @@ The id of an existing user which will post a comment when a dataset is archived.
 
 **default**: `_('This dataset has been archived')`
 
-The title of the comment optionaly posted when a dataset is archived.
+The title of the comment optionally posted when a dataset is archived.
 NB: the content of the comment is located in `udata/templates/comments/dataset_archived.txt`.
 
 
@@ -101,7 +101,7 @@ Whether or not to allow private URLs (private IPs...) submission
 **default**: `False`
 
 Whether or not to allow local URLs (localhost...) submission.
-When developping you might need to set this to `True`.
+When developing you might need to set this to `True`.
 
 ### URLS_RESOLVE_HOSTNAME
 

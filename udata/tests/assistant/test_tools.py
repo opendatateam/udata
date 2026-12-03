@@ -87,6 +87,8 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
             yield
 
     def call(self, name, deps, **kwargs):
+        if name == "query_data":
+            kwargs.setdefault("purpose", "Comparer les doses par département")
         ctx = SimpleNamespace(deps=deps)
         return self.tools[name].function(ctx, **kwargs)
 
