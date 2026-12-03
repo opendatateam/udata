@@ -9,13 +9,14 @@ from rdflib.resource import Resource as RdfResource
 from udata.core.constants import HVD
 from udata.core.dataservices.factories import DataserviceFactory, HarvestMetadataFactory
 from udata.core.dataservices.rdf import dataservice_to_rdf
-from udata.core.dataset.factories import DatasetFactory
+from udata.core.dataset.factories import DatasetFactory, LicenseFactory
 from udata.core.dataset.models import HarvestDatasetMetadata
 from udata.rdf import (
     DCAT,
     DCATAP,
     DCT,
     HVD_LEGISLATION,
+    SKOS,
     TAG_TO_EU_HVD_CATEGORIES,
 )
 from udata.tests.api import PytestOnlyAPITestCase
@@ -61,6 +62,42 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
             URIRef(dataset.url_for(_useId=True)),
             URIRef("https://remote.example.org/datasets/1"),
         }
+
+    def test_license(self):
+        dataservice = DataserviceFactory(
+            license=LicenseFactory(
+                title="the license title",
+                url="https://example.com/license",
+                skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            )
+        )
+        d = dataservice_to_rdf(dataservice)
+        g = d.graph
+
+        license = URIRef("https://example.com/license")
+        assert d.value(DCT.license).identifier == license
+        # the license node is typed and mapped to the EU NAL through skos:exactMatch
+        assert (license, RDF.type, DCT.LicenseDocument) in g
+        assert (
+            license,
+            SKOS.exactMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
+        ) in g
+
+    def test_no_license(self):
+        dataservice = DataserviceFactory()
+        d = dataservice_to_rdf(dataservice)
+        assert d.value(DCT.license) is None
+
+    def test_license_without_url_emitted_as_rights(self):
+        """A license without a url is exposed as dct:rights, like for resources"""
+        dataservice = DataserviceFactory(
+            license=LicenseFactory(title="custom terms", url=None),
+        )
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCT.license) is None
+        assert d.value(DCT.rights) == Literal("custom terms")
 
     def test_hvd_dataservice(self):
         """Test that a dataservice tagged hvd has appropriate DCAT-AP HVD properties"""

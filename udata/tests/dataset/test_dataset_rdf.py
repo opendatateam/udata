@@ -391,7 +391,13 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         with a DCAT.accessService and appropriate DCAT-AP HVD properties
         """
         dataset = DatasetFactory(
-            resources=ResourceFactory.build_batch(3), tags=["hvd", "mobilite", "test"]
+            resources=ResourceFactory.build_batch(3),
+            tags=["hvd", "mobilite", "test"],
+            license=LicenseFactory(
+                title="the license title",
+                url="https://example.com/license",
+                skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            ),
         )
         dataset.add_badge(HVD)
         dataservice = DataserviceFactory(datasets=[dataset], tags=["hvd"])
@@ -411,6 +417,116 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
             HVD_LEGISLATION
         )
         assert dataservice_as_distribution.value(DCAT.accessService).identifier == dataservice_uri
+        # legal information: the access distribution carries the dataset license
+        license = URIRef("https://example.com/license")
+        assert dataservice_as_distribution.value(DCT.license).identifier == license
+        for distrib in d.objects(DCAT.distribution):
+            assert distrib.value(DCT.license).identifier == license
+
+    def test_resource_to_rdf_serializes_license_skos_mapping(self):
+        """SKOS license mapping is exposed through the distribution serialization path"""
+        license = LicenseFactory(
+            url="https://example.com/license",
+            skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            skos_narrow_match=(
+                "http://publications.europa.eu/resource/authority/licence/CC_BY_NC_4_0"
+            ),
+        )
+        dataset = DatasetFactory(
+            resources=[ResourceFactory(url="https://example.com/data.csv")], license=license
+        )
+        graph = Graph()
+        r = resource_to_rdf(dataset.resources[0], dataset, graph)
+        g = r.graph
+
+        assert (r.identifier, DCT.license, URIRef(license.url)) in g
+        assert (
+            URIRef(license.url),
+            RDF.type,
+            DCT.LicenseDocument,
+        ) in g
+        assert (
+            URIRef(license.url),
+            SKOS.exactMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
+        ) in g
+        assert (
+            URIRef(license.url),
+            SKOS.narrowMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_NC_4_0"),
+        ) in g
+
+    def test_dataservice_as_distribution_with_own_license(self):
+        """
+        The access distribution always carries the dataset legal information, like any
+        other distribution. The dataservice own terms of use are exposed on the
+        DataService node, not on the distribution.
+        """
+        dataset = DatasetFactory(
+            resources=ResourceFactory.build_batch(1),
+            tags=["hvd", "mobilite"],
+            license=LicenseFactory(
+                title="dataset license", url="https://example.com/dataset-license"
+            ),
+        )
+        dataset.add_badge(HVD)
+        dataservice = DataserviceFactory(
+            datasets=[dataset],
+            tags=["hvd"],
+            license=LicenseFactory(
+                title="service license", url="https://example.com/service-license"
+            ),
+        )
+        dataservice.add_badge(HVD)
+        d = dataset_to_rdf(dataset)
+        g = d.graph
+
+        service_license = URIRef("https://example.com/service-license")
+        dataset_license = URIRef("https://example.com/dataset-license")
+        dataservice_as_distribution = g.resource(next(g.subjects(DCAT.accessService)))
+        # the access distribution carries the dataset license, like any other distribution
+        assert dataservice_as_distribution.value(DCT.license).identifier == dataset_license
+        for distrib in g.subjects(RDF.type, DCAT.Distribution):
+            assert g.value(distrib, DCT.license) == dataset_license
+        assert (dataset_license, RDF.type, DCT.LicenseDocument) in g
+        assert (service_license, RDF.type, DCT.LicenseDocument) in g
+        # the dataservice own terms of use are exposed on the DataService node
+        dataservice_node = g.resource(next(g.subjects(RDF.type, DCAT.DataService)))
+        assert dataservice_node.value(DCT.license).identifier == service_license
+
+    def test_dataservice_as_distribution_with_license_without_url(self):
+        """
+        A dataservice license without a url does not mask the dataset license: the access
+        distribution still carries the dataset license. The dataservice own terms of use
+        are exposed as dct:rights on the DataService node.
+        """
+        dataset = DatasetFactory(
+            resources=ResourceFactory.build_batch(1),
+            tags=["hvd", "mobilite"],
+            license=LicenseFactory(
+                title="dataset license", url="https://example.com/dataset-license"
+            ),
+        )
+        dataset.add_badge(HVD)
+        dataservice = DataserviceFactory(
+            datasets=[dataset],
+            tags=["hvd"],
+            license=LicenseFactory(title="custom terms", url=None),
+        )
+        dataservice.add_badge(HVD)
+        d = dataset_to_rdf(dataset)
+        g = d.graph
+
+        dataset_license = URIRef("https://example.com/dataset-license")
+        dataservice_as_distribution = g.resource(next(g.subjects(DCAT.accessService)))
+        # the access distribution never loses the dataset license
+        assert dataservice_as_distribution.value(DCT.license).identifier == dataset_license
+        for distrib in g.subjects(RDF.type, DCAT.Distribution):
+            assert g.value(distrib, DCT.license) == dataset_license
+        # the dataservice own terms of use are exposed on the DataService node
+        dataservice_node = g.resource(next(g.subjects(RDF.type, DCAT.DataService)))
+        assert dataservice_node.value(DCT.rights) == Literal("custom terms")
+        assert dataservice_node.value(DCT.license) is None
 
 
 class RdfToDatasetTest(PytestOnlyDBTestCase):
@@ -2110,6 +2226,19 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
 
         assert license == URIRef("https://example.com/license")
 
+    def test_license_to_rdf_types_license_document_even_without_skos(self, app):
+        """The license node is always typed dct:LicenseDocument (DCAT-AP 3.0 range of dct:license)"""
+        dataset = DatasetFactory(
+            license=LicenseFactory(title="the license title", url="https://example.com/license"),
+        )
+        graph = Graph()
+        license = license_to_rdf(dataset, graph)
+
+        assert license == URIRef("https://example.com/license")
+        assert (license, RDF.type, DCT.LicenseDocument) in graph
+        assert (license, SKOS.exactMatch, None) not in graph
+        assert (license, SKOS.narrowMatch, None) not in graph
+
     def test_rights_to_rdf_with_license_without_url_and_access_type_open(self, app):
         license_without_url = LicenseFactory(url=None)
         dataset = DatasetFactory(license=license_without_url, access_type=AccessType.OPEN)
@@ -2145,6 +2274,18 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
         assert len(rights) == 1
         assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
         assert access_right and access_right.identifier == URIRef(AccessType.RESTRICTED.url)
+
+    def test_rights_to_rdf_with_dataservice_access_type_reason_category(self, app):
+        dataservice = DataserviceFactory(
+            license=None,
+            access_type=AccessType.RESTRICTED,
+            access_type_reason_category=InspireLimitationCategory.PUBLIC_AUTHORITIES,
+        )
+        graph = Graph()
+        rights = list(rights_to_rdf(dataservice, graph))
+
+        assert len(rights) == 1
+        assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
 
 
 class RdfToDatasetUtilsTest(PytestOnlyDBTestCase):

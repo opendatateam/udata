@@ -10,6 +10,7 @@ from collections.abc import Collection
 from datetime import UTC, date, datetime
 from fractions import Fraction
 from itertools import chain
+from typing import TYPE_CHECKING
 
 from dateutil.parser import parse as parse_dt
 from flask import current_app
@@ -69,6 +70,9 @@ from udata.utils import get_by, safe_harvest_datetime, safe_unicode, uniquify
 
 from .constants import DCAT_EXTRAS_KEY, OGC_SERVICE_FORMATS, DistanceUom, UpdateFrequency
 from .models import Checksum, Dataset, License, Resource
+
+if TYPE_CHECKING:
+    from udata.core.dataservices.models import Dataservice
 
 log = logging.getLogger(__name__)
 
@@ -185,39 +189,42 @@ def access_right_to_rdf(dataset: Dataset, graph: Graph | None = None):
         return node
 
 
-def license_to_rdf(dataset: Dataset, graph: Graph | None = None) -> URIRef | None:
+def license_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None) -> URIRef | None:
     """
-    Build the license from a dataset.
+    Build the license from a dataset or dataservice.
     Cardinality is 0..1 for license.
 
+    When a graph is provided, the license node is typed as ``dct:LicenseDocument``.
+
     When the license carries a mapping to EU Vocabularies Licence NAL concepts,
-    the matching triples (skos:exactMatch / skos:narrowMatch) are added to the graph.
+    the matching triples (skos:exactMatch / skos:narrowMatch) are added to the graph
+    as well.
 
     See also `rights_to_rdf` for license without a url.
     """
-    if dataset.license and dataset.license.url:
-        license = URIRef(dataset.license.url)
+    if obj.license and obj.license.url:
+        license = URIRef(obj.license.url)
         if graph is not None:
             rdf_license = graph.resource(license)
             rdf_license.add(RDF.type, DCT.LicenseDocument)
-            if dataset.license.skos_exact_match:
-                rdf_license.add(SKOS.exactMatch, URIRef(dataset.license.skos_exact_match))
-            if dataset.license.skos_narrow_match:
-                rdf_license.add(SKOS.narrowMatch, URIRef(dataset.license.skos_narrow_match))
+            if obj.license.skos_exact_match:
+                rdf_license.add(SKOS.exactMatch, URIRef(obj.license.skos_exact_match))
+            if obj.license.skos_narrow_match:
+                rdf_license.add(SKOS.narrowMatch, URIRef(obj.license.skos_narrow_match))
         return license
 
 
-def rights_to_rdf(dataset: Dataset, graph: Graph | None = None):
+def rights_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None):
     """
-    Build the rights from a dataset to a RdfResource.
+    Build the rights from a dataset or dataservice to a RdfResource.
     Cardinality is 0..* for rights.
     See also `license_to_rdf` for license with a url.
     """
     graph = graph or Graph(namespace_manager=namespace_manager)
-    if dataset.license and not dataset.license.url:
-        yield Literal(dataset.license.title)
-    if dataset.access_type_reason_category:
-        category = InspireLimitationCategory(dataset.access_type_reason_category)
+    if obj.license and not obj.license.url:
+        yield Literal(obj.license.title)
+    if obj.access_type_reason_category:
+        category = InspireLimitationCategory(obj.access_type_reason_category)
         node = graph.resource(URIRef(category.url))
         node.set(RDF.type, DCT.RightsStatement)
         node.set(
@@ -438,7 +445,7 @@ def dataset_to_rdf(dataset: Dataset, graph: Graph | None = None) -> RdfResource:
         for service in Dataservice.objects.filter(datasets=dataset, tags="hvd"):
             d.add(
                 DCAT.distribution,
-                dataservice_as_distribution_to_rdf(service, graph),
+                dataservice_as_distribution_to_rdf(service, graph, dataset=dataset),
             )
 
     if dataset.temporal_coverage:
