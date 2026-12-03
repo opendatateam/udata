@@ -40,6 +40,9 @@ def nofollow_callback(attrs, new=False):
     if (None, "href") not in attrs:
         return attrs
     parsed_url = urlparse(attrs[(None, "href")])
+    # mailto: links have no host to rewrite
+    if parsed_url.scheme == "mailto":
+        return attrs
     if parsed_url.netloc in ("", current_app.config["SERVER_NAME"]):
         path = parsed_url.path
         attrs[(None, "href")] = "{scheme}://{netloc}{path}{query}".format(
@@ -77,7 +80,7 @@ class UdataCleaner(bleach.Cleaner):
         )
 
 
-class UDataMarkdown(object):
+class UDataMarkdown:
     """Consistent with Flask's extensions signature."""
 
     def __init__(self, app):
@@ -99,7 +102,7 @@ class UDataMarkdown(object):
         html = cleaner.clean(html)
 
         if wrap:
-            html = '<div class="markdown">{0}</div>'.format(html.strip())
+            html = f'<div class="markdown">{html.strip()}</div>'
         # Return a `Markup` element considered as safe by Jinja.
         return Markup(html)
 

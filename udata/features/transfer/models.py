@@ -5,6 +5,7 @@ from blinker import Signal
 from mongoengine.fields import DateTimeField, GenericReferenceField, ReferenceField, StringField
 from mongoengine.signals import post_save
 
+from udata.core.owned import Owned
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
 
@@ -19,12 +20,19 @@ TRANSFER_STATUS = {
     "refused": _("Refused"),
 }
 
+# Class names rather than the classes themselves, to keep this module free of imports from
+# every transferable model. These lists are the single source of truth for what a transfer
+# accepts: the API reads them back to reject a class before it queries with it, because a
+# generic reference is only validated on save, long after that lookup ran.
+TRANSFERABLE_SUBJECTS = ["Dataset", "Reuse", "Dataservice", "Topic"]
+TRANSFER_PERSONS = ["User", "Organization"]
+
 
 class Transfer(Document):
     user = ReferenceField("User")
-    owner = GenericReferenceField(required=True)
-    recipient = GenericReferenceField(required=True)
-    subject = GenericReferenceField(required=True)
+    owner = GenericReferenceField(required=True, choices=TRANSFER_PERSONS)
+    recipient = GenericReferenceField(required=True, choices=TRANSFER_PERSONS)
+    subject = GenericReferenceField(required=True, choices=TRANSFERABLE_SUBJECTS)
     comment = StringField()
     status = StringField(choices=list(TRANSFER_STATUS), default="pending")
 
@@ -36,7 +44,6 @@ class Transfer(Document):
 
     on_create = Signal()
     after_handle = Signal()
-    after_delete = Signal()
 
     meta = {
         "indexes": [
@@ -54,12 +61,13 @@ class Transfer(Document):
         if kwargs.get("created"):
             cls.on_create.send(document)
 
-    def delete(self, *args, **kwargs):
-        """Delete the transfer and ensure after_delete signal is triggered"""
-        result = super().delete(*args, **kwargs)
-        self.after_delete.send(self)
-        return result
-
 
 # Connect the post_save signal
 post_save.connect(Transfer.post_save, sender=Transfer)
+
+
+@Owned.on_owner_change.connect
+def drop_pending_transfers_on_owner_change(document, previous, **kwargs):
+    """A transfer is offered by the owner at the time of the request: once the subject has
+    changed hands, accepting it would take the subject from its new owner without consent."""
+    Transfer.objects(subject=document, status="pending").delete()

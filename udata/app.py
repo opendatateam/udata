@@ -69,11 +69,10 @@ class UDataApp(Flask):
             return send_static(self.static_folder, filename, cache_timeout=cache_timeout)
 
         # Handle aliases
-        for prefix, directory in self.config.get("STATIC_DIRS", tuple()):
+        for prefix, directory in self.config.get("STATIC_DIRS", ()):
             if filename.startswith(prefix):
                 real_filename = filename[len(prefix) :]
-                if real_filename.startswith("/"):
-                    real_filename = real_filename[1:]
+                real_filename = real_filename.removeprefix("/")
                 if isfile(join(directory, real_filename)):
                     return send_static(directory, real_filename, cache_timeout=cache_timeout)
         abort(404)
@@ -82,7 +81,7 @@ class UDataApp(Flask):
         # Make exception/HTTPError available for context processors
         if "error" not in g:
             g.error = e
-        return super(UDataApp, self).handle_http_exception(e)
+        return super().handle_http_exception(e)
 
     def register_blueprint(self, blueprint, **kwargs):
         if blueprint.name in self.blueprints:
@@ -93,7 +92,7 @@ class UDataApp(Flask):
 
         if blueprint.has_static_folder and "url_prefix" in kwargs:
             self.static_prefixes[blueprint.name] = kwargs["url_prefix"]
-        return super(UDataApp, self).register_blueprint(blueprint, **kwargs)
+        return super().register_blueprint(blueprint, **kwargs)
 
 
 class Blueprint(BaseBlueprint):
@@ -125,7 +124,7 @@ class UdataJsonProvider(DefaultJSONProvider):
 
     @staticmethod
     def default(obj):
-        if isinstance(obj, BaseDocument) or isinstance(obj, EmbeddedDocument):
+        if isinstance(obj, (BaseDocument, EmbeddedDocument)):
             return json_util._json_convert(obj.to_mongo())
         elif isinstance(obj, bson.ObjectId):
             return str(obj)
@@ -133,6 +132,14 @@ class UdataJsonProvider(DefaultJSONProvider):
             return obj.isoformat()
 
         return super(UdataJsonProvider, UdataJsonProvider).default(obj)
+
+    def loads(self, s, **kwargs):
+        # Nesting deep enough to exhaust the stack is invalid JSON, not a server error:
+        # request.get_json() then answers 400, or None when silent (Flask-Security).
+        try:
+            return super().loads(s, **kwargs)
+        except RecursionError as error:
+            raise ValueError("JSON nested too deeply") from error
 
 
 # These loggers are very verbose
@@ -208,13 +215,13 @@ def register_extensions(app):
         i18n,
         mail,
         mongo,
-        notifications,  # noqa
         routing,
         search,
         sentry,
         tasks,
     )
     from udata.auth import proconnect
+    from udata.geopf import auth as geopf_auth
 
     cors.init_app(app)
     tasks.init_app(app)
@@ -228,6 +235,7 @@ def register_extensions(app):
     search.init_app(app)
     sentry.init_app(app)
     proconnect.init_app(app)
+    geopf_auth.init_app(app)
 
     app.after_request(return_404_html_if_requested)
     app.register_error_handler(NotFound, page_not_found)

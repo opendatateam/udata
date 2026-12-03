@@ -1,10 +1,8 @@
 import logging
-from datetime import datetime, timezone
-from typing import List, Optional, Tuple
+from datetime import UTC, datetime
 
 from elasticsearch import Elasticsearch
-from elasticsearch.exceptions import NotFoundError
-from elasticsearch_dsl import (
+from elasticsearch.dsl import (
     Date,
     Document,
     Float,
@@ -12,11 +10,13 @@ from elasticsearch_dsl import (
     Keyword,
     Text,
     analyzer,
+    char_filter,
     query,
     token_filter,
     tokenizer,
 )
-from elasticsearch_dsl.connections import connections
+from elasticsearch.dsl.connections import connections
+from elasticsearch.exceptions import NotFoundError
 
 from udata_search_service.entities import (
     Dataservice,
@@ -53,9 +53,28 @@ french_synonym = token_filter(
 )
 
 
+# Join a dotted acronym before the stop filter sees it. Otherwise C.C.A.S. is split
+# into c/c/a/s, _french_ drops c and s, and the query is the leftover letter "a".
+# Each "X." is its own match, so one pass turns C.C.A.S. and M.E.N. into CCAS and MEN.
+# Digits are not letters, so 2.5 and PM2.5 stay as they are.
+glue_acronyms = char_filter(
+    "glue_acronyms",
+    type="pattern_replace",
+    pattern=r"(?<!\p{L})(\p{L})[._]+(?=\p{L}(?!\p{L}))",
+    replacement="$1",
+)
+# A dot or underscore between longer words becomes a space (data.gouv, data_gouv).
+# Both sides need two letters, so a single-letter acronym is left for glue_acronyms.
+punct_to_space = char_filter(
+    "punct_to_space",
+    type="pattern_replace",
+    pattern=r"(?<=\p{L}{2})[._]+(?=\p{L}{2})",
+    replacement=" ",
+)
 dgv_analyzer = analyzer(
     "french_dgv",
     tokenizer=tokenizer("icu_tokenizer"),
+    char_filter=[glue_acronyms, punct_to_space],
     filter=["icu_folding", french_elision, french_synonym, french_stemmer, french_stop],
 )
 
@@ -73,7 +92,7 @@ class IndexDocument(Document):
         pattern = alias + "-*"
 
         log.info(f"Saving template {alias} on the following pattern: {pattern}")
-        index_template = cls._index.as_template(alias, pattern)
+        index_template = cls._index.as_composable_template(alias, pattern)
         index_template.save()
 
         if not cls._index.exists():
@@ -131,6 +150,9 @@ class SearchableTopic(IndexDocument):
     nb_datasets = Integer()
     nb_reuses = Integer()
     nb_dataservices = Integer()
+    elements_titles = Text(analyzer=dgv_analyzer)
+    elements_descriptions = Text(analyzer=dgv_analyzer)
+    elements_tags = Keyword(multi=True)
 
 
 class SearchableDiscussion(IndexDocument):
@@ -233,6 +255,7 @@ class SearchableDataset(IndexDocument):
     temporal_coverage_end = Date()
     granularity = Keyword()
     geozones = Keyword(multi=True)
+    geozones_detected = Keyword(multi=True)
     description = Text(analyzer=dgv_analyzer)
     organization = Keyword()
     organization_name = Text(analyzer=dgv_analyzer, fields={"keyword": Keyword()})
@@ -275,7 +298,7 @@ class ElasticClient:
         Create templates based on Document mappings and map patterns.
         Create time-based index matchin the template patterns.
         """
-        suffix_name = "-" + datetime.now(timezone.utc).strftime("%Y-%m-%d-%H-%M")
+        suffix_name = "-" + datetime.now(UTC).strftime("%Y-%m-%d-%H-%M")
 
         for index_document in ALL_DOCUMENT_CLASSES:
             index_document.init_index(self.es, suffix_name)
@@ -290,30 +313,30 @@ class ElasticClient:
     def delete_index(self, index_document: IndexDocument):
         index_document.delete_indices(self.es)
 
-    def index_organization(self, to_index: Organization, index: str = None) -> None:
+    def index_organization(self, to_index: Organization, index: str | None = None) -> None:
         SearchableOrganization(meta={"id": to_index.id}, **to_index.to_dict()).save(
             skip_empty=False, index=index
         )
 
-    def index_dataset(self, to_index: Dataset, index: str = None) -> None:
+    def index_dataset(self, to_index: Dataset, index: str | None = None) -> None:
         data = to_index.to_dict()
         if data.get("organization") and data.get("organization_name"):
             data["organization_with_id"] = f"{data['organization']}|{data['organization_name']}"
         SearchableDataset(meta={"id": to_index.id}, **data).save(skip_empty=False, index=index)
 
-    def index_reuse(self, to_index: Reuse, index: str = None) -> None:
+    def index_reuse(self, to_index: Reuse, index: str | None = None) -> None:
         data = to_index.to_dict()
         if data.get("organization") and data.get("organization_name"):
             data["organization_with_id"] = f"{data['organization']}|{data['organization_name']}"
         SearchableReuse(meta={"id": to_index.id}, **data).save(skip_empty=False, index=index)
 
-    def index_dataservice(self, to_index: Dataservice, index: str = None) -> None:
+    def index_dataservice(self, to_index: Dataservice, index: str | None = None) -> None:
         data = to_index.to_dict()
         if data.get("organization") and data.get("organization_name"):
             data["organization_with_id"] = f"{data['organization']}|{data['organization_name']}"
         SearchableDataservice(meta={"id": to_index.id}, **data).save(skip_empty=False, index=index)
 
-    def index_topic(self, to_index: Topic, index: str = None) -> None:
+    def index_topic(self, to_index: Topic, index: str | None = None) -> None:
         data = to_index.to_dict()
         if data.get("organization") and data.get("organization_name"):
             data["organization_with_id"] = f"{data['organization']}|{data['organization_name']}"
@@ -325,8 +348,8 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
-    ) -> Tuple[int, List[dict], dict]:
+        sort: str | None = None,
+    ) -> tuple[int, list[dict], dict]:
         search = SearchableOrganization.search()
 
         post_filters = []
@@ -383,7 +406,7 @@ class ElasticClient:
             )
 
         search.aggs.bucket("producer_type", "terms", field="producer_type", size=50)
-        search.aggs.metric("total_count", "cardinality", field="_id")
+        search.aggs.bucket("total_count", "filter", filter=query.MatchAll())
 
         if post_filters:
             search = search.post_filter(query.Bool(must=post_filters))
@@ -405,7 +428,7 @@ class ElasticClient:
         facets = {}
         if hasattr(response, "aggregations"):
             total_count = (
-                int(response.aggregations.total_count.value)
+                response.aggregations.total_count.doc_count
                 if hasattr(response.aggregations, "total_count")
                 else 0
             )
@@ -426,8 +449,8 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
-    ) -> Tuple[int, List[dict], dict]:
+        sort: str | None = None,
+    ) -> tuple[int, list[dict], dict]:
         search = SearchableTopic.search()
 
         last_update_range_mapping = {
@@ -483,7 +506,15 @@ class ElasticClient:
                         query=query_text,
                         type="most_fields",
                         operator="and",
-                        fields=["id^5", "name^10", "description^4", "tags^3"],
+                        fields=[
+                            "id^8",
+                            "name^10",
+                            "description^6",
+                            "tags^5",
+                            "elements_titles^4",
+                            "elements_descriptions^3",
+                            "elements_tags^2",
+                        ],
                         fuzziness="AUTO:4,6",
                     )
                 ],
@@ -504,10 +535,9 @@ class ElasticClient:
                 "tag_filtered", "filter", filter=query.Bool(must=tag_filters)
             )
             tag_agg.bucket("tag", "terms", field="tags", size=50)
-            tag_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("tag", "terms", field="tags", size=50)
-            search.aggs.metric("tag_total", "cardinality", field="_id")
+            search.aggs.bucket("tag_total", "filter", filter=query.MatchAll())
 
         org_filters = get_filters_except("organization_id_with_name")
         if org_filters:
@@ -517,12 +547,11 @@ class ElasticClient:
             org_agg.bucket(
                 "organization_id_with_name", "terms", field="organization_with_id", size=50
             )
-            org_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket(
                 "organization_id_with_name", "terms", field="organization_with_id", size=50
             )
-            search.aggs.metric("organization_id_with_name_total", "cardinality", field="_id")
+            search.aggs.bucket("organization_id_with_name_total", "filter", filter=query.MatchAll())
 
         producer_filters = get_filters_except("producer_type")
         if producer_filters:
@@ -530,10 +559,9 @@ class ElasticClient:
                 "producer_type_filtered", "filter", filter=query.Bool(must=producer_filters)
             )
             producer_agg.bucket("producer_type", "terms", field="producer_type", size=50)
-            producer_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("producer_type", "terms", field="producer_type", size=50)
-            search.aggs.metric("producer_type_total", "cardinality", field="_id")
+            search.aggs.bucket("producer_type_total", "filter", filter=query.MatchAll())
 
         last_update_filters = get_filters_except("last_update_range")
         if last_update_filters:
@@ -550,7 +578,6 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            last_update_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket(
                 "last_update",
@@ -562,7 +589,7 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            search.aggs.metric("last_update_total", "cardinality", field="_id")
+            search.aggs.bucket("last_update_total", "filter", filter=query.MatchAll())
 
         post_filters = []
         for key, value in filter_dict.items():
@@ -617,9 +644,7 @@ class ElasticClient:
                             {"name": bucket.key, "count": bucket.doc_count}
                             for bucket in getattr(filtered_agg, facet_name).buckets
                         ]
-                        total_count = (
-                            int(filtered_agg.total.value) if hasattr(filtered_agg, "total") else 0
-                        )
+                        total_count = filtered_agg.doc_count
                         facets[facet_name] = [{"name": "all", "count": total_count}] + buckets
                 elif hasattr(response.aggregations, facet_name):
                     buckets = [
@@ -627,7 +652,7 @@ class ElasticClient:
                         for bucket in getattr(response.aggregations, facet_name).buckets
                     ]
                     total_count = (
-                        int(getattr(response.aggregations, total_name).value)
+                        getattr(response.aggregations, total_name).doc_count
                         if hasattr(response.aggregations, total_name)
                         else 0
                     )
@@ -641,8 +666,8 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
-    ) -> Tuple[int, List[dict], dict]:
+        sort: str | None = None,
+    ) -> tuple[int, list[dict], dict]:
         search = SearchableDataset.search()
 
         last_update_range_mapping = {
@@ -668,8 +693,14 @@ class ElasticClient:
             "other": [],
         }
 
+        geozone_fields = ["geozones"]
+        if filters.get("include_detected_geozones"):
+            geozone_fields.append("geozones_detected")
+
         for key, value in filters.items():
-            if key == "temporal_coverage_start":
+            if key == "include_detected_geozones":
+                continue
+            elif key == "temporal_coverage_start":
                 filter_dict["other"].append(
                     query.Q("range", temporal_coverage_start={"lte": value})
                 )
@@ -683,8 +714,14 @@ class ElasticClient:
             elif key == "tags":
                 tag_filters = [query.Q("term", tags=tag) for tag in value]
                 filter_dict["other"].append(query.Bool(must=tag_filters))
-            elif key in ["license", "format", "schema", "geozones", "granularity", "badges"]:
-                filter_key = {"geozones": "geozone", "badges": "badge"}.get(key, key)
+            elif key == "geozones":
+                values = value if isinstance(value, list) else [value]
+                filter_dict["geozone"] = query.Bool(
+                    should=[query.Q("terms", **{field: values}) for field in geozone_fields],
+                    minimum_should_match=1,
+                )
+            elif key in ["license", "format", "schema", "granularity", "badges"]:
+                filter_key = {"badges": "badge"}.get(key, key)
                 if isinstance(value, list):
                     list_filters = [query.Q("term", **{key: v}) for v in value]
                     filter_dict[filter_key] = query.Bool(
@@ -703,7 +740,7 @@ class ElasticClient:
                     list_filters = [query.Q("term", organization=v) for v in value]
                     filter_dict[key] = query.Bool(should=list_filters, minimum_should_match=1)
                 else:
-                    filter_dict[key] = query.Q("term", **{"organization": value})
+                    filter_dict[key] = query.Q("term", organization=value)
             elif key in ["format_family", "access_type", "producer_type", "tag"]:
                 filter_dict[key] = query.Q("term", **{key: value})
             else:
@@ -823,10 +860,9 @@ class ElasticClient:
                 "format_family_filtered", "filter", filter=query.Bool(must=format_filters)
             )
             format_agg.bucket("format_family", "terms", field="format_family", size=50)
-            format_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("format_family", "terms", field="format_family", size=50)
-            search.aggs.metric("format_family_total", "cardinality", field="_id")
+            search.aggs.bucket("format_family_total", "filter", filter=query.MatchAll())
 
         access_filters = get_filters_except("access_type")
         if access_filters:
@@ -834,10 +870,9 @@ class ElasticClient:
                 "access_type_filtered", "filter", filter=query.Bool(must=access_filters)
             )
             access_agg.bucket("access_type", "terms", field="access_type", size=50)
-            access_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("access_type", "terms", field="access_type", size=50)
-            search.aggs.metric("access_type_total", "cardinality", field="_id")
+            search.aggs.bucket("access_type_total", "filter", filter=query.MatchAll())
 
         producer_filters = get_filters_except("producer_type")
         if producer_filters:
@@ -845,10 +880,9 @@ class ElasticClient:
                 "producer_type_filtered", "filter", filter=query.Bool(must=producer_filters)
             )
             producer_agg.bucket("producer_type", "terms", field="producer_type", size=50)
-            producer_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("producer_type", "terms", field="producer_type", size=50)
-            search.aggs.metric("producer_type_total", "cardinality", field="_id")
+            search.aggs.bucket("producer_type_total", "filter", filter=query.MatchAll())
 
         org_name_filters = get_filters_except("organization_id_with_name")
         if org_name_filters:
@@ -860,12 +894,11 @@ class ElasticClient:
             org_name_agg.bucket(
                 "organization_id_with_name", "terms", field="organization_with_id", size=50
             )
-            org_name_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket(
                 "organization_id_with_name", "terms", field="organization_with_id", size=50
             )
-            search.aggs.metric("organization_id_with_name_total", "cardinality", field="_id")
+            search.aggs.bucket("organization_id_with_name_total", "filter", filter=query.MatchAll())
 
         last_update_filters = get_filters_except("last_update_range")
         if last_update_filters:
@@ -882,7 +915,6 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            last_update_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket(
                 "last_update",
@@ -894,7 +926,7 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            search.aggs.metric("last_update_total", "cardinality", field="_id")
+            search.aggs.bucket("last_update_total", "filter", filter=query.MatchAll())
 
         tag_filters = get_filters_except("tag")
         if tag_filters:
@@ -902,10 +934,9 @@ class ElasticClient:
                 "tag_filtered", "filter", filter=query.Bool(must=tag_filters)
             )
             tag_agg.bucket("tag", "terms", field="tags", size=50)
-            tag_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("tag", "terms", field="tags", size=50)
-            search.aggs.metric("tag_total", "cardinality", field="_id")
+            search.aggs.bucket("tag_total", "filter", filter=query.MatchAll())
 
         license_filters = get_filters_except("license")
         if license_filters:
@@ -913,10 +944,9 @@ class ElasticClient:
                 "license_filtered", "filter", filter=query.Bool(must=license_filters)
             )
             license_agg.bucket("license", "terms", field="license", size=50)
-            license_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("license", "terms", field="license", size=50)
-            search.aggs.metric("license_total", "cardinality", field="_id")
+            search.aggs.bucket("license_total", "filter", filter=query.MatchAll())
 
         format_filters = get_filters_except("format")
         if format_filters:
@@ -924,10 +954,9 @@ class ElasticClient:
                 "format_filtered", "filter", filter=query.Bool(must=format_filters)
             )
             format_agg.bucket("format", "terms", field="format", size=50)
-            format_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("format", "terms", field="format", size=50)
-            search.aggs.metric("format_total", "cardinality", field="_id")
+            search.aggs.bucket("format_total", "filter", filter=query.MatchAll())
 
         schema_filters = get_filters_except("schema")
         if schema_filters:
@@ -935,10 +964,9 @@ class ElasticClient:
                 "schema_filtered", "filter", filter=query.Bool(must=schema_filters)
             )
             schema_agg.bucket("schema", "terms", field="schema", size=50)
-            schema_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("schema", "terms", field="schema", size=50)
-            search.aggs.metric("schema_total", "cardinality", field="_id")
+            search.aggs.bucket("schema_total", "filter", filter=query.MatchAll())
 
         geozone_filters = get_filters_except("geozone")
         if geozone_filters:
@@ -946,10 +974,9 @@ class ElasticClient:
                 "geozone_filtered", "filter", filter=query.Bool(must=geozone_filters)
             )
             geozone_agg.bucket("geozone", "terms", field="geozones", size=50)
-            geozone_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("geozone", "terms", field="geozones", size=50)
-            search.aggs.metric("geozone_total", "cardinality", field="_id")
+            search.aggs.bucket("geozone_total", "filter", filter=query.MatchAll())
 
         granularity_filters = get_filters_except("granularity")
         if granularity_filters:
@@ -957,10 +984,9 @@ class ElasticClient:
                 "granularity_filtered", "filter", filter=query.Bool(must=granularity_filters)
             )
             granularity_agg.bucket("granularity", "terms", field="granularity", size=50)
-            granularity_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("granularity", "terms", field="granularity", size=50)
-            search.aggs.metric("granularity_total", "cardinality", field="_id")
+            search.aggs.bucket("granularity_total", "filter", filter=query.MatchAll())
 
         badge_filters = get_filters_except("badge")
         if badge_filters:
@@ -968,10 +994,9 @@ class ElasticClient:
                 "badge_filtered", "filter", filter=query.Bool(must=badge_filters)
             )
             badge_agg.bucket("badge", "terms", field="badges", size=50)
-            badge_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("badge", "terms", field="badges", size=50)
-            search.aggs.metric("badge_total", "cardinality", field="_id")
+            search.aggs.bucket("badge_total", "filter", filter=query.MatchAll())
 
         topics_filters = get_filters_except("topics")
         if topics_filters:
@@ -979,10 +1004,9 @@ class ElasticClient:
                 "topics_filtered", "filter", filter=query.Bool(must=topics_filters)
             )
             topics_agg.bucket("topics", "terms", field="topics", size=50)
-            topics_agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket("topics", "terms", field="topics", size=50)
-            search.aggs.metric("topics_total", "cardinality", field="_id")
+            search.aggs.bucket("topics_total", "filter", filter=query.MatchAll())
 
         post_filters = []
         for key, value in filter_dict.items():
@@ -1038,9 +1062,7 @@ class ElasticClient:
                             {"name": bucket.key, "count": bucket.doc_count}
                             for bucket in getattr(filtered_agg, facet_name).buckets
                         ]
-                        total_count = (
-                            int(filtered_agg.total.value) if hasattr(filtered_agg, "total") else 0
-                        )
+                        total_count = filtered_agg.doc_count
                         facets[facet_name] = [{"name": "all", "count": total_count}] + buckets
                 elif hasattr(response.aggregations, facet_name):
                     buckets = [
@@ -1048,7 +1070,7 @@ class ElasticClient:
                         for bucket in getattr(response.aggregations, facet_name).buckets
                     ]
                     total_count = (
-                        int(getattr(response.aggregations, total_name).value)
+                        getattr(response.aggregations, total_name).doc_count
                         if hasattr(response.aggregations, total_name)
                         else 0
                     )
@@ -1062,8 +1084,8 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
-    ) -> Tuple[int, List[dict], dict]:
+        sort: str | None = None,
+    ) -> tuple[int, list[dict], dict]:
         search = SearchableReuse.search()
 
         last_update_range_mapping = {
@@ -1239,10 +1261,9 @@ class ElasticClient:
                     f"{agg_name}_filtered", "filter", filter=query.Bool(must=f)
                 )
                 agg.bucket(agg_name, "terms", field=es_field, size=50)
-                agg.metric("total", "cardinality", field="_id")
             else:
                 search.aggs.bucket(agg_name, "terms", field=es_field, size=50)
-                search.aggs.metric(f"{agg_name}_total", "cardinality", field="_id")
+                search.aggs.bucket(f"{agg_name}_total", "filter", filter=query.MatchAll())
 
         f = get_filters_except("last_update_range")
         if f:
@@ -1257,7 +1278,6 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket(
                 "last_update",
@@ -1269,7 +1289,7 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            search.aggs.metric("last_update_total", "cardinality", field="_id")
+            search.aggs.bucket("last_update_total", "filter", filter=query.MatchAll())
 
         post_filters = []
         for k in [
@@ -1314,7 +1334,7 @@ class ElasticClient:
                 buckets = [
                     {"name": b.key, "count": b.doc_count} for b in getattr(fa, agg_name).buckets
                 ]
-                total = int(fa.total.value) if hasattr(fa, "total") else 0
+                total = fa.doc_count
                 facets[agg_name] = [{"name": "all", "count": total}] + buckets
 
             elif hasattr(response.aggregations, agg_name):
@@ -1323,7 +1343,7 @@ class ElasticClient:
                     for b in getattr(response.aggregations, agg_name).buckets
                 ]
                 total = (
-                    int(getattr(response.aggregations, total_name).value)
+                    getattr(response.aggregations, total_name).doc_count
                     if hasattr(response.aggregations, total_name)
                     else 0
                 )
@@ -1332,7 +1352,7 @@ class ElasticClient:
         if hasattr(response.aggregations, "last_update_filtered"):
             fa = response.aggregations.last_update_filtered
             buckets = [{"name": b.key, "count": b.doc_count} for b in fa.last_update.buckets]
-            total = int(fa.total.value) if hasattr(fa, "total") else 0
+            total = fa.doc_count
             facets["last_update"] = [{"name": "all", "count": total}] + buckets
         elif hasattr(response.aggregations, "last_update"):
             buckets = [
@@ -1340,7 +1360,7 @@ class ElasticClient:
                 for b in response.aggregations.last_update.buckets
             ]
             total = (
-                int(response.aggregations.last_update_total.value)
+                response.aggregations.last_update_total.doc_count
                 if hasattr(response.aggregations, "last_update_total")
                 else 0
             )
@@ -1354,7 +1374,7 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
+        sort: str | None = None,
     ):
         search = SearchableDataservice.search()
 
@@ -1525,10 +1545,9 @@ class ElasticClient:
                     f"{agg_name}_filtered", "filter", filter=query.Bool(must=f)
                 )
                 agg.bucket(agg_name, "terms", field=es_field, size=50)
-                agg.metric("total", "cardinality", field="_id")
             else:
                 search.aggs.bucket(agg_name, "terms", field=es_field, size=50)
-                search.aggs.metric(f"{agg_name}_total", "cardinality", field="_id")
+                search.aggs.bucket(f"{agg_name}_total", "filter", filter=query.MatchAll())
 
         # last_update facet
         f = get_filters_except("last_update_range")
@@ -1544,7 +1563,6 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            agg.metric("total", "cardinality", field="_id")
         else:
             search.aggs.bucket(
                 "last_update",
@@ -1556,7 +1574,7 @@ class ElasticClient:
                     {"key": "last_3_years", "from": "now-3y/d"},
                 ],
             )
-            search.aggs.metric("last_update_total", "cardinality", field="_id")
+            search.aggs.bucket("last_update_total", "filter", filter=query.MatchAll())
 
         post_filters = []
         for k in [
@@ -1592,7 +1610,7 @@ class ElasticClient:
                 buckets = [
                     {"name": b.key, "count": b.doc_count} for b in getattr(fa, agg_name).buckets
                 ]
-                total = int(fa.total.value) if hasattr(fa, "total") else 0
+                total = fa.doc_count
                 facets[agg_name] = [{"name": "all", "count": total}] + buckets
             elif hasattr(response.aggregations, agg_name):
                 buckets = [
@@ -1600,7 +1618,7 @@ class ElasticClient:
                     for b in getattr(response.aggregations, agg_name).buckets
                 ]
                 total = (
-                    int(getattr(response.aggregations, total_name).value)
+                    getattr(response.aggregations, total_name).doc_count
                     if hasattr(response.aggregations, total_name)
                     else 0
                 )
@@ -1609,7 +1627,7 @@ class ElasticClient:
         if hasattr(response.aggregations, "last_update_filtered"):
             fa = response.aggregations.last_update_filtered
             buckets = [{"name": b.key, "count": b.doc_count} for b in fa.last_update.buckets]
-            total = int(fa.total.value) if hasattr(fa, "total") else 0
+            total = fa.doc_count
             facets["last_update"] = [{"name": "all", "count": total}] + buckets
         elif hasattr(response.aggregations, "last_update"):
             buckets = [
@@ -1617,7 +1635,7 @@ class ElasticClient:
                 for b in response.aggregations.last_update.buckets
             ]
             total = (
-                int(response.aggregations.last_update_total.value)
+                response.aggregations.last_update_total.doc_count
                 if hasattr(response.aggregations, "last_update_total")
                 else 0
             )
@@ -1625,72 +1643,72 @@ class ElasticClient:
 
         return results_number, res, facets
 
-    def find_one_organization(self, organization_id: str) -> Optional[dict]:
+    def find_one_organization(self, organization_id: str) -> dict | None:
         try:
             return SearchableOrganization.get(id=organization_id).to_dict()
         except NotFoundError:
             return None
 
-    def find_one_dataset(self, dataset_id: str) -> Optional[dict]:
+    def find_one_dataset(self, dataset_id: str) -> dict | None:
         try:
             return SearchableDataset.get(id=dataset_id).to_dict()
         except NotFoundError:
             return None
 
-    def find_one_reuse(self, reuse_id: str) -> Optional[dict]:
+    def find_one_reuse(self, reuse_id: str) -> dict | None:
         try:
             return SearchableReuse.get(id=reuse_id).to_dict()
         except NotFoundError:
             return None
 
-    def find_one_dataservice(self, dataservice_id: str) -> Optional[dict]:
+    def find_one_dataservice(self, dataservice_id: str) -> dict | None:
         try:
             return SearchableDataservice.get(id=dataservice_id).to_dict()
         except NotFoundError:
             return None
 
-    def find_one_topic(self, topic_id: str) -> Optional[dict]:
+    def find_one_topic(self, topic_id: str) -> dict | None:
         try:
             return SearchableTopic.get(id=topic_id).to_dict()
         except NotFoundError:
             return None
 
-    def delete_one_organization(self, organization_id: str) -> Optional[str]:
+    def delete_one_organization(self, organization_id: str) -> str | None:
         try:
             SearchableOrganization.get(id=organization_id).delete()
             return organization_id
         except NotFoundError:
             return None
 
-    def delete_one_dataset(self, dataset_id: str) -> Optional[str]:
+    def delete_one_dataset(self, dataset_id: str) -> str | None:
         try:
             SearchableDataset.get(id=dataset_id).delete()
             return dataset_id
         except NotFoundError:
             return None
 
-    def delete_one_reuse(self, reuse_id: str) -> Optional[str]:
+    def delete_one_reuse(self, reuse_id: str) -> str | None:
         try:
             SearchableReuse.get(id=reuse_id).delete()
             return reuse_id
         except NotFoundError:
             return None
 
-    def delete_one_dataservice(self, dataservice_id: str) -> Optional[str]:
+    def delete_one_dataservice(self, dataservice_id: str) -> str | None:
         try:
             SearchableDataservice.get(id=dataservice_id).delete()
             return dataservice_id
         except NotFoundError:
             return None
 
-    def delete_one_topic(self, topic_id: str) -> Optional[str]:
+    def delete_one_topic(self, topic_id: str) -> str | None:
         try:
             SearchableTopic.get(id=topic_id).delete()
             return topic_id
         except NotFoundError:
             return None
 
-    def index_discussion(self, to_index: Discussion, index: str = None) -> None:
+    def index_discussion(self, to_index: Discussion, index: str | None = None) -> None:
         SearchableDiscussion(meta={"id": to_index.id}, **to_index.to_dict()).save(
             skip_empty=False, index=index
         )
@@ -1701,8 +1719,8 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
-    ) -> Tuple[int, List[dict], dict]:
+        sort: str | None = None,
+    ) -> tuple[int, list[dict], dict]:
         search = SearchableDiscussion.search()
 
         last_update_range_mapping = {
@@ -1751,7 +1769,7 @@ class ElasticClient:
                 {"key": "last_3_years", "from": "now-3y/d"},
             ],
         )
-        search.aggs.metric("total_count", "cardinality", field="_id")
+        search.aggs.bucket("total_count", "filter", filter=query.MatchAll())
 
         if post_filters:
             search = search.post_filter(query.Bool(must=post_filters))
@@ -1773,7 +1791,7 @@ class ElasticClient:
         facets = {}
         if hasattr(response, "aggregations"):
             total_count = (
-                int(response.aggregations.total_count.value)
+                response.aggregations.total_count.doc_count
                 if hasattr(response.aggregations, "total_count")
                 else 0
             )
@@ -1788,20 +1806,20 @@ class ElasticClient:
 
         return results_number, res, facets
 
-    def find_one_discussion(self, discussion_id: str) -> Optional[dict]:
+    def find_one_discussion(self, discussion_id: str) -> dict | None:
         try:
             return SearchableDiscussion.get(id=discussion_id).to_dict()
         except NotFoundError:
             return None
 
-    def delete_one_discussion(self, discussion_id: str) -> Optional[str]:
+    def delete_one_discussion(self, discussion_id: str) -> str | None:
         try:
             SearchableDiscussion.get(id=discussion_id).delete()
             return discussion_id
         except NotFoundError:
             return None
 
-    def index_post(self, to_index: Post, index: str = None) -> None:
+    def index_post(self, to_index: Post, index: str | None = None) -> None:
         SearchablePost(meta={"id": to_index.id}, **to_index.to_dict()).save(
             skip_empty=False, index=index
         )
@@ -1812,8 +1830,8 @@ class ElasticClient:
         offset: int,
         page_size: int,
         filters: dict,
-        sort: Optional[str] = None,
-    ) -> Tuple[int, List[dict], dict]:
+        sort: str | None = None,
+    ) -> tuple[int, list[dict], dict]:
         search = SearchablePost.search()
 
         last_modified_range_mapping = {
@@ -1837,6 +1855,9 @@ class ElasticClient:
                 else:
                     post_filters.append(query.Q("term", tags=value))
             else:
+                # Unreachable with the current `PostSearch` filters, kept for symmetry with
+                # the other `query_*` methods: a future scalar filter named after its
+                # indexed field works without a dedicated branch.
                 post_filters.append(query.Q("term", **{key: value}))
 
         if query_text:
@@ -1865,7 +1886,7 @@ class ElasticClient:
                 {"key": "last_3_years", "from": "now-3y/d"},
             ],
         )
-        search.aggs.metric("total_count", "cardinality", field="_id")
+        search.aggs.bucket("total_count", "filter", filter=query.MatchAll())
 
         if post_filters:
             search = search.post_filter(query.Bool(must=post_filters))
@@ -1887,7 +1908,7 @@ class ElasticClient:
         facets = {}
         if hasattr(response, "aggregations"):
             total_count = (
-                int(response.aggregations.total_count.value)
+                response.aggregations.total_count.doc_count
                 if hasattr(response.aggregations, "total_count")
                 else 0
             )
@@ -1902,13 +1923,13 @@ class ElasticClient:
 
         return results_number, res, facets
 
-    def find_one_post(self, post_id: str) -> Optional[dict]:
+    def find_one_post(self, post_id: str) -> dict | None:
         try:
             return SearchablePost.get(id=post_id).to_dict()
         except NotFoundError:
             return None
 
-    def delete_one_post(self, post_id: str) -> Optional[str]:
+    def delete_one_post(self, post_id: str) -> str | None:
         try:
             SearchablePost.get(id=post_id).delete()
             return post_id

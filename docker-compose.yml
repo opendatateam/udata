@@ -1,8 +1,8 @@
 services:
     db:
-        image: mongo:7.0.28
+        image: mongo:7.0.48
         volumes:
-          - ./data/db:/data/db
+          - db-data:/data/db
         expose:
           - "27017"
         ports:
@@ -15,21 +15,24 @@ services:
     broker:
         image: redis
         volumes:
-          - ./data/broker:/data
+          - broker-data:/data
         expose:
           - "6379"
         ports:
           - "6379:6379"
 
     search:
-        image: elasticsearch:7.17.28
+        image: elasticsearch:8.19.13
         environment:
           - node.name=es01
           - cluster.name=es-docker-cluster
           - cluster.initial_master_nodes=es01
+          - cluster.routing.allocation.disk.threshold_enabled=false
+          - xpack.security.enabled=false
+          - action.destructive_requires_name=false
           - ES_JAVA_OPTS=-Xms750m -Xmx750m
         volumes:
-          - es-data:/usr/share/elasticsearch/data
+          - search-data:/usr/share/elasticsearch/data
         expose:
           - "9200"
         ports:
@@ -42,6 +45,21 @@ services:
             /usr/local/bin/docker-entrypoint.sh eswrapper
           "
 
+    storage:
+        image: rustfs/rustfs:1.0.0
+        volumes:
+          # Not the `storage-data` volume left by MinIO: it is owned by root and
+          # RustFS, which runs unprivileged, fails to start on it
+          - rustfs-data:/data
+        expose:
+          - "9000"
+        ports:
+          - "9000:9000"
+          - "9001:9001"
+        environment:
+          RUSTFS_ACCESS_KEY: udata
+          RUSTFS_SECRET_KEY: udata-secret
+
     mailpit:
         image: axllent/mailpit
         ports:
@@ -52,4 +70,7 @@ services:
             MP_SMTP_AUTH_ALLOW_INSECURE: 1
 
 volumes:
-    es-data:
+    db-data:
+    broker-data:
+    search-data:
+    rustfs-data:

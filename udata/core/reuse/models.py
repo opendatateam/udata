@@ -18,14 +18,16 @@ from werkzeug.utils import cached_property
 
 from udata.api.versioning import ChangeAttribute, ChangeModelAttribute
 from udata.api_fields import field, generate_fields
-from udata.core.activity.models import Auditable
+from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
+from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.reuse.api_fields import BIGGEST_IMAGE_SIZE, reuse_permissions_fields
+from udata.core.spam.models import SpamMixin
 from udata.core.storages import default_image_basename, images
 from udata.frontend.markdown import mdstrip
 from udata.i18n import lazy_gettext as _
@@ -65,7 +67,7 @@ def check_url_does_not_exists(url, **_kwargs):
 # Uses a standalone function (not a model method) because ReuseBadge is
 # defined before Reuse in the file — Reuse is resolved lazily at call time.
 def validate_badge(value):
-    if value not in Reuse.__badges__.keys():
+    if value not in Reuse.__badges__:
         raise ValidationError("Unknown badge type")
 
 
@@ -96,7 +98,14 @@ class ReuseBadgeMixin(BadgeMixin):
     ],
 )
 class Reuse(
-    Datetimed, Auditable, WithMetrics, ReuseBadgeMixin, Linkable, Owned, Document[ReuseQuerySet]
+    Datetimed,
+    Auditable,
+    SpamMixin,
+    WithMetrics,
+    ReuseBadgeMixin,
+    Linkable,
+    Owned,
+    Document[ReuseQuerySet],
 ):
     title = field(
         StringField(required=True),
@@ -158,7 +167,7 @@ class Reuse(
     )
     dataservices = field(
         ListField(
-            field(ReferenceField("Dataservice", reverse_delete_rule=PULL)),
+            field(ReferenceField(Dataservice, reverse_delete_rule=PULL)),
         ),
         filterable={
             "key": "dataservice",
@@ -232,6 +241,12 @@ class Reuse(
 
     verbose_name = _("reuse")
 
+    def fields_to_check_for_spam(self):
+        return {"title": self.title, "description": self.description}
+
+    def spam_is_whitelisted(self) -> bool:
+        return self.organization and self.organization.certified
+
     @classmethod
     def pre_save(cls, sender, document, **kwargs):
         # Emit before_save
@@ -285,7 +300,7 @@ class Reuse(
         return REUSE_TOPICS[self.topic]
 
     def clean(self):
-        super(Reuse, self).clean()
+        super().clean()
         """Auto populate urlhash from url"""
         if not self.urlhash or "url" in self._get_changed_fields():
             self.urlhash = hash_url(self.url)
@@ -355,3 +370,4 @@ class Reuse(
 
 pre_save.connect(Reuse.pre_save, sender=Reuse)
 post_save.connect(Reuse.post_save, sender=Reuse)
+post_save.connect(SpamMixin.post_save, sender=Reuse)

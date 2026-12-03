@@ -75,10 +75,10 @@ udata is a customizable and skinnable social platform dedicated to (open) data. 
 
 ```bash
 # Install dependencies with uv (recommended)
-uv sync --extra dev
+uv sync --frozen
 
 # Install with pip (alternative)
-pip install -e ".[dev]"
+pip install --group dev -e .
 
 # Initialize database, search index, create admin user, load fixtures
 udata init
@@ -117,8 +117,8 @@ pytest udata/core/dataset/tests/test_models.py::DatasetModelTest::test_create
 pre-commit install
 
 # Format and lint with ruff (done automatically by pre-commit)
-ruff check --fix .
-ruff format .
+uv run ruff check --fix .
+uv run ruff format .
 
 # Run flake8 (legacy, still used in qa task)
 inv qa
@@ -144,7 +144,7 @@ inv clean
 inv dist
 
 # Build without cleaning
-inv pydist
+uv build --wheel
 ```
 
 ## Testing Patterns
@@ -195,6 +195,7 @@ inv pydist
 # In udata/commands/mycommand.py or udata/core/mymodule/commands.py
 from udata.commands import cli
 
+
 @cli.command()
 def mycommand():
     """Command description"""
@@ -213,6 +214,7 @@ Commands are auto-discovered from modules listed in `MODULES_WITH_COMMANDS` in `
 Example:
 ```python
 from udata.harvest.backends.base import BaseBackend
+
 
 class MyBackend(BaseBackend):
     name = "mybackend"
@@ -244,7 +246,7 @@ Key settings for local development:
 - `SERVER_NAME = 'localhost:7000'`
 - `URLS_ALLOW_LOCAL = True`
 - `URLS_ALLOW_PRIVATE = True`
-- `CACHE_TYPE = 'null'`
+- `CACHE_TYPE = 'flask_caching.backends.NullCache'`
 - `FS_ROOT`: Path to file storage directory
 - `HARVESTER_BACKENDS`: List of enabled harvester backends
 

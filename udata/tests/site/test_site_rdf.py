@@ -8,6 +8,7 @@ from werkzeug.datastructures import ImmutableMultiDict
 from udata.core.access_type.constants import AccessType
 from udata.core.constants import HVD
 from udata.core.dataservices.factories import DataserviceFactory, HarvestMetadataFactory
+from udata.core.dataset.api import CATALOG_MAX_PAGE_SIZE
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.dataset.models import Dataset
 from udata.core.organization.factories import OrganizationFactory
@@ -16,7 +17,13 @@ from udata.core.site.rdf import build_catalog
 from udata.core.user.factories import UserFactory
 from udata.rdf import CONTEXT, DCAT, DCT, HYDRA
 from udata.tests.api import PytestOnlyAPITestCase
-from udata.tests.helpers import assert200, assert404, assert_redirects
+from udata.tests.helpers import (
+    assert200,
+    assert400,
+    assert404,
+    assert_redirects,
+    assert_urls_equal,
+)
 
 
 class CatalogTest(PytestOnlyAPITestCase):
@@ -181,7 +188,9 @@ class SiteRdfViewsTest(PytestOnlyAPITestCase):
         )
         headers = {"accept": "application/xml"}
         response = client.get(url, headers=headers)
-        assert_redirects(response, expected)
+
+        assert response.status_code == 302
+        assert_urls_equal(response.location, expected)
 
     def test_rdf_perform_content_negociation(self, client):
         expected = url_for("api.site_rdf_catalog_format", _format="xml", page=1, page_size=100)
@@ -232,7 +241,7 @@ class SiteRdfViewsTest(PytestOnlyAPITestCase):
     @pytest.mark.parametrize("fmt", ("json", "xml", "ttl"))
     def test_dataportal_compliance(self, fmt, client):
         url = url_for("api.site_dataportal", _format=fmt)
-        assert url == "/api/1/site/data.{0}".format(fmt)
+        assert url == f"/api/1/site/data.{fmt}"
         expected_url = url_for("api.site_rdf_catalog_format", _format=fmt)
 
         response = client.get(url)
@@ -267,6 +276,18 @@ class SiteRdfViewsTest(PytestOnlyAPITestCase):
         assert catalog is not None
         catalog = graph.resource(catalog)
         assert catalog.value(HYDRA.totalItems) == Literal(4)
+
+    def test_catalog_rdf_page_size_out_of_bounds(self, client):
+        url = url_for("api.site_rdf_catalog_format", _format="n3", page_size=0)
+        assert400(client.get(url))
+
+        url = url_for(
+            "api.site_rdf_catalog_format", _format="n3", page_size=CATALOG_MAX_PAGE_SIZE + 1
+        )
+        assert400(client.get(url))
+
+        url = url_for("api.site_rdf_catalog_format", _format="n3", page_size=CATALOG_MAX_PAGE_SIZE)
+        assert200(client.get(url))
 
     def test_catalog_format_unknown(self, client):
         url = url_for("api.site_rdf_catalog_format", _format="unknown")
@@ -305,6 +326,47 @@ class SiteRdfViewsTest(PytestOnlyAPITestCase):
 
         datasets = list(graph.subjects(RDF.type, DCAT.Dataset))
         assert len(datasets) == 5
+
+    def test_catalog_rdf_filter_multiple_tags(self, client):
+        DatasetFactory.create_batch(2, tags=["tag-a", "tag-b"])
+        DatasetFactory.create_batch(3, tags=["tag-a"])
+
+        url = url_for("api.site_rdf_catalog_format", _format="xml", tag=["tag-a", "tag-b"])
+
+        response = client.get(url, headers={"Accept": "application/xml"})
+        assert200(response)
+
+        graph = Graph().parse(data=response.data, format="xml")
+        datasets = list(graph.subjects(RDF.type, DCAT.Dataset))
+        assert len(datasets) == 2
+
+    def test_catalog_rdf_filter_dataservices_tags(self, client):
+        both_tags = DataserviceFactory(datasets=[], tags=["tag-a", "tag-b"])
+        only_a = DataserviceFactory(datasets=[], tags=["tag-a"])
+
+        # A single tag matches every dataservice carrying it, not only those
+        # whose tag list is exactly `["tag-a"]`.
+        url = url_for("api.site_rdf_catalog_format", _format="xml", tag="tag-a")
+
+        response = client.get(url, headers={"Accept": "application/xml"})
+        assert200(response)
+
+        graph = Graph().parse(data=response.data, format="xml")
+        dataservices = list(graph.subjects(RDF.type, DCAT.DataService))
+        assert {str(graph.value(d, DCT.identifier)) for d in dataservices} == {
+            str(both_tags.id),
+            str(only_a.id),
+        }
+
+        # Several tags require all of them.
+        url = url_for("api.site_rdf_catalog_format", _format="xml", tag=["tag-a", "tag-b"])
+
+        response = client.get(url, headers={"Accept": "application/xml"})
+        assert200(response)
+
+        graph = Graph().parse(data=response.data, format="xml")
+        dataservices = list(graph.subjects(RDF.type, DCAT.DataService))
+        assert {str(graph.value(d, DCT.identifier)) for d in dataservices} == {str(both_tags.id)}
 
     def test_catalog_rdf_dataservices(self, client):
         dataset_a = DatasetFactory.create()

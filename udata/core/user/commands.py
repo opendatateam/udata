@@ -16,7 +16,6 @@ log = logging.getLogger(__name__)
 @cli.group("user")
 def grp():
     """User related operations"""
-    pass
 
 
 @grp.command()
@@ -45,7 +44,7 @@ def create(first_name, last_name, email, password, admin):
         if admin:
             role = datastore.find_or_create_role("admin")
             datastore.add_role_to_user(user, role)
-        success("User(id={u.id} email={u.email}) created".format(u=user))
+        success(f"User(id={user.id} email={user.email}) created")
         return user
     errors = "\n".join("\n".join([str(m) for m in e]) for e in form.errors.values())
     exit_with_error("Error creating user", errors)
@@ -82,6 +81,8 @@ def delete():
 def set_admin(email):
     """Set an user as administrator"""
     user: User = datastore.find_user(email=email)
+    if not user:
+        exit_with_error(f"User {email} does not exist")
     log.info("Adding admin role to user %s (%s)", user.fullname, user.email)
     role = datastore.find_or_create_role("admin")
     datastore.add_role_to_user(user, role)
@@ -92,6 +93,8 @@ def set_admin(email):
 @click.argument("email")
 def password(email):
     user: User = datastore.find_user(email=email)
+    if not user:
+        exit_with_error(f"User {email} does not exist")
     password = click.prompt("Enter new password", hide_input=True)
     user.password = hash_password(password)
     user.save()
@@ -105,18 +108,35 @@ def rotate_password(email):
     Ask user for password rotation on next login and reset any current session
     """
     user: User = datastore.find_user(email=email)
-    user.password_rotation_demanded = datetime.now(UTC)
-    user.save()
-    # Reset ongoing sessions by uniquifier
-    datastore.set_uniquifier(user)
-    success(f"Password rotated for user {email}")
+    if not user:
+        exit_with_error(f"User {email} does not exist")
+    user.request_password_rotation()
+    success(f"Password rotated for user {email}. Last login at: {user.current_login_at or 'never'}")
 
 
 @grp.command()
 @click.argument("email")
 def unset_two_factor(email):
     user: User = datastore.find_user(email=email)
+    if not user:
+        exit_with_error(f"User {email} does not exist")
     user.tf_primary_method = None
     user.tf_totp_secret = None
     user.save()
     success(f"2FA has been unset for user {email}")
+
+
+@grp.command()
+@click.argument("email")
+def unset_proconnect(email):
+    """
+    Forget the ProConnect identity trusted as the user's, for an agent whose identity changed
+    (another identity provider): the next ProConnect login is trusted as for an account that
+    never signed in with ProConnect.
+    """
+    user: User = datastore.find_user(email=email)
+    if not user:
+        exit_with_error(f"User {email} does not exist")
+    user.proconnect = None
+    user.save()
+    success(f"ProConnect identity has been unset for user {email}")

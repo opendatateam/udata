@@ -59,6 +59,7 @@ class AutoAssignWithoutRequestContextTest(DBTestCase):
             env = {**os.environ, "UDATA_SETTINGS": cfg.name}
             result = subprocess.run(
                 ["uv", "run", "udata", "import-fixtures", f.name],
+                check=False,
                 capture_output=True,
                 text=True,
                 env=env,
@@ -247,6 +248,44 @@ class PartialEditorDatasetAPITest(APITestCase):
                 user=self.partial_editor_user,
             ),
             [{"class": "Dataset", "id": str(other_dataset.id)}],
+        )
+        self.assert400(response)
+
+    def test_malformed_assignments_payload_is_rejected(self):
+        """A payload that isn't a list of {class, id} objects returns 400, not 500."""
+        self.login(self.admin_user)
+        url = url_for(
+            "api.member_assignments",
+            org=self.org,
+            user=self.partial_editor_user,
+        )
+
+        for payload in (
+            # Double-encoded JSON: iterating the string yields characters
+            f'[{{"class": "Dataset", "id": "{self.dataset_assigned.id}"}}]',
+            # A single object instead of a list: iterating a dict yields keys
+            {"class": "Dataset", "id": str(self.dataset_assigned.id)},
+            # A list of ids instead of a list of objects
+            [str(self.dataset_assigned.id)],
+            42,
+        ):
+            response = self.put(url, payload)
+            self.assert400(response)
+
+        self.assertEqual(
+            Assignment.objects(user=self.partial_editor_user, organization=self.org).count(), 0
+        )
+
+    def test_assignment_with_invalid_id_is_rejected(self):
+        """An id that isn't a valid ObjectId returns 400, not 500."""
+        self.login(self.admin_user)
+        response = self.put(
+            url_for(
+                "api.member_assignments",
+                org=self.org,
+                user=self.partial_editor_user,
+            ),
+            [{"class": "Dataset", "id": "not-an-object-id"}],
         )
         self.assert400(response)
 

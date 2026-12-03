@@ -4,12 +4,19 @@ This module centralize udata-wide RDF helpers and configuration
 
 import logging
 import re
+from collections.abc import Iterator
+from email.message import Message
 from html.parser import HTMLParser
-from urllib.parse import quote
+from io import BytesIO
+from typing import BinaryIO, TextIO, cast
+from urllib.parse import quote, urlsplit
+from urllib.request import Request
+from urllib.response import addinfourl
 
 import mongoengine
 from flask import abort, current_app, request, url_for
 from rdflib import BNode, Graph, Literal, URIRef
+from rdflib import parser as rdflib_parser
 from rdflib.namespace import (
     DCTERMS,
     FOAF,
@@ -20,7 +27,9 @@ from rdflib.namespace import (
     XSD,
     Namespace,
     NamespaceManager,
+    split_uri,
 )
+from rdflib.parser import InputSource
 from rdflib.resource import Resource as RdfResource
 from rdflib.term import _is_valid_uri
 from rdflib.util import SUFFIX_FORMAT_MAP
@@ -28,10 +37,17 @@ from rdflib.util import guess_format as raw_guess_format
 
 from udata import uris
 from udata.core.contact_point.models import ContactPoint
+from udata.core.organization.models import Organization
+from udata.core.owned import ownership_filter
+from udata.core.user.models import User
 from udata.frontend.markdown import parse_html
+from udata.harvest.filters import normalize_tag
+from udata.http import ssrf_policy, ssrf_session
 from udata.models import Schema
 from udata.mongo.errors import FieldValidationError
+from udata.ssrf import BlockedAddressError
 from udata.tags import slug as slugify_tag
+from udata.utils import uniquify
 
 log = logging.getLogger(__name__)
 
@@ -39,18 +55,23 @@ log = logging.getLogger(__name__)
 ADMS = Namespace("http://www.w3.org/ns/adms#")
 DCAT = Namespace("http://www.w3.org/ns/dcat#")
 DCATAP = Namespace("http://data.europa.eu/r5r/")
+DCT = DCTERMS  # More common usage
+DQV = Namespace("http://www.w3.org/ns/dqv#")
+EUFORMAT = Namespace("http://publications.europa.eu/resource/authority/file-type/")
+EUFREQ = Namespace("http://publications.europa.eu/resource/authority/frequency/")
+FREQ = Namespace("http://purl.org/cld/freq/")
+GEODCAT = Namespace("http://data.europa.eu/930/")
+GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")
 HYDRA = Namespace("http://www.w3.org/ns/hydra/core#")
+IANAFORMAT = Namespace("https://www.iana.org/assignments/media-types/")
+LOCN = Namespace("http://www.w3.org/ns/locn#")
+OGC = Namespace("http://www.opengeospatial.org/standards/")
+QUDT = Namespace("http://www.qudt.org/vocab/unit/")
 SCHEMA = Namespace("http://schema.org/")
 SCV = Namespace("http://purl.org/NET/scovo#")
+SDMXA = Namespace("http://purl.org/linked-data/sdmx/2009/attribute#")
 SPDX = Namespace("http://spdx.org/rdf/terms#")
 VCARD = Namespace("http://www.w3.org/2006/vcard/ns#")
-FREQ = Namespace("http://purl.org/cld/freq/")
-EUFREQ = Namespace("http://publications.europa.eu/resource/authority/frequency/")  # noqa: E501
-EUFORMAT = Namespace("http://publications.europa.eu/resource/authority/file-type/")
-IANAFORMAT = Namespace("https://www.iana.org/assignments/media-types/")
-DCT = DCTERMS  # More common usage
-VCARD = Namespace("http://www.w3.org/2006/vcard/ns#")
-GEODCAT = Namespace("http://data.europa.eu/930/")
 
 namespace_manager = NamespaceManager(Graph())
 namespace_manager.bind("adms", ADMS)
@@ -58,20 +79,59 @@ namespace_manager.bind("dcat", DCAT)
 namespace_manager.bind("dcatap", DCATAP)
 namespace_manager.bind("dct", DCT)
 namespace_manager.bind("foaf", FOAF)
-namespace_manager.bind("foaf", FOAF)
+namespace_manager.bind("freq", FREQ)
 namespace_manager.bind("hydra", HYDRA)
 namespace_manager.bind("rdfs", RDFS)
 namespace_manager.bind("scv", SCV)
 namespace_manager.bind("skos", SKOS)
 namespace_manager.bind("vcard", VCARD)
 namespace_manager.bind("xsd", XSD)
-namespace_manager.bind("freq", FREQ)
 
 # Support JSON-LD in format detection
 FORMAT_MAP = SUFFIX_FORMAT_MAP.copy()
 FORMAT_MAP["json"] = "json-ld"
 FORMAT_MAP["jsonld"] = "json-ld"
 FORMAT_MAP["xml"] = "xml"
+
+
+# Whenever rdflib is handed a location instead of data (`Graph.parse(<url>)`, a remote JSON-LD
+# `@context` or `@import`), it opens it itself. Those locations come from harvested catalogs, so
+# rdflib's two ways of opening them are guarded, and the rest of its loader is left untouched:
+# - `_create_input_source_from_location` reads local paths and `file://` URIs with `open()`:
+#   only the schemes the SSRF policy allows get through to it;
+# - `_urlopen`, its only network call, fetches the request rdflib built through the
+#   SSRF-guarded session.
+_create_input_source_from_location = rdflib_parser._create_input_source_from_location
+
+
+def _create_input_source_from_allowed_location(
+    file: BinaryIO | TextIO | None,
+    format: str | None,
+    input_source: InputSource | None,
+    location: str,
+) -> tuple[URIRef, bool, BinaryIO | TextIO | None, InputSource | None]:
+    scheme = urlsplit(location).scheme
+    if scheme not in ssrf_policy().allowed_schemes:
+        raise BlockedAddressError(f"scheme {scheme!r} is not allowed")
+    return _create_input_source_from_location(file, format, input_source, location)
+
+
+def _guarded_urlopen(request: Request) -> addinfourl:
+    response = ssrf_session().request(
+        request.get_method(),
+        request.full_url,
+        headers=dict(request.header_items()),
+        data=request.data,
+    )
+    response.raise_for_status()
+    headers = Message()
+    for name, value in response.headers.items():
+        headers[name] = value
+    return addinfourl(BytesIO(response.content), headers, response.url, response.status_code)
+
+
+rdflib_parser._create_input_source_from_location = _create_input_source_from_allowed_location
+rdflib_parser._urlopen = _guarded_urlopen  # pyright: ignore[reportPrivateImportUsage]
 
 # Map serialization formats to MIME types
 RDF_MIME_TYPES = {
@@ -156,6 +216,12 @@ CONTACT_POINT_ENTITY_TO_ROLE = {
     predicate: role for role, predicate in AGENT_ROLE_TO_RDF_PREDICATE.items()
 }
 
+URN_UUID_PREFIX = "urn:uuid:"
+
+
+def localname(uriref: URIRef) -> str:
+    return split_uri(uriref)[1]
+
 
 def guess_format(string):
     """Guess format given an extension or a mime-type"""
@@ -229,40 +295,57 @@ CONTEXT = {
 }
 
 
-def serialize_value(value, parse_label=False):
+def serialize_value(value: RdfResource | URIRef | Literal, unwrap: list[URIRef] | None = None):
     """
     If the value is a URIRef or a Literal, return it as a string.
     If the value is a RdfResource:
-        - Return the label of the RdfResource if any and `parse_label`,
-        - or the identifier of the RdfResource.
+        - if `unwrap` is set, look for children of the RdfResource in the order they are listed in
+          `unwrap`, and return the value of the first matching element (if any),
+        - else if the RdfResource identifier is a URIRef or a Literal, return it as a string.
     """
+    if isinstance(value, RdfResource):
+        for uriref in unwrap or []:
+            if val := rdf_value(value, uriref):
+                return val
+        value = value.identifier
     if isinstance(value, (URIRef, Literal)):
         return value.toPython()
-    elif isinstance(value, RdfResource):
-        if parse_label and (rdfs_label := rdf_value(value, RDFS.label)):
-            return rdfs_label
-        return value.identifier.toPython()
+    return None
 
 
-def rdf_unique_values(resource, predicate, parse_label=False) -> set[str]:
-    """Returns a set of serialized values for a predicate from a RdfResource"""
-    return {
+def rdf_unique_values(
+    obj: RdfResource, predicate: URIRef, unwrap: list[URIRef] | None = None
+) -> list[str]:
+    """Returns a list of unique serialized values for a predicate from a RdfResource"""
+    return uniquify(
         value
-        for info in resource.objects(predicate=predicate)
-        if (value := serialize_value(info, parse_label=parse_label))
-    }
+        for o in obj.objects(predicate=predicate)
+        if (value := serialize_value(o, unwrap=unwrap))
+    )
 
 
-def rdf_value(obj, predicate, default=None, parse_label=False):
+def rdf_value(
+    obj: RdfResource, predicate: URIRef, default=None, unwrap: list[URIRef] | None = None
+):
     """
     Serialize the value for a predicate on a RdfResource,
     expecting one value only or (at most) one per language for Literals.
     """
     value = default_lang_value(obj, predicate)
-    return serialize_value(value, parse_label=parse_label) if value else default
+    return serialize_value(value, unwrap=unwrap) if value else default
 
 
-def default_lang_value(obj, predicate):
+def rdf_resource(obj: RdfResource, predicate: URIRef) -> RdfResource | None:
+    value = obj.value(predicate)
+    return value if isinstance(value, RdfResource) else None
+
+
+def vocabulary_key(uri: str, vocabulary: Namespace) -> str | None:
+    if uri.startswith(vocabulary):
+        return uri.removeprefix(vocabulary)
+
+
+def default_lang_value(obj: RdfResource, predicate: URIRef):
     """
     Return the value with the default language if multiple Literal values exist in different languages.
     """
@@ -308,10 +391,7 @@ def url_from_rdf(rdf, prop):
     It can be expressed in many forms as a URIRef or a Literal
     """
     value = rdf.value(prop)
-    if isinstance(value, (URIRef, Literal)):
-        return value.toPython()
-    elif isinstance(value, RdfResource):
-        return value.identifier.toPython()
+    return serialize_value(value)
 
 
 def theme_labels_from_rdf(rdf):
@@ -364,78 +444,119 @@ def themes_from_rdf(rdf):
             continue
         tags.append(tag.toPython())
     tags += theme_labels_from_rdf(rdf)
-    return list(set(tags))
+    return sorted({normalize_tag(tag) for tag in tags if normalize_tag(tag)})
 
 
-def contact_point_name(agent_name: str | None, org_name: str | None) -> str:
+def contact_point_name(agent_name: str | None, org_name: str | None) -> str | None:
     if agent_name and org_name:
         return f"{agent_name} ({org_name})"
-    return agent_name or org_name or ""
+    return agent_name or org_name or None
 
 
-def contact_points_from_rdf(rdf, prop, role, dataset, dryrun=False):
-    if not dataset.organization and not dataset.owner:
+def contact_point_email(mbox: str | None) -> str | None:
+    """A `mailto:` with nothing behind it announces an address it does not carry."""
+    return (mbox or "").removeprefix("mailto:").strip() or None
+
+
+def contact_points_from_rdf(
+    resource: RdfResource,
+    predicate: URIRef,
+    role: str,
+    owner: Organization | User | None,
+    dryrun: bool = False,
+) -> Iterator[ContactPoint]:
+    if not owner:
         return
-    for contact_point in rdf.objects(prop):
-        # Read contact point information
-        if isinstance(contact_point, Literal):
-            log.warning(f"Found a `Literal` inside {prop}, `foaf:Agent` or `vcard:Kind` expected.")
-            name = contact_point.toPython()
-            email = None
-            contact_form = None
-        elif prop == DCAT.contactPoint:  # Could be split on the type of contact_point instead
-            name = contact_point_name(
-                rdf_value(contact_point, VCARD.fn),
-                rdf_value(contact_point, VCARD["organization-name"]),
-            )
-            email = (
-                rdf_value(contact_point, VCARD.hasEmail)
-                or rdf_value(contact_point, VCARD.email)
-                or None
-            )
-            email = email.replace("mailto:", "").strip() if email else None
-            contact_form = rdf_value(contact_point, VCARD.hasUrl)
-        else:
-            contact_point_org = contact_point.value(ORG.memberOf)
-            name = contact_point_name(
-                rdf_value(contact_point, FOAF.name) or rdf_value(contact_point, SKOS.prefLabel),
-                rdf_value(contact_point_org, FOAF.name) if contact_point_org else None,
-            )
-            email = (
-                rdf_value(contact_point, FOAF.mbox)
-                or (contact_point_org and rdf_value(contact_point_org, FOAF.mbox))
-                or None
-            )
-            email = email.replace("mailto:", "").strip() if email else None
-            contact_form = None
 
-        # Tested at validation time, because it depends on the role
-        # if not email and not contact_form:
-        #         continue
+    for obj in resource.objects(predicate):
+        # Parse contact point information
+        if isinstance(obj, Literal):
+            log.warning(
+                f"Found a `Literal` inside {predicate}, `foaf:Agent` or `vcard:Kind` expected."
+            )
+            infos = obj.toPython(), None, None
+        elif predicate == DCAT.contactPoint:
+            infos = contact_point_from_vcard(obj)
+            if not any(infos):
+                infos = contact_point_from_foaf(obj)
+        else:
+            infos = contact_point_from_foaf(obj)
+            if not any(infos):
+                infos = contact_point_from_vcard(obj)
+        if not any(infos):
+            log.warning(f"Empty contact point with role={role}")
+            continue
+        name, email, contact_form = infos
 
         # Create of get contact point object
-        org_or_owner = {}
-        if dataset.organization:
-            org_or_owner = {"organization": dataset.organization}
-        else:
-            org_or_owner = {"owner": dataset.owner}
+        filters = {
+            "name": name,
+            "email": email,
+            "contact_form": contact_form,
+            "role": role,
+            **ownership_filter(owner),
+        }
         try:
             if dryrun:
                 # In dryrun mode, only reuse existing contact points, don't create new ones.
                 # Mongoengine doesn't allow referencing unsaved documents.
-                contact = ContactPoint.objects.filter(
-                    name=name, email=email, contact_form=contact_form, role=role, **org_or_owner
-                ).first()
+                contact = ContactPoint.objects.filter(**filters).first()
                 if not contact:
                     continue
             else:
-                contact, _ = ContactPoint.objects.get_or_create(
-                    name=name, email=email, contact_form=contact_form, role=role, **org_or_owner
-                )
+                contact, _ = ContactPoint.objects.get_or_create(**filters)
         except mongoengine.errors.ValidationError as validation_error:
             log.warning(f"Unable to validate contact point: {validation_error}", exc_info=True)
             continue
-        yield contact
+
+        yield cast(ContactPoint, contact)
+
+
+def contact_point_from_vcard(obj: RdfResource) -> tuple[str | None, str | None, str | None]:
+    contact_point_org = rdf_resource(obj, VCARD.org)  # deprecated vcard:org spec
+    name = contact_point_name(
+        rdf_value(obj, VCARD.fn),
+        rdf_value(obj, VCARD["organization-name"])
+        or (
+            (
+                rdf_value(contact_point_org, VCARD["organization-name"])
+                # GeoNetwork incorrectly uses UK spelling
+                or rdf_value(contact_point_org, VCARD["organisation-name"])
+            )
+            if contact_point_org
+            else None
+        ),
+    )
+    email = contact_point_email(rdf_value(obj, VCARD.hasEmail) or rdf_value(obj, VCARD.email))
+    contact_form = (
+        rdf_value(obj, VCARD.hasURL)
+        or rdf_value(obj, VCARD.url)
+        or rdf_value(obj, VCARD.hasUrl)  # udata previously used incorrect case
+        or None
+    )
+    return name, email, contact_form
+
+
+def contact_point_from_foaf(obj: RdfResource) -> tuple[str | None, str | None, str | None]:
+    if org := rdf_resource(obj, ORG.memberOf):
+        name = contact_point_name(
+            rdf_value(obj, FOAF.name) or rdf_value(obj, SKOS.prefLabel),
+            rdf_value(org, FOAF.name),
+        )
+        email = rdf_value(obj, FOAF.mbox) or rdf_value(org, FOAF.mbox)
+    elif member := rdf_resource(obj, FOAF.member):
+        name = contact_point_name(
+            rdf_value(member, FOAF.name),
+            rdf_value(obj, FOAF.name) or rdf_value(obj, SKOS.prefLabel),
+        )
+        email = rdf_value(member, FOAF.mbox) or rdf_value(obj, FOAF.mbox)
+    else:
+        name = contact_point_name(
+            rdf_value(obj, FOAF.name) or rdf_value(obj, SKOS.prefLabel),
+            None,
+        )
+        email = rdf_value(obj, FOAF.mbox)
+    return name, contact_point_email(email), None
 
 
 def contact_points_to_rdf(contacts, graph=None):
@@ -466,10 +587,11 @@ def contact_points_to_rdf(contacts, graph=None):
             if contact.email:
                 node.set(VCARD.hasEmail, URIRef(f"mailto:{contact.email}"))
             if contact.contact_form:
-                node.set(VCARD.hasUrl, URIRef(contact.contact_form))
+                node.set(VCARD.hasURL, URIRef(contact.contact_form))
         else:
             node.set(RDF.type, FOAF.Agent)
-            node.set(FOAF.name, Literal(contact.name))
+            if contact.name:
+                node.set(FOAF.name, Literal(contact.name))
             if contact.email:
                 node.set(FOAF.mbox, URIRef(f"mailto:{contact.email}"))
             if contact.contact_form:
@@ -478,42 +600,73 @@ def contact_points_to_rdf(contacts, graph=None):
         yield node, role
 
 
-def primary_topic_identifier_from_rdf(graph: Graph, resource: RdfResource):
+def record_id_from_rdf(resource: RdfResource) -> str | None:
+    """Extract the record ID of a DCAT resource, if any.
+
+    The record's `dct:identifier` is looked up through its primary topic: either an inner
+    `foaf:isPrimaryTopicOf` on the resource pointing to the CatalogRecord, or an outer
+    `foaf:primaryTopic` from the CatalogRecord back to the resource. In DCAT, the primary topic
+    should be a unique CatalogRecord (if any), but nothing here prevents it from being something
+    else.
     """
-    Extract the dct:identifier from a primaryTopic of a RdfResource `resource` via an RDF `graph`.
-    The primary topic might be identified by a FOAF:isPrimaryTopicOf from the Resource, or by a FOAF:primaryTopic to the Resource.
-    In DCAT, the primary topic should be a unique CatalogRecord (if any), but nothing here prevents it to be something else.
-    """
-    # look for "inner" primaryTopic linking to Dataset via isPrimaryTopicOf
-    is_primary_topic_of = graph.value(subject=resource.identifier, predicate=FOAF.isPrimaryTopicOf)
-    if is_primary_topic_of:
-        return graph.value(is_primary_topic_of, DCT.identifier)
-    # look for "outer" primaryTopic linking to Dataset via primaryTopic
-    primary_topic = graph.value(predicate=FOAF.primaryTopic, object=resource.identifier)
-    if primary_topic:
-        return graph.value(primary_topic, DCT.identifier)
+    graph = resource.graph
+    identifier = None
+    if is_primary_topic_of := graph.value(
+        subject=resource.identifier, predicate=FOAF.isPrimaryTopicOf
+    ):
+        identifier = graph.value(is_primary_topic_of, DCT.identifier)
+    elif primary_topic := graph.value(predicate=FOAF.primaryTopic, object=resource.identifier):
+        identifier = graph.value(primary_topic, DCT.identifier)
+
+    if identifier is None:
+        return None
+
+    # Some ISO-19115-3 GeoNetwork templates set a codeSpace for the record ID (e.g. the
+    # geodata-multilingual.xml template), meaning we have:
+    # - mdb:metadataIdentifier/mcc:MD_Identifier/mcc:code = the record ID,
+    # - mdb:metadataIdentifier/mcc:MD_Identifier/mcc:codeSpace = "urn:uuid".
+    #
+    # That codeSpace ends up collapsed in the record dct:identifier. This means dct:identifier
+    # differs (by the codeSpace) from the record ID that GeoNetwork uses internally, including for
+    # its URLs. So we need to extract the original record ID from dct:identifier to expose a stable
+    # record id (e.g. for parent resolution) and build a valid remote_url in remote_url_from_rdf.
+    #
+    # URN parsing rules depend on the namespace of the URN (urn:<namespace>:...), so there is no
+    # generic way to extract the codeSpace. Here we only handle the "uuid" namespace (RFC-4122),
+    # which is used in the wild by GeoNetwork (e.g. OFB, Sextant, and likely most future
+    # ISO-19115-3 catalogs that use the default templates).
+    #
+    # Note that the `datatype == xsd:anyURI` test is important. Some *ISO-19139* catalogs are
+    # using "urn:...:" prefixes in their gmd:fileIdentifier (e.g. Geo2France), but ISO-19139 has
+    # no concept of codeSpace, it's simply a string. So in ISO-19139, what looks like a "prefix"
+    # is just an arbitrary part the plain string identifier, with no special meaning.
+    if isinstance(identifier, Literal):  # GeoNetwork uses `Literal`
+        val = str(identifier).strip()
+        if identifier.datatype == XSD.anyURI and val.startswith(URN_UUID_PREFIX):
+            val = val.removeprefix(URN_UUID_PREFIX)
+        identifier = val
+
+    return str(identifier)
 
 
-def remote_url_from_rdf(rdf: RdfResource, graph: Graph, remote_url_prefix: str | None = None):
-    """
-    Compute from `remote_url_prefix` if provided and primaryTopic identifier if found.
+def remote_url_from_rdf(resource: RdfResource, remote_url_prefix: str | None = None) -> str | None:
+    """Compute from `remote_url_prefix` if provided and primaryTopic identifier if found.
     Otherwise, use DCAT.landingPage if found and uri validation succeeds.
     In this latter case, use RDF identifier as fallback if uri validation succeeds.
     """
-    if remote_url_prefix and (
-        primary_topic_identifier := primary_topic_identifier_from_rdf(graph, rdf)
-    ):
-        return f"{remote_url_prefix.rstrip('/')}/{primary_topic_identifier}"
+    if remote_url_prefix and (identifier := record_id_from_rdf(resource)):
+        return f"{remote_url_prefix.rstrip('/')}/{identifier}"
 
-    landing_page = url_from_rdf(rdf, DCAT.landingPage)
-    uri = rdf.identifier.toPython()
+    landing_page = url_from_rdf(resource, DCAT.landingPage)
+    uri = resource.identifier.toPython()
     for candidate in [landing_page, uri]:
         if candidate:
             try:
                 uris.validate(candidate)
-                return candidate
+                return str(candidate)
             except uris.ValidationError:
-                pass
+                continue
+    return None
 
 
 def schema_from_rdf(rdf):

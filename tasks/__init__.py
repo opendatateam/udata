@@ -28,7 +28,7 @@ def clean(ctx, translations=False):
     for pattern in patterns:
         info(pattern)
     with ctx.cd(ROOT):
-        ctx.run("rm -rf {0}".format(" ".join(patterns)))
+        ctx.run("rm -rf {}".format(" ".join(patterns)))
 
 
 @task
@@ -38,7 +38,7 @@ def update(ctx):
     header(msg)
     info("Updating Python dependencies")
     with ctx.cd(ROOT):
-        ctx.run('pip install -e ".[dev]"')
+        ctx.run("pip install --group dev -e .")
     info("Note: Dependencies are now managed in pyproject.toml")
 
 
@@ -56,7 +56,7 @@ def i18n(ctx, update=False):
     # Fix crowdin requiring Language with `2-digit` iso code in potfile
     # to produce 2-digit iso code pofile
     # Opening the catalog also allows to set extra metadata
-    potfile = join(ROOT, "udata", "translations", "{}.pot".format(I18N_DOMAIN))
+    potfile = join(ROOT, "udata", "translations", f"{I18N_DOMAIN}.pot")
     with open(potfile, "rb") as infile:
         catalog = read_po(infile, "en")
     catalog.copyright_holder = "Open Data Team"
@@ -105,7 +105,7 @@ def cover(ctx, html=False):
     header("Run tests suite with coverage")
     cmd = "pytest --cov udata --cov-report term"
     if html:
-        cmd = " ".join((cmd, "--cov-report html:reports/python/cover"))
+        cmd = f"{cmd} --cov-report html:reports/python/cover"
     with ctx.cd(ROOT):
         ctx.run(cmd, pty=True)
 
@@ -140,28 +140,18 @@ def serve(ctx, host="localhost", port="7000"):
 @task
 def work(ctx, loglevel="info"):
     """Run a development worker"""
-    ctx.run("celery -A udata.worker worker --purge -l %s" % loglevel, pty=True)
+    ctx.run(f"celery -A udata.worker worker --purge -l {loglevel}", pty=True)
 
 
 @task
 def beat(ctx, loglevel="info"):
     """Run celery beat process"""
-    ctx.run("celery -A udata.worker beat -l %s" % loglevel)
+    ctx.run(f"celery -A udata.worker beat -l {loglevel}")
 
 
-@task(clean, i18nc, default=True)
+@task(clean, default=True)
 def dist(ctx):
     """Package for distribution"""
-    perform_dist(ctx)
-
-
-@task(i18nc)
-def pydist(ctx):
-    """Perform python packaging (without compiling assets)"""
-    perform_dist(ctx)
-
-
-def perform_dist(ctx):
     header("Building a distribuable package")
     ctx.run("uv build --wheel")
     success("Distribution is available in dist directory")

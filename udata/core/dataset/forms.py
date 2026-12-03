@@ -6,7 +6,6 @@ from udata.core.access_type.constants import (
 )
 from udata.core.access_type.models import AccessAudience
 from udata.core.spatial.forms import SpatialCoverageField
-from udata.core.storages import resources
 from udata.forms import ModelForm, fields, validators
 from udata.i18n import lazy_gettext as _
 from udata.mongo.errors import FieldValidationError
@@ -29,13 +28,28 @@ from .models import (
     Schema,
 )
 
-__all__ = ("DatasetForm", "ResourceForm", "CommunityResourceForm")
+__all__ = ("CommunityResourceForm", "DatasetForm", "ResourceForm")
+
+# Fields computed by the server at upload time for resources hosted on our
+# file storage (see `handle_upload`). They must not be overridden by API
+# clients: a client sending stale metadata (e.g. fetched before a new file
+# upload) would otherwise overwrite the values describing the currently hosted
+# file. None of these fields are editable from the admin front for a hosted
+# file: they are only sent for `remote` resources.
+# Same reasoning as the `url` protection from
+# https://github.com/opendatateam/udata/issues/2544
+HOSTED_RESOURCE_PROTECTED_FIELDS = (
+    "url",
+    "checksum",
+    "filesize",
+    "mime",
+    "format",
+)
 
 
 class ChecksumForm(ModelForm):
     model_class = Checksum
-    choices = list(zip(CHECKSUM_TYPES, CHECKSUM_TYPES))
-    type = fields.SelectField(choices=choices, default="sha1")
+    type = fields.SelectField(choices=list(CHECKSUM_TYPES), default="sha1")
     value = fields.StringField(_("Checksum value"), [validators.DataRequired()])
 
 
@@ -76,18 +90,17 @@ class BaseResourceForm(ModelForm):
     filetype = fields.RadioField(
         _("File type"),
         [validators.DataRequired()],
-        choices=list(RESOURCE_FILETYPES.items()),
-        default="file",
+        choices=list(RESOURCE_FILETYPES),
         description=_("Whether the resource is an uploaded file, a remote file or an API"),
     )
     type = fields.RadioField(
         _("Type"),
         [validators.DataRequired()],
-        choices=list(RESOURCE_TYPES.items()),
+        choices=list(RESOURCE_TYPES),
         default="other",
         description=_("Resource type (documentation, API...)"),
     )
-    url = fields.UploadableURLField(_("URL"), [validators.DataRequired()], storage=resources)
+    url = fields.URLField(_("URL"), [validators.DataRequired()])
     format = fields.StringField(
         _("Format"),
         filters=[normalize_format],
@@ -102,6 +115,32 @@ class BaseResourceForm(ModelForm):
     )
     extras = fields.ExtrasField()
     schema = fields.FormField(SchemaForm)
+
+    def validate_filetype(self, field):
+        # Only an upload makes a hosted file, and uploads never go through this
+        # form: they build the resource or set the filetype themselves. Every
+        # other API endpoint creating or editing a resource does, nested dataset
+        # entries included, so a resource created here is a link.
+        if self._obj is None:
+            if field.data != "remote":
+                raise validators.ValidationError(
+                    _("Only remote resources can be created without an upload")
+                )
+        elif field.data != self._obj.filetype:
+            raise validators.ValidationError(
+                _("Cannot modify %(field)s after creation", field="filetype")
+            )
+
+    def populate_obj(self, obj):
+        # Only protect existing hosted files: a brand new resource has no url
+        # yet and must be populated normally. The protected fields are skipped
+        # rather than written then restored: mongoengine keeps a field marked as
+        # changed once written, and those marks are what the activity records.
+        protect = obj.filetype == "file" and obj.url
+        for name, field in self._fields.items():
+            if protect and name in HOSTED_RESOURCE_PROTECTED_FIELDS:
+                continue
+            field.populate_obj(obj, name)
 
 
 class ResourceForm(BaseResourceForm):
@@ -131,28 +170,11 @@ def unmarshal_frequency(form, field):
     field.data = UpdateFrequency(field.data)
 
 
-def validate_contact_point(form, field):
-    """Validates contact point with dataset's org or owner"""
-    from udata.models import ContactPoint
-
-    for contact_point in field.data or []:
-        if form.organization.data:
-            contact_point = ContactPoint.objects(
-                id=contact_point.id, organization=form.organization.data
-            ).first()
-        elif form.owner.data:
-            contact_point = ContactPoint.objects(id=contact_point.id, owner=form.owner.data).first()
-        if not contact_point:
-            raise validators.ValidationError(
-                _("Wrong contact point id or contact point ownership mismatch")
-            )
-
-
 class AccessAudienceForm(ModelForm):
     model_class = AccessAudience
 
-    role = fields.SelectField(choices=[(e.value, e.value) for e in AccessAudienceType])
-    condition = fields.SelectField(choices=[(e.value, e.value) for e in AccessAudienceCondition])
+    role = fields.SelectField(choices=[e.value for e in AccessAudienceType])
+    condition = fields.SelectField(choices=[e.value for e in AccessAudienceCondition])
 
 
 class DatasetForm(ModelForm):
@@ -174,7 +196,7 @@ class DatasetForm(ModelForm):
     )
     license = fields.ModelSelectField(_("License"), model=License, allow_blank=True)
     access_type = fields.SelectField(
-        choices=[(e.value, e.value) for e in AccessType],
+        choices=[e.value for e in AccessType],
         default=AccessType.OPEN,
         validators=[validators.optional()],
     )
@@ -182,7 +204,7 @@ class DatasetForm(ModelForm):
     authorization_request_url = fields.StringField(_("Authorization request URL"))
     access_type_reason_category = fields.SelectField(
         _("Access type reason category"),
-        choices=[(e.value, e.label) for e in InspireLimitationCategory],
+        choices=[e.value for e in InspireLimitationCategory],
         validators=[validators.optional()],
     )
     access_type_reason = fields.StringField(_("Access type reason"))
@@ -218,7 +240,7 @@ class DatasetForm(ModelForm):
     organization = fields.PublishAsField(_("Publish as"))
     extras = fields.ExtrasField()
     resources = fields.NestedModelList(ResourceForm)
-    contact_points = fields.ContactPointListField(validators=[validate_contact_point])
+    contact_points = fields.ContactPointListField()
 
 
 class ResourcesListForm(ModelForm):

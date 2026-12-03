@@ -12,13 +12,14 @@ from udata import models
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.models import Dataservice
 from udata.core.spatial.models import GeoZone
+from udata.core.visualizations.models import Chart
 from udata.features.notifications.models import Notification
-from udata.harvest.models import HarvestSource
+from udata.harvest.models import HarvestJob, HarvestSource
 from udata.mongo.slug_fields import SlugField
 from udata.uris import cdata_url, homepage_url
 
 
-class LazyRedirect(object):
+class LazyRedirect:
     """Store location for lazy redirections"""
 
     def __init__(self, arg):
@@ -115,7 +116,7 @@ class ModelConverter(BaseConverter):
         elif getattr(obj, "id", None):
             return str(obj.id)
         else:
-            raise ValueError('Unable to serialize "%s" to url' % obj)
+            raise ValueError(f'Unable to serialize "{obj}" to url')
 
 
 class DatasetConverter(ModelConverter):
@@ -135,6 +136,23 @@ class DataserviceConverter(ModelConverter):
 
 class HarvestSourceConverter(ModelConverter):
     model = HarvestSource
+
+
+class HarvestJobConverter(ModelConverter):
+    model = HarvestJob
+
+    def get_excludes(self):
+        # The heavy `data` blob is never serialized by the read endpoints.
+        return ["data"]
+
+
+class HarvestJobWithoutItemsConverter(ModelConverter):
+    model = HarvestJob
+
+    def get_excludes(self):
+        # For routes exposing the items as a counters link only: they never
+        # load nor dereference them.
+        return ["data", "items"]
 
 
 class CommunityResourceConverter(ModelConverter):
@@ -177,6 +195,10 @@ class ApiTokenConverter(ModelConverter):
     model = ApiToken
 
 
+class VisualizationConverter(ModelConverter):
+    model = Chart
+
+
 class TerritoryConverter(PathConverter):
     DEFAULT_PREFIX = "fr"  # TODO: make it a setting parameter
 
@@ -211,14 +233,14 @@ class TerritoryConverter(PathConverter):
         """
         level_name = getattr(obj, "level_name", None)
         if not level_name:
-            raise ValueError('Unable to serialize "%s" to url' % obj)
+            raise ValueError(f'Unable to serialize "{obj}" to url')
 
         code = getattr(obj, "code", None)
         slug = getattr(obj, "slug", None)
         if code and slug:
-            return "{level_name}/{code}/{slug}".format(level_name=level_name, code=code, slug=slug)
+            return f"{level_name}/{code}/{slug}"
         else:
-            raise ValueError('Unable to serialize "%s" to url' % obj)
+            raise ValueError(f'Unable to serialize "{obj}" to url')
 
 
 def lazy_raise_or_redirect():
@@ -248,6 +270,8 @@ def init_app(app):
     app.url_map.converters["dataset_without_resources"] = DatasetWithoutResourcesConverter
     app.url_map.converters["dataservice"] = DataserviceConverter
     app.url_map.converters["harvest_source"] = HarvestSourceConverter
+    app.url_map.converters["harvest_job"] = HarvestJobConverter
+    app.url_map.converters["harvest_job_without_items"] = HarvestJobWithoutItemsConverter
     app.url_map.converters["crid"] = CommunityResourceConverter
     app.url_map.converters["org"] = OrganizationConverter
     app.url_map.converters["reuse"] = ReuseConverter
@@ -258,6 +282,7 @@ def init_app(app):
     app.url_map.converters["contact_point"] = ContactPointConverter
     app.url_map.converters["report"] = ReportConverter
     app.url_map.converters["notification"] = NotificationConverter
+    app.url_map.converters["visualization"] = VisualizationConverter
     app.url_map.converters["api_token"] = ApiTokenConverter
 
     app.jinja_env.globals["cdata_url"] = cdata_url

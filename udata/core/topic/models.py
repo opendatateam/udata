@@ -1,3 +1,5 @@
+from typing import Self
+
 from blinker import Signal
 from flask import url_for
 from mongoengine.errors import DoesNotExist
@@ -12,21 +14,52 @@ from mongoengine.fields import (
 )
 from mongoengine.signals import post_delete, post_save
 
-from udata.api_fields import field
-from udata.core.activity.models import Auditable
+from udata.api import api
+from udata.api_fields import field, generate_fields
+from udata.core.auditable import Auditable
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.spatial.models import SpatialCoverage
+from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.slug_fields import SlugField
 from udata.search import reindex
 from udata.tasks import as_task_param
+from udata.uris import cdata_url
 
 __all__ = ("Topic", "TopicElement")
 
 
+def check_title_or_element_required(value, obj, data, **_kwargs):
+    title = data.get("title", getattr(obj, "title", None))
+    element = data.get("element", getattr(obj, "element", None))
+    if not title and not element:
+        raise FieldValidationError(
+            _("A topic element must have a title or an element."),
+            field="element",
+        )
+
+
+check_title_or_element_required.always_run = True
+
+
+class TopicQuerySet(OwnedQuerySet):
+    def visible(self):
+        return self(private__ne=True)
+
+    def hidden(self):
+        return self(private=True)
+
+    def for_element(self, element):
+        """Filter topics containing the given element (Dataset, Dataservice...)."""
+        topic_ids = TopicElement.objects(element=element).no_dereference().distinct("topic")
+        return self(id__in=topic_ids)
+
+
+@generate_fields()
 class TopicElement(Auditable, Document):
     title = field(StringField(required=False))
     description = field(
@@ -35,15 +68,27 @@ class TopicElement(Auditable, Document):
     )
     tags = field(ListField(StringField()))
     extras = field(ExtrasField())
-    element = field(GenericReferenceField(choices=["Dataset", "Reuse", "Dataservice"]))
-    # Made optional to allow proper form handling with commit=False
-    topic = field(ReferenceField("Topic", required=False))
+    element = field(
+        # If modifying choices list below , also look at core/topic/parsers.py's
+        # parse_filters for filtering support
+        GenericReferenceField(choices=["Dataset", "Reuse", "Dataservice"]),
+        nested_fields=api.model_reference,
+        allow_null=True,
+        checks=[check_title_or_element_required],
+    )
+    # Not exposed in the API (not wrapped with field()), only used internally.
+    topic = ReferenceField("Topic", required=True)
 
     meta = {
         "indexes": [
             {
                 "fields": ["$title", "$description"],
-            }
+            },
+            # Used to reverse-lookup the topics an element belongs to.
+            "element",
+            # Used by Topic.elements and the per-topic element count (incl. the
+            # API's HATEOAS "elements" link), so it stays indexed even on huge topics.
+            "topic",
         ],
         "auto_create_index_on_save": True,
     }
@@ -60,6 +105,8 @@ class TopicElement(Auditable, Document):
         super().post_save(sender, document, **kwargs)
         if document.topic and document.element and hasattr(document.element, "id"):
             reindex.delay(*as_task_param(document.element))
+        if document.topic and "topic_save" not in kwargs.get("ignores", []):
+            document.topic.save()
 
     @classmethod
     def post_delete(cls, sender, document, **kwargs):
@@ -67,17 +114,59 @@ class TopicElement(Auditable, Document):
         try:
             if document.topic and document.element and hasattr(document.element, "id"):
                 reindex.delay(*as_task_param(document.element))
+            if document.topic and "topic_save" not in kwargs.get("ignores", []):
+                document.topic.save()
         except DoesNotExist:
             # Topic might have been deleted, causing dereferencing to fail
             pass
         cls.on_delete.send(document)
 
 
-class Topic(Datetimed, Auditable, Linkable, Document[OwnedQuerySet], Owned):
-    name = field(StringField(required=True))
+class TopicElementsWriter:
+    """Write elements of a topic, then save the topic once if anything was written.
+
+    Saving a topic reindexes it, which reads all its elements: saving it for each element
+    written made bulk writes quadratic. Elements are written with `"topic_save"` in their
+    signal `ignores`, and the topic is saved on exit, even if the block fails midway, so
+    that its index reflects the elements already written or deleted.
+
+        with TopicElementsWriter(topic) as writer:
+            writer.save(element)
+    """
+
+    def __init__(self, topic: "Topic"):
+        # Set on each element: an element loaded from the database would otherwise reload
+        # its own copy of the topic (and of its organization, for the activity) on delete.
+        self.topic = topic
+        self.written = False
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        if self.written:
+            self.topic.save()
+
+    def save(self, element: TopicElement) -> None:
+        element.topic = self.topic
+        element.save(signal_kwargs={"ignores": ["topic_save"]})
+        self.written = True
+
+    def delete(self, element: TopicElement) -> None:
+        element.topic = self.topic
+        element.delete(signal_kwargs={"ignores": ["topic_save"]})
+        self.written = True
+
+
+@generate_fields()
+class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
+    verbose_name = _("collection")
+
+    name = field(StringField(required=True), show_as_ref=True)
     slug = field(
         SlugField(max_length=255, required=True, populate_from="name", update=True, follow=True),
         auditable=False,
+        readonly=True,
     )
     description = field(
         StringField(),
@@ -86,11 +175,14 @@ class Topic(Datetimed, Auditable, Linkable, Document[OwnedQuerySet], Owned):
     tags = field(ListField(StringField()))
     color = field(IntField())
 
-    featured = field(BooleanField(default=False), auditable=False)
+    featured = field(BooleanField(default=False), readonly=True, auditable=False)
     private = field(BooleanField())
     extras = field(ExtrasField(), auditable=False)
 
-    spatial = field(EmbeddedDocumentField(SpatialCoverage))
+    spatial = field(
+        EmbeddedDocumentField(SpatialCoverage),
+        allow_null=True,
+    )
 
     meta = {
         "indexes": [
@@ -103,7 +195,7 @@ class Topic(Datetimed, Auditable, Linkable, Document[OwnedQuerySet], Owned):
         + Owned.meta["indexes"],
         "ordering": ["-created_at"],
         "auto_create_index_on_save": True,
-        "queryset_class": OwnedQuerySet,
+        "queryset_class": TopicQuerySet,
     }
 
     after_save = Signal()
@@ -133,17 +225,16 @@ class Topic(Datetimed, Auditable, Linkable, Document[OwnedQuerySet], Owned):
         if not self.id:
             return set()
 
-        return set(
+        return {
             str(elem["element"]["_ref"].id)
             for elem in TopicElement.objects.filter(topic=self, __raw__={"element._cls": cls})
             .fields(element=1)
             .no_dereference()
             .as_pymongo()
-        )
+        }
 
     def self_web_url(self, **kwargs):
-        # Useful for Discussions to call self_web_url on their `subject`
-        return None
+        return cdata_url(f"/topics/{self._link_id(**kwargs)}", **kwargs)
 
     def self_api_url(self, **kwargs):
         return url_for(
@@ -151,6 +242,14 @@ class Topic(Datetimed, Auditable, Linkable, Document[OwnedQuerySet], Owned):
             topic=self._link_id(**kwargs),
             **self._self_api_url_kwargs(**kwargs),
         )
+
+    @field(description="Link to the API endpoint for this topic", show_as_ref=True)
+    def uri(self):
+        return self.self_api_url()
+
+    @field(description="Link to the udata web page for this topic", show_as_ref=True)
+    def page(self):
+        return self.self_web_url()
 
 
 post_save.connect(Topic.post_save, sender=Topic)

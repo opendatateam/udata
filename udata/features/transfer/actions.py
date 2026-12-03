@@ -16,6 +16,8 @@ def request_transfer(subject, recipient, comment):
     TransferPermission(subject).test()
     if recipient == (subject.organization or subject.owner):
         raise ValueError("Recipient should be different than the current owner")
+    if Transfer.objects(subject=subject, status="pending").count():
+        raise ValueError("A transfer of this object is already pending")
     transfer = Transfer.objects.create(
         user=current_user._get_current_object(),
         owner=subject.organization or subject.owner,
@@ -31,6 +33,19 @@ def accept_transfer(transfer, comment=None):
     """Accept an incoming a transfer request"""
     TransferResponsePermission(transfer).test()
 
+    subject = transfer.subject
+    recipient = transfer.recipient
+
+    # Contact points belong to an owner, so they cannot follow the subject as-is: each one
+    # is replaced by its equivalent under the recipient. Reuses have no contact points at
+    # all, hence the `getattr`. Resolved before the transfer is marked accepted because
+    # `for_owner` writes to the database and can fail, and a transfer that has already
+    # responded is refused by the API, leaving no way to retry.
+    contact_points = [
+        contact_point.for_owner(recipient)
+        for contact_point in getattr(subject, "contact_points", None) or []
+    ]
+
     transfer.responded = datetime.now(UTC)
     transfer.responder = current_user._get_current_object()
     transfer.status = "accepted"
@@ -38,12 +53,12 @@ def accept_transfer(transfer, comment=None):
     transfer.save()
     Transfer.after_handle.send(transfer)
 
-    subject = transfer.subject
-    recipient = transfer.recipient
     if isinstance(recipient, Organization):
         subject.organization = recipient
     elif isinstance(recipient, User):
         subject.owner = recipient
+    if contact_points:
+        subject.contact_points = contact_points
 
     subject.save()
 

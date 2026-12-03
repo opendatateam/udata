@@ -5,10 +5,13 @@ from flask import url_for
 
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.dataset.models import Dataset
+from udata.core.dataset.models import Dataset, License
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
+from udata.core.discussions.models import Discussion, Message
 from udata.core.reports.constants import (
+    REASON_AUTO_SPAM,
     REASON_ILLEGAL_CONTENT,
+    REASON_OTHERS,
     REASON_SPAM,
     reports_reasons_translations,
 )
@@ -27,6 +30,14 @@ class ReportsReasonsAPITest(APITestCase):
 
 
 class ReportsAPITest(APITestCase):
+    def test_reports_api_create_with_non_object_body(self):
+        for body in ([1, 2, 3], 1, "report"):
+            response = self.post(url_for("api.reports"), body)
+            self.assert400(response)
+            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        self.assertEqual(Report.objects.count(), 0)
+
     def test_reports_api_create(self):
         user = UserFactory()
 
@@ -127,6 +138,27 @@ class ReportsAPITest(APITestCase):
         self.assertEqual(str(user.id), reports[1]["by"]["id"])
         self.assertIsNotNone(reports[1]["subject_deleted_at"])
 
+    def test_reports_api_create_with_user_subject(self):
+        user = UserFactory()
+
+        response = self.post(
+            url_for("api.reports"),
+            {
+                "subject": {
+                    "class": "User",
+                    "id": user.id,
+                },
+                "message": "Spam profile",
+                "reason": REASON_SPAM,
+            },
+        )
+        self.assert201(response)
+
+        report = Report.objects.first()
+        self.assertEqual(report.subject.pk, user.id)
+        self.assertEqual(report.reason, REASON_SPAM)
+        self.assertEqual(report.subject_label, user.slug)
+
     def test_reports_api_list_with_raw_dbref_subject(self):
         """Listing reports should not crash when the subject was stored as a raw DBRef
         (e.g. from the SpamInfo migration) after the fix migration has run."""
@@ -219,6 +251,18 @@ class ReportsAPITest(APITestCase):
         self.assert200(response)
         self.assertEqual(response.json["total"], 2)
 
+    def test_reports_api_filter_by_subject_and_handled(self):
+        dataset = DatasetFactory()
+        pending = Report(subject=dataset, reason=REASON_SPAM).save()
+        Report(subject=dataset, reason=REASON_OTHERS, dismissed_at=datetime.now(UTC)).save()
+        Report(subject=DatasetFactory(), reason=REASON_SPAM).save()
+
+        self.login(AdminFactory())
+
+        response = self.get(url_for("api.reports", subject=str(dataset.id), handled="false"))
+        self.assert200(response)
+        self.assertEqual([r["id"] for r in response.json["data"]], [str(pending.id)])
+
     def test_reports_api_list_sort_by_reported_at(self):
         user = UserFactory()
 
@@ -287,6 +331,18 @@ class ReportsAPITest(APITestCase):
         report.reload()
         self.assertIsNotNone(report.dismissed_at)
         self.assertEqual(report.dismissed_by.id, admin.id)
+
+    def test_reports_api_dismiss_with_non_object_body(self):
+        report = Report(subject=DatasetFactory(), reason=REASON_SPAM).save()
+        self.login(AdminFactory())
+
+        for body in ([1, 2, 3], 1, "dismissed_at"):
+            response = self.patch(url_for("api.report", report=report), body)
+            self.assert400(response)
+            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        report.reload()
+        self.assertIsNone(report.dismissed_at)
 
     def test_reports_api_undismiss(self):
         user = UserFactory()
@@ -515,3 +571,90 @@ class ReportsAPITest(APITestCase):
         report_on_discussion.reload()
         self.assertIsNone(report_on_discussion.subject_deleted_at)
         self.assertIsNone(report_on_discussion.subject_deleted_by)
+
+    def test_reports_api_callbacks_count_returned_in_response(self):
+        """The API should return the callbacks count, not the full callbacks dict."""
+        admin = AdminFactory()
+        user = UserFactory()
+
+        dataset = Dataset.objects.create(title="Test dataset", owner=user)
+        message = Message(content="bla bla", posted_by=user)
+        discussion = Discussion.objects.create(
+            subject=dataset, user=user, title="Test", discussion=[message]
+        )
+
+        report = Report(
+            subject=discussion,
+            reason=REASON_AUTO_SPAM,
+            callbacks={"signal_new": {"args": [], "kwargs": {}}},
+        ).save()
+
+        self.login(admin)
+
+        # GET single report — should have count, not the full dict
+        response = self.get(url_for("api.report", report=report))
+        self.assert200(response)
+        self.assertNotIn("callbacks", response.json)
+        self.assertEqual(response.json["callbacks_count"], 1)
+
+        # GET list
+        response = self.get(url_for("api.reports"))
+        self.assert200(response)
+        self.assertNotIn("callbacks", response.json["data"][0])
+        self.assertEqual(response.json["data"][0]["callbacks_count"], 1)
+
+        # PATCH dismiss — callbacks are executed and cleared
+        response = self.patch(
+            url_for("api.report", report=report),
+            {"dismissed_at": datetime.now(UTC).isoformat()},
+        )
+        self.assert200(response)
+        self.assertEqual(response.json["callbacks_count"], 0)
+
+        report.reload()
+        self.assertEqual(report.callbacks, {})
+
+
+class ReportsSubjectRequiredAPITest(APITestCase):
+    def test_reports_api_create_without_subject(self):
+        response = self.post(
+            url_for("api.reports"),
+            {
+                "message": "This is spammy",
+                "reason": REASON_SPAM,
+            },
+        )
+        self.assert400(response)
+        self.assertEqual(Report.objects.count(), 0)
+
+
+class ReportsSubjectClassAPITest(APITestCase):
+    def test_reports_api_create_with_a_non_reportable_subject_class(self):
+        """`class` is resolved against the whole document registry, so a class outside
+        `REPORTABLE_MODELS` must be rejected before its collection is queried."""
+        License(id="fr-lo", title="Licence Ouverte").save()
+
+        response = self.post(
+            url_for("api.reports"),
+            {
+                "reason": REASON_OTHERS,
+                "subject": {"class": "License", "id": "fr-lo"},
+            },
+        )
+        self.assert400(response)
+        self.assertEqual(Report.objects.count(), 0)
+
+    def test_reports_api_create_with_mongo_operators_as_subject_id(self):
+        """`License.id` being a `StringField`, the operators used to reach the database
+        and crash the query instead of being rejected as an invalid reference."""
+        License(id="fr-lo", title="Licence Ouverte").save()
+
+        response = self.post(
+            url_for("api.reports"),
+            {
+                "reason": REASON_OTHERS,
+                "subject": {"class": "License", "id": {"$where": "return true"}},
+            },
+        )
+        self.assert400(response)
+        self.assertEqual(Report.objects.count(), 0)
