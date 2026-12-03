@@ -6,7 +6,7 @@ and storing them into udata to be able to search and find them.
 ## Vocabulary
 
 - **Backend**: designate a protocol implementation to harvest a remote endpoint.
-- **Source**: it's a remote endpoint to harvest. Each harvest source is caracterized by
+- **Source**: it's a remote endpoint to harvest. Each harvest source is characterized by
   a single endpoint URL and a backend implementation. A harvester is configured for each source.
 - **Job**: designate a full harvesting for a given source.
 - **Validation**: each created harvester needs to be validated by the admin team before being run.

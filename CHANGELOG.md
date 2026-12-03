@@ -1,5 +1,20 @@
 # Changelog
 
+## 17.31.0 (2026-12-03)
+
+- chore(deps): lock file maintenance ([#3890](https://github.com/opendatateam/udata/pull/3890))
+- chore(deps): update rustfs/rustfs docker tag to v1.0.7 ([#4138](https://github.com/opendatateam/udata/pull/4138))
+- ci: test against MongoDB 8.0 ([#4087](https://github.com/opendatateam/udata/pull/4087))
+- docs: fix a handful of typos in the admin and settings pages ([#4150](https://github.com/opendatateam/udata/pull/4150))
+- feat(assistant): add query purpose ([#4142](https://github.com/opendatateam/udata/pull/4142))
+- feat(geozones): add level filter to suggest API ([#4145](https://github.com/opendatateam/udata/pull/4145))
+- fix(dx): pin watchdog to fix auto reload ([#4155](https://github.com/opendatateam/udata/pull/4155))
+- fix(harvest): a CKAN resource reharvested over an upload becomes a link again ([#4139](https://github.com/opendatateam/udata/pull/4139))
+- fix(migrations): give each stored file a single hosted resource ([#4141](https://github.com/opendatateam/udata/pull/4141))
+- fix(resources): filetype is only set by an upload ([#4113](https://github.com/opendatateam/udata/pull/4113))
+- fix(resources): put the resource id in the upload key ([#4140](https://github.com/opendatateam/udata/pull/4140))
+
+
 ## 17.30.0 (2026-11-26)
 
 - chore(deps): update redis:alpine docker digest to 5af8010 ([#4129](https://github.com/opendatateam/udata/pull/4129))

@@ -93,7 +93,7 @@ This is why they are only anonymised.
 
 ## Manage jobs
 
-Jobs are adminstrative tasks that can be run asynchronously on a worker
+Jobs are administrative tasks that can be run asynchronously on a worker
 or synchronously through the shell.
 
 You can list available jobs with:
