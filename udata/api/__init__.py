@@ -150,6 +150,7 @@ class UDataApi(Api):
                 # token itself is kept so that what it does is attributed to it.
                 g.api_credential = api_token
                 api_token.update_usage(request.headers.get("User-Agent"))
+                g.api_token = api_token
             else:
                 check_credentials()
             return func(*args, **kwargs)
@@ -291,6 +292,21 @@ def set_api_language():
             log.warning("Ignoring unknown `lang` query parameter: %r", lang)
             lang = None
     g.lang_code = lang or get_locale()
+
+
+@apiv1_blueprint.after_request
+@apiv2_blueprint.after_request
+def record_api_token_error(response):
+    """Store on the token every error returned to an API key holder."""
+    api_token = g.get("api_token")
+    if api_token is not None and response.status_code >= 400:
+        api_token.record_error(
+            status=response.status_code,
+            method=request.method,
+            path=request.full_path,
+            body=response.get_data(as_text=True),
+        )
+    return response
 
 
 default_error = api.model("Error", {"message": fields.String})
