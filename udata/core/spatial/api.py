@@ -36,6 +36,16 @@ suggest_parser.add_argument(
     location="args",
     help="Only suggest zones of this level, repeat it to accept several levels",
 )
+suggest_parser.add_argument(
+    "zone",
+    type=str,
+    action="append",
+    location="args",
+    help=(
+        "Only suggest this zone (by id), repeat it to accept several zones. "
+        "Combined with level using OR. Zones must still match q"
+    ),
+)
 
 
 def payload_name(name):
@@ -70,8 +80,20 @@ class SuggestZonesAPI(API):
         unknown_levels = [level for level in levels if level not in level_id_to_int_level]
         if unknown_levels:
             api.abort(400, "Unknown levels: {}".format(", ".join(unknown_levels)))
-        if levels:
+        zones = [zone for zone in args["zone"] or [] if zone]
+        if zones:
+            known_zones = set(GeoZone.objects(id__in=zones).distinct("id"))
+            unknown_zones = [zone for zone in zones if zone not in known_zones]
+            if unknown_zones:
+                api.abort(400, "Unknown zones: {}".format(", ".join(unknown_zones)))
+
+        # A zone matches if it's at one of the levels or is one of the listed zones.
+        if levels and zones:
+            geozones = geozones.filter(Q(level__in=levels) | Q(id__in=zones))
+        elif levels:
             geozones = geozones.filter(level__in=levels)
+        elif zones:
+            geozones = geozones.filter(id__in=zones)
 
         geozones = sorted(geozones, key=lambda zone: level_id_to_int_level[zone.level])
 
