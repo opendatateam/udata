@@ -20,8 +20,10 @@ These changes might lead to backward compatibility breakage meaning:
 import logging
 import os
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import mongoengine
+import requests
 from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import abort, current_app, make_response, redirect, request, url_for
@@ -29,7 +31,7 @@ from flask_restx.inputs import boolean
 from flask_security import current_user
 from mongoengine.queryset.visitor import Q
 
-from udata.api import API, api, errors
+from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.auth import admin_permission
 from udata.core import storages
@@ -37,15 +39,16 @@ from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.models import CHECKSUM_TYPES
 from udata.core.followers.api import FollowAPI
 from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
 from udata.core.reuse.models import Reuse
 from udata.core.storages.api import handle_upload, upload_parser
+from udata.core.storages.utils import CHECKSUM_TYPE
 from udata.core.topic.models import Topic
 from udata.frontend.markdown import md
+from udata.http import http_session
 from udata.i18n import gettext as _
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 from udata.utils import get_by, get_rss_feed_list
@@ -65,6 +68,8 @@ from .api_fields import (
     upload_fields,
 )
 from .constants import RESOURCE_TYPES, UpdateFrequency
+from .doi import create_doi
+from .events import analyser_enabled, analyser_headers
 from .exceptions import (
     SchemasCacheUnavailableException,
     SchemasCatalogNotFoundException,
@@ -90,6 +95,12 @@ DEFAULT_SORTING = "-created_at_internal"
 SUGGEST_SORTING = "-metrics.followers"
 
 
+# Declares filters by hand, in parallel with the generic system that derives them
+# from the model's `filterable=` fields. `owner` and `organization` (from `Owned`)
+# and `access_type` (from `WithAccessType`) are declared in both places and must be
+# kept in sync, or a filter silently works on one path only; the others have no
+# `filterable=` counterpart yet. Meant to disappear once the callers use
+# `Dataset.apply_sort_filters()`.
 class DatasetApiParser(ModelApiParser):
     sorts = {
         "title": "title",
@@ -100,8 +111,8 @@ class DatasetApiParser(ModelApiParser):
         "views": "metrics.views",
     }
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, *, page_size: int = 20, max_page_size: int | None = None):
+        super().__init__(page_size=page_size, max_page_size=max_page_size)
         self.parser.add_argument("tag", type=str, location="args", action="append")
         self.parser.add_argument("license", type=str, location="args")
         self.parser.add_argument(
@@ -235,20 +246,30 @@ class DatasetApiParser(ModelApiParser):
             if not ObjectId.is_valid(args["dataservice"]):
                 api.abort(400, "Dataservice arg must be an identifier")
             try:
-                dataservice = Dataservice.objects.get(id=args["dataservice"])
+                # no_dereference: we only need the referenced ObjectIds, not the full
+                # Dataset documents (dereferencing would load their embedded resources).
+                dataservice = (
+                    Dataservice.objects(id=args["dataservice"])
+                    .only("datasets")
+                    .no_dereference()
+                    .get()
+                )
             except Dataservice.DoesNotExist:
                 pass
             else:
-                datasets = datasets.filter(id__in=[d.id for d in dataservice.datasets])
+                datasets = datasets.filter(id__in=[ref.id for ref in dataservice.datasets])
         if args.get("reuse"):
             if not ObjectId.is_valid(args["reuse"]):
                 api.abort(400, "Reuse arg must be an identifier")
             try:
-                reuse = Reuse.objects.get(id=args["reuse"])
+                # no_dereference: we only need the referenced ObjectIds, not the full
+                # Dataset documents (dereferencing would load their embedded resources,
+                # which can be megabytes for a dataset with thousands of resources).
+                reuse = Reuse.objects(id=args["reuse"]).only("datasets").no_dereference().get()
             except Reuse.DoesNotExist:
                 pass
             else:
-                datasets = datasets.filter(id__in=[d.id for d in reuse.datasets])
+                datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
         if args.get("archived") is not None:
             if current_user.is_anonymous:
                 abort(401)
@@ -280,12 +301,7 @@ community_parser = api.parser()
 community_parser.add_argument(
     "sort", type=str, default="-created_at_internal", location="args", help="The sorting attribute"
 )
-community_parser.add_argument(
-    "page", type=int, default=1, location="args", help="The page to fetch"
-)
-community_parser.add_argument(
-    "page_size", type=int, default=20, location="args", help="The page size to fetch"
-)
+add_pagination_arguments(community_parser)
 community_parser.add_argument(
     "organization",
     type=str,
@@ -301,11 +317,11 @@ community_parser.add_argument(
 
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
 
-# Build catalog_parser from DatasetApiParser parser with a default page_size of 100
-catalog_parser = DatasetApiParser().parser
-catalog_parser.replace_argument(
-    "page_size", type=int, location="args", default=100, help="The page size"
-)
+# The whole RDF graph of a catalog page is built in memory: an unbounded page size
+# exhausts the worker memory.
+CATALOG_MAX_PAGE_SIZE = 1000
+
+catalog_parser = DatasetApiParser(page_size=100, max_page_size=CATALOG_MAX_PAGE_SIZE).parser
 
 
 @ns.route("/", endpoint="datasets")
@@ -318,8 +334,8 @@ class DatasetListAPI(API):
     def get(self):
         """List or search all datasets"""
         args = dataset_parser.parse()
-        datasets = Dataset.objects.visible_by_user(
-            current_user, mongoengine.Q(private__ne=True, archived=None, deleted=None)
+        datasets = Dataset.objects.visible_by_current_user(
+            mongoengine.Q(private=False, archived=None, deleted=None)
         )
         datasets = dataset_parser.parse_filters(datasets, args)
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
@@ -424,7 +440,7 @@ class DatasetAPI(API):
     @api.response(400, errors.VALIDATION_ERROR)
     def put(self, dataset: Dataset):
         """Update a dataset given its identifier"""
-        request_deleted = request.json.get("deleted", True)
+        request_deleted = api.json_payload().get("deleted", True)
         if dataset.deleted and request_deleted is not None:
             api.abort(410, "Dataset has been deleted")
         dataset.permissions["edit"].test()
@@ -443,12 +459,34 @@ class DatasetAPI(API):
         if dataset.deleted:
             api.abort(410, "Dataset has been deleted")
         dataset.permissions["delete"].test()
+        if dataset.doi:
+            # A DOI is permanent and has to keep resolving, so the dataset page must survive.
+            api.abort(409, "Dataset has a DOI and can only be archived, not deleted")
         send_legal_notice_on_deletion(dataset, args)
 
         dataset.deleted = datetime.now(UTC)
         dataset.last_modified_internal = datetime.now(UTC)
         dataset.save()
         return "", 204
+
+
+@ns.route("/<dataset:dataset>/doi/", endpoint="dataset_doi")
+@api.doc(**common_doc)
+class DatasetDoiAPI(API):
+    @api.secure(admin_permission)
+    @api.doc("mint_dataset_doi")
+    @api.response(409, "Dataset already has a DOI")
+    @api.marshal_with(dataset_fields)
+    def post(self, dataset):
+        """Mint a DOI for the dataset and attach it"""
+        if dataset.doi:
+            api.abort(409, "Dataset already has a DOI")
+        if dataset.harvest and dataset.harvest.doi:
+            # A second DOI would split citations of the same dataset between two identifiers.
+            api.abort(409, "Dataset already has a DOI declared by its harvest source")
+        dataset.doi = create_doi(dataset)
+        dataset.save()
+        return dataset
 
 
 @ns.route("/<dataset:dataset>/featured/", endpoint="dataset_featured")
@@ -551,9 +589,6 @@ class ResourcesAPI(API):
         dataset.permissions["edit_resources"].test()
         form = api.validate(ResourceFormWithoutId)
         resource = Resource()
-
-        if form._fields.get("filetype").data != "remote":
-            api.abort(400, "This endpoint only supports remote resources")
         form.populate_obj(resource)
         dataset.add_resource(resource)
         return resource, 201
@@ -574,13 +609,9 @@ class ResourcesAPI(API):
             )
         if any(isinstance(r, dict) and "id" not in r for r in resources):
             api.abort(400, "Each resource must have an 'id' field")
-        if set(r["id"] if isinstance(r, dict) else r for r in resources) != set(
-            str(r.id) for r in dataset.resources
-        ):
-            api.abort(
-                400,
-                f"Resource ids must match existing ones in dataset, ie: {set(str(r.id) for r in dataset.resources)}",
-            )
+        existing_ids = {str(r.id) for r in dataset.resources}
+        if {r["id"] if isinstance(r, dict) else r for r in resources} != existing_ids:
+            api.abort(400, f"Resource ids must match existing ones in dataset, ie: {existing_ids}")
         data = {"resources": resources}
         form = ResourcesListForm.from_json(
             data, obj=dataset, instance=dataset, meta={"csrf": False}
@@ -592,18 +623,22 @@ class ResourcesAPI(API):
         return dataset.resources, 200
 
 
-class UploadMixin(object):
-    def handle_upload(self, dataset):
-        prefix = "/".join((dataset.slug, datetime.now(UTC).strftime("%Y%m%d-%H%M%S")))
+class UploadMixin:
+    def handle_upload(self, dataset, resource_id):
+        # The resource id keeps apart two uploads of the same file name in the same
+        # dataset at the same second, which would otherwise share their key.
+        prefix = "/".join(
+            (dataset.slug, str(resource_id), datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
+        )
         infos = handle_upload(storages.resources, prefix)
         if "html" in infos["mime"]:
             api.abort(415, "Incorrect file content type: HTML")
         infos["title"] = os.path.basename(infos["filename"])
-        checksum_type = next(
-            checksum_type for checksum_type in CHECKSUM_TYPES if checksum_type in infos
-        )
-        infos["checksum"] = Checksum(type=checksum_type, value=infos.pop(checksum_type))
+        infos["checksum"] = Checksum(type=CHECKSUM_TYPE, value=infos.pop(CHECKSUM_TYPE))
         infos["filesize"] = infos.pop("size")
+        # Uploading onto a remote resource is how it becomes a hosted file: the
+        # filetype cannot be changed by any metadata update.
+        infos["filetype"] = "file"
         del infos["filename"]
         return infos
 
@@ -621,8 +656,9 @@ class UploadNewDatasetResource(UploadMixin, API):
     def post(self, dataset):
         """Upload a file for a new dataset resource"""
         dataset.permissions["edit_resources"].test()
-        infos = self.handle_upload(dataset)
-        resource = Resource(**infos)
+        resource_id = uuid4()
+        infos = self.handle_upload(dataset, resource_id)
+        resource = Resource(id=resource_id, **infos)
         dataset.add_resource(resource)
         return resource, 201
 
@@ -639,14 +675,15 @@ class UploadNewCommunityResources(UploadMixin, API):
     @api.marshal_with(upload_community_fields, code=201)
     def post(self, dataset):
         """Upload a new community resource"""
-        infos = self.handle_upload(dataset)
+        community_resource_id = uuid4()
+        infos = self.handle_upload(dataset, community_resource_id)
         infos["owner"] = current_user._get_current_object()
         infos["dataset"] = dataset
-        community_resource = CommunityResource.objects.create(**infos)
+        community_resource = CommunityResource.objects.create(id=community_resource_id, **infos)
         return community_resource, 201
 
 
-class ResourceMixin(object):
+class ResourceMixin:
     def get_resource_or_404(self, dataset, id):
         resource = get_by(dataset.resources, id=id)
         if not resource:
@@ -666,13 +703,14 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
+    @api.expect(upload_parser)
     @api.marshal_with(upload_fields)
     def post(self, dataset, rid):
         """Upload a file related to a given resource on a given dataset"""
         dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
         fs_filename_to_remove = resource.fs_filename
-        infos = self.handle_upload(dataset)
+        infos = self.handle_upload(dataset, resource.id)
         for k, v in infos.items():
             resource[k] = v
         dataset.update_resource(resource)
@@ -693,12 +731,13 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
         "upload_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
+    @api.expect(upload_parser)
     @api.marshal_with(upload_community_fields)
     def post(self, community):
         """Update the file related to a given community resource"""
         community.permissions["edit"].test()
         fs_filename_to_remove = community.fs_filename
-        infos = self.handle_upload(community.dataset)
+        infos = self.handle_upload(community.dataset, community.id)
         community.update(**infos)
         community.reload()
         if fs_filename_to_remove is not None:
@@ -730,18 +769,9 @@ class ResourceAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         form = api.validate(ResourceFormWithoutId, resource)
 
-        # ensure filetype is not modified after creation
-        if (
-            form._fields.get("filetype").data
-            and form._fields.get("filetype").data != resource.filetype
-        ):
-            abort(400, "Cannot modify filetype after creation")
-
-        # ensure API client does not override url on self-hosted resources
-        if resource.filetype == "file":
-            form._fields.get("url").data = resource.url
-
         # populate_obj populates existing resource object with the content of the form.
+        # Server-computed fields (url, checksum, filesize…) of hosted resources are
+        # protected from client override in BaseResourceForm.populate_obj.
         # update_resource saves the updated resource dict to the database
         form.populate_obj(resource)
         resource.last_modified_internal = datetime.now(UTC)
@@ -749,9 +779,14 @@ class ResourceAPI(ResourceMixin, API):
         # populate_obj is bugged when sending a None value we want to remove the existing
         # value. We don't want to remove the existing value if no "schema" is sent.
         # Will be fixed when we switch to the new API Fields.
-        if "schema" in request.get_json() and form._fields.get("schema").data is None:
+        body = request.get_json()
+        if "schema" in body and form._fields.get("schema").data is None:
             resource.schema = None
-        if "checksum" in request.get_json() and form._fields.get("checksum").data is None:
+        if (
+            resource.filetype != "file"
+            and "checksum" in body
+            and form._fields.get("checksum").data is None
+        ):
             resource.checksum = None
 
         dataset.update_resource(resource)
@@ -765,6 +800,47 @@ class ResourceAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         dataset.remove_resource(resource)
         return "", 204
+
+
+@ns.route(
+    "/<dataset:dataset>/resources/<uuid:rid>/analysis/",
+    endpoint="resource_analysis",
+    doc=common_doc,
+)
+@api.param("rid", "The resource unique identifier")
+class ResourceAnalysisAPI(ResourceMixin, API):
+    @api.secure(admin_permission)
+    @api.doc("force_resource_analysis")
+    @api.response(202, "Analysis queued")
+    @api.response(502, "The analyser failed or could not reach the resource")
+    @api.response(503, "No resources analyser configured")
+    def post(self, dataset, rid):
+        """Force the resources analyser to check and analyse a resource again"""
+        resource = self.get_resource_or_404(dataset, rid)
+        if not analyser_enabled():
+            api.abort(503, "No resources analyser configured")
+        try:
+            # Hydra only probes the resource (HEAD, GET and CORS requests, 5 s each) before
+            # answering, the download and the analysis itself are queued on its side.
+            r = http_session().post(
+                f"{current_app.config['RESOURCES_ANALYSER_URI']}/api/checks",
+                json={"resource_id": str(resource.id), "force_analysis": True},
+                headers=analyser_headers(),
+                timeout=20,
+            )
+            r.raise_for_status()
+        except requests.RequestException as e:
+            api.abort(502, f"The resources analyser failed: {e}")
+        # Hydra answers with the check it just made, and only queues the analysis when
+        # the resource answered: a timeout or an error means nothing will be analysed.
+        check = r.json()
+        if check["timeout"]:
+            api.abort(502, "The resource did not answer in time, it will not be analysed")
+        if check["error"]:
+            api.abort(
+                502, f"The resource could not be reached, it will not be analysed: {check['error']}"
+            )
+        return "", 202
 
 
 @ns.route("/community_resources/", endpoint="community_resources")
@@ -782,7 +858,9 @@ class CommunityResourcesAPI(API):
             community_resources = community_resources(dataset=args["dataset"])
         if args["organization"]:
             community_resources = community_resources(organization=args["organization"])
-        return community_resources.order_by(args["sort"]).paginate(args["page"], args["page_size"])
+        return community_resources.order_by(args["sort"], "id").paginate(
+            args["page"], args["page_size"]
+        )
 
     @api.secure
     @api.doc("create_community_resource", responses={400: "Validation error"})
@@ -791,8 +869,6 @@ class CommunityResourcesAPI(API):
     def post(self):
         """Create a new community resource"""
         form = api.validate(CommunityResourceForm)
-        if form._fields.get("filetype").data != "remote":
-            api.abort(400, "This endpoint only supports remote community resources")
         resource = CommunityResource()
         form.populate_obj(resource)
         if not resource.dataset:
@@ -821,8 +897,8 @@ class CommunityResourceAPI(API):
         """Update a given community resource"""
         community.permissions["edit"].test()
         form = api.validate(CommunityResourceForm, community)
-        if community.filetype == "file":
-            form._fields.get("url").data = community.url
+        # Server-computed fields (url, checksum, filesize…) of hosted resources are
+        # protected from client override in BaseResourceForm.populate_obj.
         form.populate_obj(community)
         if not community.organization and not community.owner:
             community.owner = current_user._get_current_object()

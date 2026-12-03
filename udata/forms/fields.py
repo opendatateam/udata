@@ -1,8 +1,6 @@
 import uuid
 
 from dateutil.parser import parse
-from flask import url_for
-from flask_storage.mongo import ImageReference
 from mongoengine.errors import DoesNotExist
 from mongoengine.errors import ValidationError as MongoValidationError
 from mongoengine.fields import BooleanField as MongoBooleanField
@@ -12,7 +10,6 @@ from mongoengine.fields import GenericReferenceField, ReferenceField
 from mongoengine.fields import IntField as MongoIntField
 from mongoengine.fields import StringField as MongoStringField
 from mongoengine.fields import UUIDField as MongoUUIDField
-from speaklater import is_lazy_string
 from wtforms import Field as WTField
 from wtforms import Form as WTForm
 from wtforms import SubmitField, fields, validators  # noqa
@@ -22,11 +19,10 @@ from wtforms_json import flatten_json
 
 from udata import tags, uris
 from udata.auth import admin_permission, current_user
-from udata.core.storages import tmp
 from udata.flask_mongoengine.fields import ModelSelectField as BaseModelSelectField
 from udata.forms import ModelForm
 from udata.i18n import lazy_gettext as _
-from udata.models import ContactPoint, Dataset, Organization, Reuse, User, datastore, db
+from udata.models import ContactPoint, Dataset, Organization, Reuse, User, db
 from udata.mongo.datetime_fields import DateField as MongoDateField
 from udata.mongo.datetime_fields import DateRange
 from udata.mongo.extras_fields import ExtrasField as MongoExtrasField
@@ -36,15 +32,15 @@ from udata.utils import get_by, to_iso_date
 from . import widgets
 
 
-class FieldHelper(object):
+class FieldHelper:
     def __init__(self, *args, **kwargs):
         self._preprocessors = kwargs.pop("preprocessors", [])
-        super(FieldHelper, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         self._form = kwargs.get("_form", None)
 
     @property
     def id(self):
-        return "{0}-id".format(self.name)
+        return f"{self.name}-id"
 
     @id.setter
     def id(self, value):
@@ -61,23 +57,23 @@ class FieldHelper(object):
         required = kwargs.pop("required", self.flags.required)
         if required is True:
             kwargs["required"] = required
-        return super(FieldHelper, self).__call__(**kwargs)
+        return super().__call__(**kwargs)
 
     def pre_validate(self, form):
         """Calls preprocessors before pre_validation"""
         for preprocessor in self._preprocessors:
             preprocessor(form, self)
-        super(FieldHelper, self).pre_validate(form)
+        super().pre_validate(form)
 
 
 class Field(FieldHelper, WTField):
     pass
 
 
-class EmptyNone(object):
+class EmptyNone:
     def process_formdata(self, valuelist):
         """Replace empty values by None"""
-        super(EmptyNone, self).process_formdata(valuelist)
+        super().process_formdata(valuelist)
         self.data = self.data or None
 
 
@@ -119,7 +115,7 @@ class WTFDateTimeField(WTField):
         display_format="%Y-%m-%d %H:%M",
         **kwargs,
     ):
-        super(WTFDateTimeField, self).__init__(label, validators, **kwargs)
+        super().__init__(label, validators, **kwargs)
         if parse_kwargs is None:
             parse_kwargs = {}
         self.parse_kwargs = parse_kwargs
@@ -159,27 +155,14 @@ class DateField(WTFDateTimeField):
     def __init__(
         self, label=None, validators=None, parse_kwargs=None, display_format="%Y-%m-%d", **kwargs
     ):
-        super(DateField, self).__init__(
+        super().__init__(
             label, validators, parse_kwargs=parse_kwargs, display_format=display_format, **kwargs
         )
 
     def process_formdata(self, valuelist):
-        super(DateField, self).process_formdata(valuelist)
+        super().process_formdata(valuelist)
         if self.data is not None and hasattr(self.data, "date"):
             self.data = self.data.date()
-
-
-class RolesField(Field):
-    def process_formdata(self, valuelist):
-        self.data = []
-        for name in valuelist:
-            role = datastore.find_role(name)
-            if role is not None:
-                self.data.append(role)
-            else:
-                raise validators.ValidationError(
-                    _("The role {role} does not exist").format(role=name)
-                )
 
 
 class DateTimeField(Field, WTFDateTimeField):
@@ -202,7 +185,7 @@ class UUIDField(Field):
 class BooleanField(FieldHelper, fields.BooleanField):
     def __init__(self, *args, **kwargs):
         self.stacked = kwargs.pop("stacked", False)
-        super(BooleanField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def process_formdata(self, valuelist):
         # We override this so that when no value is provided
@@ -218,7 +201,7 @@ class BooleanField(FieldHelper, fields.BooleanField):
 class RadioField(FieldHelper, fields.RadioField):
     def __init__(self, *args, **kwargs):
         self.stacked = kwargs.pop("stacked", False)
-        super(RadioField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
 
 class FileField(FieldHelper, fields.FileField):
@@ -235,23 +218,21 @@ class URLField(EmptyNone, Field):
         return True
 
     def process_formdata(self, valuelist):
-        super(URLField, self).process_formdata(valuelist)
+        super().process_formdata(valuelist)
         if self.data:
+            if not isinstance(self.data, str):
+                # A ValueError is what wtforms (and our own extras parsing) catch
+                # to turn a bad input into a validation error; letting the strip
+                # below raise an AttributeError would surface as a 500 instead.
+                raise ValueError(_("Not a valid URL"))
             self.data = self.data.strip()
-
-
-class UploadableURLField(URLField):
-    def __init__(self, *args, **kwargs):
-        storage = kwargs.pop("storage")
-        self.endpoint = url_for("storage.upload", name=storage.name)
-        super(UploadableURLField, self).__init__(*args, **kwargs)
 
 
 class TextAreaField(FieldHelper, EmptyNone, fields.TextAreaField):
     pass
 
 
-class FormWrapper(object):
+class FormWrapper:
     """
     Wrap FormField nested form class to handle both
     JSON provisionning from wtforms-json
@@ -272,15 +253,15 @@ class FormWrapper(object):
 
 class FormField(FieldHelper, fields.FormField):
     def __init__(self, form_class, *args, **kwargs):
-        super(FormField, self).__init__(FormWrapper(form_class), *args, **kwargs)
-        self.prefix = "{0}-".format(self.name)
+        super().__init__(FormWrapper(form_class), *args, **kwargs)
+        self.prefix = f"{self.name}-"
         self._formdata = None
 
     def process(self, formdata, data=unset_value, **kwargs):
         self._formdata = formdata
-        return super(FormField, self).process(formdata, data=data, **kwargs)
+        return super().process(formdata, data=data, **kwargs)
 
-    def validate(self, form, extra_validators=tuple()):
+    def validate(self, form, extra_validators=()):
         if extra_validators:
             raise TypeError(
                 "FormField does not accept in-line validators, "
@@ -297,7 +278,7 @@ class FormField(FieldHelper, fields.FormField):
             return
         if getattr(self.form_class, "model_class", None) and not self._obj:
             self._obj = self.form_class.model_class()
-        super(FormField, self).populate_obj(obj, name)
+        super().populate_obj(obj, name)
 
     @property
     def data(self):
@@ -308,105 +289,17 @@ class FormField(FieldHelper, fields.FormField):
         return self._formdata and any(k.startswith(self.prefix) for k in self._formdata)
 
 
-class TmpFilename(Field):
-    def _value(self):
-        return ""
-
-
-class BBoxField(Field):
-    def _value(self):
-        if self.data:
-            return ",".join([str(x) for x in self.data])
-        else:
-            return ""
-
-    def process_formdata(self, valuelist):
-        if valuelist:
-            self.data = [int(float(x)) for x in valuelist[0].split(",")]
-        else:
-            self.data = None
-
-
-class ImageForm(WTForm):
-    filename = TmpFilename()
-    bbox = BBoxField(validators=[validators.optional()])
-
-
-class ImageField(FormField):
-    def __init__(self, label=None, validators=None, **kwargs):
-        self.sizes = kwargs.pop("sizes", [100])
-        self.placeholder = kwargs.pop("placeholder", "default")
-        super(ImageField, self).__init__(ImageForm, label, validators, **kwargs)
-
-    def process(self, formdata, data=unset_value, **kwargs):
-        self.src = data(100) if isinstance(data, ImageReference) else None
-        super(ImageField, self).process(formdata, data, **kwargs)
-
-    def populate_obj(self, obj, name):
-        field = getattr(obj, name)
-        bbox = self.form.bbox.data or None
-        filename = self.form.filename.data or None
-        if filename and filename in tmp:
-            with tmp.open(filename, "rb") as infile:
-                field.save(infile, filename, bbox=bbox)
-            tmp.delete(filename)
-
-    @property
-    def endpoint(self):
-        return url_for("storage.upload", name="tmp")
-
-
 def nullable_text(value):
     return None if value == "None" else str(value)
 
 
 class SelectField(FieldHelper, fields.SelectField):
     def __init__(self, label=None, validators=None, coerce=nullable_text, **kwargs):
-        # self._choices = kwargs.pop('choices')
-        super(SelectField, self).__init__(label, validators, coerce, **kwargs)
-
-    @staticmethod
-    def localize_label(label):
-        if not label:
-            return ""
-        if is_lazy_string(label):
-            return label
-        return _(label)
-
-    def iter_choices(self):
-        localized_choices = [
-            (value, self.localize_label(label), selected, render_kw)
-            for value, label, selected, render_kw in super(SelectField, self).iter_choices()
-        ]
-        for value, label, selected, render_kw in sorted(localized_choices, key=lambda c: c[1]):
-            yield (value, label, selected, render_kw)
-
-    @property
-    def choices(self):
-        if callable(self._choices):
-            return self._choices()
-        else:
-            return self._choices
-
-    @choices.setter
-    def choices(self, value):
-        self._choices = value
+        super().__init__(label, validators, coerce, **kwargs)
 
 
 class ModelSelectField(FieldHelper, BaseModelSelectField):
     pass
-
-
-class SelectMultipleField(FieldHelper, fields.SelectMultipleField):
-    widget = widgets.SelectPicker(multiple=True)
-
-    def iter_choices(self):
-        localized_choices = [
-            (value, self._(label) if label else "", selected, render_kw)
-            for value, label, selected, render_kw in super(SelectMultipleField, self).iter_choices()
-        ]
-        for value, label, selected, render_kw in sorted(localized_choices, key=lambda c: c[1]):
-            yield (value, label, selected, render_kw)
 
 
 class TagField(Field):
@@ -447,16 +340,16 @@ def clean_oid(oid, model):
             # and returns the original value on exception
             model.id.validate(oid)
             return model.id.to_python(oid)
-        except Exception:  # Catch all exceptions as model.type is not predefined
-            raise ValueError("Unsupported identifier: {0}".format(oid))
+        except Exception as e:  # Catch all exceptions as model.type is not predefined
+            raise ValueError(f"Unsupported identifier: {oid}") from e
 
 
-class ModelFieldMixin(object):
+class ModelFieldMixin:
     model = None
 
     def __init__(self, *args, **kwargs):
         self.model = kwargs.pop("model", self.model)
-        super(ModelFieldMixin, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def _value(self):
         if self.data:
@@ -486,7 +379,7 @@ class ModelField(Field):
                     newdata[key.replace(prefix, "")] = value
             if newdata:
                 formdata.add(self.short_name, newdata)
-        super(ModelField, self).process(formdata, data, **kwargs)
+        super().process(formdata, data, **kwargs)
 
     def process_formdata(self, valuelist):
         if not valuelist or len(valuelist) != 1 or not valuelist[0]:
@@ -514,10 +407,9 @@ class ModelField(Field):
                     expected_model, specs["class"]
                 )
                 raise validators.ValidationError(msg)
-        elif isinstance(model_field, GenericReferenceField):
-            if "class" not in specs:
-                msg = _("Expect both class and identifier")
-                raise validators.ValidationError(msg)
+        elif isinstance(model_field, GenericReferenceField) and "class" not in specs:
+            msg = _("Expect both class and identifier")
+            raise validators.ValidationError(msg)
 
         # No try/except required
         # In case of error, ValueError is raised
@@ -528,7 +420,7 @@ class ModelField(Field):
         try:
             self.data = model.objects.only("id").get(id=oid)
         except DoesNotExist:
-            label = "{0}({1})".format(model.__name__, oid)
+            label = f"{model.__name__}({oid})"
             msg = _("{0} does not exists").format(label)
             raise validators.ValidationError(msg)
 
@@ -537,7 +429,7 @@ class ModelField(Field):
         # to prevent "DataRequired" validator from clearing errors
         if self.errors:
             raise validators.StopValidation()
-        super(ModelField, self).pre_validate(form)
+        super().pre_validate(form)
 
 
 class ModelChoiceField(StringField):
@@ -545,7 +437,7 @@ class ModelChoiceField(StringField):
 
     def __init__(self, *args, **kwargs):
         self.models = kwargs.pop("models", self.models)
-        super(ModelChoiceField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def _value(self):
         if self.data:
@@ -565,7 +457,7 @@ class ModelChoiceField(StringField):
                 raise validators.ValidationError(message)
 
 
-class ModelList(object):
+class ModelList:
     model = None
 
     def _value(self):
@@ -605,33 +497,33 @@ class ModelList(object):
 
 class NestedModelList(fields.FieldList):
     def __init__(self, model_form, *args, **kwargs):
-        super(NestedModelList, self).__init__(FormField(model_form), *args, **kwargs)
+        super().__init__(FormField(model_form), *args, **kwargs)
         self.nested_form = model_form
         self.nested_model = model_form.model_class
         self.data_submitted = False
         self.initial_data = []
-        self.prefix = "{0}-".format(self.name)
+        self.prefix = f"{self.name}-"
 
     def process(self, formdata, data=unset_value, **kwargs):
         self._formdata = formdata
-        self.initial_data = data
+        # `data` is `unset_value` when the form is built without an instance
+        self.initial_data = data or []
         self.is_list_data = formdata and self.name in formdata
         self.is_dict_data = formdata and any(k.startswith(self.prefix) for k in formdata)
         self.has_data = self.is_list_data or self.is_dict_data
         if self.has_data:
-            super(NestedModelList, self).process(formdata, data, **kwargs)
+            super().process(formdata, data, **kwargs)
         else:
             self.entries = []
             # super(NestedModelList, self).process(None, data, **kwargs)
 
-    def validate(self, form, extra_validators=tuple()):
+    def validate(self, form, extra_validators=()):
         """Perform validation only if data has been submitted"""
         if not self.has_data:
             return True
-        if self.is_list_data:
-            if not isinstance(self._formdata[self.name], (list, tuple)):
-                return False
-        return super(NestedModelList, self).validate(form, extra_validators)
+        if self.is_list_data and not isinstance(self._formdata[self.name], (list, tuple)):
+            return False
+        return super().validate(form, extra_validators)
 
     def populate_obj(self, obj, name):
         if not self.has_data:
@@ -640,7 +532,7 @@ class NestedModelList(fields.FieldList):
         initial_values = getattr(obj, name, [])
         new_values = []
 
-        class Holder(object):
+        class Holder:
             pass
 
         holder = Holder()
@@ -662,23 +554,34 @@ class NestedModelList(fields.FieldList):
         Fill the form with previous data if necessary to handle partial update
         """
         if formdata:
-            prefix = "-".join((self.name, str(index)))
-            basekey = "-".join((prefix, "{0}"))
-            idkey = basekey.format("id")
+            prefix = f"{self.name}-{index}"
+            idkey = f"{prefix}-id"
             if prefix in formdata:
                 formdata[idkey] = formdata.pop(prefix)
+            data = None
             if hasattr(self.nested_model, "id") and idkey in formdata:
                 id = self.nested_model.id.to_python(formdata[idkey])
                 data = get_by(self.initial_data, id=id)
+                if data is not None:
+                    initial = flatten_json(self.nested_form, data.to_mongo(), prefix)
 
-                initial = flatten_json(self.nested_form, data.to_mongo(), prefix)
-
-                for key, value in initial.items():
-                    if key not in formdata:
-                        formdata[key] = value
-            else:
-                data = None
-        return super(NestedModelList, self)._add_entry(formdata, data, index)
+                    for key, value in initial.items():
+                        if key not in formdata:
+                            formdata[key] = value
+                else:
+                    try:
+                        self.nested_model.id.validate(id)
+                    except MongoValidationError:
+                        # Keep the malformed id so the nested form rejects the whole payload
+                        pass
+                    else:
+                        # The id is well-formed but matches no existing entry, e.g. a client
+                        # sending back an entry deleted in the meantime. Drop it so the entry
+                        # is created with a server-generated id: resource ids are resolved
+                        # globally by `/datasets/r/<id>`, so honouring a client-chosen one
+                        # would let anyone squat another dataset's permalink.
+                        del formdata[idkey]
+        return super()._add_entry(formdata, data, index)
 
 
 class DatasetListField(ModelList, Field):
@@ -749,20 +652,20 @@ class CurrentUserField(ModelFieldMixin, Field):
 
     def __init__(self, *args, **kwargs):
         kwargs["default"] = kwargs.pop("default", default_owner)
-        super(CurrentUserField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     def process(self, formdata, data=unset_value, **kwargs):
         if formdata and self.name in formdata and formdata[self.name] is None:
             formdata.pop(self.name)  # None value does not trigger default
-        return super(CurrentUserField, self).process(formdata, data, **kwargs)
+        return super().process(formdata, data, **kwargs)
 
     def pre_validate(self, form):
+        # An unset previous owner is a value too: an organization object has none, and setting
+        # one would let `PublishAsField` move the object out of its organization.
         if (
-            isinstance(form, ModelForm)  # Some forms (like HarvestSourceForm) are not model forms
-            and form.instance
-            and self.name in form.instance
-            and getattr(form.instance, self.name).id != self.data.id
+            form.instance
             and not admin_permission
+            and getattr(form.instance, self.name) != self.data
         ):
             raise validators.ValidationError(
                 _("Cannot change owner after creation. Please use transfer feature.")
@@ -782,18 +685,21 @@ class PublishAsField(ModelFieldMixin, Field):
 
     def __init__(self, *args, **kwargs):
         self.owner_field = kwargs.pop("owner_field", self.owner_field)
-        super(PublishAsField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
 
     @property
     def hidden(self):
         return len(current_user.organizations) <= 0
 
     def pre_validate(self, form):
+        # Some forms (like DiscussionCommentForm) are not model forms.
+        # Unlike the owner, an unset organization stays settable: moving one's own object to an
+        # organization one can publish for is allowed, the permission check below guarding it.
         if (
-            isinstance(form, ModelForm)  # Some forms (like HarvestSourceForm) are not model forms
+            isinstance(form, ModelForm)
             and form.instance
             and self.name in form.instance
-            and getattr(form.instance, self.name).id != self.data.id
+            and getattr(form.instance, self.name) != self.data
             and not admin_permission
         ):
             raise validators.ValidationError(
@@ -843,9 +749,9 @@ class ExtrasField(Field):
     }
 
     def __init__(self, *args, **kwargs):
-        super(ExtrasField, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         if not isinstance(self._form, ModelForm):
-            raise ValueError("ExtrasField can only be used within a ModelForm")
+            raise TypeError("ExtrasField can only be used within a ModelForm")
         model_field = getattr(self._form.model_class, self.short_name, None)
         if not model_field or not isinstance(model_field, MongoExtrasField):
             msg = "Form ExtrasField can only be mapped to a model ExtraField"
@@ -859,7 +765,7 @@ class ExtrasField(Field):
     def parse(self, data):
         """Parse fields and store individual errors"""
         self.field_errors = {}
-        return dict((k, self._parse_value(k, v)) for k, v in data.items())
+        return {k: self._parse_value(k, v) for k, v in data.items()}
 
     def _parse_value(self, key, value):
         if key not in self.extras.registered:
@@ -873,17 +779,38 @@ class ExtrasField(Field):
         else:
             return value
 
+    def can_write(self, key) -> bool:
+        return not self.extras.is_reserved(key) or admin_permission.can()
+
     def process_formdata(self, valuelist):
         if valuelist:
             data = valuelist[0]
-            if isinstance(data, dict):
-                self.data = self.parse(data)
-            else:
+            if not isinstance(data, dict):
                 raise ValueError("Unsupported data type")
         else:
-            self.data = self.parse(self.data or {})
+            data = self.data or {}
+        # Filtering before parsing, because parse() records a type error for every
+        # key it reads: a reserved key carrying a bad value would fail the whole
+        # payload with a 400 naming a key the caller may not write anyway, while
+        # the same key with a valid value is silently dropped.
+        self.data = self.parse({key: value for key, value in data.items() if self.can_write(key)})
 
-    def validate(self, form, extra_validators=tuple()):
+    def populate_obj(self, obj, name):
+        """Restore the reserved extras dropped from a non-sysadmin payload.
+
+        An update replaces the whole dict, so a payload that does not echo a stored
+        reserved key would erase it. Unlike the apiv2 extras endpoints, where every
+        key is an explicit write intent and a reserved one is rejected, a full-object
+        update legitimately echoes the extras it just read, hence a silent restore.
+        """
+        stored = getattr(obj, name, None) or {}
+        setattr(
+            obj,
+            name,
+            (self.data or {}) | {k: v for k, v in stored.items() if not self.can_write(k)},
+        )
+
+    def validate(self, form, extra_validators=()):
         if self.process_errors:
             self.errors = list(self.process_errors)
         elif getattr(self, "field_errors", None):
@@ -897,13 +824,3 @@ class ExtrasField(Field):
             self.errors = None
 
         return not bool(self.errors)
-
-
-class DictField(Field):
-    def process_formdata(self, valuelist):
-        if valuelist:
-            data = valuelist[0]
-            if isinstance(data, dict):
-                self.data = data
-            else:
-                raise ValueError("Unsupported data type")

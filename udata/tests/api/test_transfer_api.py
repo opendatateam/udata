@@ -1,11 +1,21 @@
+from datetime import UTC, datetime
+
 from bson import ObjectId
 from flask import url_for
 
-from udata.core.dataset.factories import DatasetFactory
-from udata.core.dataset.models import Dataset
+from udata.core.dataservices.factories import DataserviceFactory
+from udata.core.dataset.factories import DatasetFactory, LicenseFactory
+from udata.core.dataset.tasks import purge_datasets
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.user.factories import UserFactory
+from udata.core.organization.tasks import purge_organizations
+from udata.core.owned import Owned
+from udata.core.reuse.factories import ReuseFactory
+from udata.core.topic.factories import TopicFactory
+from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
+from udata.features.notifications.models import Notification
+from udata.features.transfer.factories import TransferFactory
+from udata.features.transfer.models import TRANSFERABLE_SUBJECTS, Transfer
 from udata.utils import faker
 
 from . import APITestCase
@@ -17,11 +27,8 @@ class TransferAPITest(APITestCase):
         recipient_user = UserFactory()
         recipient_org = OrganizationFactory()
         dataset = DatasetFactory(owner=user)
+        other_dataset = DatasetFactory(owner=user)
         comment = faker.sentence()
-
-        # It's a little bit weird to create two transfer for the same dataset
-        # but it's currently allowed. If we change this, we can create a second
-        # dataset for this test.
 
         response = self.post(
             url_for("api.transfers"),
@@ -44,7 +51,7 @@ class TransferAPITest(APITestCase):
             {
                 "subject": {
                     "class": "Dataset",
-                    "id": str(dataset.id),
+                    "id": str(other_dataset.id),
                 },
                 "recipient": {
                     "class": "User",
@@ -63,7 +70,7 @@ class TransferAPITest(APITestCase):
         self.assertEqual(data["recipient"]["id"], str(recipient_user.id))
         self.assertEqual(data["recipient"]["class"], "User")
 
-        self.assertEqual(data["subject"]["id"], str(dataset.id))
+        self.assertEqual(data["subject"]["id"], str(other_dataset.id))
         self.assertEqual(data["subject"]["class"], "Dataset")
 
         self.assertEqual(data["owner"]["id"], str(user.id))
@@ -81,7 +88,7 @@ class TransferAPITest(APITestCase):
         self.assert200(response)
 
         data = response.json
-        self.assertEqual(len(data), 2)
+        self.assertEqual(len(data), 1)
 
         self.assertEqual(data[0]["recipient"]["id"], str(recipient_org.id))
         self.assertEqual(data[0]["recipient"]["class"], "Organization")
@@ -94,18 +101,6 @@ class TransferAPITest(APITestCase):
 
         self.assertEqual(data[0]["comment"], comment)
         self.assertEqual(data[0]["status"], "pending")
-
-        self.assertEqual(data[1]["recipient"]["id"], str(recipient_user.id))
-        self.assertEqual(data[1]["recipient"]["class"], "User")
-
-        self.assertEqual(data[1]["subject"]["id"], str(dataset.id))
-        self.assertEqual(data[1]["subject"]["class"], "Dataset")
-
-        self.assertEqual(data[1]["owner"]["id"], str(user.id))
-        self.assertEqual(data[1]["owner"]["class"], "User")
-
-        self.assertEqual(data[1]["comment"], comment)
-        self.assertEqual(data[1]["status"], "pending")
 
         response = self.get(
             url_for(
@@ -163,6 +158,22 @@ class TransferAPITest(APITestCase):
         data = response.json
         self.assertEqual(len(data), 0)
 
+    def test_400_on_malformed_subject_filter(self):
+        self.login()
+
+        response = self.get(url_for("api.transfers", subject="not-an-object-id"))
+
+        self.assert400(response)
+        self.assertIn("`subject`", response.json["message"])
+
+    def test_400_on_malformed_recipient_filter(self):
+        self.login()
+
+        response = self.get(url_for("api.transfers", recipient="not-an-object-id"))
+
+        self.assert400(response)
+        self.assertIn("`recipient`", response.json["message"])
+
     def test_400_on_bad_subject(self):
         self.login()
         recipient = UserFactory()
@@ -215,6 +226,213 @@ class TransferAPITest(APITestCase):
 
         self.assertIn("recipient", data["errors"])
 
+    def test_400_on_subject_class_outside_transferable_types(self):
+        """`db.resolve_model` resolves any registered document, a `License` included."""
+        self.login()
+        recipient = UserFactory()
+        LicenseFactory(id="other-at")
+        LicenseFactory(id="other-open")
+
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                # A `StringField` primary key lets the operators through untouched, so
+                # this used to query the licenses and blow up on the second match.
+                "subject": {"class": "License", "id": {"$regex": "^other-"}},
+                "recipient": {"class": "User", "id": str(recipient.id)},
+                "comment": faker.sentence(),
+            },
+        )
+
+        self.assert400(response)
+        self.assertIn("subject", response.json["errors"])
+
+    def test_400_on_subject_class_that_resolves_to_a_single_document(self):
+        """Same hole as above, one step further: the lookup succeeds and the crash moves.
+
+        With an id matching exactly one licence, `objects.get()` returns it and the
+        request reaches `TransferPermission`, which reads `subject.organization` — an
+        attribute a `License` simply does not have. Rejecting the class is the only thing
+        that covers this: a licence is not an `Owned`, so no amount of care inside the
+        permission would help.
+        """
+        self.login()
+        recipient = UserFactory()
+        license = LicenseFactory()
+
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                "subject": {"class": "License", "id": license.id},
+                "recipient": {"class": "User", "id": str(recipient.id)},
+                "comment": faker.sentence(),
+            },
+        )
+
+        self.assert400(response)
+        self.assertIn("subject", response.json["errors"])
+
+    def test_403_on_a_subject_nobody_owns(self):
+        """Purging an organization leaves its datasets behind with no owner at all.
+
+        Such a dataset is a perfectly regular `Dataset`, so it goes through the class and
+        id checks untouched and reaches the permission, which finds nobody entitled to
+        give it away. That has to be a refusal, not a crash.
+        """
+        self.login()
+        orphan = DatasetFactory()
+        self.assertIsNone(orphan.owner)
+        self.assertIsNone(orphan.organization)
+
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                "subject": {"class": "Dataset", "id": str(orphan.id)},
+                "recipient": {"class": "User", "id": str(UserFactory().id)},
+                "comment": faker.sentence(),
+            },
+        )
+
+        self.assert403(response)
+
+    def test_request_topic_transfer(self):
+        """Topics are owned like datasets, and transferring one is supported."""
+        user = self.login()
+        recipient_org = OrganizationFactory()
+        topic = TopicFactory(owner=user)
+
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                "subject": {"class": "Topic", "id": str(topic.id)},
+                "recipient": {"class": "Organization", "id": str(recipient_org.id)},
+                "comment": faker.sentence(),
+            },
+        )
+        self.assert201(response)
+        self.assertEqual(response.json["subject"]["class"], "Topic")
+        self.assertEqual(response.json["subject"]["id"], str(topic.id))
+
+        # The listing marshals the subject with a `Polymorph`, which raises on a class it
+        # does not know about — so reading the transfer back is a distinct guarantee.
+        response = self.get(url_for("api.transfers", subject=str(topic.id)))
+        self.assert200(response)
+        self.assertEqual(len(response.json), 1)
+        self.assertEqual(response.json[0]["subject"]["name"], topic.name)
+        self.assertEqual(response.json[0]["subject"]["page"], topic.self_web_url())
+
+    def test_deleting_a_topic_drops_its_transfers(self):
+        """A transfer left on a deleted topic made every transfer of its recipient unreadable."""
+        user = self.login()
+        topic = TopicFactory(owner=user)
+        recipient_org, recipient_admin = self.request_transfer_to_an_organization(topic)
+
+        response = self.delete(url_for("apiv2.topic", topic=topic))
+        self.assertStatus(response, 204)
+
+        self.login(recipient_admin)
+        response = self.get(url_for("api.transfers", recipient=str(recipient_org.id)))
+        self.assert200(response)
+        self.assertEqual(response.json, [])
+
+        response = self.get(url_for("api.notifications"))
+        self.assert200(response)
+        self.assertEqual(response.json["total"], 0)
+
+    def request_transfer_to_an_organization(self, subject):
+        recipient_admin = UserFactory()
+        recipient_org = OrganizationFactory(admins=[recipient_admin])
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                "subject": {"class": subject.__class__.__name__, "id": str(subject.id)},
+                "recipient": {"class": "Organization", "id": str(recipient_org.id)},
+                "comment": faker.sentence(),
+            },
+        )
+        self.assert201(response)
+        return recipient_org, recipient_admin
+
+    def test_purging_a_dataset_drops_the_notifications_of_its_transfers(self):
+        """A notification left on a purged dataset made the notifications of its recipient
+        unreadable."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        _, recipient_admin = self.request_transfer_to_an_organization(dataset)
+        dataset.deleted = datetime.now(UTC)
+        dataset.save()
+
+        purge_datasets()
+
+        self.login(recipient_admin)
+        response = self.get(url_for("api.notifications"))
+        self.assert200(response)
+        self.assertEqual(response.json["total"], 0)
+
+    def test_purging_the_recipient_organization_drops_the_notifications_of_its_transfers(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        recipient_org, recipient_admin = self.request_transfer_to_an_organization(dataset)
+        recipient_org.deleted = datetime.now(UTC)
+        recipient_org.save()
+
+        purge_organizations()
+
+        self.login(recipient_admin)
+        response = self.get(url_for("api.notifications"))
+        self.assert200(response)
+        self.assertEqual(response.json["total"], 0)
+
+    def test_400_on_recipient_class_outside_persons(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                "subject": {"class": "Dataset", "id": str(dataset.id)},
+                "recipient": {"class": "Dataset", "id": str(dataset.id)},
+                "comment": faker.sentence(),
+            },
+        )
+
+        self.assert400(response)
+        self.assertIn("recipient", response.json["errors"])
+
+    def test_400_on_mongo_operators_as_subject_id(self):
+        user = self.login()
+        DatasetFactory(owner=user)
+        recipient = UserFactory()
+
+        response = self.post(
+            url_for("api.transfers"),
+            {
+                "subject": {"class": "Dataset", "id": {"$ne": None}},
+                "recipient": {"class": "User", "id": str(recipient.id)},
+                "comment": faker.sentence(),
+            },
+        )
+
+        self.assert400(response)
+        self.assertIn("subject", response.json["errors"])
+
+    def test_400_on_malformed_subject_reference(self):
+        self.login()
+        recipient = UserFactory()
+
+        for subject in ("Dataset", {"class": "Dataset"}, {"class": "Dataset", "id": "not-an-id"}):
+            response = self.post(
+                url_for("api.transfers"),
+                {
+                    "subject": subject,
+                    "recipient": {"class": "User", "id": str(recipient.id)},
+                    "comment": faker.sentence(),
+                },
+            )
+
+            self.assert400(response)
+            self.assertIn("subject", response.json["errors"])
+
     def test_cannot_accept_or_refuse_transfer_after_accepting_or_refusing(self):
         user = self.login()
         new_user = UserFactory()
@@ -235,12 +453,106 @@ class TransferAPITest(APITestCase):
         response = self.post(url_for("api.transfer", id=transfer["id"]), {"response": "refuse"})
         self.assert400(response)
 
-    def _create_transfer(self, source: Dataset, destination: User):
+    def test_cannot_accept_a_transfer_requested_by_a_former_owner(self):
+        attacker = UserFactory()
+        attacker_org = OrganizationFactory(admins=[attacker])
+        factories = {
+            "Dataset": DatasetFactory,
+            "Reuse": ReuseFactory,
+            "Dataservice": DataserviceFactory,
+            "Topic": TopicFactory,
+        }
+        self.assertEqual(sorted(factories), sorted(TRANSFERABLE_SUBJECTS))
+
+        for class_name, factory in factories.items():
+            accomplice = UserFactory()
+            victim = UserFactory()
+            subject = factory(organization=attacker_org)
+
+            self.login(attacker)
+            to_victim = self._create_transfer(subject, victim).json
+            self.assert400(self._create_transfer(subject, accomplice))
+            # As the API used to allow: a second pending transfer of the same object.
+            stale = TransferFactory(owner=attacker_org, recipient=accomplice, subject=subject)
+
+            self.login(victim)
+            self.assert200(
+                self.post(url_for("api.transfer", id=to_victim["id"]), {"response": "accept"})
+            )
+
+            self.login(accomplice)
+            response = self.post(url_for("api.transfer", id=stale.id), {"response": "accept"})
+
+            self.assertEqual(response.status_code, 404, f"stale {class_name} transfer accepted")
+            subject.reload()
+            self.assertEqual(subject.owner, victim, class_name)
+            self.assertIsNone(subject.organization, class_name)
+
+    def test_moving_a_subject_drops_its_pending_transfers(self):
+        owner = UserFactory()
+        recipient_admin = UserFactory()
+        dataset = DatasetFactory(owner=owner)
+        transfer = TransferFactory(
+            owner=owner,
+            recipient=OrganizationFactory(admins=[recipient_admin]),
+            subject=dataset,
+        )
+        unmoved_transfer = TransferFactory(
+            owner=owner, recipient=UserFactory(), subject=DatasetFactory(owner=owner)
+        )
+        self.assertEqual(Notification.objects(user=recipient_admin).count(), 1)
+
+        self.login(AdminFactory())
+        data = dataset.to_dict()
+        data["organization"] = {"id": OrganizationFactory().id}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+
+        self.assert200(response)
+        self.assertEqual(Transfer.objects(id=transfer.id).count(), 0)
+        self.assertEqual(Notification.objects(user=recipient_admin).count(), 0)
+        self.assertEqual(Transfer.objects(id=unmoved_transfer.id).count(), 1)
+
+    def test_editing_a_subject_keeps_its_pending_transfers(self):
+        owner = self.login()
+        dataset = DatasetFactory(owner=owner)
+        transfer = TransferFactory(owner=owner, recipient=UserFactory(), subject=dataset)
+
+        data = dataset.to_dict()
+        data["title"] = "New title"
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+
+        self.assert200(response)
+        self.assertEqual(Transfer.objects(id=transfer.id).count(), 1)
+
+    def test_request_and_respond_to_transfer_with_non_object_body(self):
+        user = self.login()
+        new_user = UserFactory()
+        dataset = DatasetFactory(owner=user)
+
+        for body in ([1, 2, 3], 1, "subject"):
+            response = self.post(url_for("api.transfers"), body)
+            self.assert400(response)
+            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        response = self._create_transfer(dataset, new_user)
+        self.assert201(response)
+        transfer = response.json
+
+        self.login(new_user)
+        for body in ([1, 2, 3], 1, "response"):
+            response = self.post(url_for("api.transfer", id=transfer["id"]), body)
+            self.assert400(response)
+            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        response = self.get(url_for("api.transfer", id=transfer["id"]))
+        self.assertEqual(response.json["status"], "pending")
+
+    def _create_transfer(self, source: Owned, destination: User):
         return self.post(
             url_for("api.transfers"),
             {
                 "subject": {
-                    "class": "Dataset",
+                    "class": source.__class__.__name__,
                     "id": str(source.id),
                 },
                 "recipient": {

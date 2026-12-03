@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 import pytest
 
 from udata.core.dataservices.factories import DataserviceFactory
@@ -104,6 +106,34 @@ class TasksMetricsTest(PytestOnlyTestCase):
         assert datasets[4].metrics.get("views") == 2
         assert datasets[4].metrics.get("resources_downloads") == 7
 
+    def test_update_datasets_stores_missing_values_as_zero(self, app, rmock):
+        """The metrics API is queried with an OR on the value keys
+
+        A dataset downloaded but never visited comes back with `visit: null`, which used
+        to be stored as is and broke consumers expecting a number.
+        """
+        downloaded_only = DatasetFactory()
+        visited_only = DatasetFactory()
+        mock_metrics_api(
+            app,
+            rmock,
+            "datasets",
+            ["visit", "download_resource"],
+            [
+                {"dataset_id": str(downloaded_only.id), "visit": None, "download_resource": 5},
+                {"dataset_id": str(visited_only.id), "visit": 3, "download_resource": None},
+            ],
+        )
+
+        update_datasets()
+        downloaded_only.reload()
+        visited_only.reload()
+
+        assert downloaded_only.metrics.get("views") == 0
+        assert downloaded_only.metrics.get("resources_downloads") == 5
+        assert visited_only.metrics.get("views") == 3
+        assert visited_only.metrics.get("resources_downloads") == 0
+
     def test_update_resources_metrics(self, app, rmock):
         resources = [ResourceFactory() for i in range(5)]
         dataset_a_with_resources = DatasetFactory(resources=resources)
@@ -172,4 +202,41 @@ class TasksMetricsTest(PytestOnlyTestCase):
         assert dataset_a_with_resources.resources[1].metrics.get("views") == 1337
         assert dataset_a_with_resources.resources[4].metrics.get("views") == 2
 
+        # The positional `$` operator has to land on the reported resource only
+        assert dataset_a_with_resources.resources[2].metrics.get("views") is None
+        assert dataset_a_with_resources.resources[3].metrics.get("views") is None
+
         assert dataset_b_with_resource.resources[0].metrics.get("views") == 1404
+
+    def test_update_resources_metrics_only_updates_the_reported_dataset(self, app, rmock):
+        """A resource id duplicated across datasets only updates the reported one
+
+        Nothing enforces the uniqueness of resource ids across datasets, and the update
+        used to match on the resource id alone, spreading the views to every dataset
+        holding that id.
+        """
+        shared_id = uuid4()
+        reported = DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+        other = DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+
+        mock_metrics_api(
+            app,
+            rmock,
+            "resources",
+            ["download_resource"],
+            [
+                {
+                    "resource_id": str(shared_id),
+                    "dataset_id": str(reported.id),
+                    "download_resource": 42,
+                },
+            ],
+        )
+
+        update_resources_and_community_resources()
+
+        reported.reload()
+        other.reload()
+
+        assert reported.resources[0].metrics.get("views") == 42
+        assert other.resources[0].metrics.get("views") is None

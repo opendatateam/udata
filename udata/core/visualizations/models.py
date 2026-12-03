@@ -1,5 +1,6 @@
 from blinker import Signal
 from flask.helpers import url_for
+from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument, Q
 from mongoengine.fields import (
     BooleanField,
@@ -8,24 +9,30 @@ from mongoengine.fields import (
     EmbeddedDocumentListField,
     FloatField,
     GenericEmbeddedDocumentField,
+    IntField,
+    ListField,
     StringField,
     UUIDField,
 )
+from mongoengine.signals import post_delete
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.core.activity.models import Auditable
+from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
+from udata.core.storages import default_image_basename, images
 from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument
 from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.slug_fields import SlugField
 from udata.uris import cdata_url
+
+from .constants import IMAGE_MAX_SIZE
 
 visualization_permissions_fields = api.model(
     "VisualizationPermissions",
@@ -66,8 +73,25 @@ class Filter(EmbeddedDocument):
 
 
 @generate_fields()
+class OrFilters(EmbeddedDocument):
+    filters = field(
+        ListField(GenericEmbeddedDocumentField(choices=[Filter, "AndFilters"])),
+        generic_key="_cls",
+    )
+
+
+@generate_fields()
 class AndFilters(EmbeddedDocument):
-    filters = field(EmbeddedDocumentListField(Filter))
+    filters = field(
+        ListField(GenericEmbeddedDocumentField(choices=[Filter, OrFilters])),
+        generic_key="_cls",
+    )
+
+
+# The two group classes reference each other; now that both are defined, replace
+# the string reference in OrFilters' choices with the concrete class so MongoEngine
+# validation and (de)serialization can use it.
+OrFilters._fields["filters"].field.choices = [Filter, AndFilters]
 
 
 @generate_fields()
@@ -81,7 +105,7 @@ class DataSeries(EmbeddedDocument):
     column_x_name_override = field(StringField())
 
     filters = field(
-        GenericEmbeddedDocumentField(choices=[AndFilters, Filter], allow_null=True),
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
         generic=True,
         generic_key="_cls",
     )
@@ -104,6 +128,7 @@ class XAxis(EmbeddedDocument):
             choices=["discrete", "continuous"], required=True
         )  # can be deduced based on the column type, but an int could actually be discrete (code postal)
     )
+    limit = field(IntField(min_value=1, max_value=50))
 
 
 @generate_fields()
@@ -145,6 +170,16 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
     x_axis = field(EmbeddedDocumentField(XAxis, required=True))
     y_axis = field(EmbeddedDocumentField(YAxis))
     series = field(EmbeddedDocumentListField(DataSeries, required=True))
+
+    image = field(
+        ImageField(
+            fs=images,
+            basename=default_image_basename,
+            max_size=IMAGE_MAX_SIZE,
+        ),
+        readonly=True,
+        show_as_ref=True,
+    )
 
     @property
     @field(
@@ -191,3 +226,18 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
     on_update = Signal()
 
     verbose_name = _("chart")
+
+    @classmethod
+    def clean_image_on_delete(cls, sender, document, **kwargs):
+        """Clean up image files when a Chart is deleted"""
+        from udata.core.storages import images
+
+        if sender == Chart and document.image.filename is not None:
+            storage = images
+            storage.delete(document.image.filename)
+            storage.delete(document.image.original)
+            for value in document.image.thumbnails.values():
+                storage.delete(value)
+
+
+post_delete.connect(Chart.clean_image_on_delete, sender=Chart)

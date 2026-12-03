@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
 import feedparser
 import pytest
@@ -6,6 +7,7 @@ from flask import url_for
 from werkzeug.test import TestResponse
 
 import udata.core.organization.constants as org_constants
+from udata.core import storages
 from udata.core.badges.factories import badge_factory
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
@@ -23,6 +25,7 @@ from udata.tests.helpers import (
     assert403,
     assert404,
     assert410,
+    create_test_image,
 )
 from udata.utils import faker
 
@@ -40,6 +43,61 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         response = self.get(url_for("api.reuses"))
         assert200(response)
         assert len(response.json["data"]) == len(reuses)
+
+    def test_reuse_api_list_embeds_lightweight_datasets(self):
+        """A dataset with thousands of resources must not be serialized whole in each reuse"""
+        dataset = DatasetFactory(nb_resources=3)
+        ReuseFactory(datasets=[dataset])
+
+        response = self.get(url_for("api.reuses"))
+        assert200(response)
+
+        [embedded] = response.json["data"][0]["datasets"]
+        assert embedded == {
+            "id": str(dataset.id),
+            "title": dataset.title,
+            "uri": dataset.self_api_url(),
+            "page": dataset.self_web_url(),
+        }
+
+    def test_reuse_image_upload(self):
+        """The reuse owner should upload an image into the images storage"""
+        user = self.login()
+        reuse = ReuseFactory(owner=user)
+        response = self.post(
+            url_for("api.reuse_image", reuse=reuse),
+            {"file": (create_test_image(), "test.png")},
+            json=False,
+        )
+        assert200(response)
+        assert response.json["success"]
+
+        reuse.reload()
+        assert reuse.image
+        assert reuse.image.filename in storages.images
+        assert reuse.image.original in storages.images
+
+    def test_reuse_image_upload_forbidden_for_non_owner(self):
+        """It should forbid a non-owner from uploading a reuse image"""
+        self.login()
+        reuse = ReuseFactory(owner=UserFactory())
+        response = self.post(
+            url_for("api.reuse_image", reuse=reuse),
+            {"file": (create_test_image(), "test.png")},
+            json=False,
+        )
+        assert403(response)
+
+    def test_reuse_image_upload_rejects_non_image(self):
+        """It should reject a non-image file"""
+        user = self.login()
+        reuse = ReuseFactory(owner=user)
+        response = self.post(
+            url_for("api.reuse_image", reuse=reuse),
+            {"file": (BytesIO(b"not an image"), "payload.txt")},
+            json=False,
+        )
+        assert400(response)
 
     def test_reuse_api_list_with_sorts(self):
         ReuseFactory(title="A", created_at="2024-03-01")
@@ -81,8 +139,15 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         topic_reuse = ReuseFactory(topic="transport_and_mobility", type="api")
         type_reuse = ReuseFactory(topic="health", type="application")
 
-        # filter on tag
+        # filter on single tag
         response = self.get(url_for("api.reuses", tag="my-tag"))
+        assert200(response)
+        assert len(response.json["data"]) == 1
+        assert response.json["data"][0]["id"] == str(tag_reuse.id)
+
+        # filter on multiple tags should exclude partial matches
+        ReuseFactory(tags=["my-tag"], topic="health", type="api")
+        response = self.get(url_for("api.reuses", tag=["my-tag", "other"]))
         assert200(response)
         assert len(response.json["data"]) == 1
         assert response.json["data"][0]["id"] == str(tag_reuse.id)
@@ -393,6 +458,24 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert200(response)
         assert response.json["total"] == 0
 
+    def test_reuse_api_write_endpoints_reject_a_non_object_body(self):
+        user = self.login()
+        reuse = ReuseFactory(owner=user)
+
+        for url, method in (
+            (url_for("api.reuse", reuse=reuse), self.put),
+            (url_for("api.reuse_add_dataset", reuse=reuse), self.post),
+            (url_for("api.reuse_add_dataservice", reuse=reuse), self.post),
+        ):
+            for body in ([1, 2, 3], 1, "id"):
+                response = method(url, body)
+                assert400(response)
+                assert response.json["errors"] == {"request": "expecting a JSON object"}
+
+        reuse.reload()
+        assert reuse.datasets == []
+        assert reuse.dataservices == []
+
     def test_reuse_api_add_dataset(self):
         """It should add a dataset to a reuse from the API"""
         user = self.login()
@@ -543,7 +626,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -554,7 +637,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to feature an already featured reuse"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -565,7 +648,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -576,7 +659,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to unfeature a not featured reuse"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory()):
+        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -623,7 +706,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should suggest reuses"""
         for i in range(3):
             ReuseFactory(
-                title="arealtestprefix-{0}".format(i) if i % 2 else faker.word(),
+                title=f"arealtestprefix-{i}" if i % 2 else faker.word(),
                 visible=True,
                 metrics={"followers": i},
             )
@@ -648,7 +731,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
     def test_suggest_reuses_api_unicode(self):
         """It should suggest reuses with special characters"""
         for i in range(4):
-            ReuseFactory(title="testé-{0}".format(i) if i % 2 else faker.word(), visible=True)
+            ReuseFactory(title=f"testé-{i}" if i % 2 else faker.word(), visible=True)
 
         response = self.get(url_for("api.suggest_reuses", q="testé", size=5))
         assert200(response)
@@ -720,9 +803,8 @@ class ReusesFeedAPItest(APITestCase):
 
     @pytest.mark.options(DELAY_BEFORE_APPEARING_IN_RSS_FEED=0)
     def test_recent_feed_org(self):
-        owner = UserFactory()
         org = OrganizationFactory()
-        ReuseFactory(owner=owner, organization=org, datasets=[DatasetFactory()])
+        ReuseFactory(organization=org, datasets=[DatasetFactory()])
 
         response = self.get(url_for("api.recent_reuses_atom_feed"))
 

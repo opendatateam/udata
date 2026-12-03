@@ -100,6 +100,29 @@ LOCAL_IPS = [
 
 LOCAL = LOCAL_HOSTS + LOCAL_IPS
 
+# IPv6 encodings of an IPv4 target. netaddr reports them as ordinary public
+# addresses, so validation accepted them while the connect-time guard refused
+# them: the form said yes and the harvest job failed.
+SMUGGLED_LOCAL_IPS = [
+    "http://[::ffff:7f00:1]",  # IPv4-mapped 127.0.0.1
+    "http://[2002:7f00:1::]",  # 6to4-encoded 127.0.0.1
+    "http://[64:ff9b::7f00:1]",  # NAT64-encoded 127.0.0.1
+]
+
+SMUGGLED_PRIVATE_IPS = [
+    "http://[::ffff:a9fe:a9fe]",  # IPv4-mapped 169.254.169.254, the cloud metadata endpoint
+    "http://[2002:a9fe:a9fe::]",  # 6to4-encoded 169.254.169.254
+    "http://[64:ff9b::a9fe:a9fe]",  # NAT64-encoded 169.254.169.254
+]
+
+# Not globally routable, yet neither RFC1918 nor loopback.
+NOT_GLOBALLY_ROUTABLE_IPS = [
+    "http://100.64.0.1",  # CGNAT (RFC 6598)
+    "http://192.0.2.1",  # TEST-NET-1
+    "http://198.51.100.1",  # TEST-NET-2
+    "http://[fec0::1]",  # site-local (RFC 3879)
+]
+
 HOSTS_RESOLVING_TO_LOOPBACK = [
     "http://localtest.me",
     "http://localtest.me/index.html",
@@ -191,18 +214,18 @@ class UriValidationTest(PytestOnlyTestCase):
 
     @pytest.mark.parametrize("scheme", DEFAULT_SCHEMES)
     def test_default_should_validate_default_schemes(self, scheme):
-        url = "{0}://somewhere.com".format(scheme)
+        url = f"{scheme}://somewhere.com"
         assert uris.validate(url) == url
 
     @pytest.mark.parametrize("scheme", CUSTOM_SCHEMES)
     def test_default_should_not_validate_non_default_schemes(self, scheme):
-        url = "{0}://somewhere.com".format(scheme)
+        url = f"{scheme}://somewhere.com"
         with pytest.raises(uris.ValidationError, match="Invalid scheme"):
             uris.validate(url)
 
     @pytest.mark.parametrize("tld", CUSTOM_TLDS)
     def test_default_should_not_validate_unknown_tlds(self, tld):
-        url = "http://somewhere.{0}".format(tld)
+        url = f"http://somewhere.{tld}"
         with pytest.raises(uris.ValidationError, match="Invalid TLD"):
             uris.validate(url)
 
@@ -215,6 +238,24 @@ class UriValidationTest(PytestOnlyTestCase):
     def test_default_should_not_validate_local_hosts(self, url):
         with pytest.raises(uris.ValidationError, match="local URL"):
             uris.validate(url)
+
+    @pytest.mark.parametrize("url", SMUGGLED_LOCAL_IPS)
+    def test_default_should_not_validate_ipv6_encoded_loopback(self, url):
+        with pytest.raises(uris.ValidationError, match="local URL"):
+            uris.validate(url)
+
+    @pytest.mark.parametrize("url", SMUGGLED_PRIVATE_IPS + NOT_GLOBALLY_ROUTABLE_IPS)
+    def test_default_should_not_validate_non_routable_ips(self, url):
+        with pytest.raises(uris.ValidationError, match="private URL"):
+            uris.validate(url)
+
+    @pytest.mark.parametrize("url", SMUGGLED_LOCAL_IPS)
+    def test_local_should_validate_ipv6_encoded_loopback(self, url):
+        assert uris.validate(url, local=True) == url
+
+    @pytest.mark.parametrize("url", SMUGGLED_PRIVATE_IPS + NOT_GLOBALLY_ROUTABLE_IPS)
+    def test_private_should_validate_non_routable_ips(self, url):
+        assert uris.validate(url, private=True) == url
 
     @pytest.mark.parametrize("url", INVALID)
     def test_should_not_validate_bad_urls(self, url):
@@ -266,23 +307,23 @@ class UriValidationTest(PytestOnlyTestCase):
 
     @pytest.mark.parametrize("scheme", CUSTOM_SCHEMES)
     def test_custom_schemes(self, scheme):
-        url = "{0}://somewhere.com".format(scheme)
+        url = f"{scheme}://somewhere.com"
         assert uris.validate(url, schemes=CUSTOM_SCHEMES) == url
 
     @pytest.mark.parametrize("scheme", DEFAULT_SCHEMES)
     def test_custom_schemes_should_not_validate_defaults(self, scheme):
-        url = "{0}://somewhere.com".format(scheme)
+        url = f"{scheme}://somewhere.com"
         with pytest.raises(uris.ValidationError, match="Invalid scheme"):
             uris.validate(url, schemes=CUSTOM_SCHEMES)
 
     @pytest.mark.parametrize("tld", CUSTOM_TLDS)
     def test_custom_tlds(self, tld):
-        url = "http://somewhere.{0}".format(tld)
+        url = f"http://somewhere.{tld}"
         assert uris.validate(url, tlds=CUSTOM_TLDS) == url
 
     @pytest.mark.parametrize("tld", DEFAULT_TLDS)
     def test_custom_tlds_should_not_validate_defaults(self, tld):
-        url = "http://somewhere.{0}".format(tld)
+        url = f"http://somewhere.{tld}"
         with pytest.raises(uris.ValidationError, match="Invalid "):
             uris.validate(url, tlds=CUSTOM_TLDS)
 

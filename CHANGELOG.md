@@ -1,5 +1,458 @@
 # Changelog
 
+## 17.31.0 (2026-12-03)
+
+- chore(deps): lock file maintenance ([#3890](https://github.com/opendatateam/udata/pull/3890))
+- chore(deps): update rustfs/rustfs docker tag to v1.0.7 ([#4138](https://github.com/opendatateam/udata/pull/4138))
+- ci: test against MongoDB 8.0 ([#4087](https://github.com/opendatateam/udata/pull/4087))
+- docs: fix a handful of typos in the admin and settings pages ([#4150](https://github.com/opendatateam/udata/pull/4150))
+- feat(assistant): add query purpose ([#4142](https://github.com/opendatateam/udata/pull/4142))
+- feat(geozones): add level filter to suggest API ([#4145](https://github.com/opendatateam/udata/pull/4145))
+- fix(dx): pin watchdog to fix auto reload ([#4155](https://github.com/opendatateam/udata/pull/4155))
+- fix(harvest): a CKAN resource reharvested over an upload becomes a link again ([#4139](https://github.com/opendatateam/udata/pull/4139))
+- fix(migrations): give each stored file a single hosted resource ([#4141](https://github.com/opendatateam/udata/pull/4141))
+- fix(resources): filetype is only set by an upload ([#4113](https://github.com/opendatateam/udata/pull/4113))
+- fix(resources): put the resource id in the upload key ([#4140](https://github.com/opendatateam/udata/pull/4140))
+
+
+## 17.30.0 (2026-11-26)
+
+- chore(deps): update redis:alpine docker digest to 5af8010 ([#4129](https://github.com/opendatateam/udata/pull/4129))
+- chore: update translations ([#4137](https://github.com/opendatateam/udata/pull/4137))
+- feat(auth): let a login waiting for its 2FA setup complete with the second factor of ProConnect ([#4133](https://github.com/opendatateam/udata/pull/4133))
+- fix(resources): deleting a link to another resource's file no longer deletes it ([#4135](https://github.com/opendatateam/udata/pull/4135))
+
+
+## 17.29.0 (2026-11-24)
+
+- feat(assistant): add an AI assistant that builds charts from a resource ([#4076](https://github.com/opendatateam/udata/pull/4076))
+- fix(datasets): list the resources of a dataset stored without them ([#4130](https://github.com/opendatateam/udata/pull/4130))
+- fix(discussions): refuse to discuss a subject the user cannot read ([#4124](https://github.com/opendatateam/udata/pull/4124))
+- fix(geopf): handle TMS services ([#4131](https://github.com/opendatateam/udata/pull/4131))
+- fix(geopf): services urls and resource title ([#4128](https://github.com/opendatateam/udata/pull/4128))
+- fix(harvest): empty DCAT text nodes yield their node id as contents ([#4121](https://github.com/opendatateam/udata/pull/4121))
+
+
+## 17.28.0 (2026-11-23)
+
+- chore(deps): update astral-sh/setup-uv action to v10.4.0 ([#4119](https://github.com/opendatateam/udata/pull/4119))
+- chore(deps): upgrade dependencies and use major-only upper bounds ([#4112](https://github.com/opendatateam/udata/pull/4112))
+- feat(api_token): grant the sysadmin rights only to tokens with the sysadmin scope ([#4114](https://github.com/opendatateam/udata/pull/4114))
+- feat(reports): filter reports by subject through a generic reference filter ([#4118](https://github.com/opendatateam/udata/pull/4118))
+
+
+## 17.27.2 (2026-11-19)
+
+- fix: identify every outgoing request as udata with its real version ([#4115](https://github.com/opendatateam/udata/pull/4115))
+- fix(rdf): fetch the locations rdflib opens through udata's HTTP session ([#4117](https://github.com/opendatateam/udata/pull/4117))
+- fix(topics): annotate TopicElementsWriter.__enter__ with Self to satisfy ruff PYI034 ([#4116](https://github.com/opendatateam/udata/pull/4116))
+- perf(topics): save the topic once when writing elements in bulk ([#4107](https://github.com/opendatateam/udata/pull/4107))
+
+
+## 17.27.1 (2026-11-19)
+
+- chore: upgrade ruff to 0.17 and adopt its default rules ([#4037](https://github.com/opendatateam/udata/pull/4037))
+- fix(auth): land a ProConnect login back on the page it started from ([#4111](https://github.com/opendatateam/udata/pull/4111))
+- fix(dataservices): drop the license criterion from the metadata quality score ([#4109](https://github.com/opendatateam/udata/pull/4109))
+- fix(metrics): store null metrics API values as 0 ([#4110](https://github.com/opendatateam/udata/pull/4110))
+
+
+## 17.27.0 (2026-11-18)
+
+- chore(deps): update dependency dnspython to v2.9.2 [security] ([#4104](https://github.com/opendatateam/udata/pull/4104))
+- chore(deps): update rustfs/rustfs docker tag to v1.0.6 ([#4105](https://github.com/opendatateam/udata/pull/4105))
+- feat: add a setting to require the 2FA from members of certified organizations ([#4102](https://github.com/opendatateam/udata/pull/4102))
+- feat: detect geozone from spatial.geom ([#3857](https://github.com/opendatateam/udata/pull/3857))
+- feat: require a fresh session to create an API token and mail its creation ([#4090](https://github.com/opendatateam/udata/pull/4090))
+- fix(api): restore the list masks of reuses and contact points ([#4042](https://github.com/opendatateam/udata/pull/4042))
+- fix(edito): expose the status and access type fields the front cards read in the bloc card masks ([#4108](https://github.com/opendatateam/udata/pull/4108))
+- fix: issue a working token on an OAuth2 refresh ([#4100](https://github.com/opendatateam/udata/pull/4100))
+- fix: remove the OAuth2 password grant ([#4099](https://github.com/opendatateam/udata/pull/4099))
+- fix: store OAuth2 client secrets and tokens hashed ([#4101](https://github.com/opendatateam/udata/pull/4101))
+
+
+## 17.26.0 (2026-11-13)
+
+- chore(deps): update dependency faker to >=40.54, <40.55 ([#4085](https://github.com/opendatateam/udata/pull/4085))
+- chore(deps): update redis:alpine docker digest to 7958cfb ([#4098](https://github.com/opendatateam/udata/pull/4098))
+- chore(deps): update rustfs/rustfs docker tag to v1.0.5 ([#4097](https://github.com/opendatateam/udata/pull/4097))
+- chore: upgrade mongo patch ([#4103](https://github.com/opendatateam/udata/pull/4103))
+- chore: upgrade pillow to 13 ([#4040](https://github.com/opendatateam/udata/pull/4040))
+- feat: attribute harvesting to the harvest source and filter the activities on the kind of their actor ([#4092](https://github.com/opendatateam/udata/pull/4092))
+- feat: attribute the activities done through an API token to the token ([#4088](https://github.com/opendatateam/udata/pull/4088))
+- feat: attribute the activities done through an OAuth2 token to the token, on behalf of its user ([#4094](https://github.com/opendatateam/udata/pull/4094))
+- feat: require a fresh session to change the account email and notify the previous address ([#4089](https://github.com/opendatateam/udata/pull/4089))
+- fix: don't open a session for requests authenticated by an API key or an OAuth2 token ([#4091](https://github.com/opendatateam/udata/pull/4091))
+- fix: escape what translated strings interpolate in mail paragraphs and labels ([#4093](https://github.com/opendatateam/udata/pull/4093))
+- fix: send no new link when an expired email change link is opened ([#4095](https://github.com/opendatateam/udata/pull/4095))
+
+
+## 17.25.0 (2026-11-10)
+
+- chore: update translations ([#4086](https://github.com/opendatateam/udata/pull/4086))
+- feat(ecologie): add ecologie:universe extra job ([#4084](https://github.com/opendatateam/udata/pull/4084))
+- feat(harvest): add support for record_id and adhoc ISO-19139 parent identifier ([#4068](https://github.com/opendatateam/udata/pull/4068))
+
+
+## 17.24.0 (2026-11-09)
+
+- chore(deps): update dependency certifi to v2026.10.18 [security] ([#4078](https://github.com/opendatateam/udata/pull/4078))
+- chore(deps): update dependency dnspython to v2.9.0 [security] ([#4079](https://github.com/opendatateam/udata/pull/4079))
+- chore(deps): update dependency filelock to v4 [security] ([#4082](https://github.com/opendatateam/udata/pull/4082))
+- chore(deps): update dependency joserfc to v1.7.6 [security] ([#4077](https://github.com/opendatateam/udata/pull/4077))
+- chore(deps): update dependency pip to v26.2 [security] ([#4080](https://github.com/opendatateam/udata/pull/4080))
+- chore(deps): update dependency setuptools to v84 [security] ([#4083](https://github.com/opendatateam/udata/pull/4083))
+- chore(deps): update redis:alpine docker digest to 71885d8 ([#4074](https://github.com/opendatateam/udata/pull/4074))
+- feat(auth): let an account drop its password and udata 2FA to sign in with ProConnect only ([#4072](https://github.com/opendatateam/udata/pull/4072))
+- feat(auth): skip the udata 2FA only for a ProConnect identity verified as the account holder's ([#4071](https://github.com/opendatateam/udata/pull/4071))
+- perf: index the public dataset listing sorted by title ([#4075](https://github.com/opendatateam/udata/pull/4075))
+
+
+## 17.23.0 (2026-11-05)
+
+- chore: update flask-storage ([#4070](https://github.com/opendatateam/udata/pull/4070))
+- feat: allow markdown files as resources ([#4067](https://github.com/opendatateam/udata/pull/4067))
+- feat(auth): let ProConnect require a second factor instead of the udata 2FA ([#4065](https://github.com/opendatateam/udata/pull/4065))
+- fix: keep the previous owner through a nested save, whatever the change of owner ([#4058](https://github.com/opendatateam/udata/pull/4058))
+- fix: refuse an object owned by both a user and an organization ([#4060](https://github.com/opendatateam/udata/pull/4060))
+
+
+## 17.22.0 (2026-11-03)
+
+- feat(auth): let accounts without password reauthenticate through ProConnect ([#4062](https://github.com/opendatateam/udata/pull/4062))
+- feat(dataservices): metadata quality score ([#3819](https://github.com/opendatateam/udata/pull/3819))
+- fix(auth): send a ProConnect login that needs the 2FA to the cdata pages ([#4063](https://github.com/opendatateam/udata/pull/4063))
+- fix: drop pending transfers when their subject changes owner ([#4057](https://github.com/opendatateam/udata/pull/4057))
+
+
+## 17.21.0 (2026-11-02)
+
+- chore(deps): update astral-sh/setup-uv action to v10.3.3 ([#4049](https://github.com/opendatateam/udata/pull/4049))
+- chore(deps): update dependency authlib to v1.9.1 [security] ([#4054](https://github.com/opendatateam/udata/pull/4054))
+- chore(deps): update dependency faker to >=40.44, <40.45 ([#4050](https://github.com/opendatateam/udata/pull/4050))
+- chore(deps): update dependency pymongo to v4.18.3 [security] ([#4053](https://github.com/opendatateam/udata/pull/4053))
+- chore(deps): update redis:alpine docker digest to 21090af ([#4051](https://github.com/opendatateam/udata/pull/4051))
+- chore: upgrade the Elasticsearch client to 8.19 and test against ES 8 and 9 ([#4045](https://github.com/opendatateam/udata/pull/4045))
+- fix(avatars): cap the avatar size to avoid exhausting the worker memory ([#4041](https://github.com/opendatateam/udata/pull/4041))
+- fix: forbid non-admins to move an organization dataset to themselves ([#4056](https://github.com/opendatateam/udata/pull/4056))
+- fix(perfs): fetch a single resource MongoDB side in `/api/2/datasets/resources/<rid>/` ([#4018](https://github.com/opendatateam/udata/pull/4018))
+
+
+## 17.20.0 (2026-10-29)
+
+- chore: add CODEOWNERS ([#4047](https://github.com/opendatateam/udata/pull/4047))
+- feat(blocs): add a column bloc, to stack blocs beside the others in a section or an accordion item ([#4046](https://github.com/opendatateam/udata/pull/4046))
+- feat(discussions): use new url format for external notifications ([#4025](https://github.com/opendatateam/udata/pull/4025))
+- fix(auth): answer a form error instead of a 500 when an account without password tries /verify ([#4043](https://github.com/opendatateam/udata/pull/4043))
+- test: fix the names in the user email search test, a random "Jane" matched the query ([#4044](https://github.com/opendatateam/udata/pull/4044))
+
+
+## 17.19.0 (2026-10-27)
+
+- chore(deps): update astral-sh/setup-uv action to v10.3.2 ([#4027](https://github.com/opendatateam/udata/pull/4027))
+- chore(deps): update redis:alpine docker digest to 47b0829 ([#4028](https://github.com/opendatateam/udata/pull/4028))
+- chore(deps): update rustfs/rustfs docker tag to v1.0.4 ([#4019](https://github.com/opendatateam/udata/pull/4019))
+- chore: drop the legacy bloc format, now migrated to sections ([#4033](https://github.com/opendatateam/udata/pull/4033))
+- feat(blocs): add image and card blocs, with an upload of content images purged once unused, and accept the JPEGs of phones ([#4034](https://github.com/opendatateam/udata/pull/4034))
+- fix(harvest): stop sharing request headers between sources ([#4035](https://github.com/opendatateam/udata/pull/4035))
+- fix: query each nested filter on the model of its own reference ([#4036](https://github.com/opendatateam/udata/pull/4036))
+- fix(rdf): load only the URI fields of the datasets served by a dataservice ([#4039](https://github.com/opendatateam/udata/pull/4039))
+- fix(rdf): reject catalog page sizes above 1000 ([#4038](https://github.com/opendatateam/udata/pull/4038))
+
+
+## 17.18.0 (2026-10-26)
+
+- feat(blocs): compose pages from sections, grids and single object blocs ([#4026](https://github.com/opendatateam/udata/pull/4026))
+- fix: let wtforms resolve callable SelectField choices, broken by wtforms 3.3 ([#4032](https://github.com/opendatateam/udata/pull/4032))
+
+
+## 17.17.0 (2026-10-26)
+
+- feat: add a sysadmin endpoint to force a resource analysis by hydra ([#4024](https://github.com/opendatateam/udata/pull/4024))
+- feat(post): let a post display a side menu of its headings ([#4021](https://github.com/opendatateam/udata/pull/4021))
+- feat(search): match dotted titles when querying with spaces ([#3932](https://github.com/opendatateam/udata/pull/3932))
+
+
+## 17.16.0 (2026-10-21)
+
+- feat(post): nest pages under a parent page and serve them under /pages/<path> ([#4011](https://github.com/opendatateam/udata/pull/4011))
+- fix: allow mailto links in server-rendered markdown (recent.atom feeds) ([#4017](https://github.com/opendatateam/udata/pull/4017))
+- fix: delete membership request for deleted user in a deleted org ([#4023](https://github.com/opendatateam/udata/pull/4023))
+- fix: membership requests deleted user ([#4014](https://github.com/opendatateam/udata/pull/4014))
+- refactor: migrate spatial coverage to the api_fields system ([#4015](https://github.com/opendatateam/udata/pull/4015))
+
+
+## 17.15.0 (2026-10-19)
+
+- chore(deps): update actions/download-artifact action to v8.0.2 ([#3997](https://github.com/opendatateam/udata/pull/3997))
+- chore(deps): update actions/upload-artifact action to v7.0.2 ([#3999](https://github.com/opendatateam/udata/pull/3999))
+- chore(deps): update astral-sh/setup-uv action to v10.3.0 ([#4005](https://github.com/opendatateam/udata/pull/4005))
+- chore(deps): update dependency faker to >=40.43, <40.44 ([#4004](https://github.com/opendatateam/udata/pull/4004))
+- ci: drop redundant ruff --extend-select I ([#4013](https://github.com/opendatateam/udata/pull/4013))
+- feat: add dataservices suggest endpoint for search autocomplete ([#3939](https://github.com/opendatateam/udata/pull/3939))
+- feat: extract the DOI a harvest source declares as dct:identifier ([#3993](https://github.com/opendatateam/udata/pull/3993))
+- feat: migrate jobs api fields ([#3901](https://github.com/opendatateam/udata/pull/3901))
+- feat(post): let sysadmins choose the slug of a post ([#4010](https://github.com/opendatateam/udata/pull/4010))
+- feat: support Python 3.14 ([#4012](https://github.com/opendatateam/udata/pull/4012))
+- fix(deps): update dependency cryptography to v50 [security] ([#3996](https://github.com/opendatateam/udata/pull/3996))
+
+
+## 17.14.0 (2026-10-15)
+
+- feat(organization): add banner ([#4003](https://github.com/opendatateam/udata/pull/4003))
+- fix(geopf): better error display ([#4002](https://github.com/opendatateam/udata/pull/4002))
+- fix: give test_get_item_existing sources distinct domains to stop random Faker collisions ([#3990](https://github.com/opendatateam/udata/pull/3990))
+- fix: report unsupported or missing DCAT mime type in the harvest job instead of Sentry ([#3995](https://github.com/opendatateam/udata/pull/3995))
+- test: bracket harvest timestamps instead of comparing to a 1s window after the run ([#4000](https://github.com/opendatateam/udata/pull/4000))
+
+
+## 17.13.0 (2026-10-13)
+
+- feat: add notification settings and mail digests ([#3956](https://github.com/opendatateam/udata/pull/3956))
+- fix(notifications): make the follow migration run on production volumes ([#4009](https://github.com/opendatateam/udata/pull/4009))
+
+
+## 17.12.1 (2026-10-09)
+
+- feat(harvest): archive items with remote_id as None ([#4001](https://github.com/opendatateam/udata/pull/4001))
+
+
+## 17.12.0 (2026-10-07)
+
+- chore(deps): update flask-storage to 2.0.3 so startup no longer depends on S3 ([#3998](https://github.com/opendatateam/udata/pull/3998))
+- feat: add geopf sync ([#3827](https://github.com/opendatateam/udata/pull/3827))
+
+
+## 17.11.1 (2026-10-06)
+
+- fix: store compressed resources as archives instead of their content type ([#3991](https://github.com/opendatateam/udata/pull/3991))
+
+
+## 17.11.0 (2026-10-06)
+
+- chore(deps): update dependency faker to >=40.41, <40.42 ([#3972](https://github.com/opendatateam/udata/pull/3972))
+- chore(deps): update dependency pymongo to v4.18.2 [security] ([#3988](https://github.com/opendatateam/udata/pull/3988))
+- chore(deps): update dependency urllib3 to v2.8.0 [security] ([#3989](https://github.com/opendatateam/udata/pull/3989))
+- chore(deps): update dependency werkzeug to v3.1.9 [security] ([#3987](https://github.com/opendatateam/udata/pull/3987))
+- chore(deps): update rustfs/rustfs docker tag to v1.0.1 ([#3985](https://github.com/opendatateam/udata/pull/3985))
+- fix: delete transfers and their notifications along with the objects they reference ([#3982](https://github.com/opendatateam/udata/pull/3982))
+- fix: post search tag filter crashing Elasticsearch by mapping tag to tags ([#3975](https://github.com/opendatateam/udata/pull/3975))
+- fix: reject generic embedded payloads with a missing or disallowed class instead of a 500 ([#3974](https://github.com/opendatateam/udata/pull/3974))
+- fix: restore a deleted organization through the API ([#3986](https://github.com/opendatateam/udata/pull/3986))
+- fix: return a 400 instead of a 500 on non-object JSON bodies ([#3977](https://github.com/opendatateam/udata/pull/3977))
+- refactor: add an explicit type to notifications and dispatch them through events ([#3955](https://github.com/opendatateam/udata/pull/3955))
+- refactor(harvest): consolidate harvester core ([#3872](https://github.com/opendatateam/udata/pull/3872))
+
+
+## 17.10.0 (2026-10-01)
+
+- chore(deps): pin dependencies ([#3962](https://github.com/opendatateam/udata/pull/3962))
+- chore(deps): update astral-sh/setup-uv action to v10.2.0 ([#3963](https://github.com/opendatateam/udata/pull/3963))
+- chore(deps): update dependency faker to >=40.39, <40.40 ([#3950](https://github.com/opendatateam/udata/pull/3950))
+- feat: attach a DOI to a dataset ([#3735](https://github.com/opendatateam/udata/pull/3735))
+- feat: new tabular explore edito bloc ([#3753](https://github.com/opendatateam/udata/pull/3753))
+- feat: record what changed on a resource and rework the activity API around it ([#3958](https://github.com/opendatateam/udata/pull/3958))
+- feat(search): include_geozone_ancestors ([#3973](https://github.com/opendatateam/udata/pull/3973))
+- feat: upgrade flask-security to 5.9 and fix the 500 on expired change-email links ([#3971](https://github.com/opendatateam/udata/pull/3971))
+- fix: 500 on organizations.csv with a repeated query param by declaring organization filters on the model ([#3976](https://github.com/opendatateam/udata/pull/3976))
+- fix: allow a single pending membership request or invitation per user and organization ([#3981](https://github.com/opendatateam/udata/pull/3981))
+- fix(jobs): list and unschedule scheduled jobs whose task no longer exists ([#3969](https://github.com/opendatateam/udata/pull/3969))
+- fix: partial editor speaking for an org permissions ([#3979](https://github.com/opendatateam/udata/pull/3979))
+- fix: transfer api reference injection ([#3930](https://github.com/opendatateam/udata/pull/3930))
+
+
+## 17.9.0 (2026-09-28)
+
+- chore: build and compile translations on build ([#3966](https://github.com/opendatateam/udata/pull/3966))
+- chore: pin flask security to <5.9.0 ([#3967](https://github.com/opendatateam/udata/pull/3967))
+- ci: remove the Sentry release job ([#3964](https://github.com/opendatateam/udata/pull/3964))
+- ci: replace MinIO with RustFS for S3 tests ([#3965](https://github.com/opendatateam/udata/pull/3965))
+- ci: replace the CircleCI pipeline with GitHub Actions ([#3954](https://github.com/opendatateam/udata/pull/3954))
+- feat: expose the deletion date on embedded user references ([#3960](https://github.com/opendatateam/udata/pull/3960))
+- feat: harvest remote errors out of sentry ([#3948](https://github.com/opendatateam/udata/pull/3948))
+- fix: 500 on save when a spam-checked field has no detectable language ([#3953](https://github.com/opendatateam/udata/pull/3953))
+- fix: pin the deleted field now exposed on embedded user references in the follow payload test ([#3961](https://github.com/opendatateam/udata/pull/3961))
+- fix: remove dead Piwik tracking crashing on URLs with several question marks ([#3952](https://github.com/opendatateam/udata/pull/3952))
+- refactor: migrate followers to the api_fields system ([#3959](https://github.com/opendatateam/udata/pull/3959))
+
+
+## 17.8.0 (2026-09-15)
+
+- chore(CI): remove trigger gitlab ([#3951](https://github.com/opendatateam/udata/pull/3951))
+- feat: add or to chart filters ([#3938](https://github.com/opendatateam/udata/pull/3938))
+- feat: expose a description for each organization role ([#3937](https://github.com/opendatateam/udata/pull/3937))
+- fix: 500 on discussions listing when the subject is a post ([#3945](https://github.com/opendatateam/udata/pull/3945))
+- fix: add contact point unique index ([#3942](https://github.com/opendatateam/udata/pull/3942))
+- fix: dataservice serves dataset by uri ([#3949](https://github.com/opendatateam/udata/pull/3949))
+- fix: document the request payloads and https scheme missing from the OpenAPI specs ([#3946](https://github.com/opendatateam/udata/pull/3946))
+- fix(edito): make the title optional on list blocs ([#3941](https://github.com/opendatateam/udata/pull/3941))
+- fix: keep harvest purge cursors alive while archiving ([#3944](https://github.com/opendatateam/udata/pull/3944))
+- fix: pull MinIO image from quay.io, it is gone from Docker Hub ([#3947](https://github.com/opendatateam/udata/pull/3947))
+- fix: run field checks on creation even when the value equals the field default ([#3929](https://github.com/opendatateam/udata/pull/3929))
+
+
+## 17.7.2 (2026-09-11)
+
+- fix: MAAF XML parser ([#3943](https://github.com/opendatateam/udata/pull/3943))
+
+
+## 17.7.1 (2026-09-11)
+
+- fix: merge the contact points the empty value normalization made identical ([#3940](https://github.com/opendatateam/udata/pull/3940))
+- fix: reject invalid or out-of-bounds image crop boxes instead of 500ing ([#3925](https://github.com/opendatateam/udata/pull/3925))
+- fix: return a 404 instead of a 500 for an unknown harvest job ([#3926](https://github.com/opendatateam/udata/pull/3926))
+
+
+## 17.7.0 (2026-09-09)
+
+- **chore!: upgrade flask-storage to 2.0.1 ([#3920](https://github.com/opendatateam/udata/pull/3920))**
+- chore(deps): update dependency faker to >=40.38, <40.39 ([#3916](https://github.com/opendatateam/udata/pull/3916))
+- chore: remove unused flask-cdn dependency and its CDN settings ([#3909](https://github.com/opendatateam/udata/pull/3909))
+- chore: support Flask-Caching 2.5.0 ([#3921](https://github.com/opendatateam/udata/pull/3921))
+- docs: drop the dead Docker install path and fix the local setup instructions ([#3919](https://github.com/opendatateam/udata/pull/3919))
+- fix(discussion): fix integrity on organization reference ([#3923](https://github.com/opendatateam/udata/pull/3923))
+- fix: enforce contact point ownership on the model and carry them over on transfer ([#3905](https://github.com/opendatateam/udata/pull/3905))
+- fix: handle HEAD requests on the OAuth authorize endpoint ([#3917](https://github.com/opendatateam/udata/pull/3917))
+- fix: incorrect use of str.strip instead of str.removeprefix ([#3915](https://github.com/opendatateam/udata/pull/3915))
+- fix: make db migrate exit with an error when a migration fails ([#3934](https://github.com/opendatateam/udata/pull/3934))
+- fix: make the contact point name optional instead of an empty string ([#3914](https://github.com/opendatateam/udata/pull/3914))
+- fix: reject email updates outside the /change-email confirmation flow ([#3931](https://github.com/opendatateam/udata/pull/3931))
+- fix: reject mongo operators and out-of-choices classes in API references instead of querying with them ([#3912](https://github.com/opendatateam/udata/pull/3912))
+- fix: remote id backfill crashing on datasets without a resources field ([#3933](https://github.com/opendatateam/udata/pull/3933))
+- fix: require a subject on reports instead of crashing while marshalling a subject-less one ([#3911](https://github.com/opendatateam/udata/pull/3911))
+- fix: reserved extras and url validation ([#3918](https://github.com/opendatateam/udata/pull/3918))
+- fix: retry save when a concurrent writer takes the computed slug ([#3928](https://github.com/opendatateam/udata/pull/3928))
+- fix: return 400 instead of 500 on malformed ids in filters and oauth client_id ([#3906](https://github.com/opendatateam/udata/pull/3906))
+- fix(spatial): return 404 instead of 500 for unknown zone ids ([#3903](https://github.com/opendatateam/udata/pull/3903))
+- fix: tests relying on the contact point name being required ([#3924](https://github.com/opendatateam/udata/pull/3924))
+- fix: validate uploaded image content instead of the client-declared mimetype ([#3910](https://github.com/opendatateam/udata/pull/3910))
+
+
+## 17.6.0 (2026-08-20)
+
+- chore: bump flask-storage to 2.0.0 to stream uploads to their storage ([#3907](https://github.com/opendatateam/udata/pull/3907))
+- fix: derive upload metadata from the stream instead of the storage backend ([#3896](https://github.com/opendatateam/udata/pull/3896))
+- fix: stream chunked uploads to their storage instead of buffering them ([#3895](https://github.com/opendatateam/udata/pull/3895))
+
+
+## 17.5.0 (2026-08-19)
+
+- feat(topics): add lookup by element id/class ([#3898](https://github.com/opendatateam/udata/pull/3898))
+- fix(harvest): stop adopting CKAN remote ids as resource ids ([#3904](https://github.com/opendatateam/udata/pull/3904))
+
+
+## 17.4.0 (2026-08-17)
+
+- feat: migrate discussion api fields ([#3775](https://github.com/opendatateam/udata/pull/3775))
+- feat: migrate harvest source writes to api fields ([#3900](https://github.com/opendatateam/udata/pull/3900))
+- fix(harvest): handle DCAT contact points more robustly ([#3862](https://github.com/opendatateam/udata/pull/3862))
+
+
+## 17.3.0 (2026-08-12)
+
+- docs: sync adapting-settings with current settings defaults ([#3902](https://github.com/opendatateam/udata/pull/3902))
+- feat(harvest): SEMICeu converter upgrade ([#3832](https://github.com/opendatateam/udata/pull/3832))
+- fix: block resource file replacement in read-only mode ([#3893](https://github.com/opendatateam/udata/pull/3893))
+- fix: return 200 instead of 500 when a nested entry is submitted with an unknown id ([#3891](https://github.com/opendatateam/udata/pull/3891))
+- fix(topics): update Topic.last_modified on element change ([#3897](https://github.com/opendatateam/udata/pull/3897))
+- test: run storage integration tests against a real S3 service ([#3894](https://github.com/opendatateam/udata/pull/3894))
+
+
+## 17.2.0 (2026-08-05)
+
+- feat: migrate users to api fields ([#3777](https://github.com/opendatateam/udata/pull/3777))
+- feat: SSRF hardened http client ([#3877](https://github.com/opendatateam/udata/pull/3877))
+- fix: fall back to the default locale on an invalid lang query parameter ([#3886](https://github.com/opendatateam/udata/pull/3886))
+- fix: infinite recursion on reuse endpoints ([#3892](https://github.com/opendatateam/udata/pull/3892))
+- fix: restrict Discussion.subject to models supporting discussions ([#3884](https://github.com/opendatateam/udata/pull/3884))
+- fix: return 400 instead of 500 on malformed member assignments payload ([#3887](https://github.com/opendatateam/udata/pull/3887))
+- fix: return 404 instead of 500 when updating a non-member ([#3888](https://github.com/opendatateam/udata/pull/3888))
+- refactor(test): extract parametrize_with_ids helper ([#3889](https://github.com/opendatateam/udata/pull/3889))
+
+
+## 17.1.0 (2026-08-03)
+
+- feat(catalog): add dataset and dataservices harvest.last_update ([#3885](https://github.com/opendatateam/udata/pull/3885))
+- feat(sitemap): add task for sitemap generation ([#3830](https://github.com/opendatateam/udata/pull/3830))
+
+
+## 17.0.8 (2026-07-30)
+
+- chore(deps): lock file maintenance ([#3865](https://github.com/opendatateam/udata/pull/3865))
+- chore(deps): update dependency faker to >=40.36, <40.37 ([#3825](https://github.com/opendatateam/udata/pull/3825))
+- chore: remove dead udata/core/jobs/actions.py module ([#3856](https://github.com/opendatateam/udata/pull/3856))
+- docs: update deprecated commands related to dev optional deps ([#3883](https://github.com/opendatateam/udata/pull/3883))
+- fix: error message if failing to download geozones ([#3858](https://github.com/opendatateam/udata/pull/3858))
+- fix: filter with multiple tags ([#3712](https://github.com/opendatateam/udata/pull/3712))
+- perf: improve edito blocs perfs ([#3791](https://github.com/opendatateam/udata/pull/3791))
+- perf: skip reload() in update/add/remove_resource ([#3852](https://github.com/opendatateam/udata/pull/3852))
+- perf: targeted update_one for resource extras instead of full save ([#3851](https://github.com/opendatateam/udata/pull/3851))
+- test: check Saxon can start within a uwsgi worker's address space limit ([#3882](https://github.com/opendatateam/udata/pull/3882))
+
+
+## 17.0.7 (2026-07-27)
+
+- chore: add default access type to dataset & dataservices ([#3879](https://github.com/opendatateam/udata/pull/3879))
+- feat(catalog): add resource harvest.last_update ([#3880](https://github.com/opendatateam/udata/pull/3880))
+- fix: activity derefences ([#3868](https://github.com/opendatateam/udata/pull/3868))
+- fix: lazily translate DCAT harvester labels so they are not frozen at import time ([#3881](https://github.com/opendatateam/udata/pull/3881))
+- fix: never expose unpublished posts through the search and detail endpoints ([#3876](https://github.com/opendatateam/udata/pull/3876))
+- fix: notifications dereferences ([#3867](https://github.com/opendatateam/udata/pull/3867))
+
+
+## 17.0.6 (2026-07-24)
+
+- chore(docker): disable elasticsearch disk threshold ([#3861](https://github.com/opendatateam/udata/pull/3861))
+- chore(jobs): require admin permission for celery jobs api routes ([#3869](https://github.com/opendatateam/udata/pull/3869))
+- ci: redirect inv stdin to /dev/null to bypass invoke v3 tty crash ([#3866](https://github.com/opendatateam/udata/pull/3866))
+- feat(topic): featured property is read only and has dedicated admin permission routes ([#3870](https://github.com/opendatateam/udata/pull/3870))
+- fix: stop leaking membership requests through the public organization API ([#3875](https://github.com/opendatateam/udata/pull/3875))
+- fix(topics): check element is part of Topic ([#3874](https://github.com/opendatateam/udata/pull/3874))
+- test: explicit CSV export config ([#3871](https://github.com/opendatateam/udata/pull/3871))
+
+
+## 17.0.5 (2026-07-22)
+
+- feat(dataservices): compute reuses metric ([#3816](https://github.com/opendatateam/udata/pull/3816))
+- feat(harvest,catalog): sync dataset/dataservice harvest info ([#3864](https://github.com/opendatateam/udata/pull/3864))
+- fix(dataservices): parse swagger and scope to bouquet fiche for search ([#3783](https://github.com/opendatateam/udata/pull/3783))
+
+
+## 17.0.4 (2026-07-06)
+
+- chore(deps): lock file maintenance ([#3850](https://github.com/opendatateam/udata/pull/3850))
+- feat: accept webp as image format ([#3855](https://github.com/opendatateam/udata/pull/3855))
+- fix: removing logo on description update ([#3859](https://github.com/opendatateam/udata/pull/3859))
+
+
+## 17.0.3 (2026-06-29)
+
+- feat: add parsing_table for tabular detection ([#3845](https://github.com/opendatateam/udata/pull/3845))
+- feat(catalog): add spatial geom in dataset catalog  ([#3842](https://github.com/opendatateam/udata/pull/3842))
+- feat: org edito blocs ([#3780](https://github.com/opendatateam/udata/pull/3780))
+- feat: remove tmp file upload ([#3828](https://github.com/opendatateam/udata/pull/3828))
+- fix: paginations with negative page and page_size ([#3847](https://github.com/opendatateam/udata/pull/3847))
+- fix: wiping metrics on metric-api failures ([#3846](https://github.com/opendatateam/udata/pull/3846))
+
+
+## 17.0.2 (2026-06-23)
+
+- chore(CI): use recommended UV_PUBLISH_TOKEN ([#3840](https://github.com/opendatateam/udata/pull/3840))
+- chore(deps): lock file maintenance ([#3820](https://github.com/opendatateam/udata/pull/3820))
+- chore(deps): lock file maintenance ([#3829](https://github.com/opendatateam/udata/pull/3829))
+- chore(harvest): improve CSW request XML compliance ([#3837](https://github.com/opendatateam/udata/pull/3837))
+- chore(harvest): partially revert csw xml update ([#3843](https://github.com/opendatateam/udata/pull/3843))
+- feat: add API v2 for reuses listing ([#3800](https://github.com/opendatateam/udata/pull/3800))
+- feat: add file to charts ([#3809](https://github.com/opendatateam/udata/pull/3809))
+- feat(harvest): harvest spatial resolution ([#3773](https://github.com/opendatateam/udata/pull/3773))
+- fix(perfs): filter datasets by reuse or dataservice ([#3822](https://github.com/opendatateam/udata/pull/3822))
+- fix(perfs): paginate ressources MongoDB side instead of Python ([#3823](https://github.com/opendatateam/udata/pull/3823))
+- fix: protect hosted resource checksum ([#3834](https://github.com/opendatateam/udata/pull/3834))
+- perf: optimize harvest clean command ([#3836](https://github.com/opendatateam/udata/pull/3836))
+- refactor: add missing signal kwargs ([#3835](https://github.com/opendatateam/udata/pull/3835))
+- test: improve ElasticSearch tests stability ([#3841](https://github.com/opendatateam/udata/pull/3841))
+
+
 ## 17.0.1 (2026-06-10)
 
 - feat: improve backfill harvest migration ([#3826](https://github.com/opendatateam/udata/pull/3826))

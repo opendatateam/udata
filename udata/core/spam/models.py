@@ -1,10 +1,11 @@
 from flask import current_app
 from langdetect import detect
+from langdetect.lang_detect_exception import LangDetectException
 
 from .signals import on_new_potential_spam
 
 
-class SpamMixin(object):
+class SpamMixin:
     """
     Mixin for models that can be checked for spam.
     Spam detection creates Report objects instead of storing spam info on the model itself.
@@ -80,6 +81,28 @@ class SpamMixin(object):
 
         cls._create_spam_report(document, spam_info)
 
+    @staticmethod
+    def _spam_reason_in_text(text):
+        """Return why `text` looks like spam, or None if it doesn't."""
+        for word in SpamMixin.spam_words():
+            if word in text.lower():
+                return f'contains spam words "{word}"'
+
+        if (
+            SpamMixin.allowed_langs()
+            and len(text) > SpamMixin.minimum_string_length_for_lang_check()
+        ):
+            try:
+                lang = detect(text.lower())
+            except LangDetectException:
+                # Nothing to detect a language from: langdetect strips URLs and mails, and
+                # ignores digits and punctuation. A text without a language has no forbidden one.
+                return None
+            if lang not in SpamMixin.allowed_langs():
+                return f'not allowed language "{lang}"'
+
+        return None
+
     @classmethod
     def _detect_spam_in_document(cls, document, is_created, breadcrumb=None):
         """
@@ -106,27 +129,14 @@ class SpamMixin(object):
             if not field_changed:
                 continue
 
-            for word in SpamMixin.spam_words():
-                if word in text.lower():
-                    return {
-                        "spam_model": document,
-                        "text": text,
-                        "breadcrumb": breadcrumb,
-                        "reason": f'contains spam words "{word}"',
-                    }
-
-            if (
-                SpamMixin.allowed_langs()
-                and len(text) > SpamMixin.minimum_string_length_for_lang_check()
-            ):
-                lang = detect(text.lower())
-                if lang not in SpamMixin.allowed_langs():
-                    return {
-                        "spam_model": document,
-                        "text": text,
-                        "breadcrumb": breadcrumb,
-                        "reason": f'not allowed language "{lang}"',
-                    }
+            reason = cls._spam_reason_in_text(text)
+            if reason:
+                return {
+                    "spam_model": document,
+                    "text": text,
+                    "breadcrumb": breadcrumb,
+                    "reason": reason,
+                }
 
         # Check embedded documents
         for embed in document.embeds_to_check_for_spam():
@@ -142,31 +152,18 @@ class SpamMixin(object):
         """Detect spam in an embedded document."""
         breadcrumb.append(embed)
 
-        for field_name, text in embed.fields_to_check_for_spam().items():
+        for text in embed.fields_to_check_for_spam().values():
             if not text:
                 continue
 
-            for word in SpamMixin.spam_words():
-                if word in text.lower():
-                    return {
-                        "spam_model": embed,
-                        "text": text,
-                        "breadcrumb": breadcrumb,
-                        "reason": f'contains spam words "{word}"',
-                    }
-
-            if (
-                SpamMixin.allowed_langs()
-                and len(text) > SpamMixin.minimum_string_length_for_lang_check()
-            ):
-                lang = detect(text.lower())
-                if lang not in SpamMixin.allowed_langs():
-                    return {
-                        "spam_model": embed,
-                        "text": text,
-                        "breadcrumb": breadcrumb,
-                        "reason": f'not allowed language "{lang}"',
-                    }
+            reason = cls._spam_reason_in_text(text)
+            if reason:
+                return {
+                    "spam_model": embed,
+                    "text": text,
+                    "breadcrumb": breadcrumb,
+                    "reason": reason,
+                }
 
         return None
 
@@ -236,7 +233,7 @@ def spam_protected(get_model_to_check=None):
                 model_to_check = base_model
 
             if not isinstance(model_to_check, SpamMixin):
-                raise ValueError(
+                raise TypeError(
                     "@spam_protected should be called within a SpamMixin. "
                     + type(model_to_check).__name__
                     + " given."

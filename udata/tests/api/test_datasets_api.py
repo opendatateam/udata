@@ -1,10 +1,13 @@
+import gzip
 import json
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from unittest.mock import patch
 from uuid import uuid4
 
 import feedparser
 import pytest
+import requests
 import requests_mock
 from flask import url_for
 from mongoengine.fields import BooleanField
@@ -22,6 +25,7 @@ from udata.core.access_type.constants import (
     InspireLimitationCategory,
 )
 from udata.core.badges.factories import badge_factory
+from udata.core.dataset.activities import UserUpdatedResource
 from udata.core.dataset.constants import (
     DEFAULT_LICENSE,
     FULL_OBJECTS_HEADER,
@@ -43,9 +47,17 @@ from udata.core.dataset.models import (
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
-from udata.core.spatial.factories import GeoLevelFactory, SpatialCoverageFactory
+from udata.core.spatial.factories import SAMPLE_GEOM, SpatialCoverageFactory
+from udata.core.storages.api import META, chunk_filename
 from udata.core.topic.factories import TopicElementDatasetFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.geopf.models import (
+    GeopfDatasetMetadata,
+    GeopfDatasetPushMetadata,
+    GeopfResourceMetadata,
+    GeopfResourceOfferingMetadata,
+    GeopfResourcePushMetadata,
+)
 from udata.i18n import gettext as _
 from udata.models import CommunityResource, Dataset, Follow, Member
 from udata.mongo.datetime_fields import DateRange
@@ -54,17 +66,6 @@ from udata.tests.helpers import assert200, assert404, create_geozones_fixtures
 from udata.utils import faker, unique_string
 
 from . import APITestCase, PytestOnlyAPITestCase
-
-SAMPLE_GEOM = {
-    "type": "MultiPolygon",
-    "coordinates": [
-        [[[102.0, 2.0], [103.0, 2.0], [103.0, 3.0], [102.0, 3.0], [102.0, 2.0]]],  # noqa
-        [
-            [[100.0, 0.0], [101.0, 0.0], [101.0, 1.0], [100.0, 1.0], [100.0, 0.0]],  # noqa
-            [[100.2, 0.2], [100.8, 0.2], [100.8, 0.8], [100.2, 0.8], [100.2, 0.2]],
-        ],
-    ],
-}
 
 
 def dataset_in_response(response: TestResponse, dataset: Dataset) -> bool:
@@ -233,8 +234,8 @@ class DatasetAPITest(APITestCase):
         self.assert200(response)
         self.assertEqual(len(response.json["data"]), 2)
         self.assertEqual(
-            set([str(tag_dataset_1.id), str(tag_dataset_2.id)]),
-            set([d["id"] for d in response.json["data"]]),
+            {str(tag_dataset_1.id), str(tag_dataset_2.id)},
+            {d["id"] for d in response.json["data"]},
         )
 
         # filter on multiple tags
@@ -547,24 +548,15 @@ class DatasetAPITest(APITestCase):
         self.assert200(response)
 
     def test_dataset_api_get_with_full_objects(self):
-        """It should fetch a private dataset from the API if user is authorized"""
+        """It should render frequency and license as objects with the full objects header"""
         license = LicenseFactory(id="lov2", title="Licence Ouverte Version 2.0")
-        paca, bdr, arles = create_geozones_fixtures()
-        country = GeoLevelFactory(id="country", name="Pays", admin_level=10)
-        other = GeoLevelFactory(id="other", name="Autre")
 
-        dataset = DatasetFactory(
-            frequency=UpdateFrequency.MONTHLY,
-            license=license,
-            spatial=SpatialCoverageFactory(zones=[paca.id], granularity=country.id),
-        )
+        dataset = DatasetFactory(frequency=UpdateFrequency.MONTHLY, license=license)
 
         response = self.get(url_for("apiv2.dataset", dataset=dataset))
         self.assert200(response)
         assert response.json["frequency"] == UpdateFrequency.MONTHLY.id
         assert response.json["license"] == "lov2"
-        assert response.json["spatial"]["zones"][0] == paca.id
-        assert response.json["spatial"]["granularity"] == "country"
 
         response = self.get(
             url_for("apiv2.dataset", dataset=dataset),
@@ -577,16 +569,8 @@ class DatasetAPITest(APITestCase):
         assert response.json["frequency"]["label"] == UpdateFrequency.MONTHLY.label
         assert response.json["license"]["id"] == "lov2"
         assert response.json["license"]["title"] == license.title
-        assert response.json["spatial"]["zones"][0]["id"] == paca.id
-        assert response.json["spatial"]["zones"][0]["name"] == paca.name
-        assert response.json["spatial"]["granularity"]["id"] == "country"
-        assert response.json["spatial"]["granularity"]["name"] == country.name
 
-        dataset_without_anything = DatasetFactory(
-            frequency=None,
-            license=None,
-            spatial=SpatialCoverageFactory(zones=[], granularity=None),
-        )
+        dataset_without_anything = DatasetFactory(frequency=None, license=None)
 
         response = self.get(
             url_for("apiv2.dataset", dataset=dataset_without_anything),
@@ -599,9 +583,6 @@ class DatasetAPITest(APITestCase):
         assert response.json["frequency"]["label"] == UpdateFrequency.UNKNOWN.label
         assert response.json["license"]["id"] == DEFAULT_LICENSE["id"]
         assert response.json["license"]["title"] == DEFAULT_LICENSE["title"]
-        assert len(response.json["spatial"]["zones"]) == 0
-        assert response.json["spatial"]["granularity"]["id"] == "other"
-        assert response.json["spatial"]["granularity"]["name"] == other.name
 
     def test_dataset_api_create(self):
         """It should create a dataset from the API"""
@@ -707,10 +688,32 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(dataset.extras["string"], "value")
         self.assertEqual(dataset.extras["dict"]["foo"], "bar")
 
+    def test_dataset_api_create_ignores_reserved_extras(self):
+        """A creation must drop platform-reserved extras, dataset and resources alike.
+
+        Regression: a POST builds the model straight from the form data instead
+        of going through populate_obj, so a guard living only there let anyone
+        forge platform-generated metadata on a brand new dataset.
+        """
+        data = DatasetFactory.as_dict()
+        data["extras"] = {"transport:url": "https://evil.example/x", "string": "value"}
+        data["resources"] = [ResourceFactory.as_dict(filetype="remote")]
+        data["resources"][0]["extras"] = {"check:available": True, "string": "value"}
+
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+
+        dataset = Dataset.objects.first()
+        assert "transport:url" not in dataset.extras
+        assert dataset.extras["string"] == "value"
+        assert "check:available" not in dataset.resources[0].extras
+        assert dataset.resources[0].extras["string"] == "value"
+
     def test_dataset_api_create_with_resources(self):
         """It should create a dataset with resources from the API"""
         data = DatasetFactory.as_dict()
-        data["resources"] = [ResourceFactory.as_dict() for _ in range(3)]
+        data["resources"] = [ResourceFactory.as_dict(filetype="remote") for _ in range(3)]
 
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
@@ -720,13 +723,34 @@ class DatasetAPITest(APITestCase):
         dataset = Dataset.objects.first()
         self.assertEqual(len(dataset.resources), 3)
 
+    def test_dataset_api_create_cannot_create_hosted_file_without_upload(self):
+        data = DatasetFactory.as_dict()
+        data["resources"] = [
+            {"title": faker.sentence(), "type": "main", "filetype": "file", "url": faker.url()}
+        ]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"]["resources"][0]
+        assert Dataset.objects.count() == 0
+
+    def test_dataset_api_create_resource_without_filetype_is_rejected(self):
+        data = DatasetFactory.as_dict()
+        data["resources"] = [{"title": faker.sentence(), "type": "main", "url": faker.url()}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"]["resources"][0]
+        assert Dataset.objects.count() == 0
+
     def test_dataset_api_create_with_resources_dict(self):
         """Create a dataset w/ resources in a dict instead of list,
         should fail
         """
         data = DatasetFactory.as_dict()
         data["resources"] = {
-            k: v for k, v in enumerate([ResourceFactory.as_dict() for _ in range(3)])
+            k: v
+            for k, v in enumerate([ResourceFactory.as_dict(filetype="remote") for _ in range(3)])
         }
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
@@ -778,6 +802,17 @@ class DatasetAPITest(APITestCase):
         self.assert200(response)
         self.assertEqual(Dataset.objects.count(), 1)
         self.assertEqual(Dataset.objects.first().description, "new description")
+
+    def test_dataset_api_update_with_non_object_body(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+
+        for body in ([1, 2, 3], 1, "deleted"):
+            response = self.put(url_for("api.dataset", dataset=dataset), body)
+            self.assert400(response)
+            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        self.assertEqual(Dataset.objects.first().description, dataset.description)
 
     def test_dataset_api_update_with_null_frequency(self):
         """It should update the item even though internal frequency is null"""
@@ -839,7 +874,7 @@ class DatasetAPITest(APITestCase):
         user = self.login()
         original_member = Member(user=user, role="editor")
         original_org = OrganizationFactory(members=[original_member])
-        dataset = DatasetFactory(owner=user, organization=original_org)
+        dataset = DatasetFactory(organization=original_org)
 
         new_member = Member(user=self.user, role="admin")
         new_org = OrganizationFactory(members=[new_member])
@@ -859,19 +894,134 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(Dataset.objects.count(), 1)
         self.assertEqual(Dataset.objects.first().organization.id, new_org.id)
 
+    def test_dataset_api_update_org_editor_cannot_take_ownership(self):
+        """An organization editor cannot move an organization dataset to themselves"""
+        editor = self.login()
+        org = OrganizationFactory(members=[Member(user=editor, role="editor")])
+        dataset = DatasetFactory(organization=org)
+
+        data = dataset.to_dict()
+        del data["organization"]
+        data["owner"] = str(editor.id)
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+
+        self.assert400(response)
+        dataset.reload()
+        self.assertEqual(dataset.organization, org)
+        self.assertIsNone(dataset.owner)
+
     def test_dataset_api_update_with_resources(self):
         """It should update a dataset from the API with resources parameters"""
         user = self.login()
         dataset = DatasetFactory(owner=user)
         initial_length = len(dataset.resources)
         data = dataset.to_dict()
-        data["resources"].append(ResourceFactory.as_dict())
+        data["resources"].append(ResourceFactory.as_dict(filetype="remote"))
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         self.assertEqual(Dataset.objects.count(), 1)
 
         dataset = Dataset.objects.first()
         self.assertEqual(len(dataset.resources), initial_length + 1)
+
+    def test_dataset_api_update_with_resource_unknown_id(self):
+        """A resource submitted with an id matching nothing is added with a server-generated id
+
+        Regression test: it used to crash with a 500 while looking for the initial
+        values to prefill the resource with (e.g. a client sending back a resource
+        deleted in the meantime). The submitted id is dropped rather than honoured,
+        so a client cannot pick the id of an existing resource.
+        """
+        user = self.login()
+        dataset = DatasetFactory(owner=user, nb_resources=1)
+        initial_id = dataset.resources[0].id
+        data = dataset.to_dict()
+        # to_dict() serializes embedded resources with the mongo `_id` key
+        data["resources"][0]["id"] = str(initial_id)
+        unknown_id = str(uuid4())
+        resource_data = ResourceFactory.as_dict(filetype="remote")
+        resource_data["id"] = unknown_id
+        data["resources"].append(resource_data)
+
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+
+        dataset.reload()
+        self.assertEqual(len(dataset.resources), 2)
+        self.assertEqual(dataset.resources[0].id, initial_id)
+        self.assertEqual(dataset.resources[1].title, resource_data["title"])
+        self.assertNotEqual(str(dataset.resources[1].id), unknown_id)
+
+    def test_dataset_api_update_with_malformed_resource_id(self):
+        """A malformed resource id is a client error, not an entry to create"""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        data = dataset.to_dict()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
+        resource_data["id"] = "not-an-uuid"
+        data["resources"] = [resource_data]
+
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert400(response)
+
+    def test_dataset_api_update_cannot_squat_another_dataset_resource_id(self):
+        """A client cannot give one of its resources the id of someone else's resource
+
+        Resource ids are resolved globally by `/datasets/r/<id>`, so honouring a
+        client-chosen id would let anyone hijack another dataset's permalink.
+        """
+        victim = DatasetFactory(nb_resources=1)
+        victim_id = victim.resources[0].id
+
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        data = dataset.to_dict()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
+        resource_data["id"] = str(victim_id)
+        data["resources"] = [resource_data]
+
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+
+        dataset.reload()
+        self.assertEqual(len(dataset.resources), 1)
+        self.assertNotEqual(dataset.resources[0].id, victim_id)
+        self.assertEqual(Dataset.objects(resources__id=victim_id).count(), 1)
+
+    def test_dataset_api_create_cannot_choose_resource_id(self):
+        """Same guarantee on creation, where there is no instance to prefill from"""
+        self.login()
+        chosen_id = str(uuid4())
+        resource_data = ResourceFactory.as_dict(filetype="remote")
+        resource_data["id"] = chosen_id
+        data = DatasetFactory.as_dict()
+        data["resources"] = [resource_data]
+
+        response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+
+        dataset = Dataset.objects.get(id=response.json["id"])
+        self.assertEqual(len(dataset.resources), 1)
+        self.assertNotEqual(str(dataset.resources[0].id), chosen_id)
+
+    def test_dataset_api_update_from_api_payload_keeps_resource_ids(self):
+        """A client doing GET then PUT must not renumber the resources
+
+        Resource ids are public permalinks (`/datasets/r/<id>`): they have to survive a
+        round-trip through the API, which is how clients update a dataset.
+        """
+        user = self.login()
+        dataset = DatasetFactory(owner=user, nb_resources=2)
+        initial_ids = [resource.id for resource in dataset.resources]
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        self.assert200(response)
+
+        response = self.put(url_for("api.dataset", dataset=dataset), response.json)
+        self.assert200(response)
+
+        dataset.reload()
+        self.assertEqual([resource.id for resource in dataset.resources], initial_ids)
 
     def test_dataset_api_update_private(self):
         user = self.login()
@@ -903,13 +1053,13 @@ class DatasetAPITest(APITestCase):
         user = self.login()
         dataset = DatasetFactory(owner=user)
         data = dataset.to_dict()
-        resource_data = ResourceFactory.as_dict()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
         resource_data["extras"] = {"extra:id": "id"}
         data["resources"].append(resource_data)
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         dataset.reload()
-        resource = next((r for r in dataset.resources if r.title == resource_data["title"]))
+        resource = next(r for r in dataset.resources if r.title == resource_data["title"])
         self.assertEqual(resource.extras, {"extra:id": "id"})
 
     def test_dataset_api_update_existing_resource_with_extras(self):
@@ -917,12 +1067,244 @@ class DatasetAPITest(APITestCase):
         user = self.login()
         dataset = DatasetFactory(owner=user, nb_resources=1)
         data = dataset.to_dict()
+        # to_dict() serializes embedded resources with the mongo `_id` key
+        data["resources"][0]["id"] = str(dataset.resources[0].id)
         data["resources"][0]["extras"] = {"extra:id": "id"}
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         dataset.reload()
         resource = dataset.resources[0]
         self.assertEqual(resource.extras, {"extra:id": "id"})
+
+    def test_dataset_api_update_ignores_reserved_resource_extra(self):
+        """A non-admin cannot forge a platform-reserved resource extra via the form.
+
+        Regression: analysis:parsing:*_url was user-writable through the dataset
+        PUT form path and rendered by the frontend as a download link (stored XSS).
+        """
+        user = self.login()
+        dataset = DatasetFactory(owner=user, nb_resources=1)
+        data = dataset.to_dict()
+        data["resources"][0]["id"] = str(dataset.resources[0].id)
+        data["resources"][0]["extras"] = {
+            "analysis:parsing:parquet_url": "https://example.org/f.parquet"
+        }
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert "analysis:parsing:parquet_url" not in dataset.resources[0].extras
+
+    def test_dataset_api_update_ignores_reserved_dataset_extra(self):
+        """A non-admin cannot forge a platform-reserved dataset extra via the form."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        data = dataset.to_dict()
+        data["extras"] = {"transport:url": "https://transport.data.gouv.fr/x"}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert "transport:url" not in dataset.extras
+
+    def test_dataset_api_update_preserves_existing_reserved_resource_extra(self):
+        """Echoing a hydra-written extra in a full PUT must neither fail nor drop it.
+
+        A datetime extra serializes to a string that differs from the stored value,
+        so a naive change-detection would wrongly reject the legitimate update. The
+        reserved extra is kept untouched instead.
+        """
+        user = self.login()
+        finished_at = datetime(2024, 4, 14, 8, 42)
+        resource = ResourceFactory(extras={"analysis:parsing:finished_at": finished_at})
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        data = dataset.to_dict()
+        data["resources"][0]["id"] = str(resource.id)
+        data["resources"][0]["title"] = "new title"
+        data["resources"][0]["extras"] = {"analysis:parsing:finished_at": "2024-04-14T08:42:00"}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.resources[0].title == "new title"
+        assert dataset.resources[0].extras["analysis:parsing:finished_at"] == finished_at
+
+    def test_dataset_api_update_preserves_omitted_reserved_dataset_extra(self):
+        """A full PUT that drops a reserved dataset extra must not erase it.
+
+        The form replaces the whole extras dict, so the stored reserved keys have
+        to be merged back in.
+        """
+        user = self.login()
+        dataset = DatasetFactory(owner=user, extras={"recommendations:sources": ["x"]})
+        data = dataset.to_dict()
+        data["extras"] = {}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.extras["recommendations:sources"] == ["x"]
+
+    def test_dataset_api_update_ignores_forged_detected_zones(self):
+        """A non-admin cannot forge the zones detected from the geometry."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        data = dataset.to_dict()
+        data["extras"] = {"analysis:spatial:zones": ["country:fr"]}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert "analysis:spatial:zones" not in dataset.extras
+
+    def test_dataset_api_update_preserves_omitted_reserved_resource_extra(self):
+        """A resource whose extras are emptied by a full PUT keeps its reserved keys.
+
+        The resource path differs from the dataset one: NestedModelList rebuilds a
+        subform per resource, so the merge has to happen there too.
+        """
+        user = self.login()
+        resource = ResourceFactory(extras={"check:status": 200})
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        data = dataset.to_dict()
+        data["resources"][0]["id"] = str(resource.id)
+        data["resources"][0]["extras"] = {}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.resources[0].extras["check:status"] == 200
+
+    def test_dataset_api_update_ignores_wrongly_typed_reserved_extra(self):
+        """A reserved key is dropped whatever its value, not rejected on its type.
+
+        The extras are filtered before being parsed: a key the caller may not write
+        must not be able to fail its registered type. Otherwise the same forged key
+        answers 200 with a valid value and 400 with an invalid one, which both
+        contradicts the drop contract and leaks the registered types.
+        """
+        user = self.login()
+        resource = ResourceFactory()
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        data = dataset.to_dict()
+        data["resources"][0]["id"] = str(resource.id)
+        data["resources"][0]["extras"] = {"check:status": "not-an-int"}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert "check:status" not in dataset.resources[0].extras
+
+    def test_dataset_api_update_without_extras_keeps_stored_reserved_extra(self):
+        """A payload that omits `extras` entirely keeps the reserved keys in place.
+
+        wtforms calls process_formdata with an empty valuelist, which falls back on
+        the stored dict: that branch has its own path through the filter and the
+        restore, and no other test goes through it.
+        """
+        user = self.login()
+        dataset = DatasetFactory(owner=user, extras={"recommendations:sources": ["x"]})
+        data = dataset.to_dict()
+        data.pop("extras", None)
+        data["title"] = "new title"
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+
+        dataset.reload()
+        assert dataset.title == "new title"
+        assert dataset.extras["recommendations:sources"] == ["x"]
+
+    def test_dataset_api_update_as_admin_erases_omitted_reserved_extra(self):
+        """A sysadmin owns the reserved extras, so omitting one deletes it.
+
+        The merge in populate_obj only restores what the caller may not write:
+        for an admin nothing is restored, which is what lets a platform service
+        clear a key it wrote.
+        """
+        self.login(AdminFactory())
+        dataset = DatasetFactory(extras={"recommendations:sources": ["x"]})
+        data = dataset.to_dict()
+        data["extras"] = {}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert "recommendations:sources" not in dataset.extras
+
+    def test_dataset_api_update_rejects_wrongly_typed_url_extra(self):
+        """A URL extra fed a non-string must be a validation error, not a crash."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        data = dataset.to_dict()
+        data["extras"] = {"datafairOrigin": 123}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert400(response)
+
+    def test_dataset_api_update_does_not_override_hosted_resource_fields(self):
+        """A dataset PUT with stale resources must not override upload-computed fields
+
+        Regression test: publishers chaining file uploads with a dataset PUT
+        built from stale metadata used to overwrite the fresh checksum
+        computed at upload time (e.g. data.gouv.fr RNE dataset).
+        """
+        user = self.login()
+        resource = ResourceFactory(mime="text/csv", format="csv")
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        data = dataset.to_dict()
+        # to_dict() serializes embedded resources with the mongo `_id` key
+        data["resources"][0]["id"] = str(resource.id)
+        data["resources"][0]["title"] = "new title"
+        data["resources"][0]["url"] = faker.url()
+        data["resources"][0]["checksum"] = {"type": "sha1", "value": "0" * 40}
+        data["resources"][0]["filesize"] = resource.filesize + 1
+        data["resources"][0]["mime"] = "application/pdf"
+        data["resources"][0]["format"] = "pdf"
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        updated = dataset.resources[0]
+        self.assertEqual(updated.title, "new title")
+        self.assertEqual(updated.url, resource.url)
+        self.assertEqual(updated.checksum.value, resource.checksum.value)
+        self.assertEqual(updated.filesize, resource.filesize)
+        self.assertEqual(updated.filetype, "file")
+        self.assertEqual(updated.mime, "text/csv")
+        self.assertEqual(updated.format, "csv")
+
+    def test_dataset_api_update_cannot_turn_remote_resource_into_file(self):
+        """A remote link must not be turned into a hosted file without any upload"""
+        user = self.login()
+        resource = ResourceFactory(filetype="remote", format="url")
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        data = dataset.to_dict()
+        data["resources"][0]["id"] = str(resource.id)
+        data["resources"][0]["filetype"] = "file"
+        data["resources"][0]["format"] = "pdf"
+        data["resources"][0]["mime"] = "application/pdf"
+        data["resources"][0]["filesize"] = 123456
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"]["resources"][0]
+        dataset.reload()
+        self.assertEqual(dataset.resources[0].filetype, "remote")
+        self.assertEqual(dataset.resources[0].format, "url")
+
+    def test_dataset_api_update_cannot_turn_hosted_file_into_remote(self):
+        user = self.login()
+        resource = ResourceFactory()
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        data = dataset.to_dict()
+        data["resources"][0]["id"] = str(resource.id)
+        data["resources"][0]["filetype"] = "remote"
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"]["resources"][0]
+        dataset.reload()
+        self.assertEqual(dataset.resources[0].filetype, "file")
+
+    def test_dataset_api_update_resource_without_filetype_keeps_remote(self):
+        user = self.login()
+        remote = ResourceFactory(filetype="remote")
+        dataset = DatasetFactory(owner=user, resources=[remote])
+        data = dataset.to_dict()
+        data["resources"] = [{"id": str(remote.id), "title": "new title"}]
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        self.assertEqual(dataset.resources[0].title, "new title")
+        self.assertEqual(dataset.resources[0].filetype, "remote")
 
     def test_dataset_api_update_without_resources(self):
         """It should update a dataset from the API without resources"""
@@ -1115,8 +1497,10 @@ class DatasetAPITest(APITestCase):
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
         self.assertEqual(
-            response.json["errors"]["contact_points"][0],
-            _("Wrong contact point id or contact point ownership mismatch"),
+            response.json["errors"]["contact_points"],
+            _("Contact point {id} does not belong to the owner of this object").format(
+                id=contact_point_id
+            ),
         )
 
     def test_dataset_api_delete(self):
@@ -1197,7 +1581,7 @@ class DatasetAPITest(APITestCase):
         user = self.login()
         dataset = DatasetFactory(owner=user)
         data = dataset.to_dict()
-        resource_data = ResourceFactory.as_dict()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
 
         resource_data["schema"] = {"url": "test"}
         data["resources"].append(resource_data)
@@ -1534,9 +1918,8 @@ class DatasetsFeedAPItest(APITestCase):
 
     @pytest.mark.options(DELAY_BEFORE_APPEARING_IN_RSS_FEED=0)
     def test_recent_feed_org(self):
-        owner = UserFactory()
         org = OrganizationFactory()
-        DatasetFactory(owner=owner, organization=org, resources=[ResourceFactory()])
+        DatasetFactory(organization=org, resources=[ResourceFactory()])
 
         response = self.get(url_for("api.recent_datasets_atom_feed"))
 
@@ -1772,11 +2155,14 @@ class DatasetResourceAPITest(APITestCase):
         self.assertEqual(self.dataset.resources[0].extras, {"extra:id": "id"})
 
     def test_unallowed_create_filetype_file(self):
+        initial_count = len(self.dataset.resources)
         data = ResourceFactory.as_dict()
         data["filetype"] = "file"  # to be explicit
         response = self.post(url_for("api.resources", dataset=self.dataset), data)
-        # should fail because the POST endpoint only supports URL setting for remote resources
         self.assert400(response)
+        assert "filetype" in response.json["errors"]
+        self.dataset.reload()
+        assert len(self.dataset.resources) == initial_count
 
     def test_creating_and_updating_resource_uuid(self):
         uuid_a = "c312cfb0-60f7-417c-9cf9-3d985196b22a"
@@ -1832,7 +2218,7 @@ class DatasetResourceAPITest(APITestCase):
 
     def test_create_with_list_returns_400(self):
         """It should return 400 when sending a list instead of a dict"""
-        data = [ResourceFactory.as_dict()]
+        data = [ResourceFactory.as_dict(filetype="remote")]
         response = self.post(url_for("api.resources", dataset=self.dataset), data)
         self.assert400(response)
 
@@ -1849,11 +2235,47 @@ class DatasetResourceAPITest(APITestCase):
         self.assert201(response)
         data = json.loads(response.data)
         self.assertEqual(data["title"], "test.txt")
+        self.assertEqual(data["filesize"], 3)
+        self.assertEqual(data["mime"], "text/plain")
+        self.assertEqual(data["checksum"]["type"], "sha1")
+        self.assertEqual(data["checksum"]["value"], "7e240de74fb1ed08fa08d38063f6a6a91462a815")
         response = self.put(url_for("api.resource", dataset=dataset, rid=data["id"]), data)
         self.assert200(response)
         dataset.reload()
         self.assertEqual(len(dataset.resources), 1)
         self.assertTrue(dataset.resources[0].url.endswith("test.txt"))
+
+    def test_uploads_of_the_same_file_name_at_the_same_second_get_their_own_file(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        with patch("udata.core.dataset.api.datetime") as mock_datetime:
+            mock_datetime.now.return_value = datetime(2026, 11, 26, 12, 0, 0, tzinfo=UTC)
+            for content in (b"first", b"second"):
+                response = self.post(
+                    url_for("api.upload_new_dataset_resource", dataset=dataset),
+                    {"file": (BytesIO(content), "data.csv")},
+                    json=False,
+                )
+                self.assert201(response)
+
+        dataset.reload()
+        assert sorted(storages.resources.read(r.fs_filename) for r in dataset.resources) == [
+            b"first",
+            b"second",
+        ]
+        assert all(f"/{r.id}/" in r.fs_filename for r in dataset.resources)
+
+    def test_create_with_compressed_file(self):
+        """A compressed file is described as the archive it is, not as its content"""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=dataset),
+            {"file": (BytesIO(gzip.compress(b"a;b\n1;2\n")), "test.csv.gz")},
+            json=False,
+        )
+        self.assert201(response)
+        self.assertEqual(response.json["mime"], "application/gzip")
 
     def test_create_with_file_chunks(self):
         """It should create a resource from the API with a chunked file"""
@@ -1865,11 +2287,12 @@ class DatasetResourceAPITest(APITestCase):
         parts = 4
         url = url_for("api.upload_new_dataset_resource", dataset=dataset)
 
-        for i in range(parts):
+        # Distinct chunk contents so the final checksum proves the combination order
+        for i, chunk in enumerate([b"a", b"b", b"c", b"d"]):
             response = self.post(
                 url,
                 {
-                    "file": (BytesIO(b"a"), "blob"),
+                    "file": (BytesIO(chunk), "blob"),
                     "uuid": uuid,
                     "filename": "test.txt",
                     "partindex": i,
@@ -1902,6 +2325,102 @@ class DatasetResourceAPITest(APITestCase):
         self.assert201(response)
         data = json.loads(response.data)
         self.assertEqual(data["title"], "test.txt")
+        self.assertEqual(data["filesize"], parts)
+        self.assertEqual(data["mime"], "text/plain")
+        # The sha1 of b"abcd" proves the chunks were combined in order
+        self.assertEqual(data["checksum"]["type"], "sha1")
+        self.assertEqual(data["checksum"]["value"], "81fe8bfe87576c3ecb22426f8e57847382917acf")
+        self.assertEqual(list(storages.chunks.list_files()), [])
+
+    def test_create_with_file_chunks_unauthorized_extension(self):
+        """It should reject a chunked upload whose extension is not allowed"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        dataset = DatasetFactory(organization=org)
+
+        uuid = str(uuid4())
+        url = url_for("api.upload_new_dataset_resource", dataset=dataset)
+
+        for i, chunk in enumerate([b"a", b"b"]):
+            response = self.post(
+                url,
+                {
+                    "file": (BytesIO(chunk), "blob"),
+                    "uuid": uuid,
+                    "filename": "test.exe",
+                    "partindex": i,
+                    "partbyteoffset": 0,
+                    "totalfilesize": 2,
+                    "totalparts": 2,
+                    "chunksize": 1,
+                },
+                json=False,
+            )
+            self.assert200(response)
+
+        response = self.post(
+            url,
+            {
+                "uuid": uuid,
+                "filename": "test.exe",
+                "totalfilesize": 2,
+                "totalparts": 2,
+            },
+            json=False,
+        )
+
+        self.assert400(response)
+        self.assertIn("This file type is not allowed", response.json["message"])
+        dataset.reload()
+        self.assertEqual(dataset.resources, [])
+        self.assertEqual(list(storages.resources.list_files()), [])
+        # The parts outlive a failed combination so the upload can be retried:
+        # they are dropped only once the file reached its destination.
+        self.assertEqual(
+            set(storages.chunks.list_files()),
+            {chunk_filename(uuid, 0), chunk_filename(uuid, 1), chunk_filename(uuid, META)},
+        )
+
+    def test_create_with_file_chunk_bad_size(self):
+        """It should reject a chunk whose size does not match chunksize"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        dataset = DatasetFactory(organization=org)
+
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"a"), "blob"),
+                "uuid": str(uuid4()),
+                "filename": "test.txt",
+                "partindex": 0,
+                "partbyteoffset": 0,
+                "totalfilesize": 4,
+                "totalparts": 4,
+                "chunksize": 10,  # Does not match the 1-byte chunk
+            },
+            json=False,
+        )
+
+        self.assert400(response)
+        self.assertFalse(response.json["success"])
+        self.assertEqual(list(storages.chunks.list_files()), [])
+
+    def test_create_with_file_missing_file(self):
+        """It should return an error when no file is provided"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        dataset = DatasetFactory(organization=org)
+
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=dataset),
+            {"bad": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+
+        self.assert400(response)
+        self.assertFalse(response.json["success"])
+        self.assertIn("error", response.json)
 
     def test_reorder(self):
         # Register an extra field in order to test
@@ -1928,6 +2447,22 @@ class DatasetResourceAPITest(APITestCase):
             [str(r.id) for r in self.dataset.resources], [str(r["id"]) for r in expected_order]
         )
         self.assertEqual(self.dataset.last_modified, initial_last_modified)
+
+    def test_reorder_keeps_the_filetype_of_links_and_hosted_files(self):
+        # cdata only sends the ids
+        remote = ResourceFactory(filetype="remote")
+        hosted = ResourceFactory()
+        dataset = DatasetFactory(owner=self.user, resources=[remote, hosted])
+
+        response = self.put(
+            url_for("api.resources", dataset=dataset),
+            [{"id": str(hosted.id)}, {"id": str(remote.id)}],
+        )
+
+        self.assert200(response)
+        dataset.reload()
+        assert [r.id for r in dataset.resources] == [hosted.id, remote.id]
+        assert [r.filetype for r in dataset.resources] == ["file", "remote"]
 
     def test_invalid_reorder(self):
         self.dataset.resources = ResourceFactory.build_batch(3)
@@ -1963,7 +2498,7 @@ class DatasetResourceAPITest(APITestCase):
         self.assertStatus(response, 400)
         self.assertEqual(
             response.json["message"],
-            f"Resource ids must match existing ones in dataset, ie: {set(str(r.id) for r in self.dataset.resources)}",
+            f"Resource ids must match existing ones in dataset, ie: { {str(r.id) for r in self.dataset.resources} }",
         )
 
         # Resources that don't belong to this dataset
@@ -1974,7 +2509,7 @@ class DatasetResourceAPITest(APITestCase):
         self.assertStatus(response, 400)
         self.assertEqual(
             response.json["message"],
-            f"Resource ids must match existing ones in dataset, ie: {set(str(r.id) for r in self.dataset.resources)}",
+            f"Resource ids must match existing ones in dataset, ie: { {str(r.id) for r in self.dataset.resources} }",
         )
 
     def test_invalid_reorder_dict_without_id(self):
@@ -2014,6 +2549,60 @@ class DatasetResourceAPITest(APITestCase):
         self.assertNotEqual(updated.url, data["url"])
         self.assertEqual(updated.extras, {"extra:id": "id"})
 
+    def test_update_records_an_activity_naming_the_resource_and_the_changed_fields(self):
+        """The recorded activity says which resource was touched, and how.
+
+        Going through the endpoint on purpose: the form repopulates every field of the
+        resource, so this is what says the activity reports the edited ones rather than
+        all of them.
+        """
+        resource = ResourceFactory(title="Original title", description="Original description")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {
+                "title": "New title",
+                "description": resource.description,
+                "url": resource.url,
+                "filetype": resource.filetype,
+            },
+        )
+        self.assert200(response)
+
+        activity = UserUpdatedResource.objects.get(related_to=self.dataset)
+        assert activity.changes == ["title"]
+        assert activity.extras == {
+            "resource_id": str(resource.id),
+            "resource_title": "New title",
+        }
+
+    def test_update_activity_ignores_stale_hosted_file_metadata(self):
+        """A client resending stale metadata of a hosted file does not show it as edited.
+
+        Those fields are kept server-side (#2544), so the activity must not report them.
+        """
+        resource = ResourceFactory()
+        dataset = DatasetFactory(owner=self.user, resources=[resource])
+
+        response = self.put(
+            url_for("api.resource", dataset=dataset, rid=str(resource.id)),
+            {
+                "title": "New title",
+                "description": resource.description,
+                "filetype": resource.filetype,
+                "url": "https://stale.example.org/old.csv",
+                "checksum": {"type": "sha1", "value": "stale-checksum"},
+                "filesize": resource.filesize + 1,
+                "mime": "application/stale",
+            },
+        )
+        self.assert200(response)
+
+        activity = UserUpdatedResource.objects.get(related_to=dataset)
+        assert activity.changes == ["title"]
+
     def test_update_remote(self):
         resource = ResourceFactory()
         resource.filetype = "remote"
@@ -2040,6 +2629,102 @@ class DatasetResourceAPITest(APITestCase):
         self.assertEqual(updated.url, data["url"])
         self.assertEqual(updated.extras, {"extra:id": "id"})
 
+    def test_update_local_does_not_override_server_computed_fields(self):
+        """A stale client payload must not override upload-computed fields of a hosted file
+
+        Regression test: clients sending metadata fetched before a new file
+        upload used to overwrite the fresh checksum with a stale one, leaving
+        a checksum in database that does not match the hosted file.
+        """
+        resource = ResourceFactory(mime="text/csv", format="csv")
+        original_checksum = resource.checksum.value
+        original_filesize = resource.filesize
+        original_url = resource.url
+        original_mime = resource.mime
+        original_format = resource.format
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+        data = {
+            "title": faker.sentence(),
+            "url": faker.url(),
+            "checksum": {"type": "sha1", "value": "0" * 40},
+            "filesize": original_filesize + 1,
+            "mime": "application/pdf",
+            "format": "pdf",
+        }
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)), data
+        )
+        self.assert200(response)
+        self.dataset.reload()
+        updated = self.dataset.resources[0]
+        self.assertEqual(updated.title, data["title"])
+        self.assertEqual(updated.checksum.value, original_checksum)
+        self.assertEqual(updated.filesize, original_filesize)
+        self.assertEqual(updated.url, original_url)
+        self.assertEqual(updated.mime, original_mime)
+        self.assertEqual(updated.format, original_format)
+
+    def test_update_local_cannot_remove_checksum(self):
+        """Sending a null checksum must not remove the checksum of a hosted file"""
+        resource = ResourceFactory()
+        original_checksum = resource.checksum.value
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+        data = {
+            "title": faker.sentence(),
+            "url": resource.url,
+            "checksum": None,
+        }
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)), data
+        )
+        self.assert200(response)
+        self.dataset.reload()
+        self.assertEqual(self.dataset.resources[0].checksum.value, original_checksum)
+
+    def test_update_remote_checksum(self):
+        """Server-computed fields of a remote resource should remain editable by clients"""
+        resource = ResourceFactory(filetype="remote", mime="text/csv", format="csv")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+        data = {
+            "title": faker.sentence(),
+            "url": resource.url,
+            "checksum": {"type": "sha1", "value": "0" * 40},
+            "filesize": 42,
+            "mime": "application/pdf",
+            "format": "pdf",
+        }
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)), data
+        )
+        self.assert200(response)
+        self.dataset.reload()
+        updated = self.dataset.resources[0]
+        self.assertEqual(updated.checksum.value, "0" * 40)
+        self.assertEqual(updated.filesize, 42)
+        self.assertEqual(updated.mime, "application/pdf")
+        self.assertEqual(updated.format, "pdf")
+
+    def test_update_remote_can_remove_checksum(self):
+        """Sending a null checksum should remove the checksum of a remote resource"""
+        resource = ResourceFactory(filetype="remote")
+        self.assertIsNotNone(resource.checksum)
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+        data = {
+            "title": faker.sentence(),
+            "url": resource.url,
+            "checksum": None,
+        }
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)), data
+        )
+        self.assert200(response)
+        self.dataset.reload()
+        self.assertIsNone(self.dataset.resources[0].checksum)
+
     def test_cannot_update_resource_filetype(self):
         user = self.login()
         resource = ResourceFactory(filetype="file")
@@ -2054,6 +2739,48 @@ class DatasetResourceAPITest(APITestCase):
 
         dataset.reload()
         self.assertEqual(dataset.resources[0].filetype, "file")
+
+    def test_reorder_cannot_turn_remote_resource_into_file(self):
+        """A remote link must not be turned into a hosted file without any upload"""
+        resource = ResourceFactory(filetype="remote", format="url")
+        dataset = DatasetFactory(owner=self.user, resources=[resource])
+        data = [
+            {
+                "id": str(resource.id),
+                "title": resource.title,
+                "url": resource.url,
+                "filetype": "file",
+                "format": "pdf",
+                "mime": "application/pdf",
+                "filesize": 123456,
+            }
+        ]
+        response = self.put(url_for("api.resources", dataset=dataset), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"][0]
+        dataset.reload()
+        self.assertEqual(dataset.resources[0].filetype, "remote")
+        self.assertEqual(dataset.resources[0].format, "url")
+
+    def test_upload_turns_remote_resource_into_hosted_file(self):
+        """Uploading a file onto a remote resource, then saving its metadata, hosts it"""
+        resource = ResourceFactory(filetype="remote", format="url")
+        dataset = DatasetFactory(owner=self.user, resources=[resource])
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=dataset, rid=str(resource.id)),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+        self.assert200(response)
+        data = {"title": "new title", "filetype": "file"}
+        response = self.put(url_for("api.resource", dataset=dataset, rid=str(resource.id)), data)
+        self.assert200(response)
+        dataset.reload()
+        updated = dataset.resources[0]
+        self.assertEqual(updated.filetype, "file")
+        self.assertEqual(updated.title, "new title")
+        self.assertIsNotNone(updated.fs_filename)
+        self.assertTrue(updated.url.endswith("test.txt"))
 
     def test_bulk_update(self):
         resources = ResourceFactory.build_batch(2)
@@ -2110,6 +2837,23 @@ class DatasetResourceAPITest(APITestCase):
         dataset.reload()
         self.assertEqual(len(dataset.resources), 1)
         self.assertTrue(dataset.resources[0].url.endswith("test.txt"))
+
+    def test_file_update_records_the_new_file_metadata_as_changed(self):
+        """Re-uploading reports what describes the new file, not its storage key."""
+        resource = ResourceFactory(format="csv", mime="text/csv")
+        dataset = DatasetFactory(owner=self.user, resources=[resource])
+
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=dataset, rid=str(resource.id)),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+        self.assert200(response)
+
+        activity = UserUpdatedResource.objects.get(related_to=dataset)
+        assert sorted(activity.changes) == sorted(
+            ["title", "url", "checksum", "filesize", "mime", "format"]
+        )
 
     def test_file_update_old_file_deletion(self):
         """It should update a resource's file and delete the old one"""
@@ -2175,6 +2919,27 @@ class DatasetResourceAPITest(APITestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.location, "https://example.com/data.csv")
+
+    def test_resource_redirect_ignores_ambiguous_id(self):
+        """A duplicated resource id resolves to nothing rather than to an arbitrary dataset
+
+        Nothing enforces the uniqueness of resource ids across datasets (they are
+        embedded documents), so the global lookup has to fail closed. The duplication is
+        reported as an error since no API path should be able to produce it.
+        """
+        shared_id = uuid4()
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+
+        with self.assertLogs("udata.core.dataset.models", level="ERROR") as logs:
+            response = self.get(
+                url_for("api.resource_redirect", id=shared_id), follow_redirects=False
+            )
+        self.assert404(response)
+        self.assertIn(str(shared_id), logs.output[0])
+
+        response = self.get(url_for("apiv2.resource", rid=shared_id))
+        self.assert404(response)
 
     def test_follow_dataset(self):
         """It should follow a dataset on POST"""
@@ -2282,7 +3047,7 @@ class DatasetResourceAPITest(APITestCase):
         """It should suggest datasets"""
         for i in range(3):
             DatasetFactory(
-                title="title-test-{0}".format(i) if i % 2 else faker.word(),
+                title=f"title-test-{i}" if i % 2 else faker.word(),
                 visible=True,
                 metrics={"followers": i},
             )
@@ -2309,7 +3074,7 @@ class DatasetResourceAPITest(APITestCase):
             DatasetFactory(
                 # Ensure title does not contains 'acronym-tes'
                 title=faker.unique_string(),
-                acronym="acronym-test-{0}".format(i) if i % 2 else None,
+                acronym=f"acronym-test-{i}" if i % 2 else None,
                 visible=True,
             )
 
@@ -2331,7 +3096,7 @@ class DatasetResourceAPITest(APITestCase):
         """It should suggest datasets with special characters"""
         for i in range(4):
             DatasetFactory(
-                title="title-testé-{0}".format(i) if i % 2 else faker.word(),
+                title=f"title-testé-{i}" if i % 2 else faker.word(),
                 resources=[ResourceFactory()],
             )
 
@@ -2406,6 +3171,127 @@ class DatasetArchivedAPITest(APITestCase):
         self.assert200(response)
 
 
+@pytest.mark.options(
+    PUBLISH_ON_RESOURCE_EVENTS=True,
+    RESOURCES_ANALYSER_URI="http://hydra.test",
+    RESOURCES_ANALYSER_API_KEY="hydra-api-key",
+)
+class ResourceAnalysisAPITest(APITestCase):
+    def force_analysis(self):
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[resource])
+        self.login(AdminFactory())
+        return self.post(url_for("api.resource_analysis", dataset=dataset, rid=resource.id))
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_admin_forces_analysis(self, rmock):
+        rmock.post(
+            "http://hydra.test/api/checks", status_code=201, json={"timeout": False, "error": None}
+        )
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[resource])
+        self.login(AdminFactory())
+
+        response = self.post(url_for("api.resource_analysis", dataset=dataset, rid=resource.id))
+
+        self.assertStatus(response, 202)
+        assert rmock.call_count == 1
+        assert rmock.last_request.json() == {
+            "resource_id": str(resource.id),
+            "force_analysis": True,
+        }
+        assert rmock.last_request.headers["Authorization"] == "Bearer hydra-api-key"
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_resource_timed_out(self, rmock):
+        rmock.post(
+            "http://hydra.test/api/checks", status_code=201, json={"timeout": True, "error": None}
+        )
+
+        response = self.force_analysis()
+
+        self.assertStatus(response, 502)
+        assert "did not answer in time" in response.json["message"]
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_resource_unreachable(self, rmock):
+        rmock.post(
+            "http://hydra.test/api/checks",
+            status_code=201,
+            json={"timeout": False, "error": "404, message='Not Found'"},
+        )
+
+        response = self.force_analysis()
+
+        self.assertStatus(response, 502)
+        assert "404, message='Not Found'" in response.json["message"]
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_analyser_answers_an_error(self, rmock):
+        rmock.post("http://hydra.test/api/checks", status_code=404)
+
+        response = self.force_analysis()
+
+        self.assertStatus(response, 502)
+        assert "The resources analyser failed" in response.json["message"]
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_analyser_unreachable(self, rmock):
+        rmock.post("http://hydra.test/api/checks", exc=requests.ConnectionError)
+
+        response = self.force_analysis()
+
+        self.assertStatus(response, 502)
+        assert "The resources analyser failed" in response.json["message"]
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_dataset_owner_cannot_force_analysis(self, rmock):
+        user = self.login()
+        resource = ResourceFactory()
+        dataset = DatasetFactory(owner=user, resources=[resource])
+
+        response = self.post(url_for("api.resource_analysis", dataset=dataset, rid=resource.id))
+
+        self.assert403(response)
+        assert rmock.call_count == 0
+
+    @requests_mock.Mocker(kw="rmock")
+    def test_unknown_resource(self, rmock):
+        dataset = DatasetFactory(resources=[ResourceFactory()])
+        self.login(AdminFactory())
+
+        response = self.post(url_for("api.resource_analysis", dataset=dataset, rid=uuid4()))
+
+        self.assert404(response)
+        assert rmock.call_count == 0
+
+
+# pytest-flask applies class-level `options` after method-level ones, so the
+# analyser can't be switched off from a method of the class above.
+class ResourceAnalysisWithoutAnalyserAPITest(APITestCase):
+    def force_analysis(self):
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[resource])
+        self.login(AdminFactory())
+        return self.post(url_for("api.resource_analysis", dataset=dataset, rid=resource.id))
+
+    @requests_mock.Mocker(kw="rmock")
+    @pytest.mark.options(PUBLISH_ON_RESOURCE_EVENTS=False)
+    def test_events_not_published(self, rmock):
+        response = self.force_analysis()
+
+        self.assertStatus(response, 503)
+        assert rmock.call_count == 0
+
+    @requests_mock.Mocker(kw="rmock")
+    @pytest.mark.options(PUBLISH_ON_RESOURCE_EVENTS=True, RESOURCES_ANALYSER_URI="")
+    def test_no_analyser_uri(self, rmock):
+        response = self.force_analysis()
+
+        self.assertStatus(response, 503)
+        assert rmock.call_count == 0
+
+
 class CommunityResourceAPITest(APITestCase):
     def test_community_resource_api_get(self):
         """It should fetch a community resource from the API"""
@@ -2429,7 +3315,7 @@ class CommunityResourceAPITest(APITestCase):
 
         self.assertEqual(len(resources), len(community_resources))
         # Assert we don't have duplicates
-        self.assertEqual(len(set(res["id"] for res in resources)), len(community_resources))
+        self.assertEqual(len({res["id"] for res in resources}), len(community_resources))
 
     def test_community_resource_api_get_from_string_id(self):
         """It should fetch a community resource from the API"""
@@ -2453,6 +3339,26 @@ class CommunityResourceAPITest(APITestCase):
         self.assertEqual(CommunityResource.objects.count(), 1)
         community_resource = CommunityResource.objects.first()
         self.assertEqual(community_resource.dataset, dataset)
+
+    def test_community_uploads_of_the_same_file_name_at_the_same_second_get_their_own_file(self):
+        dataset = DatasetFactory()
+        self.login()
+        with patch("udata.core.dataset.api.datetime") as mock_datetime:
+            mock_datetime.now.return_value = datetime(2026, 11, 26, 12, 0, 0, tzinfo=UTC)
+            for content in (b"first", b"second"):
+                response = self.post(
+                    url_for("api.upload_new_community_resource", dataset=dataset),
+                    {"file": (BytesIO(content), "data.csv")},
+                    json=False,
+                )
+                self.assert201(response)
+
+        community_resources = CommunityResource.objects(dataset=dataset)
+        assert sorted(storages.resources.read(c.fs_filename) for c in community_resources) == [
+            b"first",
+            b"second",
+        ]
+        assert all(f"/{c.id}/" in c.fs_filename for c in community_resources)
 
     def test_community_resource_api_create(self):
         """It should create a community resource from the API"""
@@ -2539,6 +3445,103 @@ class CommunityResourceAPITest(APITestCase):
         self.assertEqual(CommunityResource.objects.first().description, "new description")
         self.assertTrue(CommunityResource.objects.first().url.endswith("test.txt"))
 
+    def test_community_resource_update_does_not_override_server_computed_fields(self):
+        """A stale client payload must not override upload-computed fields of a hosted file"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, mime="text/csv", format="csv"
+        )
+        original_url = community_resource.url
+        original_checksum = community_resource.checksum.value
+        original_filesize = community_resource.filesize
+        original_mime = community_resource.mime
+        original_format = community_resource.format
+        data = {
+            "title": faker.sentence(),
+            "url": faker.url(),
+            "checksum": {"type": "sha1", "value": "0" * 40},
+            "filesize": original_filesize + 1,
+            "mime": "application/pdf",
+            "format": "pdf",
+        }
+        response = self.put(url_for("api.community_resource", community=community_resource), data)
+        self.assert200(response)
+        updated = CommunityResource.objects.first()
+        self.assertEqual(updated.title, data["title"])
+        self.assertEqual(updated.url, original_url)
+        self.assertEqual(updated.checksum.value, original_checksum)
+        self.assertEqual(updated.filesize, original_filesize)
+        self.assertEqual(updated.mime, original_mime)
+        self.assertEqual(updated.format, original_format)
+
+    def test_community_resource_cannot_update_filetype_file_to_remote(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
+        data = {
+            "title": faker.sentence(),
+            "url": community_resource.url,
+            "filetype": "remote",
+        }
+        response = self.put(url_for("api.community_resource", community=community_resource), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"]
+        self.assertEqual(CommunityResource.objects.first().filetype, "file")
+
+    def test_community_resource_cannot_update_filetype_remote_to_file(self):
+        """A remote link must not be turned into a hosted file without any upload"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, filetype="remote", format="url"
+        )
+        data = {
+            "title": faker.sentence(),
+            "url": community_resource.url,
+            "filetype": "file",
+            "format": "pdf",
+            "mime": "application/pdf",
+            "filesize": 123456,
+        }
+        response = self.put(url_for("api.community_resource", community=community_resource), data)
+        self.assert400(response)
+        assert "filetype" in response.json["errors"]
+        updated = CommunityResource.objects.first()
+        self.assertEqual(updated.filetype, "remote")
+        self.assertEqual(updated.format, "url")
+
+    def test_community_resource_update_remote_without_filetype(self):
+        """Omitting filetype keeps the current one"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, filetype="remote"
+        )
+        data = {"title": "new title", "url": community_resource.url}
+        response = self.put(url_for("api.community_resource", community=community_resource), data)
+        self.assert200(response)
+        updated = CommunityResource.objects.first()
+        self.assertEqual(updated.title, "new title")
+        self.assertEqual(updated.filetype, "remote")
+
+    def test_community_resource_upload_turns_remote_into_hosted_file(self):
+        """Uploading a file onto a remote link, then saving its metadata, hosts it"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, filetype="remote", format="url"
+        )
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+        self.assert200(response)
+        data = {"title": "new title", "filetype": "file"}
+        response = self.put(url_for("api.community_resource", community=community_resource), data)
+        self.assert200(response)
+        updated = CommunityResource.objects.first()
+        self.assertEqual(updated.filetype, "file")
+        self.assertEqual(updated.title, "new title")
+        self.assertIsNotNone(updated.fs_filename)
+        self.assertTrue(updated.url.endswith("test.txt"))
+
     def test_community_resource_file_update_old_file_deletion(self):
         """It should update a community resource's file and delete the old one"""
         dataset = DatasetFactory()
@@ -2585,16 +3588,15 @@ class CommunityResourceAPITest(APITestCase):
         self.assertIsNone(community_resource.organization)
 
     def test_community_resource_api_unallowed_create_filetype_file(self):
-        """It should create a remote community resource from the API"""
         self.login()
         dataset = DatasetFactory()
         attrs = CommunityResourceFactory.as_dict()
         attrs["filetype"] = "file"  # to be explicit
         attrs["dataset"] = str(dataset.id)
         response = self.post(url_for("api.community_resources"), attrs)
-        # should fail because the POST endpoint only supports URL setting
-        # for remote community resources
         self.assert400(response)
+        assert "filetype" in response.json["errors"]
+        assert CommunityResource.objects.count() == 0
 
     def test_community_resource_api_create_remote_needs_dataset(self):
         """
@@ -2617,7 +3619,7 @@ class CommunityResourceAPITest(APITestCase):
         dataset identifier
         """
         self.login()
-        attrs = CommunityResourceFactory.as_dict()
+        attrs = CommunityResourceFactory.as_dict(filetype="remote")
         attrs["dataset"] = "xxx"
         response = self.post(url_for("api.community_resources"), attrs)
         self.assertStatus(response, 400)
@@ -2649,6 +3651,65 @@ class CommunityResourceAPITest(APITestCase):
         self.assertStatus(response, 204)
 
         self.assertEqual(CommunityResource.objects.count(), 0)
+        self.assertEqual(list(storages.resources.list_files()), [])
+
+
+@pytest.mark.options(READ_ONLY_MODE=True)
+class ReadOnlyModeAPITest(APITestCase):
+    """Read-only mode must block every endpoint storing a resource file."""
+
+    def setUp(self):
+        self.user = self.login()
+
+    def test_upload_new_dataset_resource(self):
+        dataset = DatasetFactory(owner=self.user)
+
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=dataset),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+
+        self.assertStatus(response, 423)
+        self.assertEqual(list(storages.resources.list_files()), [])
+
+    def test_upload_dataset_resource(self):
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[resource], owner=self.user)
+
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=dataset, rid=str(resource.id)),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+
+        self.assertStatus(response, 423)
+        self.assertEqual(list(storages.resources.list_files()), [])
+
+    def test_upload_new_community_resource(self):
+        dataset = DatasetFactory(owner=self.user)
+
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+
+        self.assertStatus(response, 423)
+        self.assertEqual(list(storages.resources.list_files()), [])
+
+    def test_reupload_community_resource(self):
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(owner=self.user), owner=self.user
+        )
+
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {"file": (BytesIO(b"aaa"), "test.txt")},
+            json=False,
+        )
+
+        self.assertStatus(response, 423)
         self.assertEqual(list(storages.resources.list_files()), [])
 
 
@@ -2697,8 +3758,16 @@ class DatasetSchemasAPITest(PytestOnlyAPITestCase):
     @pytest.mark.options(SCHEMA_CATALOG_URL="https://example.com/schemas")
     def test_dataset_schemas_api_list_error_w_cache(self, rmock, mocker):
         cache_mock_set = mocker.patch.object(cache, "set")
+        # Only serve the inner long-term cache key, so the outer @memoize layer
+        # does not short-circuit and the fallback logic is actually exercised.
         mocker.patch.object(
-            cache, "get", return_value=ResourceSchemaMockData.get_mock_data()["schemas"]
+            cache,
+            "get",
+            side_effect=lambda key: (
+                ResourceSchemaMockData.get_mock_data()["schemas"]
+                if key == "schema-catalog-objects"
+                else None
+            ),
         )
 
         # Fill cache
@@ -2726,17 +3795,20 @@ class HarvestMetadataAPITest(PytestOnlyAPITestCase):
         date = datetime(2022, 2, 22, tzinfo=UTC)
         harvest_metadata = HarvestDatasetMetadata(
             backend="DCAT",
-            created_at=date,
-            modified_at=date,
-            source_id="source_id",
-            remote_id="remote_id",
             domain="domain.gouv.fr",
-            last_update=date,
+            source_id="source_id",
+            source_url="http://example.com/source",
+            remote_id="remote_id",
             remote_url="http://domain.gouv.fr/dataset/remote_url",
+            created_at=date,
+            issued_at=date,
+            modified_at=date,
+            last_update=date,
+            archived_at=date,
+            archived_reason="not-on-remote",
             uri="http://domain.gouv.fr/dataset/uri",
             dct_identifier="http://domain.gouv.fr/dataset/identifier",
-            archived_at=date,
-            archived="not-on-remote",
+            doi="10.15148/762d02eb-82dc-46f4-b231-b67f3819a8ad",
         )
         dataset = DatasetFactory(harvest=harvest_metadata)
 
@@ -2744,17 +3816,20 @@ class HarvestMetadataAPITest(PytestOnlyAPITestCase):
         assert200(response)
         assert response.json["harvest"] == {
             "backend": "DCAT",
-            "created_at": date.isoformat(),
-            "modified_at": date.isoformat(),
-            "source_id": "source_id",
-            "remote_id": "remote_id",
             "domain": "domain.gouv.fr",
-            "last_update": date.isoformat(),
+            "source_id": "source_id",
+            "source_url": "http://example.com/source",
+            "remote_id": "remote_id",
             "remote_url": "http://domain.gouv.fr/dataset/remote_url",
+            "created_at": date.isoformat(),
+            "issued_at": date.isoformat(),
+            "modified_at": date.isoformat(),
+            "last_update": date.isoformat(),
+            "archived_at": date.isoformat(),
+            "archived_reason": "not-on-remote",
             "uri": "http://domain.gouv.fr/dataset/uri",
             "dct_identifier": "http://domain.gouv.fr/dataset/identifier",
-            "archived_at": date.isoformat(),
-            "archived": "not-on-remote",
+            "doi": "10.15148/762d02eb-82dc-46f4-b231-b67f3819a8ad",
         }
 
     def test_dataset_with_resource_harvest_metadata(self):
@@ -2813,3 +3888,45 @@ class HarvestMetadataAPITest(PytestOnlyAPITestCase):
         assert200(response)
         assert response.json["resources"][0]["created_at"] == issued_date.isoformat()
         assert response.json["resources"][0]["last_modified"] == modification_date.isoformat()
+
+
+class GeopfMetadataAPITest(PytestOnlyAPITestCase):
+    def test_dataset_with_geopf_push_metadata(self):
+        dataset = DatasetFactory(
+            geopf=GeopfDatasetMetadata(
+                push=GeopfDatasetPushMetadata(datastore_id="ds-1", datasheet_name="Ma fiche")
+            )
+        )
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        assert200(response)
+        assert response.json["geopf"] == {
+            "datasheet_url": "https://cartes.gouv.fr/tableau-de-bord/entrepots/ds-1/donnees/Ma%20fiche"
+        }
+
+    def test_dataset_without_geopf_metadata_is_null(self):
+        dataset = DatasetFactory()
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        assert200(response)
+        assert response.json["geopf"] is None
+
+    def test_resource_with_geopf_push_metadata(self):
+        resource = ResourceFactory(
+            geopf=GeopfResourceMetadata(push=GeopfResourcePushMetadata(status="done"))
+        )
+        dataset = DatasetFactory(resources=[resource])
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        assert200(response)
+        assert response.json["resources"][0]["geopf"] == {"push_status": "done"}
+
+    def test_resource_with_geopf_offering_metadata(self):
+        resource = ResourceFactory(
+            geopf=GeopfResourceMetadata(offering=GeopfResourceOfferingMetadata(id="offering-1"))
+        )
+        dataset = DatasetFactory(resources=[resource])
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        assert200(response)
+        assert response.json["resources"][0]["geopf"] == {"offering_id": "offering-1"}
