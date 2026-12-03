@@ -29,8 +29,7 @@ from authlib.oauth2.rfc6750 import BearerTokenValidator
 from authlib.oauth2.rfc7009 import RevocationEndpoint
 from authlib.oauth2.rfc7636 import CodeChallenge
 from bson import ObjectId
-from flask import abort, current_app, jsonify, render_template, request
-from flask_security.utils import verify_password
+from flask import abort, current_app, g, jsonify, render_template, request
 from flask_storage.mongo import ImageField
 from mongoengine import NULLIFY, Q
 from mongoengine.fields import (
@@ -43,8 +42,10 @@ from mongoengine.fields import (
 )
 from werkzeug.exceptions import Unauthorized
 
+from udata.api_fields import field, generate_fields
 from udata.app import csrf
-from udata.auth import current_user, login_required, login_user
+from udata.auth import authenticate_request, current_user, login_required
+from udata.core.api_token.hashing import hash_token
 from udata.core.organization.models import Organization
 from udata.core.storages import default_image_basename, images
 from udata.i18n import I18nBlueprint
@@ -59,9 +60,6 @@ require_oauth = ResourceProtector()
 
 
 GRANT_EXPIRATION = 100  # 100 seconds
-TOKEN_EXPIRATION = 30 * 24 * 60 * 60  # 30 days in seconds
-REFRESH_EXPIRATION = 30  # days
-EPOCH = datetime.fromtimestamp(0)
 
 TOKEN_TYPES = {
     "Bearer": _("Bearer Token"),
@@ -70,10 +68,16 @@ TOKEN_TYPES = {
 SCOPES = {"default": _("Default scope"), "admin": _("System administrator rights")}
 
 
+@generate_fields()
 class OAuth2Client(ClientMixin, Datetimed, Document):
+    # Stored as a `hash_token` hash: the plaintext is only shown once, at creation.
     secret = StringField(default=None)
 
-    name = StringField(required=True)
+    name = field(
+        StringField(required=True),
+        show_as_ref=True,
+        description="The application name, shown where it acted for a user",
+    )
     description = StringField()
 
     owner = ReferenceField("User")
@@ -98,10 +102,6 @@ class OAuth2Client(ClientMixin, Datetimed, Document):
         return self.get_client_id()
 
     @property
-    def client_secret(self):
-        return self.secret
-
-    @property
     def default_redirect_uri(self):
         return self.redirect_uris[0]
 
@@ -121,7 +121,7 @@ class OAuth2Client(ClientMixin, Datetimed, Document):
             return redirect_uri in self.redirect_uris
 
     def check_client_secret(self, client_secret):
-        return self.secret == client_secret
+        return self.secret == hash_token(client_secret)
 
     def check_endpoint_auth_method(self, method, _endpoint):
         if not self.has_client_secret():
@@ -142,24 +142,42 @@ class OAuth2Client(ClientMixin, Datetimed, Document):
         return bool(self.secret)
 
 
+@generate_fields()
 class OAuth2Token(Document):
-    client = ReferenceField("OAuth2Client", required=True)
-    user = ReferenceField("User")
+    # Its reference is public, as an activity actor: only these two fields are exposed,
+    # never the access or refresh token.
+    client = field(
+        ReferenceField("OAuth2Client", required=True),
+        readonly=True,
+        show_as_ref=True,
+        description="The application the token was issued to",
+    )
+    user = field(
+        ReferenceField("User"),
+        readonly=True,
+        show_as_ref=True,
+        rename="owner",
+        description="On whose behalf the token acts",
+    )
 
     # currently only bearer is supported
     token_type = StringField(choices=list(TOKEN_TYPES), default="Bearer")
 
+    # Both stored as `hash_token` hashes: the plaintexts only ever go to the client.
     access_token = StringField(unique=True)
     refresh_token = StringField(unique=True, sparse=True)
     created_at = DateTimeField(default=lambda: datetime.now(UTC), required=True)
-    expires_in = IntField(required=True, default=TOKEN_EXPIRATION)
+    # A token lives for weeks: only this field tells how recently it acted for its user.
+    last_used_at = DateTimeField()
+    expires_in = IntField(required=True)
     scope = StringField(default="")
     revoked = BooleanField(default=False)
 
-    meta = {"collection": "oauth2_token"}
+    # `user`: the activities of a user include those of their tokens.
+    meta = {"collection": "oauth2_token", "indexes": ["user"]}
 
     def __str__(self):
-        return "<OAuth2Token({0.client.name})>".format(self)
+        return f"<OAuth2Token({self.client.name})>"
 
     def check_client(self, client):
         return self.client == client
@@ -171,7 +189,8 @@ class OAuth2Token(Document):
         return self.expires_in
 
     def get_expires_at(self):
-        return (self.created_at - EPOCH).total_seconds() + self.expires_in
+        # MongoEngine loads `created_at` as a naive datetime, in UTC.
+        return self.created_at.replace(tzinfo=UTC).timestamp() + self.expires_in
 
     def get_client_id(self):
         return str(self.client.id)
@@ -182,14 +201,6 @@ class OAuth2Token(Document):
 
     def is_revoked(self):
         return self.revoked
-
-    def is_refresh_token_valid(self):
-        if self.revoked:
-            return False
-        expired_at = datetime.fromtimestamp(self.get_expires_at())
-        expired_at += timedelta(days=REFRESH_EXPIRATION)
-        # expired_at is naive (fromtimestamp), so compare with naive datetime
-        return expired_at > datetime.now(UTC).replace(tzinfo=None)
 
 
 class OAuth2Code(Document):
@@ -208,7 +219,7 @@ class OAuth2Code(Document):
     meta = {"collection": "oauth2_code"}
 
     def __str__(self):
-        return "<OAuth2Code({0.client.name}, {0.user.fullname})>".format(self)
+        return f"<OAuth2Code({self.client.name}, {self.user.fullname})>"
 
     def is_expired(self):
         # MongoEngine returns naive datetimes, so compare with naive datetime
@@ -252,22 +263,14 @@ class AuthorizationCodeGrant(grants.AuthorizationCodeGrant):
         return authorization_code.user
 
 
-class PasswordGrant(grants.ResourceOwnerPasswordCredentialsGrant):
-    def authenticate_user(self, username, password):
-        from udata.core.user.models import User
-
-        user = User.objects(email=username).first()
-        if user and verify_password(password, user.password):
-            return user
-
-
 class RefreshTokenGrant(grants.RefreshTokenGrant):
     INCLUDE_NEW_REFRESH_TOKEN = True
 
     def authenticate_refresh_token(self, refresh_token):
-        item = OAuth2Token.objects(refresh_token=refresh_token).first()
-        if item and item.is_refresh_token_valid():
-            return item
+        token = OAuth2Token.objects(refresh_token=hash_token(refresh_token)).first()
+        refresh_window = current_app.config["OAUTH2_REFRESH_TOKEN_EXPIRES_IN"]
+        if token and not token.revoked and token.get_expires_at() + refresh_window > time.time():
+            return token
 
     def authenticate_user(self, credential):
         return credential.user
@@ -282,12 +285,13 @@ class RevokeToken(RevocationEndpoint):
 
     def query_token(self, token_string, token_type_hint):
         qs = OAuth2Token.objects()
+        token_hash = hash_token(token_string)
         if token_type_hint == "access_token":
-            return qs.filter(access_token=token_string).first()
+            return qs.filter(access_token=token_hash).first()
         elif token_type_hint == "refresh_token":
-            return qs.filter(refresh_token=token_string).first()
+            return qs.filter(refresh_token=token_hash).first()
         else:
-            qs = qs(Q(access_token=token_string) | Q(refresh_token=token_string))
+            qs = qs(Q(access_token=token_hash) | Q(refresh_token=token_hash))
             return qs.first()
 
     def revoke_token(self, token, _request):
@@ -297,7 +301,7 @@ class RevokeToken(RevocationEndpoint):
 
 class BearerToken(BearerTokenValidator):
     def authenticate_token(self, token_string):
-        return OAuth2Token.objects(access_token=token_string).first()
+        return OAuth2Token.objects(access_token=hash_token(token_string)).first()
 
     def request_invalid(self, request):
         return False
@@ -318,6 +322,20 @@ def revoke_token():
     return oauth.create_endpoint_response(RevokeToken.ENDPOINT_NAME)
 
 
+def oauth_error_response(error: OAuth2Error):
+    """Render an `OAuth2Error` the way RFC 6749 §5.2 mandates: the error code in
+    a JSON body, under the error's own status code, with the headers authlib
+    prepared for it — §5.1 asks for `Cache-Control: no-store` on responses tied to
+    an OAuth session, and `get_body()` reflects back the client's `state`.
+
+    Returning `error.error` instead — as authlib's Flask example does — sends the
+    bare code as a 200 `text/html` body, which every client reads as a success:
+    the consent screen then renders an "undefined wants to access your account"
+    prompt instead of showing its error state.
+    """
+    return jsonify(dict(error.get_body())), error.status_code, error.get_headers()
+
+
 @blueprint.route("/client_info", methods=["GET"])
 def client_info(*args, **kwargs):
     if not current_user or not current_user.is_authenticated:
@@ -326,7 +344,7 @@ def client_info(*args, **kwargs):
     try:
         grant = oauth.get_consent_grant(end_user=current_user)
     except OAuth2Error as error:
-        return error.error
+        return oauth_error_response(error)
 
     return jsonify({"client": {"name": grant.client.name}, "scopes": ["default"]})
 
@@ -334,21 +352,7 @@ def client_info(*args, **kwargs):
 @blueprint.route("/authorize", methods=["GET", "POST"])
 @login_required
 def authorize(*args, **kwargs):
-    if request.method == "GET":
-        try:
-            grant = oauth.get_consent_grant(end_user=current_user)
-        except OAuth2Error as error:
-            return error.error
-        # Bypass authorization screen for internal clients
-        # It's not used right now…
-        if grant.client.internal:
-            return oauth.create_authorization_response(grant_user=current_user)
-
-        if wants_json():
-            return jsonify({"client": {"name": grant.client.name}, "scopes": ["default"]})
-
-        return render_template("api/oauth_authorize.html", grant=grant)
-    elif request.method == "POST":
+    if request.method == "POST":
         accept = "accept" in request.form
         decline = "decline" in request.form
         if accept and not decline:
@@ -357,34 +361,53 @@ def authorize(*args, **kwargs):
             grant_user = None
         return oauth.create_authorization_response(grant_user=grant_user)
 
+    # GET, and HEAD which Flask routes here too since it always adds HEAD
+    # alongside GET. RFC 9110 §9.3.2 requires HEAD to behave like GET, minus
+    # the response body, which Werkzeug strips for us.
+    try:
+        grant = oauth.get_consent_grant(end_user=current_user)
+    except OAuth2Error as error:
+        return oauth_error_response(error)
+    # Bypass authorization screen for internal clients
+    # It's not used right now…
+    if grant.client.internal:
+        return oauth.create_authorization_response(grant_user=current_user)
 
-@blueprint.route("/error")
-def oauth_error():
-    return render_template("api/oauth_error.html")
+    if wants_json():
+        return jsonify({"client": {"name": grant.client.name}, "scopes": ["default"]})
+
+    return render_template("api/oauth_authorize.html", grant=grant)
 
 
 def query_client(client_id):
     """Fetch client by ID"""
-    return OAuth2Client.objects(id=ObjectId(client_id)).first()
+    # `client_id` comes straight from the request (query string or POST body),
+    # so it can be anything. An unparseable one is an unknown client: return
+    # `None` and let authlib answer with an `invalid_client` OAuth error.
+    if not ObjectId.is_valid(client_id):
+        return None
+    return OAuth2Client.objects(id=client_id).first()
 
 
 def save_token(token, request):
     scope = token.pop("scope", "")
     client = request.client
     user = request.user or client.owner
-    if request.grant_type == "refresh_token":
-        old_token = OAuth2Token.objects(
-            refresh_token=request.refresh_token.refresh_token, client=client, user=user, scope=scope
-        ).first()
-        old_token.update(**token)
-    else:
-        OAuth2Token.objects.create(client=client, user=user, scope=scope, **token)
+    # A copy: authlib sends `token` to the client after this, with the plaintexts.
+    stored = {**token, "access_token": hash_token(token["access_token"])}
+    if "refresh_token" in token:
+        stored["refresh_token"] = hash_token(token["refresh_token"])
+    OAuth2Token.objects.create(client=client, user=user, scope=scope, **stored)
 
 
 def check_credentials():
     try:
         with require_oauth.acquire() as token:
-            login_user(token.user)
+            # The `admin` scope isn't enforced on OAuth2 tokens yet: the stored ones hold
+            # `default` or nothing, and their sysadmins rely on them for their rights.
+            if authenticate_request(token.user, drop_sysadmin_permission=False):
+                g.api_credential = token
+                token.update(set__last_used_at=datetime.now(UTC))
         return True
     except (Unauthorized, AuthlibFlaskException):
         return False
@@ -393,9 +416,10 @@ def check_credentials():
 def init_app(app):
     oauth.init_app(app, query_client=query_client, save_token=save_token)
 
-    # support all grants
+    # No password grant: it hands out a token on the email and password alone, skipping
+    # the login form's checks (second factor, demanded password rotation, disabled or
+    # unconfirmed account).
     oauth.register_grant(AuthorizationCodeGrant, [CodeChallenge(required=True)])
-    oauth.register_grant(PasswordGrant)
     oauth.register_grant(RefreshTokenGrant)
     oauth.register_grant(grants.ClientCredentialsGrant)
 

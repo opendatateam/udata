@@ -2,7 +2,6 @@ from flask import current_app, jsonify, redirect, request, url_for
 from flask_login import current_user, login_required
 from flask_security.utils import (
     check_and_get_token_status,
-    get_within_delta,
     hash_data,
     login_user,
     logout_user,
@@ -27,7 +26,9 @@ from flask_security.views import (
 from flask_wtf.csrf import generate_csrf
 from werkzeug.local import LocalProxy
 
+from udata.auth import fresh_session_required
 from udata.auth.proconnect import get_logout_url
+from udata.core.user.tasks import notify_email_changed
 from udata.uris import homepage_url
 from udata.utils import wants_json
 
@@ -44,11 +45,11 @@ def slash_url_suffix(url, suffix):
     the URL ends with a slash.
     """
 
-    return url.endswith("/") and ("%s/" % suffix) or ("/%s" % suffix)
+    return f"{suffix}/" if url.endswith("/") else f"/{suffix}"
 
 
 def send_change_email_confirmation_instructions(user, new_email):
-    data = [str(current_user.fs_uniquifier), hash_data(current_user.email), new_email]
+    data = [str(user.fs_uniquifier), hash_data(user.email), new_email]
     token = _security.confirm_serializer.dumps(data)
 
     mails.confirmation_instructions(
@@ -58,7 +59,7 @@ def send_change_email_confirmation_instructions(user, new_email):
 
 def confirm_change_email_token_status(token):
     expired, invalid, token_data = check_and_get_token_status(
-        token, "confirm", get_within_delta("CONFIRM_EMAIL_WITHIN")
+        token, "confirm", current_app.config["SECURITY_CONFIRM_EMAIL_WITHIN"]
     )
     new_email = None
     user = None
@@ -78,19 +79,15 @@ def confirm_change_email(token):
     expired, invalid, user, new_email = confirm_change_email_token_status(token)
 
     flash = None
-    flash_data = None
+    # No new link for an expired one: it would go to the very address whose consent is in
+    # question, so the owner asks again from their profile, with a fresh session.
     if expired:
-        send_change_email_confirmation_instructions(user, new_email)
         flash = "change_email_expired"
-        flash_data = {
-            "email_within": _security.confirm_email_within,
-            "new_email": new_email,
-        }
     elif not user or invalid:
         flash = "change_email_invalid"
 
     if flash:
-        return redirect(homepage_url(flash=flash, flash_data=flash_data))
+        return redirect(homepage_url(flash=flash))
 
     # Check if the new email is already taken by another user
     existing_user = _datastore.find_user(email=new_email)
@@ -101,8 +98,12 @@ def confirm_change_email(token):
         logout_user()
         login_user(user)
 
+    previous_email = user.email
     user.email = new_email
     _datastore.put(user)
+    # The new address confirmed the change: only the previous one can tell its holder, should
+    # someone else have moved the account away.
+    notify_email_changed.delay(str(user.id), previous_email, new_email)
 
     return redirect(homepage_url(flash="change_email_confirmed"))
 
@@ -117,7 +118,10 @@ def get_csrf():
     return jsonify({"response": {"csrf_token": generate_csrf()}})
 
 
+# Whoever got hold of a session would otherwise move the account to an address of theirs,
+# then reset its password.
 @login_required
+@fresh_session_required
 def change_email():
     """Change email page."""
 

@@ -40,7 +40,7 @@ class DBPaginator(Paginable):
 
 class UDataQuerySet(BaseQuerySet):
     def paginate(self, page, per_page, **kwargs):
-        result = super(UDataQuerySet, self).paginate(page, per_page)
+        result = super().paginate(page, per_page)
         return DBPaginator(result)
 
     def bulk_list(self, ids):
@@ -87,7 +87,12 @@ class UDataQuerySet(BaseQuerySet):
         return document, created
 
     def generic_in(self, **kwargs):
-        """Bypass buggy GenericReferenceField querying issue"""
+        """Bypass buggy GenericReferenceField querying issue
+
+        Ids are expected to be valid: callers reject malformed ones where the
+        request is parsed, so anything unusable reaching here is a bug of ours and
+        must surface as a 500 rather than as a client error.
+        """
         query = {}
         for key, value in kwargs.items():
             if not value:
@@ -98,17 +103,19 @@ class UDataQuerySet(BaseQuerySet):
             if isinstance(value, (list, tuple)):
                 if all(isinstance(v, str) for v in value):
                     ids = [ObjectId(v) for v in value]
-                    query["{0}._ref.$id".format(key)] = {"$in": ids}
+                    query[f"{key}._ref.$id"] = {"$in": ids}
                 elif all(isinstance(v, DBRef) for v in value):
-                    query["{0}._ref".format(key)] = {"$in": value}
+                    query[f"{key}._ref"] = {"$in": value}
                 elif all(isinstance(v, ObjectId) for v in value):
-                    query["{0}._ref.$id".format(key)] = {"$in": value}
+                    query[f"{key}._ref.$id"] = {"$in": value}
+                else:
+                    raise TypeError(f"`{key}` expects a list of string, ObjectId or DBRef")
             elif isinstance(value, ObjectId):
-                query["{0}._ref.$id".format(key)] = value
+                query[f"{key}._ref.$id"] = value
             elif isinstance(value, str):
-                query["{0}._ref.$id".format(key)] = ObjectId(value)
+                query[f"{key}._ref.$id"] = ObjectId(value)
             else:
-                self.error("expect a list of string, ObjectId or DBRef")
+                raise TypeError(f"`{key}` expects a string, ObjectId or DBRef")
         return self(__raw__=query)
 
 
@@ -124,7 +131,8 @@ def paginate_embedded_list(
     ``(items, total)`` tuple where ``items`` are rebuilt ``embedded_cls``
     instances and ``total`` is the count after filtering.
     """
-    source = f"${field}"
+    # A document stored without the field has no items rather than failing `$size`.
+    source = {"$ifNull": [f"${field}", []]}
     filtered = (
         {"$filter": {"input": source, "as": "item", "cond": condition}} if condition else source
     )

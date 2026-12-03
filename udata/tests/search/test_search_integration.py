@@ -1,16 +1,28 @@
+from datetime import datetime
+
 import pytest
+from bson import DBRef
+from flask import url_for
+from mongoengine.connection import get_db
 
 from udata.core.access_type.constants import AccessType
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
+from udata.core.dataset.models import Dataset
 from udata.core.discussions.factories import DiscussionFactory
+from udata.core.discussions.models import Discussion
 from udata.core.organization import constants as org_constants
 from udata.core.organization.constants import COMPANY, PUBLIC_SERVICE
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import VisibleReuseFactory
+from udata.core.spatial.factories import GeoZoneFactory, SpatialCoverageFactory
+from udata.core.spatial.models import SpatialCoverage
 from udata.core.topic.factories import TopicElementFactory, TopicFactory
-from udata.core.user.factories import UserFactory
+from udata.core.user.factories import AdminFactory, UserFactory
+from udata.db.migrations import load_migration
+from udata.search import get_elastic_client
+from udata.search.commands import default_index_suffix_name, finalize_reindex, index_alias
 from udata.tests.api import APITestCase
 from udata.tests.helpers import requires_search_service
 
@@ -22,8 +34,6 @@ class SearchIntegrationTest(APITestCase):
 
     @pytest.fixture(autouse=True)
     def clean_es(self, app):
-        from udata.search import get_elastic_client
-
         es_client = get_elastic_client()
         es_client.es.indices.delete(index="udata-test-*", ignore=[404])
         es_client.init_indices()
@@ -36,9 +46,21 @@ class SearchIntegrationTest(APITestCase):
         missing is the refresh. Forcing it is deterministic, unlike relying on
         ES' ~1s auto-refresh interval (which made these tests flaky).
         """
-        from udata.search import get_elastic_client
-
         get_elastic_client().es.indices.refresh(index="udata-test-*")
+
+    def test_finalize_reindex_aliases_the_new_index_when_no_alias_exists(self):
+        """`udata search index -r` without `init-es` first, or after `clean-es`: the alias
+        lookup finds nothing, and the new index must still get the alias."""
+        es = get_elastic_client().es
+        start = datetime(2022, 2, 20, 20, 2)
+        alias = index_alias("dataset")
+        new_index = f"{alias}-{default_index_suffix_name(start)}"
+        es.indices.delete(index=f"{alias}*", ignore=[404])
+        es.indices.create(index=new_index)
+
+        finalize_reindex(["dataset"], start)
+
+        assert list(es.indices.get_alias(name=alias)) == [new_index]
 
     def test_dataset_fuzzy_search(self):
         """
@@ -59,6 +81,102 @@ class SearchIntegrationTest(APITestCase):
 
         titles = [d["title"] for d in response.json["data"]]
         assert "Données spectaculaires sur les transports" in titles
+
+    def test_dataset_punctuation_search(self):
+        """Dots and underscores vs spaces in titles should match in both directions."""
+        DatasetFactory(title="Catalogue data.gouv.fr")
+        DatasetFactory(title="Portail data gouv")
+        DatasetFactory(title="Export data_gouv")
+
+        self.refresh_index()
+
+        response = self.get("/api/2/datasets/search/?q=data gouv")
+        self.assert200(response)
+        titles = [d["title"] for d in response.json["data"]]
+        assert "Catalogue data.gouv.fr" in titles
+        assert "Portail data gouv" in titles
+        assert "Export data_gouv" in titles
+
+        response = self.get("/api/2/datasets/search/?q=data.gouv")
+        self.assert200(response)
+        titles = [d["title"] for d in response.json["data"]]
+        assert "Catalogue data.gouv.fr" in titles
+        assert "Portail data gouv" in titles
+        assert "Export data_gouv" in titles
+
+    def test_dataset_punctuation_search_across_description(self):
+        """A dotted title and a description word match in the same query."""
+        DatasetFactory(title="Catalogue data.gouv.fr", description="statistiques nationales")
+        DatasetFactory(title="Autre catalogue", description="statistiques nationales")
+
+        self.refresh_index()
+
+        response = self.get("/api/2/datasets/search/?q=data gouv statistiques")
+        self.assert200(response)
+        titles = [d["title"] for d in response.json["data"]]
+        assert "Catalogue data.gouv.fr" in titles
+        assert "Autre catalogue" not in titles
+
+    def test_dataset_punctuation_search_in_description(self):
+        """Dots in the description match a spaced query, same as in a title.
+
+        Description uses the same analyzer as title, so the match does not
+        have to come from the title.
+        """
+        DatasetFactory(title="Sans rapport", description="Publié sur data.gouv.fr")
+        DatasetFactory(title="Autre sujet", description="Rien à voir ici")
+
+        self.refresh_index()
+
+        response = self.get("/api/2/datasets/search/?q=data gouv")
+        self.assert200(response)
+        titles = [d["title"] for d in response.json["data"]]
+        assert "Sans rapport" in titles
+        assert "Autre sujet" not in titles
+
+        response = self.get("/api/2/datasets/search/?q=data.gouv")
+        self.assert200(response)
+        titles = [d["title"] for d in response.json["data"]]
+        assert "Sans rapport" in titles
+        assert "Autre sujet" not in titles
+
+    def test_dataset_decimal_not_split(self):
+        """q=2.5 matches a decimal, not a title that only has 2 and 5 apart."""
+        DatasetFactory(title="Indice 2.5", description="air")
+        DatasetFactory(title="Pollution PM2.5", description="air")
+        DatasetFactory(title="Ligne 2 et 5", description="air")
+        self.refresh_index()
+
+        response = self.get("/api/2/datasets/search/?q=2.5")
+        self.assert200(response)
+        assert [d["title"] for d in response.json["data"]] == ["Indice 2.5"]
+
+    def test_dataset_dotted_acronym_matches_plain(self):
+        """C.C.A.S. and M.E.N. match their plain forms, and the query does not collapse to "a"."""
+        DatasetFactory(title="Budget du C.C.A.S.")
+        DatasetFactory(title="Aides du CCAS")
+        DatasetFactory(title="Circulaire du M.E.N.")
+        DatasetFactory(title="Site du MEN")
+        DatasetFactory(title="Un a dans le titre")
+        self.refresh_index()
+
+        for term in ("C.C.A.S.", "C.C.A.S", "CCAS"):
+            response = self.get("/api/2/datasets/search/", query_string={"q": term})
+            self.assert200(response)
+            titles = [d["title"] for d in response.json["data"]]
+            assert "Budget du C.C.A.S." in titles
+            assert "Aides du CCAS" in titles
+            assert "Circulaire du M.E.N." not in titles
+            assert "Un a dans le titre" not in titles
+
+        for term in ("M.E.N", "M.E.N.", "MEN"):
+            response = self.get("/api/2/datasets/search/", query_string={"q": term})
+            self.assert200(response)
+            titles = [d["title"] for d in response.json["data"]]
+            assert "Circulaire du M.E.N." in titles
+            assert "Site du MEN" in titles
+            assert "Budget du C.C.A.S." not in titles
+            assert "Un a dans le titre" not in titles
 
     def test_dataset_filter_by_format_family(self):
         """Test filtering datasets by format_family."""
@@ -231,8 +349,6 @@ class SearchIntegrationTest(APITestCase):
         assert names[1] == "aaa topic"
 
     def test_topic_sort_by_created(self):
-        from datetime import datetime
-
         TopicFactory(name="old topic", private=False, created_at=datetime(2020, 1, 1))
         TopicFactory(name="new topic", private=False, created_at=datetime(2024, 1, 1))
 
@@ -385,6 +501,34 @@ class SearchIntegrationTest(APITestCase):
         titles = [d["title"] for d in response.json["data"]]
         assert "Question sur les données" in titles
 
+    def test_migration_unindexes_the_discussions_it_deletes(self):
+        """The migration deletes with raw queries, so `post_delete` never fires.
+
+        Without an explicit unindexing the deleted discussions would stay in the
+        index, making the search total count documents that no longer exist.
+        """
+        discussion = DiscussionFactory(title="Discussion sur un sujet obsolète", user=UserFactory())
+        license = LicenseFactory()
+
+        self.refresh_index()
+        response = self.get("/api/2/discussions/search/?q=obsolète")
+        self.assert200(response)
+        assert response.json["total"] == 1
+
+        # Turn it into a discussion the model now rejects, as those written
+        # before `Discussion.subject` was restricted.
+        Discussion._get_collection().update_one(
+            {"_id": discussion.id},
+            {"$set": {"subject": {"_cls": "License", "_ref": DBRef("license", license.id)}}},
+        )
+
+        load_migration("2026-07-29-delete-discussions-on-unsupported-subjects.py").migrate(get_db())
+
+        self.refresh_index()
+        response = self.get("/api/2/discussions/search/?q=obsolète")
+        self.assert200(response)
+        assert response.json["total"] == 0
+
     def test_post_search(self):
         """Test post search endpoint."""
         PostFactory(name="Actualités open data", headline="Les dernières nouvelles")
@@ -396,6 +540,44 @@ class SearchIntegrationTest(APITestCase):
         assert response.json["total"] >= 1
         names = [p["name"] for p in response.json["data"]]
         assert "Actualités open data" in names
+
+    def test_post_search_follows_publication_state(self):
+        """A post should be searchable only while it is published."""
+        post = PostFactory(name="Draft not yet published", published=None)
+
+        self.refresh_index()
+
+        response = self.get("/api/2/posts/search/?q=draft")
+        self.assert200(response)
+        assert response.json["total"] == 0
+
+        self.login(AdminFactory())
+        self.assert200(self.post(url_for("api.publish_post", post=post)))
+
+        self.refresh_index()
+
+        response = self.get("/api/2/posts/search/?q=draft")
+        self.assert200(response)
+        assert [p["id"] for p in response.json["data"]] == [str(post.id)]
+
+        self.assert200(self.delete(url_for("api.publish_post", post=post)))
+
+        self.refresh_index()
+
+        response = self.get("/api/2/posts/search/?q=draft")
+        self.assert200(response)
+        assert response.json["total"] == 0
+
+    def test_post_filter_by_tags(self):
+        both = PostFactory(tags=["transport", "environnement"])
+        PostFactory(tags=["transport"])
+        PostFactory(tags=["sante"])
+
+        self.refresh_index()
+
+        response = self.get("/api/2/posts/search/?tag=transport&tag=environnement")
+        self.assert200(response)
+        assert [p["id"] for p in response.json["data"]] == [str(both.id)]
 
     def test_dataset_filter_by_multiple_tags(self):
         """Test filtering datasets by multiple tags."""
@@ -497,17 +679,15 @@ class SearchIntegrationTest(APITestCase):
         self.assert200(response)
         assert response.json["total"] == 1
         ids = [o["id"] for o in response.json["data"]]
-        assert set([str(restricted_dataservice.id)]) == set(ids)
+        assert {str(restricted_dataservice.id)} == set(ids)
 
         response = self.get("/api/2/dataservices/search/?is_restricted=false")
         self.assert200(response)
         assert response.json["total"] == 2
         ids = [o["id"] for o in response.json["data"]]
-        assert set([str(open_dataservice.id), str(open_with_account_dataservice.id)]) == set(ids)
+        assert {str(open_dataservice.id), str(open_with_account_dataservice.id)} == set(ids)
 
     def test_dataset_sort_by_created(self):
-        from datetime import datetime
-
         DatasetFactory(title="Ancien", created_at_internal=datetime(2020, 1, 1))
         DatasetFactory(title="Récent", created_at_internal=datetime(2024, 1, 1))
 
@@ -533,6 +713,26 @@ class SearchIntegrationTest(APITestCase):
         titles = [d["title"] for d in response.json["data"]]
         assert "CC-BY" in titles
         assert "ODbL" not in titles
+
+    def test_dataset_filter_by_geozone_with_ancestors(self):
+        region = GeoZoneFactory(id="fr:region:53")
+        departement = GeoZoneFactory(id="fr:departement:29", ancestors=[region.id])
+        elsewhere = GeoZoneFactory(id="fr:departement:75")
+        DatasetFactory(title="Département", spatial=SpatialCoverageFactory(zones=[departement]))
+        DatasetFactory(title="Région", spatial=SpatialCoverageFactory(zones=[region]))
+        DatasetFactory(title="Ailleurs", spatial=SpatialCoverageFactory(zones=[elsewhere]))
+
+        self.refresh_index()
+
+        response = self.get("/api/2/datasets/search/?geozone=fr:departement:29")
+        self.assert200(response)
+        assert {d["title"] for d in response.json["data"]} == {"Département"}
+
+        response = self.get(
+            "/api/2/datasets/search/?geozone=fr:departement:29&include_geozone_ancestors=true"
+        )
+        self.assert200(response)
+        assert {d["title"] for d in response.json["data"]} == {"Département", "Région"}
 
     def test_dataset_filter_by_organization(self):
         org = OrganizationFactory()
@@ -654,6 +854,55 @@ class SearchIntegrationTest(APITestCase):
         titles = [d["title"] for d in response.json["data"]]
         assert "DS org" in titles
         assert "DS autre" not in titles
+
+    def test_dataset_geozone_filters_include_detected_zones_only_on_demand(self):
+        """Detected zones are matched in addition to declared ones, only with the flag."""
+        parent = GeoZoneFactory(id="fr:departement:05")
+        child = GeoZoneFactory(id="fr:commune:05061", ancestors=[parent.id])
+        declared = DatasetFactory(
+            title="Declared on the departement", spatial=SpatialCoverageFactory(zones=[parent])
+        )
+        detected = DatasetFactory(
+            title="Detected on the departement", extras={"analysis:spatial:zones": [parent.id]}
+        )
+
+        self.refresh_index()
+
+        for params in (
+            f"geozone={parent.id}",
+            f"geozone={child.id}&include_geozone_ancestors=true",
+        ):
+            off = self.get(f"/api/2/datasets/search/?{params}")
+            self.assert200(off)
+            assert {d["id"] for d in off.json["data"]} == {str(declared.id)}
+
+            on = self.get(f"/api/2/datasets/search/?{params}&include_detected_geozones=true")
+            self.assert200(on)
+            assert {d["id"] for d in on.json["data"]} == {str(declared.id), str(detected.id)}
+
+    def test_detect_zones_command_makes_datasets_searchable_by_detected_zone(self):
+        zone = GeoZoneFactory(id="fr:departement:05", bbox=[0.0, 0.0, 10.0, 10.0])
+        dataset = DatasetFactory()
+        # bypass signals to mimic a dataset created before detection existed
+        Dataset.objects(id=dataset.id).update(
+            set__spatial=SpatialCoverage(
+                geom={
+                    "type": "MultiPolygon",
+                    "coordinates": [
+                        [[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [0.0, 0.0]]]
+                    ],
+                }
+            )
+        )
+
+        self.cli("spatial detect-zones")
+        self.refresh_index()
+
+        response = self.get(
+            f"/api/2/datasets/search/?geozone={zone.id}&include_detected_geozones=true"
+        )
+        self.assert200(response)
+        assert [d["id"] for d in response.json["data"]] == [str(dataset.id)]
 
     def test_dataservice_filter_by_tags(self):
         DataserviceFactory(title="DS tagged", tags=["transport"])

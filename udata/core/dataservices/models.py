@@ -1,13 +1,14 @@
 from datetime import UTC, datetime
 
 from blinker import Signal
-from flask import url_for
+from flask import current_app, url_for
 from flask_babel import LazyString
-from mongoengine import PULL, EmbeddedDocument, Q
+from mongoengine import PULL, Q
 from mongoengine.errors import ValidationError
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
+    DictField,
     EmbeddedDocumentField,
     FloatField,
     LazyReferenceField,
@@ -15,20 +16,22 @@ from mongoengine.fields import (
     ReferenceField,
     StringField,
 )
-from mongoengine.signals import post_save
+from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
+from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType
-from udata.core.activity.models import Auditable
+from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.constants import HVD
-from udata.core.contact_point.models import ContactPoint
+from udata.core.contact_point.models import ContactPoint, validate_contact_points_ownership
 from udata.core.dataservices.constants import DATASERVICE_FORMATS
 from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.models import Discussion
 from udata.core.followers.models import Follow
+from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
@@ -51,6 +54,22 @@ dataservice_permissions_fields = api.model(
     {
         "delete": fields.Permission(),
         "edit": fields.Permission(),
+    },
+)
+
+dataservice_quality_fields = api.model(
+    "DataserviceQuality",
+    {
+        "has_description": fields.Boolean(),
+        "has_machine_documentation": fields.Boolean(),
+        "has_technical_documentation": fields.Boolean(),
+        "has_business_documentation": fields.Boolean(),
+        "has_contact_point": fields.Boolean(),
+        "has_base_api_url": fields.Boolean(),
+        "availability_documented": fields.Boolean(),
+        "rate_limiting_documented": fields.Boolean(),
+        "access_conditions_clear": fields.Boolean(),
+        "score": fields.Float(),
     },
 )
 
@@ -104,7 +123,7 @@ class DataserviceQuerySet(OwnedQuerySet):
 # Uses a standalone function (not a model method) because DataserviceBadge is
 # defined before Dataservice in the file — Dataservice is resolved lazily at call time.
 def validate_badge(value):
-    if value not in Dataservice.__badges__.keys():
+    if value not in Dataservice.__badges__:
         raise ValidationError("Unknown badge type")
 
 
@@ -118,33 +137,18 @@ class DataserviceBadgeMixin(BadgeMixin):
 
 
 @generate_fields()
-class HarvestMetadata(EmbeddedDocument):
-    backend = field(StringField())
-    domain = field(StringField())
-
-    source_id = field(StringField())
-    source_url = field(URLField())
-
-    remote_id = field(StringField())
-    remote_url = field(URLField())
-
-    # If the node ID is a `URIRef` it means it links to something external, if it's not an `URIRef` it's often a
-    # auto-generated ID just to link multiple RDF node togethers. When exporting as RDF to other catalogs, we
-    # want to re-use this node ID (only if it's not auto-generated) to improve compatibility.
+class HarvestDataserviceMetadata(HarvestMetadata):
+    # If the node ID is a `URIRef` it means it links to something external, if it's not an `URIRef`
+    # it's often a auto-generated ID just to link multiple RDF node togethers. When exporting as
+    # RDF to other catalogs, we want to re-use this node ID (only if it's not auto-generated) to
+    # improve compatibility.
     uri = field(
         URLField(),
-        description="RDF node ID if it's an `URIRef`. `None` if it's not present or if it's a random auto-generated ID inside the graph.",
+        description=(
+            "RDF node ID if it's an `URIRef`. "
+            "`None` if it's not present or if it's a random auto-generated ID inside the graph."
+        ),
     )
-
-    created_at = field(
-        DateTimeField(), description="Date of the creation as provided by the harvested catalog"
-    )
-    issued_at = field(
-        DateTimeField(), description="Release date as provided by the harvested catalog"
-    )
-    last_update = field(DateTimeField(), description="Date of the last harvesting")
-    archived_at = field(DateTimeField())
-    archived_reason = field(StringField())
 
 
 def filter_by_topic(base_query, filter_value):
@@ -201,6 +205,7 @@ class Dataservice(
             "$title",
             "metrics.followers",
             "metrics.views",
+            "metadata_modified_at",
         ]
         + Owned.meta["indexes"],
         "queryset_class": DataserviceQuerySet,
@@ -222,6 +227,10 @@ class Dataservice(
 
     def __str__(self):
         return self.title or ""
+
+    def validate(self, clean=True):
+        super().validate(clean=clean)
+        validate_contact_points_ownership(self)
 
     title = field(
         StringField(required=True), example="My awesome API", sortable=True, show_as_ref=True
@@ -335,10 +344,12 @@ class Dataservice(
     )
 
     harvest = field(
-        EmbeddedDocumentField(HarvestMetadata),
+        EmbeddedDocumentField(HarvestDataserviceMetadata),
         readonly=True,
         auditable=False,
     )
+
+    quality_cached = DictField()
 
     @field(description="Link to the API endpoint for this dataservice", show_as_ref=True)
     def self_api_url(self, **kwargs):
@@ -357,6 +368,7 @@ class Dataservice(
         "discussions_open",
         "followers",
         "followers_by_months",
+        "reuses",
         "views",
     ]
 
@@ -383,6 +395,17 @@ class Dataservice(
             "read": OwnableReadPermission(self),
         }
 
+    @property
+    @field(nested_fields=dataservice_quality_fields)
+    def quality(self):
+        quality = dict(self.quality_cached) if self.quality_cached else self.compute_quality()
+        quality["score"] = self.compute_quality_score(quality)
+        return quality
+
+    def clean(self):
+        super().clean()
+        self.quality_cached = self.compute_quality()
+
     def count_discussions(self):
         self.metrics["discussions"] = Discussion.objects(subject=self).count()
         self.metrics["discussions_open"] = Discussion.objects(subject=self, closed=None).count()
@@ -395,6 +418,67 @@ class Dataservice(
         )
         self.save(signal_kwargs={"ignores": ["post_save"]})
 
+    def count_reuses(self):
+        from udata.models import Reuse
 
+        # Not using visible() here because it excludes reuses without datasets,
+        # but a reuse can legitimately reference only a dataservice.
+        self.metrics["reuses"] = (
+            Reuse.objects(dataservices=self).filter(private__ne=True, deleted=None).count()
+        )
+        self.save(signal_kwargs={"ignores": ["post_save"]})
+
+    def set_harvested(self):
+        if not self.harvest:
+            self.harvest = HarvestDataserviceMetadata()
+
+    def compute_quality(self):
+        """Return a dict of boolean metadata-quality criteria for this dataservice."""
+        return {
+            "has_description": len(self.description or "")
+            > current_app.config.get("QUALITY_DESCRIPTION_LENGTH"),
+            "has_machine_documentation": bool(self.machine_documentation_url),
+            "has_technical_documentation": bool(self.technical_documentation_url),
+            "has_business_documentation": bool(self.business_documentation_url),
+            "has_contact_point": bool(self.contact_points),
+            "has_base_api_url": bool(self.base_api_url),
+            "availability_documented": self.availability is not None or bool(self.availability_url),
+            "rate_limiting_documented": bool(self.rate_limiting or self.rate_limiting_url),
+            "access_conditions_clear": self.access_type == AccessType.OPEN
+            or bool(self.authorization_request_url),
+        }
+
+    def compute_quality_score(self, quality):
+        weights = {
+            "has_machine_documentation": 3,
+            "has_description": 2,
+            "rate_limiting_documented": 2,
+            "has_base_api_url": 1,
+            "has_technical_documentation": 1,
+            "access_conditions_clear": 1,
+            "availability_documented": 1,
+            "has_contact_point": 1,
+            "has_business_documentation": 1,
+        }
+        # The total always includes the machine documentation weight, so a dataservice
+        # without one can never reach 100%.
+        total = sum(weights.values())
+        if not quality.get("has_machine_documentation"):
+            # Without it, the base API URL and technical documentation are the fallbacks
+            # and weigh more.
+            weights["has_base_api_url"] += 1
+            weights["has_technical_documentation"] += 1
+        score = sum(weight for key, weight in weights.items() if quality.get(key))
+        return score / total
+
+
+def refresh_quality_on_contact_point_delete(sender, document, **kwargs):
+    """`reverse_delete_rule=PULL` is applied with a queryset update, which bypasses `clean()`."""
+    Dataservice.objects(contact_points__size=0, quality_cached__has_contact_point=True).update(
+        set__quality_cached__has_contact_point=False
+    )
+
+
+post_delete.connect(refresh_quality_on_contact_point_delete, sender=ContactPoint)
 post_save.connect(Dataservice.post_save, sender=Dataservice)
 post_save.connect(SpamMixin.post_save, sender=Dataservice)

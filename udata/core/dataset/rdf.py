@@ -5,6 +5,8 @@ This module centralize dataset helpers for RDF/DCAT serialization and parsing
 import calendar
 import json
 import logging
+import re
+from collections.abc import Collection
 from datetime import UTC, date, datetime
 from fractions import Fraction
 from itertools import chain
@@ -13,14 +15,14 @@ from dateutil.parser import parse as parse_dt
 from flask import current_app
 from geomet import wkt
 from mongoengine.errors import ValidationError
-from rdflib import BNode, Graph, Literal, URIRef
-from rdflib.namespace import RDF
+from rdflib import BNode, Graph, Literal, Node, URIRef
+from rdflib.namespace import OWL, RDF
 from rdflib.resource import Resource as RdfResource
 
 from udata import i18n, uris
 from udata.core.access_type.constants import AccessType, InspireLimitationCategory
 from udata.core.constants import HVD
-from udata.core.dataset.models import HarvestDatasetMetadata, HarvestResourceMetadata
+from udata.core.dataset.models import HarvestResourceMetadata
 from udata.core.spatial.models import SpatialCoverage
 from udata.harvest.exceptions import HarvestSkipException
 from udata.mongo.datetime_fields import DateRange
@@ -50,9 +52,11 @@ from udata.rdf import (
     contact_points_from_rdf,
     contact_points_to_rdf,
     default_lang_value,
+    localname,
     namespace_manager,
     rdf_unique_values,
     rdf_value,
+    record_id_from_rdf,
     remote_url_from_rdf,
     sanitize_html,
     schema_from_rdf,
@@ -61,9 +65,9 @@ from udata.rdf import (
     url_from_rdf,
     vocabulary_key,
 )
-from udata.utils import get_by, safe_harvest_datetime, safe_unicode
+from udata.utils import get_by, safe_harvest_datetime, safe_unicode, uniquify
 
-from .constants import OGC_SERVICE_FORMATS, DistanceUom, UpdateFrequency
+from .constants import DCAT_EXTRAS_KEY, OGC_SERVICE_FORMATS, DistanceUom, UpdateFrequency
 from .models import Checksum, Dataset, License, Resource
 
 log = logging.getLogger(__name__)
@@ -146,6 +150,11 @@ QUDT_TO_UDATA = {
     QUDT.M: DistanceUom.METER,
 }
 
+# A DOI as sources write it: bare, as a `doi:` or `info:doi/` URI, or as a resolver URL.
+DOI_IDENTIFIER_RE = re.compile(
+    r"^(?:doi:|info:doi/|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/\S+)$", re.IGNORECASE
+)
+
 
 def temporal_to_rdf(daterange: DateRange, graph: Graph | None = None) -> RdfResource | None:
     if not daterange:
@@ -224,8 +233,8 @@ def detect_ogc_service(resource: Resource) -> str | None:
     * a REQUEST=GetCapabilities param in url
     It returns the OGC service type or None
     """
-    if resource.format and resource.format.strip("ogc:") in OGC_SERVICE_FORMATS:
-        return resource.format.strip("ogc:")
+    if resource.format and (format := resource.format.removeprefix("ogc:")) in OGC_SERVICE_FORMATS:
+        return format
     url = resource.url.lower()
     if "request=getcapabilities" in url and any(
         f"service={format}" in url for format in OGC_SERVICE_FORMATS
@@ -319,7 +328,7 @@ def resource_to_rdf(
     if resource.checksum:
         checksum = graph.resource(BNode())
         checksum.set(RDF.type, SPDX.Checksum)
-        algorithm = "checksumAlgorithm_{0}".format(resource.checksum.type)
+        algorithm = f"checksumAlgorithm_{resource.checksum.type}"
         checksum.add(SPDX.algorithm, getattr(SPDX, algorithm))
         checksum.add(SPDX.checksumValue, Literal(resource.checksum.value))
         r.add(SPDX.checksum, checksum)
@@ -489,19 +498,15 @@ def temporal_from_resource(resource):
     - a `dct:PeriodOfTime` with schema.org `startDate` and `endDate` properties
     - a `dct:PeriodOfTime` with DCAT `startDate` and `endDate` properties
     - an inline gov.uk Time Interval value
-    - an URI reference to a gov.uk Time Interval ontology
-      http://reference.data.gov.uk/
+
+    Only the triples present in the harvested graph are read: the resource URI is never
+    dereferenced, as it is attacker-controlled and would make the server fetch it.
     """
-    if isinstance(resource.identifier, URIRef):
-        # Fetch remote ontology if necessary
-        g = Graph().parse(str(resource.identifier))
-        resource = g.resource(resource.identifier)
-    if range := maybe_date_range(resource.value(SCHEMA.startDate), resource.value(SCHEMA.endDate)):
-        return range
-    elif range := maybe_date_range(resource.value(DCAT.startDate), resource.value(DCAT.endDate)):
-        return range
-    elif range := maybe_date_range(resource.value(SCV.min), resource.value(SCV.max)):
-        return range
+    return (
+        maybe_date_range(resource.value(SCHEMA.startDate), resource.value(SCHEMA.endDate))
+        or maybe_date_range(resource.value(DCAT.startDate), resource.value(DCAT.endDate))
+        or maybe_date_range(resource.value(SCV.min), resource.value(SCV.max))
+    )
 
 
 def temporal_from_rdf(period_of_time):
@@ -750,7 +755,7 @@ def title_from_rdf(resource: RdfResource, url: str | None = None, format: str | 
             return i18n._("Nameless resource")
 
 
-def access_rights_from_rdf(resource: RdfResource) -> set[str]:
+def access_rights_from_rdf(resource: RdfResource) -> list[str]:
     """
     Extract the access rights from a RdfResource
     Cardinality is 0..n (although it should be 0..1 per the spec).
@@ -758,7 +763,7 @@ def access_rights_from_rdf(resource: RdfResource) -> set[str]:
     return rdf_unique_values(resource, DCT.accessRights, unwrap=[RDFS.label, DCT.description])
 
 
-def licenses_from_rdf(resource: RdfResource) -> set[str]:
+def licenses_from_rdf(resource: RdfResource) -> list[str]:
     """
     Extract licences from a RDF distribution.
     See `test_dataset_rdf.py > test_licenses_from_rdf` for examples of supported formats.
@@ -767,7 +772,7 @@ def licenses_from_rdf(resource: RdfResource) -> set[str]:
     return rdf_unique_values(resource, DCT.license, unwrap=[RDFS.label, DCT.description])
 
 
-def rights_from_rdf(resource: RdfResource) -> set[str]:
+def rights_from_rdf(resource: RdfResource) -> list[str]:
     """
     Extract rights from a RDF distribution.
     Cardinality is 0..n.
@@ -775,7 +780,7 @@ def rights_from_rdf(resource: RdfResource) -> set[str]:
     return rdf_unique_values(resource, DCT.rights, unwrap=[RDFS.label, DCT.description])
 
 
-def provenances_from_rdf(resource: RdfResource) -> set[str]:
+def provenances_from_rdf(resource: RdfResource) -> list[str]:
     """
     Extract provenance from a RDF distribution.
     Cardinality is 0..n.
@@ -783,47 +788,66 @@ def provenances_from_rdf(resource: RdfResource) -> set[str]:
     return rdf_unique_values(resource, DCT.provenance, unwrap=[RDFS.label, DCT.description])
 
 
-def infer_dataset_access_rights(
-    dataset: RdfResource, resources_access_rights: list[set[str]]
-) -> tuple[set[str], AccessType | None, InspireLimitationCategory | None]:
+def inspire_category_from_rights(rights: Collection[str]) -> InspireLimitationCategory | None:
     """
-    Infer the dataset access rights from a RDF dataset or a list of resources access rights.
-    If the dataset does not have access rights and all resources have the same set of access rights return it.
+    Identify INSPIRE access limitation category from a list of rights.
+    When multiple limitations are present, only the first one is returned.
     """
-    dataset_access_rights = access_rights_from_rdf(dataset)
-    if not dataset_access_rights and resources_access_rights:
-        if set.union(*resources_access_rights) == set.intersection(*resources_access_rights):
-            dataset_access_rights = resources_access_rights[0]
+    if not current_app.config["INSPIRE_SUPPORT"]:
+        return None
 
-    if current_app.config["INSPIRE_SUPPORT"]:
-        # Try to match access rights to known inspire access rights limitation categories
-        country = current_app.config["DEFAULT_COUNTRY_CODE"]
-        access_right_categories = set(
-            [
-                InspireLimitationCategory.get_category_from_localized_label(access_right, country)
-                for access_right in dataset_access_rights
-            ]
-        )
-        access_right_categories.discard(None)
-        if len(access_right_categories) == 1:
-            return dataset_access_rights, AccessType.RESTRICTED, access_right_categories.pop()
+    country = current_app.config["DEFAULT_COUNTRY_CODE"]
 
-    return dataset_access_rights, None, None
+    for right in rights:
+        category = InspireLimitationCategory.lookup(right, country)
+        if category:
+            return category
+
+    return None
 
 
-def add_dcat_extra(
-    obj: Dataset | Resource, key: str, value: str | set | list
-) -> Dataset | Resource:
-    if type(value) is set:
+def set_dcat_extra(
+    obj: Dataset | Resource, property: URIRef | str, value: str | Collection
+) -> None:
+    key = localname(property) if isinstance(property, URIRef) else property
+    if not isinstance(value, str):
         value = list(value)
-    obj.extras["dcat"] = {
-        **obj.extras.get("dcat", {}),
+    obj.extras[DCAT_EXTRAS_KEY] = {
+        **obj.extras.get(DCAT_EXTRAS_KEY, {}),
         key: value,
     }
-    return obj
 
 
-def resource_from_rdf(graph_or_distrib, dataset=None, is_additionnal=False):
+def get_dcat_extra(obj: Dataset | Resource, property: URIRef | str) -> str | list | None:
+    key = localname(property) if isinstance(property, URIRef) else property
+    if dcat := obj.extras.get(DCAT_EXTRAS_KEY):
+        return dcat.get(key)
+
+
+def unset_dcat_extra(obj: Dataset | Resource, property: URIRef | str) -> None:
+    key = localname(property) if isinstance(property, URIRef) else property
+    if dcat := obj.extras.get(DCAT_EXTRAS_KEY):
+        remaining = {k: v for k, v in dcat.items() if k != key}
+        if remaining:
+            obj.extras[DCAT_EXTRAS_KEY] = remaining
+        else:
+            del obj.extras[DCAT_EXTRAS_KEY]
+
+
+def get_unanimous_dcat_extra(
+    resources: list[Resource], property: URIRef | str
+) -> str | list | None:
+    if not resources:
+        return None
+    key = localname(property) if isinstance(property, URIRef) else property
+    value = get_dcat_extra(resources[0], key)
+    for resource in resources[1:]:
+        if value != get_dcat_extra(resource, key):
+            return None
+    return value
+
+
+def resource_from_rdf(graph_or_distrib, dataset=None, is_additionnal=False) -> Resource | None:
     """
     Map a Resource domain model to a DCAT/RDF graph
     """
@@ -879,15 +903,15 @@ def resource_from_rdf(graph_or_distrib, dataset=None, is_additionnal=False):
 
     access_rights = access_rights_from_rdf(distrib)
     if access_rights:
-        add_dcat_extra(resource, "accessRights", access_rights)
+        set_dcat_extra(resource, DCT.accessRights, access_rights)
 
     licenses = licenses_from_rdf(distrib)
     if licenses:
-        add_dcat_extra(resource, "license", licenses)
+        set_dcat_extra(resource, DCT.license, licenses)
 
     rights = rights_from_rdf(distrib)
     if rights:
-        add_dcat_extra(resource, "rights", rights)
+        set_dcat_extra(resource, DCT.rights, rights)
 
     checksum = distrib.value(SPDX.checksum)
     if checksum:
@@ -926,10 +950,36 @@ def resource_from_rdf(graph_or_distrib, dataset=None, is_additionnal=False):
     return resource
 
 
+def doi_from_rdf(d: RdfResource) -> str | None:
+    """The DOI identifying the dataset, from the properties DCAT gives for identifiers.
+
+    Sources also publish DOIs as distributions, but most of them point to related objects
+    (cruises, papers, other datasets), with nothing generic to tell the dataset's own DOI apart.
+    """
+    candidates = [
+        *rdf_unique_values(d, DCT.identifier),
+        *rdf_unique_values(d, ADMS.identifier, unwrap=[SKOS.notation]),
+        *rdf_unique_values(d, OWL.sameAs),
+    ]
+    # DOIs are case-insensitive: the same DOI written twice must not look like a conflict.
+    dois: dict[str, str] = {}
+    for candidate in candidates:
+        if match := DOI_IDENTIFIER_RE.match(str(candidate).strip()):
+            dois.setdefault(match.group(1).lower(), match.group(1))
+    if len(dois) > 1:
+        # A dataset has a single DOI, so several of them is a source error. Picking one would
+        # depend on the RDF parsing order and could change from one harvest to the next.
+        log.warning(
+            f"Several DOIs identify this dataset, none is kept: {', '.join(sorted(dois.values()))}"
+        )
+        return None
+    return next(iter(dois.values()), None)
+
+
 def dataset_from_rdf(
     graph: Graph,
-    dataset=None,
-    node=None,
+    dataset: Dataset | None = None,
+    node: Node | None = None,
     remote_url_prefix: str | None = None,
     dryrun: bool = False,
 ):
@@ -940,6 +990,8 @@ def dataset_from_rdf(
 
     if node is None:  # Assume first match is the only match
         node = graph.value(predicate=RDF.type, object=DCAT.Dataset)
+        if node is None:
+            raise RuntimeError("graph contains no dataset")
 
     d = graph.resource(node)
 
@@ -953,8 +1005,9 @@ def dataset_from_rdf(
     description = default_lang_value(d, DCT.description) or default_lang_value(d, DCT.abstract)
     dataset.description = sanitize_html(description)
     dataset.frequency = frequency_from_rdf(d.value(DCT.accrualPeriodicity)) or dataset.frequency
+    owner = dataset.organization or dataset.owner
     roles = [  # Imbricated list of contact points for each role
-        contact_points_from_rdf(d, rdf_entity, role, dataset, dryrun=dryrun)
+        contact_points_from_rdf(d, rdf_entity, role, owner, dryrun=dryrun)
         for rdf_entity, role in CONTACT_POINT_ENTITY_TO_ROLE.items()
     ]
     dataset.contact_points = [  # Flattened list of contact points
@@ -970,7 +1023,7 @@ def dataset_from_rdf(
 
     spatial_resolution = spatial_resolution_from_rdf(d)
     if spatial_resolution:
-        add_dcat_extra(dataset, "spatial_resolution", spatial_resolution)
+        set_dcat_extra(dataset, "spatial_resolution", spatial_resolution)
 
     acronym = rdf_value(d, SKOS.altLabel)
     if acronym:
@@ -984,56 +1037,74 @@ def dataset_from_rdf(
 
     provenances = provenances_from_rdf(d)
     if provenances:
-        add_dcat_extra(dataset, "provenance", provenances)
+        set_dcat_extra(dataset, "provenance", provenances)
 
-    resources_licenses_hints = set()
-    resources_access_rights = []
+    # list of harvested distributions, possibly only a subset of dataset.resources
+    distributions = []
+
     for distrib in d.objects(DCAT.distribution | DCAT.distributions):
-        resource_from_rdf(distrib, dataset)
-        resources_access_rights.append(access_rights_from_rdf(distrib))
-        # include both dct:license and dct:rights as licenses hints from resources
-        resources_licenses_hints |= licenses_from_rdf(distrib)
-        resources_licenses_hints |= rights_from_rdf(distrib)
+        resource = resource_from_rdf(distrib, dataset)
+        if resource:
+            distributions.append(resource)
 
     for additionnal in d.objects(DCT.hasPart):
         resource_from_rdf(additionnal, dataset, is_additionnal=True)
 
-    access_rights, access_type, access_right_category = infer_dataset_access_rights(
-        d, resources_access_rights
+    # dataset.extras["dcat"]["rights"] is set from (in order, first match wins):
+    # 1. Dataset dct:rights metadata.
+    # 2. Distributions dct:rights metadata, but only if all distributions carry the same metadata.
+    #    This heuristic is needed to "reverse" the ISO-to-DCAT conversion from SEMIC, which moves
+    #    the dataset-level ISO metadata at the distribution level in DCAT.
+    rights = rights_from_rdf(d) or get_unanimous_dcat_extra(distributions, DCT.rights) or []
+    if rights:
+        set_dcat_extra(dataset, DCT.rights, rights)
+
+    # same heuristic as dataset.extras["dcat"]["rights"] above
+    access_rights = (
+        access_rights_from_rdf(d) or get_unanimous_dcat_extra(distributions, DCT.accessRights) or []
     )
     if access_rights:
-        add_dcat_extra(dataset, "accessRights", access_rights)
-    if access_type:
-        dataset.access_type = access_type
-    if access_right_category:
-        dataset.access_type_reason_category = access_right_category
+        set_dcat_extra(dataset, DCT.accessRights, access_rights)
 
+    inspire_category = inspire_category_from_rights(access_rights + rights)
+    if inspire_category:
+        dataset.access_type = AccessType.RESTRICTED
+        dataset.access_type_reason_category = inspire_category
+
+    # same heuristic as dataset.extras["dcat"]["rights"] above
+    licenses = licenses_from_rdf(d) or get_unanimous_dcat_extra(distributions, DCT.license) or []
+    if licenses:
+        set_dcat_extra(dataset, DCT.license, licenses)
+
+    # dataset.license is set from (in order, first match wins):
+    # 1. Dataset dct:license.
+    # 2. Dataset dct:rights (SEMIC outputs non-URI licenses as rights).
+    # 3. Distributions dct:license (contrary to dataset.extras["dcat"]["license"], not all
+    #    distributions have to carry the same metadata).
     default_license = dataset.license or License.default()
-    dataset_licenses = licenses_from_rdf(d)
-    if dataset_licenses:
-        add_dcat_extra(dataset, "license", dataset_licenses)
-    dataset_rights = rights_from_rdf(d)
-    if dataset_rights:
-        add_dcat_extra(dataset, "rights", dataset_rights)
+    resources_licenses = uniquify(
+        license
+        for distrib in distributions
+        for license in (get_dcat_extra(distrib, DCT.license) or [])
+    )
     dataset.license = License.guess(
-        *dataset_licenses,
-        *dataset_rights,
-        *resources_licenses_hints,
-        default=default_license,
+        *(licenses + rights + resources_licenses), default=default_license
     )
 
-    identifier = rdf_value(d, DCT.identifier)
+    record_id = record_id_from_rdf(d)
+    dct_identifier = rdf_value(d, DCT.identifier)
     uri = d.identifier.toPython() if isinstance(d.identifier, URIRef) else None
 
-    remote_url = remote_url_from_rdf(d, graph, remote_url_prefix=remote_url_prefix)
+    remote_url = remote_url_from_rdf(d, remote_url_prefix=remote_url_prefix)
 
     created_at = rdf_value(d, DCT.created)
     issued_at = rdf_value(d, DCT.issued)
     modified_at = rdf_value(d, DCT.modified)
 
-    if not dataset.harvest:
-        dataset.harvest = HarvestDatasetMetadata()
-    dataset.harvest.dct_identifier = identifier
+    dataset.set_harvested()
+    dataset.harvest.record_id = record_id
+    dataset.harvest.dct_identifier = dct_identifier
+    dataset.harvest.doi = doi_from_rdf(d)
     dataset.harvest.uri = uri
     dataset.harvest.remote_url = remote_url
     dataset.harvest.created_at = created_at

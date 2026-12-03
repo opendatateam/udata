@@ -2,7 +2,7 @@ import logging
 
 import click
 
-from udata.commands import cli, echo, exit_with_error, white
+from udata.commands import cli, echo, exit_with_error, red, white
 from udata.tasks import celery, schedulables
 
 from .models import PeriodicTask
@@ -15,7 +15,7 @@ SCHEDULE_LINE = "{name}: {label} ↦ {schedule}"
 def job_label(name, args, kwargs):
     label = name
     params = args[:]
-    params += ["=".join((k, v)) for k, v in sorted(kwargs.items())]
+    params += [f"{k}={v}" for k, v in sorted(kwargs.items())]
     if params:
         label += "(" + ", ".join(params) + ")"
     return label
@@ -24,7 +24,6 @@ def job_label(name, args, kwargs):
 @cli.group("job")
 def grp():
     """Jobs related operations"""
-    pass
 
 
 @grp.command()
@@ -83,7 +82,7 @@ def schedule(cron, name, params):
 
     args = [p for p in params if "=" not in p]
     kwargs = dict(p.split("=") for p in params if "=" in p)
-    label = "Job {0}".format(job_label(name, args, kwargs))
+    label = f"Job {job_label(name, args, kwargs)}"
 
     try:
         task = PeriodicTask.objects.get(task=name, args=args, kwargs=kwargs)
@@ -92,7 +91,7 @@ def schedule(cron, name, params):
         task = PeriodicTask.objects.create(
             task=name,
             name=label,
-            description="Periodic {0} job".format(name),
+            description=f"Periodic {name} job",
             enabled=True,
             args=args,
             kwargs=kwargs,
@@ -115,17 +114,16 @@ def unschedule(name, params):
     Ex:
         udata job unschedule my-job arg1 arg2 key1=value key2=value
     """
-    if name not in celery.tasks:
-        exit_with_error("Job %s not found", name)
-
+    # No check against `celery.tasks`: a job removed from the code must still be unschedulable,
+    # otherwise the beat keeps sending it to workers that discard it.
     args = [p for p in params if "=" not in p]
     kwargs = dict(p.split("=") for p in params if "=" in p)
-    label = "Job {0}".format(job_label(name, args, kwargs))
+    label = f"Job {job_label(name, args, kwargs)}"
 
     try:
         task = PeriodicTask.objects.get(task=name, args=args, kwargs=kwargs)
     except PeriodicTask.DoesNotExist:
-        exit_with_error("No scheduled job match {0}".format(label))
+        exit_with_error(f"No scheduled job match {label}")
 
     task.delete()
     msg = "Unscheduled {label} with the following crontab: {cron}"
@@ -136,12 +134,14 @@ def unschedule(name, params):
 def scheduled():
     """
     List scheduled jobs.
+
+    Jobs whose task no longer exists are flagged: they should be unscheduled.
     """
-    for job in sorted(schedulables(), key=lambda s: s.name):
-        for task in PeriodicTask.objects(task=job.name):
-            label = job_label(task.task, task.args, task.kwargs)
-            echo(
-                SCHEDULE_LINE.format(
-                    name=white(task.name), label=label, schedule=task.schedule_display
-                )
-            )
+    for task in PeriodicTask.objects.order_by("task"):
+        label = job_label(task.task, task.args, task.kwargs)
+        line = SCHEDULE_LINE.format(
+            name=white(task.name), label=label, schedule=task.schedule_display
+        )
+        if task.task not in celery.tasks:
+            line += " " + red("(unknown job)")
+        echo(line)

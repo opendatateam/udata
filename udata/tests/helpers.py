@@ -1,10 +1,13 @@
 import os
-from contextlib import contextmanager
+import traceback
+from collections.abc import Callable, Iterable
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
 from io import BytesIO
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+from _pytest.mark import ParameterSet
 from flask import current_app, json
 from flask_security.babel import FsDomain
 from PIL import Image
@@ -15,6 +18,11 @@ from udata.mail import mail_sent
 requires_search_service = pytest.mark.skipif(
     not os.environ.get("UDATA_TEST_SEARCH_INTEGRATION"),
     reason="Set UDATA_TEST_SEARCH_INTEGRATION=1 to run search integration tests",
+)
+
+requires_s3_service = pytest.mark.skipif(
+    not os.environ.get("UDATA_TEST_S3_INTEGRATION"),
+    reason="Set UDATA_TEST_S3_INTEGRATION=1 to run S3 storage integration tests",
 )
 
 
@@ -32,7 +40,7 @@ def assert_equal_dates(datetime1, datetime2, limit=1):  # Seconds.
 
 def assert_starts_with(haystack, needle):
     __tracebackhide__ = True
-    msg = "{haystack} does not start with {needle}".format(haystack=haystack, needle=needle)
+    msg = f"{haystack} does not start with {needle}"
     assert haystack.startswith(needle), msg
 
 
@@ -137,13 +145,11 @@ def assert_status(response, status_code, message=None):
     """
     __tracebackhide__ = True
 
-    message = message or "HTTP Status %s expected but got %s" % (status_code, response.status_code)
+    message = message or f"HTTP Status {status_code} expected but got {response.status_code}"
     if response.mimetype == "application/json":
-        try:
-            second_line = "Response content is {0}".format(response.json)
-            message = "\n".join((message, second_line))
-        except Exception:
-            pass
+        with suppress(Exception):
+            second_line = f"Response content is {response.json}"
+            message = f"{message}\n{second_line}"
     assert response.status_code == status_code, message
 
 
@@ -194,8 +200,10 @@ def assert500(response):
 
 def assert_command_ok(result):
     __tracebackhide__ = True
-    msg = "Command failed with exit code {0.exit_code} and output:\n{0.output}"
-    assert result.exit_code == 0, msg.format(result)
+    msg = f"Command failed with exit code {result.exit_code} and output:\n{result.output}"
+    if result.exception:
+        msg += "\n" + "".join(traceback.format_exception(result.exception))
+    assert result.exit_code == 0, msg
 
 
 def assert_urls_equal(url1, url2):
@@ -239,3 +247,32 @@ def create_geozones_fixtures():
 
 def security_gettext(string):
     return FsDomain(current_app).gettext(string)
+
+
+def argvalues(
+    *argvalues: tuple | Iterable[tuple], ids: Callable[[tuple], str] | None = None
+) -> list[ParameterSet]:
+    """
+    `pytest.mark.parametrize` helper with nicer support for parameter-set ids.
+
+    :param argvalues: parameter-set tuples, each one ending with its `id` when `ids` is None.
+       A single iterable of such tuples is also accepted, so that parameter sets can be built
+       by a comprehension: `argvalues((foo(x), x) for x in values)`.
+
+    :param ids: build each parameter-set `id` from its whole values tuple. Unlike the `ids`
+       callable of `pytest.mark.parametrize`, which is called on each value separately.
+
+    Examples::
+      @pytest.mark.parametrize("a, b", argvalues((1, 2, "x"), (3, 4, "y")))
+      => @pytest.mark.parametrize("a, b", [(1, 2), (3, 4)], ids=["x", "y"])
+
+      @pytest.mark.parametrize("a, b", argvalues((1, 2), (3, 4), ids=lambda v: f"sum-{sum(v)}"))
+      => @pytest.mark.parametrize("a, b", [(1, 2), (3, 4)], ids=["sum-3", "sum-7"])
+    """
+    if len(argvalues) == 1 and not isinstance(argvalues[0], tuple):
+        argvalues = tuple(argvalues[0])
+
+    if ids is None:
+        return [pytest.param(*values, id=param_id) for *values, param_id in argvalues]
+
+    return [pytest.param(*values, id=ids(values)) for values in argvalues]

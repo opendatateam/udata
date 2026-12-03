@@ -6,11 +6,14 @@ from flask import url_for
 from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
-from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.notifications import MembershipRequestNotificationDetails
+from udata.core.organization.factories import (
+    MembershipRequestNotificationFactory,
+    OrganizationFactory,
+)
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.features.notifications.constants import NotificationType
 from udata.features.notifications.models import Notification
-from udata.models import Discussion, Follow, Member, MembershipRequest
+from udata.models import Discussion, Follow, Member, MembershipRequest, User
 from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
@@ -68,7 +71,7 @@ class UserAPITest(APITestCase):
     def test_suggest_users_api_first_name(self):
         """It should suggest users based on first name"""
         for i in range(4):
-            UserFactory(first_name="first-name-test-{0}".format(i) if i % 2 else faker.word())
+            UserFactory(first_name=f"first-name-test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_users", q="first-name-test", size=5))
         self.assert200(response)
@@ -87,7 +90,7 @@ class UserAPITest(APITestCase):
     def test_suggest_users_api_last_name(self):
         """It should suggest users based on last name"""
         for i in range(4):
-            UserFactory(last_name="last-name-test-{0}".format(i) if i % 2 else faker.word())
+            UserFactory(last_name=f"last-name-test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_users", q="last-name-test", size=5))
         self.assert200(response)
@@ -105,7 +108,7 @@ class UserAPITest(APITestCase):
     def test_suggest_users_api_unicode(self):
         """It should suggest users with special characters"""
         for i in range(4):
-            UserFactory(last_name="last-name-testé-{0}".format(i) if i % 2 else faker.word())
+            UserFactory(last_name=f"last-name-testé-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.suggest_users", q="last-name-testé", size=5))
         self.assert200(response)
@@ -163,7 +166,7 @@ class UserAPITest(APITestCase):
         self.login(AdminFactory())
 
         for i in range(4):
-            UserFactory(first_name="test-{0}".format(i) if i % 2 else faker.word())
+            UserFactory(first_name=f"test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.users", q="test"))
         self.assert200(response)
@@ -175,7 +178,7 @@ class UserAPITest(APITestCase):
         self.login(AdminFactory())
 
         for i in range(4):
-            UserFactory(last_name="test-{0}".format(i) if i % 2 else faker.word())
+            UserFactory(last_name=f"test-{i}" if i % 2 else faker.word())
 
         response = self.get(url_for("api.users", q="test"))
         self.assert200(response)
@@ -183,23 +186,24 @@ class UserAPITest(APITestCase):
         self.assertEqual(len(response.json["data"]), 2)
 
     def test_user_api_full_text_search_email(self):
-        """It should find users based on last name"""
-        self.login(AdminFactory())
+        """It should find users based on email"""
+        # Names are searched too: a random one (Faker has "Jane") would match the query.
+        self.login(AdminFactory(first_name="Admin", last_name="Admin"))
 
-        UserFactory(email="john@example.org")
-        UserFactory(email="jane@example.org")
+        UserFactory(first_name="John", last_name="Doe", email="john@example.org")
+        jane = UserFactory(first_name="Ann", last_name="Doe", email="jane@example.org")
 
         response = self.get(url_for("api.users", q="jane"))
         self.assert200(response)
 
-        self.assertEqual(len(response.json["data"]), 1)
+        assert [user["id"] for user in response.json["data"]] == [str(jane.id)]
 
     def test_user_api_full_text_search_unicode(self):
         """It should find user with special characters"""
         self.login(AdminFactory())
 
         for i in range(4):
-            UserFactory(first_name="test-{0}".format(i) if i % 2 else faker.word())
+            UserFactory(first_name=f"test-{i}" if i % 2 else faker.word())
 
         user = UserFactory(first_name="test", last_name="testé")
 
@@ -262,6 +266,26 @@ class UserAPITest(APITestCase):
         response = self.get(url_for("api.user", user=user))
         self.assert200(response)
 
+    def test_embedded_user_exposes_deletion(self):
+        """A deleted user is only ever served embedded, so the reference carries the state.
+
+        The anonymised `first_name`, `last_name` and `slug` are not a reliable signal:
+        a live user named "Deleted Dupont" gets the slug `deleted-dupont`.
+        """
+        owner = UserFactory()
+        dataset = DatasetFactory(owner=owner)
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        self.assert200(response)
+        assert response.json["owner"]["deleted"] is None
+
+        owner.mark_as_deleted(notify=False)
+
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        self.assert200(response)
+        owner.reload()
+        assert response.json["owner"]["deleted"] == owner.deleted.replace(tzinfo=UTC).isoformat()
+
     def test_get_inactive_user(self):
         """It should raise a 410"""
         user = UserFactory(active=False)
@@ -317,6 +341,26 @@ class UserAPITest(APITestCase):
         response = self.get(url_for("api.user", user=user))
         self.assert200(response)
 
+    def test_get_user_hides_email_from_a_third_party(self):
+        """A third party gets no email at all, not even an obfuscated one"""
+        user = UserFactory(email="john@example.org")
+        response = self.get(url_for("api.user", user=user))
+        self.assert200(response)
+        self.assertIsNone(response.json["email"])
+
+        self.login(UserFactory())
+        response = self.get(url_for("api.user", user=user))
+        self.assert200(response)
+        self.assertIsNone(response.json["email"])
+
+    def test_get_user_exposes_email_to_an_admin(self):
+        """A sysadmin still gets the full email"""
+        user = UserFactory(email="john@example.org")
+        self.login(AdminFactory())
+        response = self.get(url_for("api.user", user=user))
+        self.assert200(response)
+        self.assertEqual(response.json["email"], "john@example.org")
+
     def test_user_api_create_as_admin(self):
         """It should create a user"""
         self.login(AdminFactory())
@@ -339,6 +383,84 @@ class UserAPITest(APITestCase):
         response = self.post(url_for("api.users"), data=data)
         self.assert403(response)
 
+    def test_user_api_create_with_roles_and_active(self):
+        """An admin should be able to set roles and active when creating a user"""
+        self.login(AdminFactory())
+        data = {
+            "first_name": faker.first_name(),
+            "last_name": faker.last_name(),
+            "email": faker.email(),
+            "roles": ["admin"],
+            "active": False,
+        }
+        response = self.post(url_for("api.users"), data=data)
+        self.assert201(response)
+        self.assertEqual(response.json["roles"], ["admin"])
+        self.assertFalse(response.json["active"])
+
+    def test_user_api_create_with_a_non_boolean_active(self):
+        """A string must not be coerced into a boolean: "false" would enable the account"""
+        self.login(AdminFactory())
+        data = {
+            "first_name": faker.first_name(),
+            "last_name": faker.last_name(),
+            "email": faker.email(),
+            "active": "false",
+        }
+        response = self.post(url_for("api.users"), data=data)
+        self.assert400(response)
+        self.assertEqual(User.objects(email=data["email"]).count(), 0)
+
+    def test_user_api_create_with_an_invalid_email(self):
+        """It should raise a 400 when the email is malformed"""
+        self.login(AdminFactory())
+        data = {
+            "first_name": faker.first_name(),
+            "last_name": faker.last_name(),
+            "email": "not-an-email",
+        }
+        response = self.post(url_for("api.users"), data=data)
+        self.assert400(response)
+        assert "email" in response.json["errors"]
+
+    def test_user_api_create_without_a_required_field(self):
+        """It should raise a 400 when a required field is missing"""
+        self.login(AdminFactory())
+        data = {
+            "last_name": faker.last_name(),
+            "email": faker.email(),
+        }
+        response = self.post(url_for("api.users"), data=data)
+        self.assert400(response)
+        self.assertEqual(User.objects(email=data["email"]).count(), 0)
+
+    def test_user_api_create_with_a_non_existing_role(self):
+        """It should raise a 400 when creating a user with an unknown role"""
+        self.login(AdminFactory())
+        data = {
+            "first_name": faker.first_name(),
+            "last_name": faker.last_name(),
+            "email": faker.email(),
+            "roles": ["non_existing_role"],
+        }
+        response = self.post(url_for("api.users"), data=data)
+        self.assert400(response)
+
+    def test_user_api_create_and_update_with_non_object_body(self):
+        self.login(AdminFactory())
+        user = UserFactory()
+
+        for url, method in (
+            (url_for("api.users"), self.post),
+            (url_for("api.user", user=user), self.put),
+        ):
+            for body in ([1, 2, 3], 1, "email"):
+                response = method(url, body)
+                self.assert400(response)
+                self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        self.assertEqual(User.objects.count(), 2)
+
     def test_user_api_update(self):
         """It should update a user"""
         self.login(AdminFactory())
@@ -348,6 +470,34 @@ class UserAPITest(APITestCase):
         response = self.put(url_for("api.user", user=user), data)
         self.assert200(response)
         self.assertFalse(response.json["active"])
+
+    def test_user_api_update_email_as_admin(self):
+        """A sysadmin still moves an address by hand, for the support cases the
+        `/change-email` flow cannot serve (a mailbox the user lost access to)"""
+        self.login(AdminFactory())
+        user = UserFactory()
+        data = user.to_dict()
+        data["email"] = "new.address@example.org"
+        response = self.put(url_for("api.user", user=user), data)
+        self.assert200(response)
+        user.reload()
+        self.assertEqual(user.email, "new.address@example.org")
+
+    def test_user_api_update_email_as_admin_links_pending_email_invitations(self):
+        self.login(AdminFactory())
+        user = UserFactory()
+        organization = OrganizationFactory(
+            requests=[MembershipRequest(kind="invitation", email="new.address@example.org")]
+        )
+        data = user.to_dict()
+        data["email"] = "New.Address@example.org"
+
+        response = self.put(url_for("api.user", user=user), data)
+        self.assert200(response)
+
+        organization.reload()
+        assert organization.requests[0].user == user
+        assert organization.requests[0].email is None
 
     def test_user_api_update_with_website(self):
         """It should raise a 400"""
@@ -378,6 +528,23 @@ class UserAPITest(APITestCase):
         response = self.put(url_for("api.user", user=user), data)
         self.assert200(response)
         self.assertEqual(response.json["roles"], ["admin"])
+        # Assert on the stored user, not only on the marshalled response: the role name
+        # has to be resolved into a `Role` reference for the grant to survive the save.
+        user.reload()
+        self.assertTrue(user.sysadmin)
+
+    def test_user_api_update_removing_roles(self):
+        """An admin should be able to demote a user with an empty roles list"""
+        self.login(AdminFactory())
+        user = AdminFactory()
+        self.assertTrue(user.sysadmin)
+        data = user.to_dict()
+        data["roles"] = []
+        response = self.put(url_for("api.user", user=user), data)
+        self.assert200(response)
+        user.reload()
+        self.assertEqual(user.roles, [])
+        self.assertFalse(user.sysadmin)
 
     def test_user_api_update_with_a_non_existing_role(self):
         """It should raise a 400"""
@@ -430,6 +597,56 @@ class UserAPITest(APITestCase):
         assert len(discussion.discussion) == 2
         assert discussion.discussion[1].content != "DELETED"
 
+    def test_delete_user_removes_pending_membership_requests(self):
+        user = AdminFactory()
+        self.login(user)
+        applicant = UserFactory()
+        pending_request = MembershipRequest(user=applicant, comment="please")
+        refused_request = MembershipRequest(
+            user=applicant, comment="old", status="refused", refusal_comment="no"
+        )
+        other_request = MembershipRequest(user=UserFactory(), comment="mine")
+        organization = OrganizationFactory(
+            members=[Member(user=user, role="admin")],
+            requests=[pending_request, refused_request, other_request],
+        )
+        # An account can only have one pending entry per organization, so the
+        # invitation lives in another one.
+        inviting_organization = OrganizationFactory(
+            requests=[MembershipRequest(kind="invitation", user=applicant)]
+        )
+
+        response = self.delete(url_for("api.user", user=applicant))
+        self.assert204(response)
+
+        organization.reload()
+        assert [r.id for r in organization.requests] == [refused_request.id, other_request.id]
+        inviting_organization.reload()
+        assert inviting_organization.requests == []
+
+    def test_delete_user_removes_pending_membership_requests_in_deleted_organization(self):
+        """Ensure account deletion removes pending requests/invitations even when the org is deleted."""
+        user = AdminFactory()
+        self.login(user)
+        applicant = UserFactory()
+        pending_request = MembershipRequest(user=applicant, comment="please")
+        organization = OrganizationFactory(
+            members=[Member(user=user, role="admin")],
+            requests=[pending_request],
+        )
+        inviting_organization = OrganizationFactory(
+            requests=[MembershipRequest(kind="invitation", user=applicant)],
+            deleted=datetime.now(UTC),
+        )
+
+        response = self.delete(url_for("api.user", user=applicant))
+        self.assert204(response)
+
+        organization.reload()
+        assert organization.requests == []
+        inviting_organization.reload()
+        assert inviting_organization.requests == []
+
     def test_delete_user_without_notify(self):
         user = AdminFactory()
         self.login(user)
@@ -455,6 +672,7 @@ class UserAPITest(APITestCase):
         )
         discussion_with_other = DiscussionFactory(
             user=user,
+            subject=dataset,
             discussion=[
                 MessageDiscussionFactory(posted_by=user),
                 MessageDiscussionFactory(posted_by=user_to_delete),
@@ -714,13 +932,12 @@ class OrgInvitationsAPITest(APITestCase):
         organization = OrganizationFactory(
             members=[Member(user=admin, role="admin")], requests=[invitation]
         )
-        notification = Notification(
+        notification = MembershipRequestNotificationFactory(
             user=user,
-            details=MembershipRequestNotificationDetails(
-                request_organization=organization, request_user=user
-            ),
+            request_organization=organization,
+            request_user=user,
+            invitation=True,
         )
-        notification.save()
 
         self.post(url_for("api.accept_org_invitation", id=invitation.id))
 
@@ -737,13 +954,12 @@ class OrgInvitationsAPITest(APITestCase):
         organization = OrganizationFactory(
             members=[Member(user=admin, role="admin")], requests=[invitation]
         )
-        notification = Notification(
+        notification = MembershipRequestNotificationFactory(
             user=user,
-            details=MembershipRequestNotificationDetails(
-                request_organization=organization, request_user=user
-            ),
+            request_organization=organization,
+            request_user=user,
+            invitation=True,
         )
-        notification.save()
 
         self.post(url_for("api.refuse_org_invitation", id=invitation.id))
 
@@ -774,7 +990,12 @@ class OrgInvitationsAPITest(APITestCase):
         )
 
         # Create user with the same email - should trigger match_email_invitations
-        new_user = UserFactory(email="newuser@example.com")
+        with capture_mails() as mails:
+            new_user = UserFactory(email="newuser@example.com")
+
+        # The invitation mail went out when the invitation was created: registering only
+        # makes it reachable in-app, it is not a second thing to announce.
+        assert mails == []
 
         organization.reload()
         assert organization.requests[0].user == new_user
@@ -784,7 +1005,7 @@ class OrgInvitationsAPITest(APITestCase):
         notifications = Notification.objects(user=new_user)
         assert notifications.count() == 1
         assert notifications.first().details.request_organization == organization
-        assert notifications.first().details.kind == "invitation"
+        assert notifications.first().type == NotificationType.ORGANIZATION_MEMBERSHIP_INVITED
 
         # Now the user should see the invitation
         self.login(new_user)

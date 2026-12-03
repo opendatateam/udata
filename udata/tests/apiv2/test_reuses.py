@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from flask import url_for
 
@@ -6,6 +6,7 @@ from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.reuse.factories import ReuseFactory, VisibleReuseFactory
+from udata.core.storages import images
 from udata.core.user.factories import UserFactory
 from udata.models import Reuse
 from udata.search.query import ES_MAX_RESULT_WINDOW
@@ -15,10 +16,28 @@ from udata.tests.helpers import assert200, assert400
 
 class ReuseSearchAPIV2Test(APITestCase):
     def test_reuse_search_with_model_query_param(self):
-        ReuseFactory.create_batch(3)
+        VisibleReuseFactory.create_batch(3)
 
         response = self.get("/api/2/reuses/search/?model=malicious")
         assert200(response)
+
+    def test_reuse_search_single_tag(self):
+        tag_reuse = VisibleReuseFactory(tags=["my-tag", "other"])
+        VisibleReuseFactory(tags=["unrelated"])
+
+        response = self.get("/api/2/reuses/search/?tag=my-tag")
+        assert200(response)
+        assert len(response.json["data"]) == 1
+        assert response.json["data"][0]["id"] == str(tag_reuse.id)
+
+    def test_reuse_search_multiple_tags(self):
+        tag_reuse = VisibleReuseFactory(tags=["my-tag", "other"])
+        VisibleReuseFactory(tags=["my-tag"])
+
+        response = self.get("/api/2/reuses/search/?tag=my-tag&tag=other")
+        assert200(response)
+        assert len(response.json["data"]) == 1
+        assert response.json["data"][0]["id"] == str(tag_reuse.id)
 
     def test_reuse_search_datasets_total_from_counter(self):
         """`datasets.total` comes from the stored metric, so searching reuses
@@ -196,7 +215,7 @@ class ReuseListAPIV2Test(APITestCase):
 
     def test_reuse_list_private_isolation_between_users(self):
         """A private reuse is only visible to its owner, never to another logged-in
-        user. Guards the `| owned_qs` branch of `visible_by_user`: a regression
+        user. Guards the `| owned_qs` branch of `visible_by_current_user`: a regression
         broadening it would still pass `test_reuse_list_filter_private`."""
         owner = UserFactory()
         other_user = UserFactory()
@@ -213,7 +232,7 @@ class ReuseListAPIV2Test(APITestCase):
         """Deleted reuses are filtered out by the endpoint `deleted=None` clause;
         `deleted` is not `filterable`, so only this test guards that exclusion."""
         public_reuse = ReuseFactory()
-        ReuseFactory(deleted=datetime.utcnow())
+        ReuseFactory(deleted=datetime.now(UTC))
 
         response = self.get(url_for("apiv2.reuses"))
         assert200(response)
@@ -253,6 +272,27 @@ class ReuseListAPIV2Test(APITestCase):
         assert200(response)
         ids = {r["id"] for r in response.json["data"]}
         assert ids == {str(linked_reuse.id)}
+
+    def test_reuse_list_does_not_copy_the_image_storage(self):
+        # Regression: mongoengine deep-copies the document's fields when
+        # auto-dereferencing is off, and `Reuse.image` is an ImageField holding
+        # the image storage, hence its backend. On the S3 backend that backend
+        # owns boto3 clients, which recurse until RecursionError when copied.
+        reuse = VisibleReuseFactory(datasets=DatasetFactory.create_batch(1))
+
+        class UncopyableBackend:
+            def __deepcopy__(self, memo):
+                raise AssertionError("the image storage backend must not be copied")
+
+        original_backend = images.backend
+        images.backend = UncopyableBackend()
+        try:
+            response = self.get(url_for("apiv2.reuses"))
+        finally:
+            images.backend = original_backend
+
+        assert200(response)
+        assert [r["id"] for r in response.json["data"]] == [str(reuse.id)]
 
     def test_reuse_list_exposes_owner(self):
         """The `owner` reference is dereferenced and serialized under
