@@ -1,10 +1,8 @@
 import logging
 from importlib.metadata import entry_points
-from urllib.parse import urlparse
 
 from celery import Celery, Task
 from celery.utils.log import get_task_logger
-from celerybeatmongo.schedulers import MongoScheduler
 
 log = logging.getLogger(__name__)
 
@@ -19,7 +17,7 @@ class ContextTask(Task):
 
     def __call__(self, *args, **kwargs):
         with self.current_app.app_context():
-            return super(ContextTask, self).__call__(*args, **kwargs)
+            return super().__call__(*args, **kwargs)
 
 
 class JobTask(ContextTask):
@@ -29,14 +27,6 @@ class JobTask(ContextTask):
     @property
     def log(self):
         return get_task_logger(self.name)
-
-
-class Scheduler(MongoScheduler):
-    def apply_async(self, entry, **kwargs):
-        """A MongoScheduler storing the last task_id"""
-        result = super(Scheduler, self).apply_async(entry, **kwargs)
-        entry._task.last_run_id = result.id
-        return result
 
 
 celery = Celery(task_cls=ContextTask)
@@ -58,7 +48,7 @@ def router(name, args, kwargs, options, task=None, **kw):
     # queue parameter, routing_key computed if not present
     if task.default_queue:
         key = task.default_routing_key
-        key = key or "{0.default_queue}.{0.name}".format(task)
+        key = key or f"{task.default_queue}.{task.name}"
         return {"queue": task.default_queue, "routing_key": key}
     # only routing_key, queue should not be returned to fallback on default
     elif task.default_routing_key:
@@ -68,7 +58,7 @@ def router(name, args, kwargs, options, task=None, **kw):
 def task(*args, **kwargs):
     for arg in "queue", "routing_key":
         if arg in kwargs:
-            kwargs["default_{0}".format(arg)] = kwargs.pop(arg)
+            kwargs[f"default_{arg}"] = kwargs.pop(arg)
     return celery.task(*args, **kwargs)
 
 
@@ -120,39 +110,28 @@ def queue_test(self, raises=False):
     """
     self.log.info("Just a test task")
     if raises:
-        raise Exception("Test task processing")
+        raise RuntimeError("Test task processing")
 
 
 @job("test-error")
 def error_test(self):
     self.log.info("There should be an error soon")
-    raise Exception("There is an error")
+    raise RuntimeError("There is an error")
 
 
 def schedulables():
     return [task for task in celery.tasks.values() if task.schedulable]
 
 
-def default_scheduler_config(url):
-    parsed_url = urlparse(url)
-    default_url = "{0}://{1}".format(*parsed_url)
-    return parsed_url.path[1:], default_url
-
-
 def init_app(app):
     celery.main = app.import_name
 
-    db, url = default_scheduler_config(app.config["MONGODB_HOST"])
-
-    app.config.setdefault("CELERY_MONGODB_SCHEDULER_DB", db)
-    app.config.setdefault("CELERY_MONGODB_SCHEDULER_URL", url)
-
     celery.conf.update(
-        **dict(
-            (k.replace("CELERY_", "").lower(), v)
+        **{
+            k.replace("CELERY_", "").lower(): v
             for k, v in app.config.items()
             if k.startswith("CELERY_")
-        )
+        }
     )
 
     ContextTask.current_app = app
@@ -162,8 +141,10 @@ def init_app(app):
     import udata.core.tags.tasks  # noqa
     import udata.core.activity.tasks  # noqa
     import udata.core.dataservices.tasks  # noqa
+    import udata.core.dataset.doi  # noqa
     import udata.core.dataset.tasks  # noqa
     import udata.core.dataset.transport  # noqa
+    import udata.core.dataset.ecologie  # noqa
     import udata.core.dataset.recommendations  # noqa
     import udata.core.spatial.tasks  # noqa
     import udata.core.topic.tasks  # noqa
@@ -173,7 +154,10 @@ def init_app(app):
     import udata.core.discussions.tasks  # noqa
     import udata.core.badges.tasks  # noqa
     import udata.core.storages.tasks  # noqa
+    import udata.core.sitemap.tasks  # noqa
+    import udata.core.visualizations.tasks  # noqa
     import udata.features.notifications.tasks  # noqa
+    import udata.notifications.tchap  # noqa
     import udata.harvest.tasks  # noqa
     import udata.db.tasks  # noqa
 

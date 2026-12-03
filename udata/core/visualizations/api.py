@@ -6,6 +6,12 @@ from flask_login import current_user
 
 from udata.api import API, api
 from udata.api_fields import patch
+from udata.core.storages import images
+from udata.core.storages.api import (
+    image_parser,
+    parse_uploaded_image,
+    uploaded_image_fields,
+)
 
 from .models import Chart
 
@@ -23,8 +29,8 @@ class VisualizationsAPI(API):
     @api.marshal_with(Chart.__page_fields__)
     def get(self):
         """List or search all visualizations"""
-        query = Chart.objects.visible_by_user(
-            current_user, mongoengine.Q(private__ne=True, deleted_at=None)
+        query = Chart.objects.visible_by_current_user(
+            mongoengine.Q(private__ne=True, deleted_at=None)
         )
 
         return Chart.apply_pagination(Chart.apply_sort_filters(query))
@@ -82,3 +88,32 @@ class VisualizationAPI(API):
         visualization.deleted_at = datetime.now(UTC)
         visualization.save()
         return "", 204
+
+
+@ns.route("/<visualization:visualization>/image/", endpoint="visualization_image")
+@api.doc(**common_doc)
+class VisualizationImageAPI(API):
+    @api.secure
+    @api.doc("visualization_image")
+    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
+    @api.marshal_with(uploaded_image_fields)
+    def post(self, visualization):
+        """Upload a new visualization image"""
+        if visualization.deleted_at:
+            api.abort(410, "Visualization has been deleted")
+
+        visualization.permissions["edit"].test()
+        # Capture the stored files to delete the superseded ones
+        previous = (
+            {visualization.image.filename, visualization.image.original}
+            if visualization.image
+            else set()
+        )
+        parse_uploaded_image(visualization.image)
+        visualization.save()
+        current = {visualization.image.filename, visualization.image.original}
+        for filename in previous - current:
+            if filename in images:
+                images.delete(filename)
+
+        return visualization

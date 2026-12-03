@@ -1,4 +1,3 @@
-from flask_security import current_user
 from mongoengine.errors import DoesNotExist
 from mongoengine.fields import ReferenceField
 
@@ -7,16 +6,16 @@ from udata.i18n import lazy_gettext as _
 from udata.models import Activity, Topic
 
 __all__ = (
-    "UserCreatedTopic",
-    "UserUpdatedTopic",
-    "UserCreatedTopicElement",
-    "UserUpdatedTopicElement",
-    "UserDeletedTopicElement",
     "TopicRelatedActivity",
+    "UserCreatedTopic",
+    "UserCreatedTopicElement",
+    "UserDeletedTopicElement",
+    "UserUpdatedTopic",
+    "UserUpdatedTopicElement",
 )
 
 
-class TopicRelatedActivity(object):
+class TopicRelatedActivity:
     related_to = ReferenceField("Topic")
 
 
@@ -54,21 +53,18 @@ class UserDeletedTopicElement(TopicRelatedActivity, Activity):
 
 
 @Topic.on_create.connect
-def on_user_created_topic(topic):
-    if current_user and current_user.is_authenticated:
-        UserCreatedTopic.emit(topic, topic.organization)
+def on_user_created_topic(topic, **kwargs):
+    UserCreatedTopic.emit(topic, topic.organization)
 
 
 @Topic.on_update.connect
 def on_user_updated_topic(topic, **kwargs):
-    changed_fields = kwargs.get("changed_fields", [])
-    if current_user and current_user.is_authenticated:
-        UserUpdatedTopic.emit(topic, topic.organization, changed_fields)
+    UserUpdatedTopic.emit(topic, topic.organization, kwargs.get("changed_fields", []))
 
 
 @TopicElement.on_create.connect
-def on_user_created_topic_element(topic_element):
-    if current_user and current_user.is_authenticated and topic_element.topic:
+def on_user_created_topic_element(topic_element, **kwargs):
+    if topic_element.topic:
         extras = {"element_id": str(topic_element.id)}
         UserCreatedTopicElement.emit(
             topic_element.topic, topic_element.topic.organization, extras=extras
@@ -78,7 +74,7 @@ def on_user_created_topic_element(topic_element):
 @TopicElement.on_update.connect
 def on_user_updated_topic_element(topic_element, **kwargs):
     changed_fields = kwargs.get("changed_fields", [])
-    if current_user and current_user.is_authenticated and topic_element.topic:
+    if topic_element.topic:
         extras = {"element_id": str(topic_element.id)}
         UserUpdatedTopicElement.emit(
             topic_element.topic, topic_element.topic.organization, changed_fields, extras=extras
@@ -86,12 +82,12 @@ def on_user_updated_topic_element(topic_element, **kwargs):
 
 
 @TopicElement.on_delete.connect
-def on_user_deleted_topic_element(topic_element):
+def on_user_deleted_topic_element(topic_element, **kwargs):
     try:
         topic = topic_element.topic
     except DoesNotExist:
         # Topic was already deleted, skip activity creation
         return
-    if current_user and current_user.is_authenticated and topic:
+    if topic:
         extras = {"element_id": str(topic_element.id)}
         UserDeletedTopicElement.emit(topic, topic.organization, extras=extras)

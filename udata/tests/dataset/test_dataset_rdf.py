@@ -1,18 +1,17 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from xml.etree.ElementTree import XML
 
 import pytest
-import requests
 from flask import url_for
-from rdflib import BNode, Graph, Literal, Namespace, URIRef
-from rdflib.namespace import FOAF, ORG, RDF, RDFS
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.namespace import FOAF, OWL, RDF, RDFS, XSD, Namespace
 from rdflib.resource import Resource as RdfResource
 
 from udata.core.access_type.constants import AccessType, InspireLimitationCategory
 from udata.core.constants import HVD
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataset.constants import UpdateFrequency
+from udata.core.dataset.constants import OGC_SERVICE_FORMATS, UpdateFrequency
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
 from udata.core.dataset.models import (
     Checksum,
@@ -21,23 +20,33 @@ from udata.core.dataset.models import (
     HarvestResourceMetadata,
     License,
     Resource,
+    SpatialCoverage,
 )
 from udata.core.dataset.rdf import (
     EUFREQ_TERM_TO_UDATA,
     FREQ_TERM_TO_UDATA,
     access_right_to_rdf,
+    access_rights_from_rdf,
     dataset_from_rdf,
     dataset_to_rdf,
+    format_from_rdf,
     frequency_from_rdf,
     frequency_to_rdf,
-    infer_dataset_access_rights,
+    get_dcat_extra,
+    get_unanimous_dcat_extra,
+    inspire_category_from_rights,
     license_to_rdf,
     licenses_from_rdf,
     provenances_from_rdf,
     resource_from_rdf,
     resource_to_rdf,
+    rights_from_rdf,
     rights_to_rdf,
+    set_dcat_extra,
+    spatial_from_rdf,
+    spatial_resolution_from_rdf,
     temporal_from_rdf,
+    unset_dcat_extra,
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.i18n import gettext as _
@@ -47,30 +56,50 @@ from udata.rdf import (
     DCAT,
     DCATAP,
     DCT,
+    DQV,
     EUFREQ,
     FREQ,
     GEODCAT,
+    GEOSPARQL,
     HVD_LEGISLATION,
+    LOCN,
+    QUDT,
     SCHEMA,
+    SDMXA,
     SKOS,
     SPDX,
     TAG_TO_EU_HVD_CATEGORIES,
     VCARD,
     default_lang_value,
-    primary_topic_identifier_from_rdf,
+    record_id_from_rdf,
+    remote_url_from_rdf,
+    slugify_tag,
 )
 from udata.tests.api import PytestOnlyAPITestCase, PytestOnlyDBTestCase
-from udata.tests.helpers import assert200, assert_redirects
+from udata.tests.helpers import argvalues, assert200, assert_redirects
 from udata.utils import faker
 
-GOV_UK_REF = "http://reference.data.gov.uk/id/year/2017"
+XML_RDF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcat="http://www.w3.org/ns/dcat#"
+         xmlns:dct="http://purl.org/dc/terms/"
+         xmlns:geodcatap="http://data.europa.eu/930/"
+         xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
 
-try:
-    requests.head(GOV_UK_REF, timeout=0.1)
-except requests.exceptions.RequestException:
-    GOV_UK_REF_IS_UP = False
-else:
-    GOV_UK_REF_IS_UP = True
+   <rdf:Description rdf:about="http://example.org/dataset">
+      <dct:title>Example dataset</dct:title>
+      {xml_fragment}
+   </rdf:Description>
+</rdf:RDF>
+"""
+
+
+def _to_geojson(coords):
+    return f"""{{"type": "Polygon", "coordinates": [{coords!s}]}}"""
+
+
+def _to_wkt(coords):
+    return f"""Polygon(({", ".join([f"{x} {y}" for x, y in coords])}))"""
 
 
 class DatasetToRdfTest(PytestOnlyAPITestCase):
@@ -100,6 +129,7 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
             email="hello@its.me",
             contact_form="https://data.support.com",
             role="contact",
+            organization=org,
         )
         remote_url = "https://somewhere.org/dataset"
         dataset = DatasetFactory(
@@ -142,7 +172,7 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         assert d.value(DCT.modified) == Literal(dataset.harvest.modified_at)
         assert d.value(DCT.accrualPeriodicity).identifier == FREQ.daily
         assert d.value(DCAT.landingPage).identifier == URIRef(remote_url)
-        expected_tags = set(Literal(t) for t in dataset.tags)
+        expected_tags = {Literal(t) for t in dataset.tags}
         assert set(d.objects(DCAT.keyword)) == expected_tags
         assert len(list(d.objects(DCAT.distribution))) == len(resources)
         org = d.value(DCT.publisher)
@@ -152,13 +182,14 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         assert contact_rdf.value(RDF.type).identifier == VCARD.Kind
         assert contact_rdf.value(VCARD.fn) == Literal("Organization contact")
         assert contact_rdf.value(VCARD.hasEmail).identifier == URIRef("mailto:hello@its.me")
-        assert contact_rdf.value(VCARD.hasUrl).identifier == URIRef("https://data.support.com")
+        assert contact_rdf.value(VCARD.hasURL).identifier == URIRef("https://data.support.com")
 
     def test_dataset_with_publisher_contact_point(self, app):
         org = OrganizationFactory(name="organization")
         contact = ContactPointFactory(
             name="Publisher Contact",
             role="publisher",
+            organization=org,
         )
         remote_url = "https://somewhere.org/dataset"
         dataset = DatasetFactory(
@@ -278,6 +309,14 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         contact_rdf = service.value(DCAT.contactPoint)
         assert contact_rdf.value(RDF.type).identifier == VCARD.Kind
 
+    def test_ogc_lookalike_format_is_not_an_access_service(self):
+        resource = ResourceFactory(format="wmsc", url="https://example.org/wmsc/")
+        dataset = DatasetFactory(resources=[resource])
+
+        r = resource_to_rdf(resource, dataset)
+
+        assert r.value(DCAT.accessService) is None
+
     def test_temporal_coverage(self):
         start = faker.past_date(start_date="-30d")
         end = faker.future_date(end_date="+30d")
@@ -360,8 +399,8 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         d = dataset_to_rdf(dataset)
         g = d.graph
 
-        len(list(g.subjects(RDF.type, DCAT.Distribution))) == 4
-        len(list(g.subjects(RDF.type, DCAT.DataService))) == 1
+        assert len(list(g.subjects(RDF.type, DCAT.Distribution))) == 4
+        assert len(list(g.subjects(RDF.type, DCAT.DataService))) == 1
         dataservice_as_distribution = g.resource(next(g.subjects(DCAT.accessService)))
         dataservice_uri = URIRef(dataservice.url_for(_useId=True))
         assert dataservice_as_distribution.value(DCAT.accessURL).identifier == URIRef(
@@ -459,6 +498,10 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         tags = faker.tags(nb=3)
         start = faker.past_date(start_date="-30d")
         end = faker.future_date(end_date="+30d")
+        contact_name = faker.sentence(2)
+        contact_email = faker.email()
+        publisher_name = faker.sentence(2)
+        publisher_email = faker.email()
         g.set((node, RDF.type, DCAT.Dataset))
         g.set((node, DCT.identifier, Literal(id)))
         g.set((node, DCT.title, Literal(title)))
@@ -472,8 +515,27 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         g.set((pot, DCAT.endDate, Literal(end)))
         for tag in tags:
             g.add((node, DCAT.keyword, Literal(tag)))
+        contact = BNode()
+        g.add((contact, RDF.type, VCARD.Individual))
+        g.add((contact, VCARD.fn, Literal(contact_name)))
+        g.add((contact, VCARD.hasEmail, Literal(contact_email)))
+        g.add((node, DCAT.contactPoint, contact))
+        publisher = BNode()
+        g.add((publisher, RDF.type, VCARD.Organization))
+        g.add((publisher, VCARD.fn, Literal(publisher_name)))
+        g.add((publisher, VCARD.hasEmail, Literal(publisher_email)))
+        g.add((node, DCT.publisher, publisher))
 
-        dataset = dataset_from_rdf(g)
+        record_id = faker.uuid4()
+        record = BNode()
+        g.add((record, DCT.identifier, Literal(record_id)))
+        g.add((record, FOAF.primaryTopic, node))
+
+        # Dataset needs an owner/organization for contact_points_from_rdf() to work
+        d = DatasetFactory.build()
+        d.organization = OrganizationFactory(name="organization")
+
+        dataset = dataset_from_rdf(g, d)
         dataset.validate()
 
         assert isinstance(dataset, Dataset)
@@ -481,11 +543,18 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert dataset.acronym == acronym
         assert dataset.description == description
         assert dataset.frequency == UpdateFrequency.DAILY
-        assert set(dataset.tags) == set(tags)
+        assert set(dataset.tags) == {slugify_tag(t) for t in tags}
+
         assert isinstance(dataset.temporal_coverage, DateRange)
         assert dataset.temporal_coverage.start == start
         assert dataset.temporal_coverage.end == end
 
+        contacts = {c.role: (c.name, c.email) for c in dataset.contact_points}
+        assert len(contacts) == 2
+        assert contacts["contact"] == (contact_name, contact_email)
+        assert contacts["publisher"] == (publisher_name, publisher_email)
+
+        assert dataset.harvest.record_id == record_id
         assert dataset.harvest.dct_identifier == id
         assert dataset.harvest.uri == uri
 
@@ -503,6 +572,113 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
 
         assert isinstance(dataset, Dataset)
         assert dataset.description == "a description"
+
+    @pytest.mark.parametrize(
+        "identifier,expected",
+        [
+            ("10.15148/762d02eb-82dc", "10.15148/762d02eb-82dc"),
+            ("https://doi.org/10.25519/HYHX-NE30", "10.25519/HYHX-NE30"),
+            ("http://dx.doi.org/10.12770/0d177ff9", "10.12770/0d177ff9"),
+            ("doi:10.5281/zenodo.123", "10.5281/zenodo.123"),
+            ("info:doi/10.1109/5.771073", "10.1109/5.771073"),
+            (" 10.15148/762d02eb-82dc\n", "10.15148/762d02eb-82dc"),
+            ("0437a976-cff1-4fa6-807a-c23006df2f8f", None),
+            ("https://example.org/dataset/10.15148/762d02eb", None),
+            ("FR-330-715-368-00362_IFR_DOI_SPECTRHABENT_MNT", None),
+        ],
+    )
+    def test_doi_from_identifier(self, identifier, expected):
+        node = BNode()
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.identifier, Literal(identifier)))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+
+        dataset = dataset_from_rdf(g)
+
+        assert dataset.harvest.doi == expected
+
+    def test_doi_from_adms_identifier(self):
+        # The form DCAT 3 recommends for external identifiers (§8, example 15).
+        node = BNode()
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.identifier, Literal(faker.uuid4())))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        local_id = BNode()
+        g.add((local_id, RDF.type, ADMS.Identifier))
+        g.add((local_id, SKOS.notation, Literal("https://www.example.org/datasets/42")))
+        g.add((node, ADMS.identifier, local_id))
+        doi_id = BNode()
+        g.add((doi_id, RDF.type, ADMS.Identifier))
+        g.add(
+            (
+                doi_id,
+                SKOS.notation,
+                Literal("https://doi.org/10.5281/zenodo.1486279", datatype=XSD.anyURI),
+            )
+        )
+        g.add((doi_id, ADMS.schemaAgency, Literal("International DOI Foundation")))
+        g.add((node, ADMS.identifier, doi_id))
+
+        dataset = dataset_from_rdf(g)
+
+        assert dataset.harvest.doi == "10.5281/zenodo.1486279"
+
+    @pytest.mark.parametrize(
+        "adms_identifier",
+        [
+            Literal("https://doi.org/10.5281/zenodo.1486279"),
+            URIRef("https://doi.org/10.5281/zenodo.1486279"),
+        ],
+    )
+    def test_doi_from_adms_identifier_without_identifier_node(self, adms_identifier):
+        node = BNode()
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.identifier, Literal(faker.uuid4())))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        g.add((node, ADMS.identifier, adms_identifier))
+
+        dataset = dataset_from_rdf(g)
+
+        assert dataset.harvest.doi == "10.5281/zenodo.1486279"
+
+    def test_doi_from_owl_same_as(self):
+        node = BNode()
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.identifier, Literal(faker.uuid4())))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        g.add((node, OWL.sameAs, URIRef("https://doi.org/10.5281/zenodo.1486279")))
+
+        dataset = dataset_from_rdf(g)
+
+        assert dataset.harvest.doi == "10.5281/zenodo.1486279"
+
+    def test_same_doi_in_several_places_is_kept(self):
+        node = BNode()
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.identifier, Literal("10.25519/5S7X-X334")))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        g.add((node, OWL.sameAs, URIRef("https://doi.org/10.25519/5s7x-x334")))
+
+        dataset = dataset_from_rdf(g)
+
+        assert dataset.harvest.doi == "10.25519/5S7X-X334"
+
+    def test_doi_removed_from_source(self):
+        node = BNode()
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.identifier, Literal(faker.uuid4())))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        existing = DatasetFactory.build(harvest=HarvestDatasetMetadata(doi="10.15148/762d02eb"))
+
+        dataset = dataset_from_rdf(g, existing)
+
+        assert dataset.harvest.doi is None
 
     def test_future_modified_at(self):
         node = BNode()
@@ -538,224 +714,6 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert isinstance(dataset, Dataset)
         assert dataset.harvest.modified_at is None
 
-    def test_contact_point_individual_vcard(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        contact = BNode()
-        g.add((contact, RDF.type, VCARD.Individual))
-        g.add((contact, VCARD.fn, Literal("foo")))
-        g.add((contact, VCARD.email, Literal("foo@example.com")))
-        g.add((node, DCAT.contactPoint, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "contact"
-        assert dataset.contact_points[0].name == "foo"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_individual_foaf(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        contact = BNode()
-        contact_name = Literal("foo")
-        contact_email = Literal("foo@example.com")
-        g.add((contact, RDF.type, FOAF.Person))
-        g.add((contact, FOAF.name, contact_name))
-        g.add((contact, FOAF.mbox, contact_email))
-        g.add((node, DCT.creator, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "creator"
-        assert dataset.contact_points[0].name == "foo"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_organization_vcard(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        contact = BNode()
-        g.add((contact, RDF.type, VCARD.Organization))
-        g.add((contact, VCARD.fn, Literal("foo")))
-        g.add((contact, VCARD.email, Literal("foo@example.com")))
-        g.add((node, DCAT.contactPoint, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "contact"
-        assert dataset.contact_points[0].name == "foo"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_organization_foaf(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        contact = BNode()
-        g.add((contact, RDF.type, FOAF.Organization))
-        g.add((contact, FOAF.name, Literal("foo")))
-        g.add((contact, FOAF.mbox, Literal("foo@example.com")))
-        g.add((node, DCT.creator, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "creator"
-        assert dataset.contact_points[0].name == "foo"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_organization_member_vcard(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        contact = BNode()
-        g.add((contact, RDF.type, VCARD.Organization))
-        g.add((contact, VCARD.fn, Literal("foo")))
-        g.add((contact, VCARD["organization-name"], Literal("bar")))
-        g.add((contact, VCARD.email, Literal("foo@example.com")))
-        g.add((node, DCAT.contactPoint, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "contact"
-        assert dataset.contact_points[0].name == "foo (bar)"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_organization_member_foaf_both_mails(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        org = BNode()
-        g.add((org, RDF.type, FOAF.Organization))
-        g.add((org, FOAF.name, Literal("bar")))
-        g.add((org, FOAF.mbox, Literal("bar@example.com")))
-        contact = BNode()
-        g.add((contact, RDF.type, FOAF.Person))
-        g.add((contact, FOAF.name, Literal("foo")))
-        g.add((contact, FOAF.mbox, Literal("foo@example.com")))
-        g.add((contact, ORG.memberOf, org))
-        g.add((node, DCT.creator, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "creator"
-        assert dataset.contact_points[0].name == "foo (bar)"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_organization_member_foaf_no_org_mail(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        org = BNode()
-        g.add((org, RDF.type, FOAF.Organization))
-        g.add((org, FOAF.name, Literal("bar")))
-        # no organization email
-        contact = BNode()
-        g.add((contact, RDF.type, FOAF.Person))
-        g.add((contact, FOAF.name, Literal("foo")))
-        g.add((contact, FOAF.mbox, Literal("foo@example.com")))
-        g.add((contact, ORG.memberOf, org))
-        g.add((node, DCT.creator, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "creator"
-        assert dataset.contact_points[0].name == "foo (bar)"
-        assert dataset.contact_points[0].email == "foo@example.com"
-
-    def test_contact_point_organization_member_foaf_no_agent_mail(self):
-        g = Graph()
-        node = URIRef("https://test.org/dataset")
-        g.set((node, RDF.type, DCAT.Dataset))
-        g.set((node, DCT.identifier, Literal(faker.uuid4())))
-        g.set((node, DCT.title, Literal(faker.sentence())))
-
-        org = BNode()
-        g.add((org, RDF.type, FOAF.Organization))
-        g.add((org, FOAF.name, Literal("bar")))
-        g.add((org, FOAF.mbox, Literal("bar@example.com")))
-        contact = BNode()
-        g.add((contact, RDF.type, FOAF.Person))
-        g.add((contact, FOAF.name, Literal("foo")))
-        # no agent email
-        g.add((contact, ORG.memberOf, org))
-        g.add((node, DCT.creator, contact))
-
-        # Dataset needs an owner/organization for contact_points_from_rdf() to work
-        d = DatasetFactory.build()
-        d.organization = OrganizationFactory(name="organization")
-
-        dataset = dataset_from_rdf(g, d)
-        dataset.validate()
-
-        assert len(dataset.contact_points) == 1
-        assert dataset.contact_points[0].role == "creator"
-        assert dataset.contact_points[0].name == "foo (bar)"
-        assert dataset.contact_points[0].email == "bar@example.com"
-
     def test_theme_and_tags(self):
         node = BNode()
         g = Graph()
@@ -773,7 +731,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         dataset.validate()
 
         assert isinstance(dataset, Dataset)
-        assert set(dataset.tags) == set(tags + themes)
+        assert set(dataset.tags) == {slugify_tag(t) for t in tags + themes}
 
     def test_keyword_as_uriref(self):
         """Regression test: keywords can be URIRef instead of Literal in some DCAT feeds."""
@@ -790,6 +748,28 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
 
         assert isinstance(dataset, Dataset)
         assert "literal-tag" in dataset.tags
+
+    @pytest.mark.options(TAG_MIN_LENGTH=3, TAG_MAX_LENGTH=10)
+    def test_dirty_keyword_does_not_abort_validation(self, app):
+        """Regression test: a dirty dcat:keyword (punctuation-only, too short or
+        too long) must be normalized away instead of aborting the whole document.
+
+        Harvesters set keywords by attribute (`dataset.tags = themes_from_rdf(d)`),
+        which bypasses TagListField.clean(). Before the fix, a single bad keyword
+        raised at the Mongo-level validator, losing the dataset and its resources.
+        """
+        node = BNode()
+        g = Graph()
+
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        for keyword in ["valid-tag", "&", "df", "waytoolongkeyword"]:
+            g.add((node, DCAT.keyword, Literal(keyword)))
+
+        dataset = dataset_from_rdf(g)
+        dataset.validate()  # Must not raise.
+
+        assert set(dataset.tags) == {"valid-tag", "waytoolong"}
 
     def test_parse_null_frequency(self):
         assert frequency_from_rdf(None) is None
@@ -882,6 +862,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert resource.checksum.value == sha1
         assert resource.harvest.issued_at.date() == issued.date()
         assert resource.harvest.modified_at.date() == modified.date()
+        assert resource.harvest.last_update - datetime.now(UTC) < timedelta(seconds=1)
         assert resource.format == "csv"
 
     def test_resource_future_modified_at(self):
@@ -942,7 +923,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         g = Graph()
 
         description = faker.paragraph()
-        html_description = "<div>{0}</div>".format(description)
+        html_description = f"<div>{description}</div>"
         g.add((node, RDF.type, DCAT.Distribution))
         g.add((node, DCT.title, Literal(faker.sentence())))
         g.add((node, DCT.description, Literal(html_description)))
@@ -1040,6 +1021,48 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert isinstance(resource, Resource)
         assert resource.title == new_title
         assert resource.id == existing_resource.id
+
+    def test_match_existing_ogc_resource_by_url_and_title(self):
+        dataset = DatasetFactory(resources=ResourceFactory.build_batch(3))
+        existing_resource = dataset.resources[1]
+
+        g = Graph()
+        distrib = BNode()
+        g.add((distrib, RDF.type, DCAT.Distribution))
+        g.add((distrib, DCT.title, Literal(existing_resource.title)))
+        g.add((distrib, DCAT.accessURL, Literal(existing_resource.url)))
+        service = BNode()
+        g.add((service, RDF.type, DCAT.DataService))
+        g.add((service, DCT.conformsTo, URIRef("http://www.opengeospatial.org/standards/wfs")))
+        g.add((distrib, DCAT.accessService, service))
+
+        resource = resource_from_rdf(g, dataset)
+        resource.validate()
+
+        assert isinstance(resource, Resource)
+        assert resource.format in OGC_SERVICE_FORMATS
+        assert resource.id == existing_resource.id
+
+    def test_match_existing_ogc_resource_by_url_only(self):
+        dataset = DatasetFactory(resources=ResourceFactory.build_batch(3))
+        existing_resource = dataset.resources[1]
+
+        g = Graph()
+        distrib = BNode()
+        g.add((distrib, RDF.type, DCAT.Distribution))
+        g.add((distrib, DCT.title, Literal(faker.sentence())))
+        g.add((distrib, DCAT.accessURL, Literal(existing_resource.url)))
+        service = BNode()
+        g.add((service, RDF.type, DCAT.DataService))
+        g.add((service, DCT.conformsTo, URIRef("http://www.opengeospatial.org/standards/wfs")))
+        g.add((distrib, DCAT.accessService, service))
+
+        resource = resource_from_rdf(g, dataset)
+        resource.validate()
+
+        assert isinstance(resource, Resource)
+        assert resource.format in OGC_SERVICE_FORMATS
+        assert resource.id != existing_resource.id
 
     def test_can_extract_from_rdf_resource(self):
         node = BNode()
@@ -1285,7 +1308,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         start = faker.past_date(start_date="-30d")
         end = faker.future_date(end_date="+30d")
 
-        pot = Literal("{0}/{1}".format(start.isoformat(), end.isoformat()))
+        pot = Literal(f"{start.isoformat()}/{end.isoformat()}")
 
         daterange = temporal_from_rdf(pot)
 
@@ -1311,18 +1334,35 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert daterange.start == date(2017, 6, 1)
         assert daterange.end == date(2017, 6, 30)
 
-    @pytest.mark.skipif(not GOV_UK_REF_IS_UP, reason="Gov.uk references is unreachable")
-    def test_parse_temporal_as_gov_uk_format(self):
-        node = URIRef("http://reference.data.gov.uk/id/year/2017")
+    def test_parse_temporal_from_named_node(self):
+        node = URIRef("http://data.test.org/periods/2017")
         g = Graph()
 
         g.set((node, RDF.type, DCT.PeriodOfTime))
+        g.set((node, DCAT.startDate, Literal(date(2017, 1, 1))))
+        g.set((node, DCAT.endDate, Literal(date(2017, 12, 31))))
 
         daterange = temporal_from_rdf(g.resource(node))
 
         assert isinstance(daterange, DateRange)
         assert daterange.start == date(2017, 1, 1)
         assert daterange.end == date(2017, 12, 31)
+
+    def test_parse_temporal_does_not_dereference_uri(self, rmock):
+        # The URI comes from the harvested catalog: fetching it would let anyone make the
+        # server request an arbitrary public target, which the SSRF guard lets through.
+        node = URIRef("http://data.test.org/periods/2017")
+        rmock.get(
+            str(node),
+            text=f'<{node}> <{DCAT.startDate}> "2017-01-01"^^<{XSD.date}> ;'
+            f' <{DCAT.endDate}> "2017-12-31"^^<{XSD.date}> .',
+            headers={"Content-Type": "text/turtle"},
+        )
+        g = Graph()
+        g.set((node, RDF.type, DCT.PeriodOfTime))
+
+        assert temporal_from_rdf(g.resource(node)) is None
+        assert not rmock.called
 
     def test_parse_temporal_is_failsafe(self):
         node = URIRef("http://nowhere.org")
@@ -1332,6 +1372,338 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
 
         assert temporal_from_rdf(g.resource(node)) is None
         assert temporal_from_rdf(Literal("unparseable")) is None
+
+    @pytest.mark.parametrize(
+        "node_type, geom_type, datatype, serialize",
+        argvalues(
+            (
+                DCT.Location,
+                DCAT.bbox,
+                GEOSPARQL.geoJSONLiteral,
+                _to_geojson,
+                "bbox-geojson",
+            ),
+            (  # replaced by GEOSPARQL.geoJSONLiteral
+                DCT.Location,
+                DCAT.bbox,
+                "https://www.iana.org/assignments/media-types/application/vnd.geo+json",
+                _to_geojson,
+                "bbox-geojson-deprecated",
+            ),
+            (
+                DCT.Location,
+                DCAT.bbox,
+                GEOSPARQL.wktLiteral,
+                _to_wkt,
+                "bbox-wkt",
+            ),
+            (
+                DCT.Location,
+                LOCN.geometry,
+                GEOSPARQL.geoJSONLiteral,
+                _to_geojson,
+                "geometry-geojson",
+            ),
+            (
+                DCT.Location,
+                LOCN.geometry,
+                GEOSPARQL.wktLiteral,
+                _to_wkt,
+                "geometry-wkt",
+            ),
+            (  # old GeoNetwork dcat exposition
+                Namespace("http://www.opengis.net/rdf#").Polygon,
+                LOCN.geometry,
+                "http://www.opengis.net/rdf#wktLiteral",
+                _to_wkt,
+                "polygon-geometry",
+            ),
+            (  # old GeoNetwork dcat exposition
+                Namespace("http://www.opengis.net/rdf#").Polygon,
+                GEOSPARQL.asWKT,
+                "http://www.opengis.net/rdf#wktLiteral",
+                _to_wkt,
+                "polygon-aswkt",
+            ),
+        ),
+    )
+    def test_parse_spatial_geometry(self, node_type, geom_type, datatype, serialize):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        coords = [
+            [-5.27136, 51.04675],
+            [8.44351, 51.04675],
+            [8.44351, 41.90351],
+            [-5.27136, 41.90351],
+            [-5.27136, 51.04675],
+        ]
+
+        spatial = BNode()
+        g.add((spatial, RDF.type, node_type))
+        g.add((spatial, geom_type, Literal(serialize(coords), datatype=datatype)))
+        g.add((dataset, DCT.spatial, spatial))
+
+        assert spatial_from_rdf(g.resource(dataset)) == SpatialCoverage(
+            geom={"type": "MultiPolygon", "coordinates": [[coords]]}
+        )
+
+    def test_parse_spatial_geometry_redundant(self):
+        """
+        The same coordinates should only occur once in the result, even if they are represented
+        multiple times (in different formats) in the input.
+        """
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        coords = [
+            [-5.27136, 51.04675],
+            [8.44351, 51.04675],
+            [8.44351, 41.90351],
+            [-5.27136, 41.90351],
+            [-5.27136, 51.04675],
+        ]
+
+        for geom_type in [DCAT.bbox, LOCN.geometry]:
+            for geom_coords in [
+                Literal(_to_geojson(coords), datatype=GEOSPARQL.geoJSONLiteral),
+                Literal(_to_wkt(coords), datatype=GEOSPARQL.wktLiteral),
+            ]:
+                geom = BNode()
+                g.add((geom, RDF.type, DCT.Location))
+                g.add((geom, geom_type, geom_coords))
+                g.add((dataset, DCT.spatial, geom))
+
+        assert spatial_from_rdf(g.resource(dataset)) == SpatialCoverage(
+            geom={"type": "MultiPolygon", "coordinates": [[coords]]}
+        )
+
+    @pytest.mark.parametrize(
+        "value, datatype",
+        [
+            ("50.0", None),
+            ("50.0", XSD.string),
+            ("50.0", XSD.decimal),
+            ("50.0", XSD.double),
+            ("50", XSD.integer),
+        ],
+    )
+    def test_parse_spatial_resolution_in_meters_datatype(self, value, datatype):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        g.add((dataset, DCAT.spatialResolutionInMeters, Literal(value, datatype=datatype)))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == f"{value} m"
+
+    def test_parse_spatial_resolution_in_meters_interval(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        g.add((dataset, DCAT.spatialResolutionInMeters, Literal("49.0", datatype=XSD.decimal)))
+        g.add((dataset, DCAT.spatialResolutionInMeters, Literal("51.0", datatype=XSD.decimal)))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == "51.0 m"
+
+    @pytest.mark.parametrize(
+        "value, datatype",
+        [
+            ("50.0", None),
+            ("50.0", XSD.string),
+            ("50.0", XSD.decimal),
+            ("50.0", XSD.double),
+            ("50", XSD.integer),
+        ],
+    )
+    def test_parse_spatial_resolution_as_distance_datatype(self, value, datatype):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsDistance))
+        g.add((qm, DQV.value, Literal(value, datatype=datatype)))
+        g.add((qm, SDMXA.unitMeasure, QUDT.M))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == f"{value} m"
+
+    @pytest.mark.parametrize("uom, uom_str", [(QUDT.FT, "ft"), (QUDT.KiloM, "km"), (QUDT.M, "m")])
+    def test_parse_spatial_resolution_as_distance_uom(self, uom, uom_str):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsDistance))
+        g.add((qm, DQV.value, Literal("50.0", datatype=XSD.decimal)))
+        g.add((qm, SDMXA.unitMeasure, uom))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == f"50.0 {uom_str}"
+
+    def test_parse_spatial_resolution_as_distance_interval(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm1 = BNode()
+        g.add((qm1, RDF.type, DQV.QualityMeasurement))
+        g.add((qm1, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsDistance))
+        g.add((qm1, DQV.value, Literal("200.0", datatype=XSD.decimal)))
+        g.add((qm1, SDMXA.unitMeasure, QUDT.M))
+        g.add((dataset, DQV.hasQualityMeasurement, qm1))
+
+        qm2 = BNode()
+        g.add((qm2, RDF.type, DQV.QualityMeasurement))
+        g.add((qm2, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsDistance))
+        g.add((qm2, DQV.value, Literal("1.0", datatype=XSD.decimal)))
+        g.add((qm2, SDMXA.unitMeasure, QUDT.KiloM))
+        g.add((dataset, DQV.hasQualityMeasurement, qm2))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == "1.0 km"
+
+    def test_parse_spatial_resolution_as_distance_missing_kind(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.value, Literal("50.0", datatype=XSD.decimal)))
+        g.add((qm, SDMXA.unitMeasure, QUDT.M))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) is None
+
+    def test_parse_spatial_resolution_as_distance_missing_unit(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsDistance))
+        g.add((qm, DQV.value, Literal("50.0", datatype=XSD.decimal)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) is None
+
+    def test_parse_spatial_resolution_as_distance_missing_value(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsDistance))
+        g.add((qm, SDMXA.unitMeasure, QUDT.M))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) is None
+
+    @pytest.mark.parametrize(
+        "value, datatype, expected",
+        [
+            ("0.00004", None, "1/25000"),
+            ("0.00004", XSD.string, "1/25000"),
+            ("0.00004", XSD.decimal, "1/25000"),
+            ("0.00004", XSD.double, "1/25000"),
+            ("1", XSD.integer, "1"),  # unlikely here, but test it anyway
+        ],
+    )
+    def test_parse_spatial_resolution_as_scale_datatype(self, value, datatype, expected):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsScale))
+        g.add((qm, DQV.value, Literal(value, datatype=datatype)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == expected
+
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ("0.001", "1/1000"),
+            ("0.0005", "1/2000"),
+            ("0.0002", "1/5000"),
+            ("0.0001", "1/10000"),
+            ("0.00004", "1/25000"),
+            ("0.00002", "1/50000"),
+            ("0.0000125", "1/80000"),
+            ("0.00001", "1/100000"),
+            ("0.000005", "1/200000"),
+            ("0.000004", "1/250000"),
+            ("0.000002", "1/500000"),
+            ("0.000001", "1/1000000"),
+            ("0.0000001", "1/10000000"),
+        ],
+    )
+    def test_parse_spatial_resolution_as_scale_common_scales(self, value, expected):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsScale))
+        g.add((qm, DQV.value, Literal(value, datatype=XSD.double)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == expected
+
+    def test_parse_spatial_resolution_as_scale_interval(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm1 = BNode()
+        g.add((qm1, RDF.type, DQV.QualityMeasurement))
+        g.add((qm1, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsScale))
+        g.add((qm1, DQV.value, Literal("0.00004", datatype=XSD.decimal)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm1))
+
+        qm2 = BNode()
+        g.add((qm2, RDF.type, DQV.QualityMeasurement))
+        g.add((qm2, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsScale))
+        g.add((qm2, DQV.value, Literal("0.00002", datatype=XSD.decimal)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm2))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == "1/50000"
+
+    def test_parse_spatial_resolution_as_scale_missing_kind(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.value, Literal("0.00004", datatype=XSD.decimal)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) is None
+
+    def test_parse_spatial_resolution_as_scale_missing_value(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsScale))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        assert spatial_resolution_from_rdf(g.resource(dataset)) is None
+
+    def test_parse_spatial_resolution_conflicting(self):
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+
+        g.add((dataset, DCAT.spatialResolutionInMeters, Literal("1.0", datatype=XSD.decimal)))
+
+        qm = BNode()
+        g.add((qm, RDF.type, DQV.QualityMeasurement))
+        g.add((qm, DQV.isMeasurementOf, GEODCAT.spatialResolutionAsScale))
+        g.add((qm, DQV.value, Literal("0.00004", datatype=XSD.decimal)))
+        g.add((dataset, DQV.hasQualityMeasurement, qm))
+
+        # distance always win (arbitrary)
+        assert spatial_resolution_from_rdf(g.resource(dataset)) == "1.0 m"
 
     def test_unicode(self):
         g = Graph()
@@ -1359,7 +1731,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert resource.title == title
         assert resource.description == description
 
-    def test_primary_topic_identifier_from_rdf_outer(self):
+    def test_record_id_from_rdf_outer(self):
         """Check that a CatalogRecord node that is primaryTopic of a dataset is found and parsed"""
         node = BNode()
         g = Graph()
@@ -1372,10 +1744,9 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         g.add((primary_topic_node, DCT.identifier, Literal("primary-topic-identifier")))
         g.add((primary_topic_node, FOAF.primaryTopic, node))
 
-        pti = primary_topic_identifier_from_rdf(g, g.resource(node))
-        assert pti == Literal("primary-topic-identifier")
+        assert record_id_from_rdf(g.resource(node)) == "primary-topic-identifier"
 
-    def test_primary_topic_identifier_from_rdf_inner(self):
+    def test_record_id_from_rdf_inner(self):
         """Check that a nested isPrimaryTopicOf of a dataset is found and parsed"""
         node = BNode()
         g = Graph()
@@ -1389,8 +1760,159 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
 
         g.add((node, FOAF.isPrimaryTopicOf, primary_topic_node))
 
-        pti = primary_topic_identifier_from_rdf(g, g.resource(node))
-        assert pti == Literal("primary-topic-identifier")
+        assert record_id_from_rdf(g.resource(node)) == "primary-topic-identifier"
+
+    def test_record_id_from_rdf_none(self):
+        """A resource without any `CatalogRecord` primary topic has no record id."""
+        g = Graph()
+
+        node = BNode()
+        g.add((node, RDF.type, DCAT.Dataset))
+
+        assert record_id_from_rdf(g.resource(node)) is None
+
+    def test_record_id_from_rdf_uriref(self):
+        """A `URIRef`-valued `dct:identifier` is returned as-is."""
+        g = Graph()
+
+        node = BNode()
+        g.add((node, RDF.type, DCAT.Dataset))
+
+        primary_topic_node = BNode()
+        g.add((primary_topic_node, DCT.identifier, URIRef("http://example.org/record")))
+        g.add((primary_topic_node, FOAF.primaryTopic, node))
+
+        assert record_id_from_rdf(g.resource(node)) == "http://example.org/record"
+
+    def test_record_id_from_rdf_strip(self):
+        """A string record id is stripped."""
+        g = Graph()
+
+        node = BNode()
+
+        primary_topic_node = BNode()
+        g.add((primary_topic_node, DCT.identifier, Literal(" abc-1234\n")))
+        g.add((primary_topic_node, FOAF.primaryTopic, node))
+
+        assert record_id_from_rdf(g.resource(node)) == "abc-1234"
+
+    def test_record_id_from_rdf_urnuuid(self):
+        """An `anyURI` record id with a `urn:uuid:` prefix returns the id stripped of its prefix."""
+        g = Graph()
+
+        node = BNode()
+
+        primary_topic_node = BNode()
+        g.add(
+            (primary_topic_node, DCT.identifier, Literal("urn:uuid:abc-1234", datatype=XSD.anyURI))
+        )
+        g.add((primary_topic_node, FOAF.primaryTopic, node))
+
+        assert record_id_from_rdf(g.resource(node)) == "abc-1234"
+
+    def test_record_id_from_rdf_urnuuid_strip(self):
+        """An `anyURI` record id with a `urn:uuid:` prefix is stripped before the prefix check."""
+        g = Graph()
+
+        node = BNode()
+
+        primary_topic_node = BNode()
+        g.add(
+            (
+                primary_topic_node,
+                DCT.identifier,
+                Literal(" urn:uuid:abc-1234\n", datatype=XSD.anyURI),
+            )
+        )
+        g.add((primary_topic_node, FOAF.primaryTopic, node))
+
+        assert record_id_from_rdf(g.resource(node)) == "abc-1234"
+
+    def test_remote_url_from_rdf_urnuuid_iso191153(self):
+        """
+        Check that ISO-19115-3 records with a "urn:uuid" codeSpace return their ID *without* the codeSpace.
+        See remote_url_from_rdf() for details.
+        """
+        g = Graph()
+
+        node = BNode()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+
+        primary_topic_node = BNode()
+        g.add((primary_topic_node, RDF.type, DCAT.CatalogRecord))
+        g.add(
+            (
+                primary_topic_node,
+                DCT.identifier,
+                Literal("urn:uuid:ff685ba4-587e-4bb3-bc87-eae919b56857", datatype=XSD.anyURI),
+            )
+        )
+        g.add((primary_topic_node, FOAF.primaryTopic, node))
+
+        remote_url = remote_url_from_rdf(g.resource(node), "http://example.com/dataset")
+        assert remote_url == "http://example.com/dataset/ff685ba4-587e-4bb3-bc87-eae919b56857"
+
+    def test_remote_url_from_rdf_urnuuid_iso19139(self):
+        """
+        Check that ISO-19139 records with a "urn:uuid" prefix return their ID *with* the prefix.
+        See remote_url_from_rdf() for details.
+        """
+        g = Graph()
+
+        node = BNode()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+
+        primary_topic_node = BNode()
+        g.add((primary_topic_node, RDF.type, DCAT.CatalogRecord))
+        g.add(
+            (
+                primary_topic_node,
+                DCT.identifier,
+                Literal("urn:uuid:ff685ba4-587e-4bb3-bc87-eae919b56857", datatype=XSD.string),
+            )
+        )
+        g.add((primary_topic_node, FOAF.primaryTopic, node))
+
+        remote_url = remote_url_from_rdf(g.resource(node), "http://example.com/dataset")
+        assert (
+            remote_url == "http://example.com/dataset/urn:uuid:ff685ba4-587e-4bb3-bc87-eae919b56857"
+        )
+
+    def test_remote_url_from_rdf_falls_back_to_landing_page(self):
+        """A resource without any `CatalogRecord` returns the landing page when available,
+        independent of prefix."""
+        g = Graph()
+
+        landing = "https://example.com/landing"
+        node = URIRef("https://id.example.com/ds-1")
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCAT.landingPage, URIRef(landing)))
+
+        assert remote_url_from_rdf(g.resource(node)) == landing
+        assert remote_url_from_rdf(g.resource(node), "http://prefix.example.com/") == landing
+
+    def test_remote_url_from_rdf_falls_back_to_identifier(self):
+        """A resource with no record and no landing page returns the resource id, independent of
+        prefix."""
+        g = Graph()
+
+        uriref = "https://id.example.com/ds-1"
+        node = URIRef(uriref)
+        g.add((node, RDF.type, DCAT.Dataset))
+
+        assert remote_url_from_rdf(g.resource(node)) == uriref
+        assert remote_url_from_rdf(g.resource(node), "http://prefix.example.com/dataset") == uriref
+
+    def test_remote_url_from_rdf_nothing_valid(self):
+        """A resource with nothing at all returns None."""
+        g = Graph()
+
+        node = BNode()
+        g.add((node, RDF.type, DCAT.Dataset))
+
+        assert remote_url_from_rdf(g.resource(node)) is None
 
     def test_rdf_value_with_preferred_language(self, app):
         """Check that rdf_value gets the Literal with preferred language if multiple exists"""
@@ -1528,129 +2050,7 @@ class DatasetRdfViewsTest(PytestOnlyAPITestCase):
         )
 
 
-class DatasetFromRdfUtilsTest(PytestOnlyDBTestCase):
-    def test_licenses_from_rdf(self):
-        """Test a bunch of cases of licenses detection from RDF"""
-        rdf_xml_data = """<?xml version="1.0" encoding="UTF-8"?>
-            <rdf:RDF
-            xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-            xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
-            xmlns:foaf="http://xmlns.com/foaf/0.1/"
-            xmlns:dct="http://purl.org/dc/terms/"
-            xmlns:cc="http://creativecommons.org/ns#"
-            xmlns:ex="http://example.org/">
-
-            <rdf:Description rdf:about="http://example.org/dataset1">
-                <dct:title>Comprehensive License Example Dataset</dct:title>
-                <dct:license rdf:resource="http://example.org/custom-license"/>
-                <dct:license>This is a literal license statement</dct:license>
-                <dct:license>
-                    <rdf:Description>
-                        <rdfs:label>Embedded License Description</rdfs:label>
-                    </rdf:Description>
-                </dct:license>
-                <dct:license
-                    xmlns:dct="http://purl.org/dc/terms/"
-                    rdf:resource="http://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply"
-                >
-                    No conditions apply to access and use.
-                </dct:license>
-                <dct:license rdf:resource="https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"/>
-            </rdf:Description>
-
-            <rdf:Description rdf:about="http://example.org/custom-license">
-                <rdfs:label>Custom Organizational License</rdfs:label>
-                <dct:description>A license specific to our organization</dct:description>
-            </rdf:Description>
-
-            </rdf:RDF>
-        """
-        g = Graph()
-        g.parse(data=rdf_xml_data, format="xml")
-        ex = Namespace("http://example.org/")
-        dataset = RdfResource(g, ex.dataset1)
-        licences = licenses_from_rdf(dataset)
-        expected_licences = set(
-            [
-                "Custom Organizational License",
-                "This is a literal license statement",
-                "Embedded License Description",
-                "https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf",
-                "http://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply",
-            ]
-        )
-        assert expected_licences == licences
-
-    def test_access_rights_from_rdf(self, app):
-        node = BNode()
-        g = Graph()
-        g.add((node, RDF.type, DCAT.Dataset))
-        g.add((node, DCT.title, Literal("Test dataset")))
-        g.add((node, DCT.accessRights, Literal("Pas de restriction d'accès public selon INSPIRE")))
-
-        dataset = g.resource(node)
-        resources_access_rights = [{"resource rights 1"}, {"resource rights 2"}]
-
-        access_rights, access_type, inspire_category = infer_dataset_access_rights(
-            dataset, resources_access_rights
-        )
-
-        assert access_rights == {"Pas de restriction d'accès public selon INSPIRE"}
-        assert access_type is None
-        assert inspire_category is None
-
-    def test_with_inspire_support_enabled_matches_category(self, app):
-        app.config["INSPIRE_SUPPORT"] = True
-        app.config["DEFAULT_COUNTRY_CODE"] = "fr"
-
-        node = BNode()
-        g = Graph()
-        g.add((node, RDF.type, DCAT.Dataset))
-        g.add((node, DCT.title, Literal("Test dataset")))
-        g.add(
-            (
-                node,
-                DCT.accessRights,
-                Literal(
-                    "L124-5-II-1 du code de l'environnement (Directive 2007/2/CE (INSPIRE), Article 13.1.b)"
-                ),
-            )
-        )
-
-        dataset = g.resource(node)
-        resources_access_rights = []
-
-        access_rights, access_type, inspire_category = infer_dataset_access_rights(
-            dataset, resources_access_rights
-        )
-
-        assert access_rights == {
-            "L124-5-II-1 du code de l'environnement (Directive 2007/2/CE (INSPIRE), Article 13.1.b)"
-        }
-        assert access_type == AccessType.RESTRICTED
-        assert inspire_category == InspireLimitationCategory.INTERNATIONAL_RELATIONS
-
-    def test_with_inspire_support_enabled_no_match(self, app):
-        app.config["INSPIRE_SUPPORT"] = True
-        app.config["DEFAULT_COUNTRY_CODE"] = "fr"
-
-        node = BNode()
-        g = Graph()
-        g.add((node, RDF.type, DCAT.Dataset))
-        g.add((node, DCT.title, Literal("Test dataset")))
-        g.add((node, DCT.accessRights, Literal("Some unknown rights")))
-
-        dataset = g.resource(node)
-        resources_access_rights = []
-
-        access_rights, access_type, inspire_category = infer_dataset_access_rights(
-            dataset, resources_access_rights
-        )
-
-        assert access_rights == {"Some unknown rights"}
-        assert access_type is None
-        assert inspire_category is None
-
+class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
     def test_rights_to_rdf_with_license_with_url_and_access_type_open(self, app):
         dataset = DatasetFactory(
             license=LicenseFactory(title="the license title", url="https://example.com/license"),
@@ -1701,53 +2101,574 @@ class DatasetFromRdfUtilsTest(PytestOnlyDBTestCase):
         assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
         assert access_right and access_right.identifier == URIRef(AccessType.RESTRICTED.url)
 
-    def test_provenances_from_rdf(self):
-        """Test a bunch of cases of provenances detection from RDF"""
-        rdf_xml_data = """<?xml version="1.0" encoding="UTF-8"?>
-            <rdf:RDF
-            xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-            xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
-            xmlns:foaf="http://xmlns.com/foaf/0.1/"
-            xmlns:dct="http://purl.org/dc/terms/"
-            xmlns:cc="http://creativecommons.org/ns#"
-            xmlns:ex="http://example.org/">
 
-            <rdf:Description rdf:about="http://example.org/dataset1">
-                <dct:title>Comprehensive Provenance Example Dataset</dct:title>
-                <!-- old DCAT* specs -->
-                <dct:provenance>
-                    <dct:ProvenanceStatement>
-                        <rdfs:label>Provenance from label</rdfs:label>
-                    </dct:ProvenanceStatement>
-                </dct:provenance>
-                <!-- new DCAT* specs -->
-                <dct:provenance>
-                    <dct:ProvenanceStatement>
-                        <dct:description>Provenance from description</dct:description>
-                    </dct:ProvenanceStatement>
-                </dct:provenance>
-                <!-- supported theoretical(?) cases -->
-                <dct:provenance>Provenance from value</dct:provenance>
-                <dct:provenance rdf:resource="http://example.org/provenance"/>
-            </rdf:Description>
-
-            <rdf:Description rdf:about="http://example.org/provenance">
-                <dct:description>Provenance from resource</dct:description>
-            </rdf:Description>
-
-            </rdf:RDF>
-        """
-        g = Graph()
-        g.parse(data=rdf_xml_data, format="xml")
-        ex = Namespace("http://example.org/")
-        dataset = RdfResource(g, ex.dataset1)
-        licences = provenances_from_rdf(dataset)
-        expected_licences = set(
-            [
-                "Provenance from label",
-                "Provenance from description",
-                "Provenance from value",
-                "Provenance from resource",
+class RdfToDatasetUtilsTest(PytestOnlyDBTestCase):
+    @pytest.mark.parametrize(
+        "xml, expected_licenses",
+        [
+            pytest.param(XML_RDF_TEMPLATE.format(xml_fragment=t[0]), t[1], id=t[2])
+            for t in [
+                (
+                    """
+                    <dct:license rdf:resource="https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"/>
+                    """,
+                    ["https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"],
+                    "uri",
+                ),
+                (
+                    """
+                    <dct:license>
+                      <dct:LicenseDocument rdf:about="https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"/>
+                    </dct:license>
+                    """,
+                    ["https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"],
+                    "uri_strict",
+                ),
+                (
+                    """
+                    <dct:license>
+                      <dct:LicenseDocument rdf:about="https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf"/>
+                    </dct:license>
+                    <dct:license>
+                      <dct:LicenseDocument rdf:about="http://creativecommons.org/licenses/by-sa/3.0/"/>
+                    </dct:license>
+                    """,
+                    [
+                        "https://www.etalab.gouv.fr/wp-content/uploads/2014/05/Licence_Ouverte.pdf",
+                        "http://creativecommons.org/licenses/by-sa/3.0/",
+                    ],
+                    "multiple",
+                ),
+                # degenerate cases
+                (
+                    """
+                    <dct:license>License from value</dct:license>
+                    """,
+                    ["License from value"],
+                    "lenient_value",
+                ),
+                (
+                    """
+                    <dct:license>
+                      <rdf:Description>
+                        <rdfs:label>License from label</rdfs:label>
+                      </rdf:Description>
+                    </dct:license>
+                    """,
+                    ["License from label"],
+                    "lenient_label",
+                ),
+                (
+                    """
+                    <dct:license rdf:resource="http://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply">
+                      License from value
+                    </dct:license>
+                    """,
+                    [
+                        "http://inspire.ec.europa.eu/metadata-codelist/ConditionsApplyingToAccessAndUse/noConditionsApply"
+                    ],
+                    "lenient_uri_wins",
+                ),
+                (
+                    """
+                       <dct:license rdf:resource="http://example.org/custom-license"/>
+                    </rdf:Description>
+                    <rdf:Description rdf:about="http://example.org/custom-license">
+                       <rdfs:label>License from resource</rdfs:label>
+                       <dct:description>A license specific to our organization</dct:description>
+                    """,
+                    ["License from resource"],
+                    "lenient_label_wins",
+                ),
             ]
-        )
-        assert expected_licences == licences
+        ],
+    )
+    def test_license_from_rdf(self, xml: str, expected_licenses: list[str]):
+        graph = Graph()
+        graph.parse(data=xml, format="xml")
+        dataset = graph.resource(URIRef("http://example.org/dataset"))
+        licenses = licenses_from_rdf(dataset)
+        assert licenses == expected_licenses
+
+    @pytest.mark.parametrize(
+        "xml, expected_access_rights",
+        [
+            pytest.param(XML_RDF_TEMPLATE.format(xml_fragment=t[0]), t[1], id=t[2])
+            for t in [
+                (
+                    """
+                    <dct:accessRights rdf:resource="http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations"/>
+                    """,
+                    [
+                        "http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations"
+                    ],
+                    "uri",
+                ),
+                (
+                    """
+                    <dct:accessRights>
+                      <dct:RightsStatement rdf:about="http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations"/>
+                    </dct:accessRights>
+                    """,
+                    [
+                        "http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations"
+                    ],
+                    "uri_strict",
+                ),
+                (
+                    """
+                    <dct:accessRights>
+                      <dct:RightsStatement>
+                        <dct:description>Access rights from statement</dct:description>
+                      </dct:RightsStatement>
+                    </dct:accessRights>
+                    """,
+                    ["Access rights from statement"],
+                    "text",
+                ),
+                (
+                    """
+                    <dct:accessRights>
+                      <dct:RightsStatement>
+                        <dct:description>Access rights 1</dct:description>
+                      </dct:RightsStatement>
+                    </dct:accessRights>
+                    <dct:accessRights>
+                      <dct:RightsStatement>
+                        <dct:description>Access rights 2</dct:description>
+                      </dct:RightsStatement>
+                    </dct:accessRights>
+                    """,
+                    ["Access rights 1", "Access rights 2"],
+                    "multiple",
+                ),
+                # degenerate cases
+                (
+                    """
+                    <dct:accessRights>Access rights from value</dct:accessRights>
+                    """,
+                    ["Access rights from value"],
+                    "lenient_value",
+                ),
+                (
+                    """
+                    <dct:accessRights>
+                      <rdf:Description>
+                        <rdfs:label>Access rights from label</rdfs:label>
+                      </rdf:Description>
+                    </dct:accessRights>
+                    """,
+                    ["Access rights from label"],
+                    "lenient_label",
+                ),
+                (
+                    """
+                    <dct:accessRights rdf:resource="http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations">
+                      Access rights from value
+                    </dct:accessRights>
+                    """,
+                    [
+                        "http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/noLimitations"
+                    ],
+                    "lenient_uri_wins",
+                ),
+                (
+                    """
+                    <dct:accessRights>
+                      <rdf:Description>
+                        <dct:description>Access rights from description</dct:description>
+                        <rdfs:label>Access rights from label</rdfs:label>
+                      </rdf:Description>
+                    </dct:accessRights>
+                    """,
+                    ["Access rights from label"],
+                    "lenient_label_wins",
+                ),
+            ]
+        ],
+    )
+    def test_access_rights_from_rdf(self, xml: str, expected_access_rights: list[str]):
+        graph = Graph()
+        graph.parse(data=xml, format="xml")
+        dataset = graph.resource(URIRef("http://example.org/dataset"))
+        access_rights = access_rights_from_rdf(dataset)
+        assert access_rights == expected_access_rights
+
+    @pytest.mark.parametrize(
+        "xml, expected_rights",
+        [
+            pytest.param(XML_RDF_TEMPLATE.format(xml_fragment=t[0]), t[1], id=t[2])
+            for t in [
+                (
+                    """
+                    <dct:rights>
+                      <rdf:RightsStatement>
+                        <dct:description>Rights from statement</dct:description>
+                      </rdf:RightsStatement>
+                    </dct:rights>
+                    """,
+                    ["Rights from statement"],
+                    "text",
+                ),
+                (
+                    """
+                    <dct:rights>
+                      <rdf:RightsStatement>
+                        <dct:description>Rights 1</dct:description>
+                      </rdf:RightsStatement>
+                    </dct:rights>
+                    <dct:rights>
+                      <rdf:RightsStatement>
+                        <dct:description>Rights 2</dct:description>
+                      </rdf:RightsStatement>
+                    </dct:rights>
+                    """,
+                    ["Rights 1", "Rights 2"],
+                    "multiple",
+                ),
+                # degenerate cases
+                (
+                    """
+                    <dct:rights>Rights from value</dct:rights>
+                    """,
+                    ["Rights from value"],
+                    "lenient_value",
+                ),
+                (
+                    """
+                    <dct:rights>
+                       <rdf:Description>
+                          <rdfs:label>Rights from label</rdfs:label>
+                       </rdf:Description>
+                    </dct:rights>
+                    """,
+                    ["Rights from label"],
+                    "lenient_label",
+                ),
+                (
+                    """
+                    <dct:rights>
+                      <rdf:Description>
+                        <dct:description>Rights from description</dct:description>
+                        <rdfs:label>Rights from label</rdfs:label>
+                      </rdf:Description>
+                    </dct:rights>
+                    """,
+                    ["Rights from label"],
+                    "lenient_label_wins",
+                ),
+            ]
+        ],
+    )
+    def test_rights_from_rdf(self, xml: str, expected_rights: list[str]):
+        graph = Graph()
+        graph.parse(data=xml, format="xml")
+        dataset = graph.resource(URIRef("http://example.org/dataset"))
+        rights = rights_from_rdf(dataset)
+        assert rights == expected_rights
+
+    @pytest.mark.parametrize(
+        "inspire_support, input_strings, expected_category",
+        argvalues(
+            (
+                True,
+                [
+                    "http://inspire.ec.europa.eu/metadata-codelist/LimitationsOnPublicAccess/INSPIRE_Directive_Article13_1b"
+                ],
+                InspireLimitationCategory.INTERNATIONAL_RELATIONS,
+                "single_inspire_restriction",
+            ),
+            (
+                True,
+                [
+                    "L124-5-II-1 du code de l'environnement (Directive 2007/2/CE (INSPIRE), Article 13.1.b)",
+                    "L124-5-II-2 du code de l'environnement (Directive 2007/2/CE (INSPIRE), Article 13.1.c)",
+                ],
+                InspireLimitationCategory.INTERNATIONAL_RELATIONS,
+                "multiple_inspire_restrictions",
+            ),
+            (
+                True,
+                ["Pas de restriction d'accès public selon INSPIRE"],
+                None,
+                "inspire_no_restriction",
+            ),
+            (
+                True,
+                ["Some unknown rights"],
+                None,
+                "unknown_rights",
+            ),
+            (
+                # don't detect a valid restriction when INSPIRE_SUPPORT is disabled
+                False,
+                [
+                    "L124-5-II-1 du code de l'environnement (Directive 2007/2/CE (INSPIRE), Article 13.1.b)"
+                ],
+                None,
+                "inspire_off",
+            ),
+        ),
+    )
+    def test_inspire_category(self, app, inspire_support, input_strings, expected_category):
+        app.config["INSPIRE_SUPPORT"] = inspire_support
+        app.config["DEFAULT_COUNTRY_CODE"] = "fr"
+
+        category = inspire_category_from_rights(input_strings)
+
+        assert category is expected_category
+
+    @pytest.mark.parametrize(
+        "xml, expected_provenances",
+        [
+            pytest.param(XML_RDF_TEMPLATE.format(xml_fragment=t[0]), t[1], id=t[2])
+            for t in [
+                # Old DCAT* specs
+                (
+                    """
+                    <dct:provenance>
+                       <dct:ProvenanceStatement>
+                          <rdfs:label>Provenance from label</rdfs:label>
+                       </dct:ProvenanceStatement>
+                    </dct:provenance>
+                    """,
+                    ["Provenance from label"],
+                    "label",
+                ),
+                # New DCAT* specs
+                (
+                    """
+                    <dct:provenance>
+                       <dct:ProvenanceStatement>
+                          <dct:description>Provenance from description</dct:description>
+                       </dct:ProvenanceStatement>
+                    </dct:provenance>
+                    """,
+                    ["Provenance from description"],
+                    "description",
+                ),
+                (
+                    """
+                    <dct:provenance>
+                       <dct:ProvenanceStatement>
+                          <dct:description>Statement 1</dct:description>
+                       </dct:ProvenanceStatement>
+                    </dct:provenance>
+                    <dct:provenance>
+                       <dct:ProvenanceStatement>
+                          <dct:description>Statement 2</dct:description>
+                       </dct:ProvenanceStatement>
+                    </dct:provenance>
+                    """,
+                    ["Statement 1", "Statement 2"],
+                    "multiple",
+                ),
+                # Supported theoretical(?) cases
+                (
+                    """
+                    <dct:provenance>Provenance from value</dct:provenance>
+                    """,
+                    ["Provenance from value"],
+                    "value",
+                ),
+                (
+                    """
+                       <dct:provenance rdf:resource="http://example.org/provenance"/>
+                    </rdf:Description>
+                    <rdf:Description rdf:about="http://example.org/provenance">
+                       <dct:description>Provenance from separate resource</dct:description>
+                    """,
+                    ["Provenance from separate resource"],
+                    "resource",
+                ),
+            ]
+        ],
+    )
+    def test_provenances_from_rdf(self, xml: str, expected_provenances: list[str]):
+        graph = Graph()
+        graph.parse(data=xml, format="xml")
+        dataset = graph.resource(URIRef("http://example.org/dataset"))
+        provenances = provenances_from_rdf(dataset)
+        assert provenances == expected_provenances
+
+    @pytest.mark.parametrize(
+        "xml, expected_format",
+        [
+            pytest.param(XML_RDF_TEMPLATE.format(xml_fragment=t[0]), t[1], id=t[2])
+            for t in [
+                (  # DCAT* and GeoDCAT-AP for distributions other than services
+                    """
+                    <dcat:distribution>
+                       <dcat:Distribution>
+                          <dct:title xml:lang="fr">Accès au téléchargement des données</dct:title>
+                          <dcat:accessURL rdf:resource="https://telechargement-test.open-datara.fr/download/e4e022e0-bb65-402c-82f1-131c2dfee7a7"/>
+                          <dct:format>
+                             <dct:MediaType rdf:about="http://publications.europa.eu/resource/authority/file-type/ZIP"/>
+                          </dct:format>
+                       </dcat:Distribution>
+                    </dcat:distribution>
+                    """,
+                    "zip",
+                    "dct:format",
+                ),
+                (  # DCAT* and older GeoDCAT-AP for service distributions
+                    """
+                    <dcat:distribution>
+                       <dcat:Distribution>
+                          <dct:title>IFR_GRA_HAL_R_NOU</dct:title>
+                          <dcat:accessURL rdf:resource="https://sextant.ifremer.fr/services/wms/granulats_marins"/>
+                          <dcat:accessService>
+                             <rdf:Description>
+                                <rdf:type rdf:resource="http://www.w3.org/ns/dcat#DataService"/>
+                                <dct:title>IFR_GRA_HAL_R_NOU</dct:title>
+                                <dcat:endpointURL rdf:resource="https://sextant.ifremer.fr/services/wms/granulats_marins"/>
+                                <dct:conformsTo>
+                                   <dct:Standard rdf:about="http://www.opengeospatial.org/standards/wms"/>
+                                </dct:conformsTo>
+                             </rdf:Description>
+                          </dcat:accessService>
+                       </dcat:Distribution>
+                    </dcat:distribution>
+                    """,
+                    "wms",
+                    "dct:conformsTo",
+                ),
+                (  # GeoDCAT-AP 3+ for service distributions
+                    """
+                    <dcat:distribution>
+                       <dcat:Distribution>
+                          <dct:title>habitat:eco_atl_n2000_carte_habitats_simplifies_version2_ofb_pol_3857</dct:title>
+                          <dcat:accessService rdf:parseType="Resource">
+                             <rdf:type rdf:resource="http://www.w3.org/ns/dcat#DataService"/>
+                             <dct:title>habitat:eco_atl_n2000_carte_habitats_simplifies_version2_ofb_pol_3857</dct:title>
+                             <dcat:endpointURL rdf:resource="https://wxs.ofb.fr/geoserver/habitat/ows"/>
+                             <geodcatap:serviceProtocol>
+                                <dct:Standard rdf:about="http://www.opengeospatial.org/standards/wfs"/>
+                             </geodcatap:serviceProtocol>
+                          </dcat:accessService>
+                          <dcat:accessURL rdf:resource="https://wxs.ofb.fr/geoserver/habitat/ows?version=2.0.0&amp;service=WFS&amp;request=GetCapabilities"/>
+                          <dct:format>
+                             <dct:MediaType>
+                                <rdfs:label>OGC:OWS-C</rdfs:label>
+                             </dct:MediaType>
+                          </dct:format>
+                       </dcat:Distribution>
+                    </dcat:distribution>
+                    """,
+                    "wfs",
+                    "geodcatap:serviceProtocol",
+                ),
+            ]
+        ],
+    )
+    def test_format_from_rdf(self, xml: str, expected_format: str):
+        graph = Graph()
+        graph.parse(data=xml, format="xml")
+        distribution = graph.value(predicate=RDF.type, object=DCAT.Distribution)
+        resource = graph.resource(distribution)
+        format = format_from_rdf(resource)
+        assert format == expected_format
+
+
+class DcatHelpersTest:
+    def test_set_dcat_extra(self):
+        dataset = Dataset()
+
+        # assign
+        set_dcat_extra(dataset, "foo", "aa")
+        assert dataset.extras["dcat"]["foo"] == "aa"
+
+        # override
+        set_dcat_extra(dataset, "foo", "bb")
+        assert dataset.extras["dcat"]["foo"] == "bb"
+
+        # extend
+        set_dcat_extra(dataset, "bar", "cc")
+        assert dataset.extras["dcat"]["foo"] == "bb"
+        assert dataset.extras["dcat"]["bar"] == "cc"
+
+        # list type
+        set_dcat_extra(dataset, "foo", ["aa", "bb"])
+        assert dataset.extras["dcat"]["foo"] == ["aa", "bb"]
+        set_dcat_extra(dataset, "foo", ["aa"])
+        assert dataset.extras["dcat"]["foo"] == ["aa"]  # != "aa"
+
+        # set type
+        set_dcat_extra(dataset, "foo", {"aa", "bb"})
+        val = dataset.extras["dcat"]["foo"]
+        assert isinstance(val, list)
+        assert sorted(val) == ["aa", "bb"]
+
+        # uriref
+        set_dcat_extra(dataset, DCT.accessRights, "xx")
+        assert dataset.extras["dcat"]["accessRights"] == "xx"
+
+        # empty
+        set_dcat_extra(dataset, "foo", "")
+        assert dataset.extras["dcat"]["foo"] == ""
+        set_dcat_extra(dataset, "foo", [])
+        assert dataset.extras["dcat"]["foo"] == []
+
+    def test_get_dcat_extra(self):
+        dataset = Dataset()
+
+        # missing
+        assert get_dcat_extra(dataset, "missing") is None
+
+        # str
+        set_dcat_extra(dataset, DCT.accessRights, "xx")
+        assert get_dcat_extra(dataset, DCT.accessRights) == "xx"
+        assert get_dcat_extra(dataset, "accessRights") == "xx"
+
+        # list
+        set_dcat_extra(dataset, "foo", ["aa", "bb"])
+        assert get_dcat_extra(dataset, "foo") == ["aa", "bb"]
+
+        # set
+        set_dcat_extra(dataset, "foo", {"aa", "bb"})
+        val = get_dcat_extra(dataset, "foo")
+        assert isinstance(val, list)
+        assert sorted(val) == ["aa", "bb"]
+
+        # empty
+        set_dcat_extra(dataset, "foo", "")
+        assert get_dcat_extra(dataset, "foo") == ""
+        set_dcat_extra(dataset, "foo", [])
+        assert get_dcat_extra(dataset, "foo") == []
+
+    def test_unset_dcat_extra_removes_empty_dict(self):
+        dataset = Dataset()
+
+        set_dcat_extra(dataset, "foo", "aa")
+        set_dcat_extra(dataset, "bar", "bb")
+
+        # Unsetting one key keeps the remaining dcat extras.
+        unset_dcat_extra(dataset, "foo")
+        assert dataset.extras["dcat"]["bar"] == "bb"
+        assert "foo" not in dataset.extras["dcat"]
+
+        # Unsetting the last key removes the whole `dcat` dict.
+        unset_dcat_extra(dataset, "bar")
+        assert "dcat" not in dataset.extras
+
+        # Unsetting a missing key on a dict without dcat extras is a no-op.
+        unset_dcat_extra(dataset, "missing")
+        assert "dcat" not in dataset.extras
+
+    def test_get_unanimous_dcat_extra(self):
+        r1 = Resource(extras={"dcat": {"accessRights": "aa"}})
+        r2 = Resource(extras={"dcat": {"accessRights": "aa"}})
+        r3 = Resource(extras={"dcat": {"accessRights": "bb"}})
+        r4 = Resource(extras={"dcat": {}})
+        r5 = Resource()
+
+        assert get_unanimous_dcat_extra([r1, r2], "accessRights") == "aa"
+        assert get_unanimous_dcat_extra([r1, r2], DCT.accessRights) == "aa"
+
+        assert get_unanimous_dcat_extra([r1, r3], DCT.accessRights) is None
+        assert get_unanimous_dcat_extra([r1, r4], DCT.accessRights) is None
+        assert get_unanimous_dcat_extra([r1, r5], DCT.accessRights) is None
+        assert get_unanimous_dcat_extra([r4, r5], DCT.accessRights) is None
+
+        assert get_unanimous_dcat_extra([], DCT.accessRights) is None
+        assert get_unanimous_dcat_extra([r1, r2], "foo") is None

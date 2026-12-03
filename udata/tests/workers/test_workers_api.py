@@ -10,11 +10,21 @@ from udata.utils import faker
 
 
 class JobsAPITest(APITestCase):
+    def test_schedulable_jobs_list_need_admin(self):
+        @celery.task(name="a-schedulable-job", schedulable=True)
+        def test_job():
+            pass
+
+        self.login()
+        response = self.get(url_for("api.schedulable_jobs"))
+        self.assert403(response)
+
     def test_schedulable_jobs_list(self):
         @celery.task(name="a-schedulable-job", schedulable=True)
         def test_job():
             pass
 
+        self.login(AdminFactory())
         response = self.get(url_for("api.schedulable_jobs"))
         self.assert200(response)
         self.assertIn("a-schedulable-job", response.json)
@@ -24,9 +34,15 @@ class JobsAPITest(APITestCase):
         def test_job():
             pass
 
+        self.login(AdminFactory())
         response = self.get(url_for("api.schedulable_jobs"))
         self.assert200(response)
         self.assertIn("a-job", response.json)
+
+    def test_scheduled_jobs_list_need_admin(self):
+        self.login()
+        response = self.get(url_for("api.jobs"))
+        self.assert403(response)
 
     def test_scheduled_jobs_list(self):
         @job("a-job")
@@ -41,6 +57,7 @@ class JobsAPITest(APITestCase):
                 params["interval"] = PeriodicTask.Interval(every=i, period="minutes")
             PeriodicTask.objects.create(**params)
 
+        self.login(AdminFactory())
         response = self.get(url_for("api.jobs"))
         self.assert200(response)
 
@@ -127,8 +144,53 @@ class JobsAPITest(APITestCase):
         response = self.post(url_for("api.jobs"), data)
         self.assertStatus(response, 400)
 
+    def test_create_job_with_args_and_kwargs(self):
+        @job("a-job")
+        def test_job():
+            pass
+
+        data = {
+            "name": "A parameterized job",
+            "task": "a-job",
+            "crontab": {"minute": "0"},
+            "args": ["an-arg", 42],
+            "kwargs": {"a-key": "a-value"},
+        }
+
+        self.login(AdminFactory())
+        response = self.post(url_for("api.jobs"), data)
+        self.assert201(response)
+
+        self.assertEqual(response.json["args"], ["an-arg", 42])
+        self.assertEqual(response.json["kwargs"], {"a-key": "a-value"})
+
+        task = PeriodicTask.objects.get(name=data["name"])
+        self.assertEqual(task.args, ["an-arg", 42])
+        self.assertEqual(task.kwargs, {"a-key": "a-value"})
+
+    def test_fail_on_create_with_a_non_object_body(self):
+        self.login(AdminFactory())
+        response = self.post(url_for("api.jobs"), ["not", "an", "object"])
+        self.assertStatus(response, 400)
+
     def test_create_manual_job(self):
         pass
+
+    def test_get_job_need_admin(self):
+        @job("a-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            description=faker.sentence(),
+            task="a-job",
+            crontab=PeriodicTask.Crontab(minute="5"),
+        )
+
+        self.login()
+        response = self.get(url_for("api.job", id=task.id))
+        self.assert403(response)
 
     def test_get_job(self):
         @job("a-job")
@@ -142,12 +204,36 @@ class JobsAPITest(APITestCase):
             crontab=PeriodicTask.Crontab(minute="5"),
         )
 
+        self.login(AdminFactory())
         response = self.get(url_for("api.job", id=task.id))
         self.assert200(response)
         self.assertEqual(response.json["id"], str(task.id))
         self.assertEqual(response.json["name"], task.name)
         self.assertEqual(response.json["description"], task.description)
         self.assertEqual(response.json["task"], task.task)
+        self.assertEqual(response.json["schedule"], "5 * * * *")
+
+    def test_create_and_update_job_with_non_object_body(self):
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            description=faker.sentence(),
+            task="a-job",
+            crontab=PeriodicTask.Crontab(minute="5"),
+        )
+        self.login(AdminFactory())
+
+        for url, method in (
+            (url_for("api.jobs"), self.post),
+            (url_for("api.job", id=task.id), self.put),
+        ):
+            for body in ([1, 2, 3], 1, "crontab"):
+                response = method(url, body)
+                self.assert400(response)
+                self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
+
+        self.assertEqual(PeriodicTask.objects.count(), 1)
+        task.reload()
+        self.assertEqual(task.crontab.minute, "5")
 
     def test_update_job_need_admin(self):
         @job("a-job")
@@ -192,7 +278,7 @@ class JobsAPITest(APITestCase):
                 "name": task.name,
                 "description": "New description",
                 "task": task.task,
-                "crontab": task.crontab.to_json(),
+                "crontab": {"minute": "5", "hour": "2"},
             },
         )
         self.assert200(response)
@@ -201,7 +287,8 @@ class JobsAPITest(APITestCase):
         self.assertEqual(response.json["name"], task.name)
         self.assertEqual(response.json["task"], task.task)
         self.assertEqual(response.json["description"], "New description")
-        self.assertIsNotNone(response.json["crontab"])
+        self.assertEqual(response.json["crontab"]["minute"], "5")
+        self.assertEqual(response.json["crontab"]["hour"], "2")
         self.assertIsNone(response.json["interval"])
 
     def test_update_job_change_type(self):
@@ -239,6 +326,109 @@ class JobsAPITest(APITestCase):
         self.assertEqual(response.json["interval"]["period"], "minutes")
         self.assertIsNone(response.json["crontab"])
 
+    def test_update_job_change_type_back_to_crontab(self):
+        @job("a-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            task="a-job",
+            interval=PeriodicTask.Interval(every=5, period="minutes"),
+        )
+
+        self.login(AdminFactory())
+        response = self.put(
+            url_for("api.job", id=task.id),
+            {"name": task.name, "task": task.task, "crontab": {"minute": "5"}},
+        )
+        self.assert200(response)
+
+        self.assertEqual(response.json["crontab"]["minute"], "5")
+        self.assertIsNone(response.json["interval"])
+
+    def test_update_job_keeps_the_schedule_when_the_payload_carries_none(self):
+        @job("a-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            task="a-job",
+            crontab=PeriodicTask.Crontab(minute="5"),
+        )
+
+        self.login(AdminFactory())
+        response = self.put(url_for("api.job", id=task.id), {"description": "New description"})
+        self.assert200(response)
+
+        self.assertEqual(response.json["description"], "New description")
+        self.assertEqual(response.json["crontab"]["minute"], "5")
+
+    def test_update_job_drops_a_schedule_set_to_null(self):
+        """Sending `{"crontab": {...}, "interval": null}` is the REST-natural way to
+        switch schedule type, and must not be mistaken for carrying both."""
+
+        @job("a-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            task="a-job",
+            interval=PeriodicTask.Interval(every=5, period="minutes"),
+        )
+
+        self.login(AdminFactory())
+        response = self.put(
+            url_for("api.job", id=task.id),
+            {"crontab": {"minute": "5"}, "interval": None},
+        )
+        self.assert200(response)
+
+        self.assertEqual(response.json["crontab"]["minute"], "5")
+        self.assertIsNone(response.json["interval"])
+
+    def test_fail_on_update_with_a_non_object_body(self):
+        @job("a-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            task="a-job",
+            crontab=PeriodicTask.Crontab(minute="5"),
+        )
+
+        self.login(AdminFactory())
+        response = self.put(url_for("api.job", id=task.id), 42)
+        self.assert400(response)
+
+    def test_fail_on_update_with_both_crontab_and_interval(self):
+        @job("a-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name=faker.name(),
+            task="a-job",
+            crontab=PeriodicTask.Crontab(minute="5"),
+        )
+
+        self.login(AdminFactory())
+        response = self.put(
+            url_for("api.job", id=task.id),
+            {
+                "crontab": {"minute": "0"},
+                "interval": {"every": 5, "period": "minutes"},
+            },
+        )
+        self.assertStatus(response, 400)
+
+        task.reload()
+        self.assertEqual(task.crontab.minute, "5")
+        self.assertIsNone(task.interval)
+
     def test_delete_job_need_admin(self):
         @job("a-job")
         def test_job():
@@ -273,6 +463,11 @@ class JobsAPITest(APITestCase):
 
         self.assertIsNone(PeriodicTask.objects(id=task.id).first())
 
+    def test_get_task_need_admin(self):
+        self.login()
+        response = self.get(url_for("api.task", id=faker.md5()))
+        self.assert403(response)
+
     @skip("Need to be mocked and more details")
     def test_get_task(self):
         @celery.task
@@ -281,6 +476,7 @@ class JobsAPITest(APITestCase):
 
         result = test_task.delay()  # Always eager so no async
 
+        self.login(AdminFactory())
         response = self.get(url_for("api.task", id=result.id))
         self.assert200(response)
         self.assertEqual(response.json["id"], result.id)

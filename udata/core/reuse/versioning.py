@@ -10,8 +10,6 @@ from udata.core.dataset.api_fields import dataset_fields
     description="The datasets field returns an href link instead of the full inline list.",
 )
 def reuse_datasets_to_inline(data, reuse, context):
-    datasets = marshal(list(reuse.datasets), dataset_fields)
-    if context == "page":
-        allowed = ("id", "title", "uri", "page")
-        datasets = [{k: d[k] for k in allowed if k in d} for d in datasets]
-    data["datasets"] = datasets
+    # In lists, a dataset can hold thousands of resources: only marshal the fields kept.
+    mask = "{id,title,uri,page}" if context == "page" else None
+    data["datasets"] = marshal(list(reuse.datasets), dataset_fields, mask=mask)

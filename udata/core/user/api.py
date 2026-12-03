@@ -1,39 +1,68 @@
 from datetime import UTC, datetime
 
-from flask import request as flask_request
+from flask import request
 from flask_security import current_user, logout_user
 from slugify import slugify
 
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
-from udata.auth import admin_permission
+from udata.api_fields import patch, patch_and_save
+from udata.auth import admin_permission, fresh_session_required
 from udata.core.api_token.api import apitoken_created_fields
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import community_resource_fields, dataset_fields
 from udata.core.discussions.actions import discussions_for
-from udata.core.discussions.api import discussion_fields
+from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
+from udata.core.organization.assignment import Assignment
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import (
     image_parser,
     parse_uploaded_image,
     uploaded_image_fields,
 )
-from udata.core.user.models import Role
-from udata.models import CommunityResource, Dataset, Reuse, User
+from udata.core.user.models import Role, datastore
+from udata.core.user.tasks import notify_api_token_created
+from udata.models import CommunityResource, Dataset, MembershipRequest, Organization, Reuse, User
+from udata.mongo.errors import FieldValidationError
 
 from .api_fields import (
     me_metrics_fields,
-    user_fields,
-    user_page_fields,
     user_role_fields,
     user_suggestion_fields,
 )
-from .forms import UserProfileAdminForm, UserProfileForm
 
 DEFAULT_SORTING = "-created_at"
+
+
+def _apply_admin_only_fields(user: User, data: dict) -> None:
+    """Apply admin-only fields (roles, active) that aren't in __write_fields__.
+
+    `roles` cannot be a regular write field: the API exposes role names, but `patch()`
+    resolves references through their primary key (`wrap_primary_key`) and `Role._id`
+    is an ObjectId. Making `Role.name` the primary key — as `License.id` does — would
+    turn `roles` into a plain write field. Two things have to come with it: a
+    `checks=[…]` rejecting non-admins on the field itself, since it would then be
+    writable through `/me`, and an `is_value_modified` able to compare lists of
+    references, or an unchanged `roles` payload would start answering 400.
+
+    `active` has no such type constraint: the same `checks=[…]` is all it would take to
+    make it a regular write field, no primary key change involved.
+    """
+    if "roles" in data:
+        roles = []
+        for name in data["roles"] or []:
+            role = datastore.find_role(name)
+            if role is None:
+                raise FieldValidationError(field="roles", message=f"The role {name} does not exist")
+            roles.append(role)
+        user.roles = roles
+    if "active" in data:
+        # No `bool()` coercion: it would turn the string "false" into True and silently
+        # keep the account enabled. Let mongoengine reject non-booleans with a 400.
+        user.active = data["active"]
 
 
 class UserApiParser(ModelApiParser):
@@ -63,21 +92,20 @@ filter_parser.add_argument(
 class MeAPI(API):
     @api.secure
     @api.doc("get_me")
-    @api.marshal_with(user_fields)
+    @api.marshal_with(User.__read_fields__)
     def get(self):
         """Fetch the current user (me) identity"""
         return current_user._get_current_object()
 
     @api.secure
     @api.doc("update_me")
-    @api.expect(user_fields)
-    @api.marshal_with(user_fields)
+    @api.expect(User.__write_fields__)
+    @api.marshal_with(User.__read_fields__)
     @api.response(400, "Validation error")
     def put(self, **kwargs):
         """Update my profile"""
         user = current_user._get_current_object()
-        form = api.validate(UserProfileForm, user)
-        return form.save()
+        return patch_and_save(user, request)
 
     @api.secure
     @api.doc("delete_me")
@@ -186,7 +214,7 @@ class MyOrgDiscussionsAPI(API):
     @api.secure
     @api.doc("my_org_discussions")
     @api.expect(filter_parser)
-    @api.marshal_list_with(discussion_fields)
+    @api.marshal_list_with(Discussion.__read_fields__)
     def get(self):
         """List all discussions related to my organizations."""
         q = filter_parser.parse_args().get("q")
@@ -196,6 +224,20 @@ class MyOrgDiscussionsAPI(API):
             decoded = q
             discussions = discussions.filter(title__icontains=decoded)
         return list(discussions)
+
+
+@me.route("/fresh/", endpoint="my_session_freshness")
+class SessionFreshnessAPI(API):
+    @api.secure
+    @fresh_session_required
+    @api.doc("check_session_freshness")
+    @api.response(204, "The session is fresh")
+    @api.response(401, "The session must be reauthenticated")
+    def get(self):
+        """Check that the session may perform a sensitive operation, before asking for it.
+
+        A form can then send the user to reauthenticate before they fill it in."""
+        return "", 204
 
 
 @me.route("/api_tokens/", endpoint="my_api_tokens")
@@ -208,21 +250,34 @@ class ApiTokenListAPI(API):
         return list(ApiToken.objects(user=current_user.id, revoked_at=None))
 
     @api.secure
+    # A key outlives the session that creates it: whoever got hold of one would keep the
+    # account once it is closed. A key, never fresh, can't create another one either.
+    @fresh_session_required
     @api.doc("create_api_token")
     @api.expect(ApiToken.__write_fields__)
     @api.marshal_with(apitoken_created_fields, code=201)
+    @api.response(401, "The session must be reauthenticated")
+    @api.response(403, "Only a sysadmin can create a token with the sysadmin scope")
     def post(self):
         """Create a new API token. The plaintext token is returned only once."""
-        data = flask_request.json or {}
+        data = api.json_payload()
+        scopes = data.get("scopes") or []
+        ApiToken.scopes.validate(scopes)
+        # The scope would hand the token the sysadmin rights on a later promotion of its
+        # owner, rights nobody granted it then.
+        if "sysadmin" in scopes and not admin_permission.can():
+            api.abort(403, "Only a sysadmin can create a token with the sysadmin scope")
         user = current_user._get_current_object()
         expires_at = parse_future_datetime(data["expires_at"]) if data.get("expires_at") else None
         token, plaintext = ApiToken.generate(
             user,
             name=data.get("name"),
             expires_at=expires_at,
-            scopes=data.get("scopes"),
+            scopes=scopes,
         )
         token._plaintext = plaintext
+        # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
+        notify_api_token_created.delay(str(token.id))
         return token, 201
 
 
@@ -250,8 +305,6 @@ class MyOrgInvitationsAPI(API):
     @api.marshal_list_with(pending_invitation_fields)
     def get(self):
         """List pending organization invitations for current user."""
-        from udata.core.organization.models import Organization
-
         user = current_user._get_current_object()
         invitations = []
 
@@ -283,9 +336,6 @@ class AcceptOrgInvitationAPI(API):
     @api.response(404, "Invitation not found")
     def post(self, id):
         """Accept an organization invitation."""
-        from udata.core.organization.assignment import Assignment
-        from udata.core.organization.models import Member, MembershipRequest, Organization
-
         user = current_user._get_current_object()
 
         for org in Organization.objects(requests__id=id):
@@ -293,15 +343,7 @@ class AcceptOrgInvitationAPI(API):
                 if req.id == id and req.kind == "invitation" and req.user == user:
                     if req.status != "pending":
                         api.abort(400, "Invitation is not pending")
-
-                    req.status = "accepted"
-                    req.handled_by = user
-                    req.handled_on = datetime.now(UTC)
-
-                    member = Member(user=user, role=req.role)
-                    org.members.append(member)
-                    org.count_members()
-                    org.save()
+                    org.accept_membership_request(req, handled_by=user)
 
                     if req.assignments:
                         for subject in req.assignments:
@@ -315,7 +357,6 @@ class AcceptOrgInvitationAPI(API):
                                 subject=subject,
                             ).save()
 
-                    MembershipRequest.after_handle.send(req, org=org)
                     notify_membership_invitation_response.delay(str(org.id), str(req.id))
 
                     return {"message": "Invitation accepted"}, 200
@@ -332,8 +373,6 @@ class RefuseOrgInvitationAPI(API):
     @api.response(404, "Invitation not found")
     def post(self, id):
         """Refuse an organization invitation."""
-        from udata.core.organization.models import MembershipRequest, Organization
-
         user = current_user._get_current_object()
 
         for org in Organization.objects(requests__id=id):
@@ -357,13 +396,11 @@ class RefuseOrgInvitationAPI(API):
 @ns.route("/", endpoint="users")
 class UserListAPI(API):
     model = User
-    fields = user_fields
-    form = UserProfileForm
 
     @api.secure(admin_permission)
     @api.doc("list_users")
     @api.expect(user_parser.parser)
-    @api.marshal_with(user_page_fields)
+    @api.marshal_with(User.__page_fields__)
     def get(self):
         """List all users"""
         args = user_parser.parse()
@@ -382,13 +419,15 @@ class UserListAPI(API):
 
     @api.secure(admin_permission)
     @api.doc("create_user")
-    @api.expect(user_fields)
-    @api.marshal_with(user_fields, code=201)
+    @api.expect(User.__write_fields__)
+    @api.marshal_with(User.__read_fields__, code=201)
     @api.response(400, "Validation error")
     def post(self):
-        """Create a new object"""
-        form = api.validate(UserProfileAdminForm)
-        user = form.save()
+        """Create a new user"""
+        data = api.json_payload()
+        user = patch(User(), data)
+        _apply_admin_only_fields(user, data)
+        user.save()
         return user, 201
 
 
@@ -430,10 +469,10 @@ delete_parser.add_argument(
 @api.response(410, "User is not active or has been deleted")
 class UserAPI(API):
     @api.doc("get_user")
-    @api.marshal_with(user_fields)
+    @api.marshal_with(User.__read_fields__)
     def get(self, user):
         """Get a user given its identifier"""
-        if current_user.is_anonymous or not current_user.sysadmin:
+        if not admin_permission.can():
             if not user.active:
                 api.abort(410, "User is not active")
             if user.deleted:
@@ -442,13 +481,16 @@ class UserAPI(API):
 
     @api.secure(admin_permission)
     @api.doc("update_user")
-    @api.expect(user_fields)
-    @api.marshal_with(user_fields)
+    @api.expect(User.__write_fields__)
+    @api.marshal_with(User.__read_fields__)
     @api.response(400, "Validation error")
     def put(self, user):
         """Update a user given its identifier"""
-        form = api.validate(UserProfileAdminForm, user)
-        return form.save()
+        data = api.json_payload()
+        user = patch(user, data)
+        _apply_admin_only_fields(user, data)
+        user.save()
+        return user
 
     @api.secure(admin_permission)
     @api.doc("delete_user")
@@ -472,6 +514,18 @@ class UserAPI(API):
         return "", 204
 
 
+@ns.route("/<user:user>/rotate_password/", endpoint="rotate_user_password")
+@api.response(404, "User not found")
+class UserRotatePasswordAPI(API):
+    @api.secure(admin_permission)
+    @api.doc("rotate_user_password")
+    @api.response(204, "Password rotation requested")
+    def post(self, user):
+        """Force a password rotation on the user's next login and reset their current sessions."""
+        user.request_password_rotation()
+        return "", 204
+
+
 # These imports are not at the top of the file to avoid circular imports
 from udata.models import ContactPoint  # noqa
 
@@ -481,6 +535,7 @@ contact_point_parser = ContactPoint.__index_parser__
 @ns.route("/<user:user>/contacts/", endpoint="user_contact_points")
 class OrgContactAPI(API):
     @api.doc("get_user_contact_point")
+    @api.expect(contact_point_parser)
     @api.marshal_with(ContactPoint.__page_fields__)
     def get(self, user):
         """List all user contact points"""
@@ -503,7 +558,7 @@ class FollowUserAPI(FollowAPI):
         """Follow a user given its ID"""
         if id == str(current_user.id):
             api.abort(403, "You can't follow yourself")
-        return super(FollowUserAPI, self).post(id)
+        return super().post(id)
 
 
 suggest_parser = api.parser()
