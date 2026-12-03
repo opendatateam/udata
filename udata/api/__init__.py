@@ -15,6 +15,7 @@ from flask import (
     url_for,
 )
 from flask_restx import Api, Resource
+from flask_restx import fields as restx_fields
 from flask_restx.inputs import int_range, positive
 from flask_restx.marshalling import marshal
 from flask_restx.reqparse import RequestParser
@@ -80,13 +81,16 @@ class UDataApi(Api):
         Always marshals with the latest model (for Swagger docs). Then, at request
         time, applies registered version transforms for older API versions.
         """
-        from .versioning import TRANSFORMS, apply_transforms, get_request_version
+        from .versioning import apply_transforms, get_request_version, transforms_for
 
-        name = fields.name
-        is_page = name.endswith("Page")
-        model_name = name[:-4] if is_page else name.split(" (")[0]
+        # A page model nests the item model under `data`: the transforms target the item.
+        data_field = fields.get("data")
+        is_page = isinstance(data_field, restx_fields.List) and isinstance(
+            data_field.container, restx_fields.Nested
+        )
+        transforms = transforms_for(data_field.container.model if is_page else fields)
 
-        if model_name not in TRANSFORMS:
+        if not transforms:
             return self.default_namespace.marshal_with(fields, as_list, code, description, **kwargs)
 
         def decorator(func):
@@ -119,9 +123,9 @@ class UDataApi(Api):
                 if version < LATEST_API_VERSION:
                     if is_page and hasattr(raw_data, "objects"):
                         for item, orig in zip(marshalled.get("data", []), raw_data.objects):
-                            apply_transforms(model_name, item, orig, "page", version)
+                            apply_transforms(transforms, item, orig, "page", version)
                     else:
-                        apply_transforms(model_name, marshalled, raw_data, "read", version)
+                        apply_transforms(transforms, marshalled, raw_data, "read", version)
 
                 if isinstance(resp, tuple):
                     return marshalled, resp_code, headers

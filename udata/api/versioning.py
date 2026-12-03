@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, TypedDict
 
 from flask import g, request
+from flask_restx import Model
 from packaging.version import InvalidVersion, Version
 
 VERSION_HEADER = "X-API-Version"
@@ -44,16 +45,20 @@ def get_request_version() -> Version:
 
 @dataclass
 class TransformEntry:
+    model: Model
     func: Callable[[dict, Any, str], None]
     version: Version
     description: str
 
 
-TRANSFORMS: dict[str, list[TransformEntry]] = {}
+TRANSFORMS: list[TransformEntry] = []
 
 
-def version_transform(model_name: str, before: str, description: str = ""):
-    """Register a version transform function.
+def version_transform(model: Model, before: str, description: str = ""):
+    """Register a version transform function for an API model.
+
+    The transform is bound to the model object, not to its name: API v1 and v2
+    can each declare a model with the same name and a different shape.
 
     The decorated function receives (data, obj, context) where:
     - data: the already-marshalled dict (mutable)
@@ -63,12 +68,13 @@ def version_transform(model_name: str, before: str, description: str = ""):
     ver = Version(before)
 
     def decorator(func):
-        entry = TransformEntry(func=func, version=ver, description=description)
-        TRANSFORMS.setdefault(model_name, []).append(entry)
+        TRANSFORMS.append(
+            TransformEntry(model=model, func=func, version=ver, description=description)
+        )
         VERSION_CHANGES.append(
             {
                 "version": before,
-                "model": model_name,
+                "model": model.name.split(" (")[0],
                 "field": None,
                 "description": description,
             }
@@ -78,8 +84,14 @@ def version_transform(model_name: str, before: str, description: str = ""):
     return decorator
 
 
-def apply_transforms(model_name: str, data: dict, obj: Any, context: str, version: Version):
-    """Apply all matching transforms for a model and version."""
-    for entry in TRANSFORMS.get(model_name, []):
+def transforms_for(model: Model) -> list[TransformEntry]:
+    return [entry for entry in TRANSFORMS if entry.model is model]
+
+
+def apply_transforms(
+    transforms: list[TransformEntry], data: dict, obj: Any, context: str, version: Version
+):
+    """Apply the given transforms that target a version newer than the requested one."""
+    for entry in transforms:
         if version < entry.version:
             entry.func(data, obj, context)
