@@ -13,13 +13,16 @@ S3_TESTED_STORAGES = ("resources", "chunks", "images")
 
 def pytest_configure(config):
     # Each xdist worker gets its own MongoDB database to avoid conflicts
-    # when tests drop/recreate the database.
+    # when tests drop/recreate the database. UDATA_TEST_DATABASE_SUFFIX does the same
+    # for runs launched side by side on one MongoDB.
     workerinput = getattr(config, "workerinput", None)
-    if workerinput is not None:
-        worker_id = workerinput["workerid"]
+    suffix = os.environ.get("UDATA_TEST_DATABASE_SUFFIX")
+    if workerinput is not None or suffix:
         from udata import settings
 
-        settings.Testing.MONGODB_HOST_TEST = f"mongodb://localhost:27017/udata_test_{worker_id}"
+        worker_id = workerinput["workerid"] if workerinput is not None else None
+        name = "_".join(part for part in ("udata_test", worker_id, suffix) if part)
+        settings.Testing.MONGODB_HOST_TEST = f"mongodb://localhost:27017/{name}"
 
 
 @pytest.fixture
