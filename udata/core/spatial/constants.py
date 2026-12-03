@@ -39,3 +39,6 @@ SUGGESTABLE_LEVELS = list(LEVEL_PRIORITY)
 # Levels proposed by default when the autocomplete query is empty: broad, stable
 # entry points rather than "Monde" + countries alphabetically.
 DEFAULT_SUGGEST_LEVELS = ["fr:region", "fr:departement"]
+
+# Dataset extras key holding the zone ids detected from `spatial.geom`
+DETECTED_ZONES_KEY = "analysis:spatial:zones"

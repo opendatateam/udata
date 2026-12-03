@@ -64,18 +64,18 @@ class CkanBackend(BaseBackend):
     schema = ckan_schema
 
     def get_headers(self):
-        headers = super(CkanBackend, self).get_headers()
+        headers = super().get_headers()
         headers["content-type"] = "application/json"
         if self.config.get("apikey"):
             headers["Authorization"] = self.config["apikey"]
         return headers
 
     def action_url(self, endpoint):
-        path = "/".join(["api/3/action", endpoint])
+        path = f"api/3/action/{endpoint}"
         return urljoin(self.source.url, path)
 
     def dataset_url(self, name):
-        path = "/".join(["dataset", name])
+        path = f"dataset/{name}"
         return urljoin(self.source.url, path)
 
     def get_action(self, endpoint, fix=False, **kwargs):
@@ -109,7 +109,7 @@ class CkanBackend(BaseBackend):
                 raise HarvestException(msg)
 
         elif mime_type == "text/html":  # Standard html error page
-            raise HarvestException("Unknown Error: {} returned HTML".format(url))
+            raise HarvestException(f"Unknown Error: {url} returned HTML")
         else:
             # If it's not HTML, CKAN respond with raw quoted text
             msg = response.text.strip('"')
@@ -293,6 +293,12 @@ class CkanBackend(BaseBackend):
             resource.description = parse_html(res.get("description"))
             resource.url = res["url"]
             resource.filetype = "remote"
+            if resource.fs_filename:
+                # The source wins over a file uploaded onto the harvested resource: it
+                # becomes a link again, and its file is deleted once the dataset is saved.
+                resource.fs_filename = None
+                resource.checksum = None
+                resource.filesize = None
             resource.format = res.get("format")
             resource.mime = res.get("mimetype")
             resource.hash = res.get("hash")

@@ -131,6 +131,64 @@ class DiscussionsTest(APITestCase):
         self.assertIsNotNone(message.posted_on)
         self.assertFalse(self.has_spam_report(discussion, message.id))
 
+    def test_new_discussion_on_a_subject_hidden_from_the_user(self):
+        """A subject the user cannot read answers like an unknown id: no thread is
+        planted on it, and the answer doesn't tell the object exists."""
+        self.login()
+        hidden_subjects = [
+            DatasetFactory(private=True),
+            DatasetFactory(deleted=datetime.now(UTC)),
+            ReuseFactory(private=True),
+            DataserviceFactory(private=True),
+            PostFactory(published=None),
+        ]
+
+        for subject in hidden_subjects:
+            response = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "test title",
+                    "comment": "bla bla",
+                    "subject": {"class": subject.__class__.__name__, "id": subject.id},
+                },
+            )
+            self.assert400(response)
+            unknown_id = ObjectId()
+            unknown = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "test title",
+                    "comment": "bla bla",
+                    "subject": {"class": subject.__class__.__name__, "id": unknown_id},
+                },
+            )
+            self.assertEqual(
+                response.json["errors"],
+                {
+                    "subject": unknown.json["errors"]["subject"].replace(
+                        str(unknown_id), str(subject.id)
+                    )
+                },
+            )
+
+        self.assertEqual(Discussion.objects.count(), 0)
+
+    def test_new_discussion_on_own_private_dataset(self):
+        user = self.login()
+        dataset = DatasetFactory(private=True, owner=user)
+
+        response = self.post(
+            url_for("api.discussions"),
+            {
+                "title": "test title",
+                "comment": "bla bla",
+                "subject": {"class": "Dataset", "id": dataset.id},
+            },
+        )
+
+        self.assert201(response)
+        self.assertEqual(Discussion.objects(subject=dataset).count(), 1)
+
     def test_new_discussion_on_behalf_of_org(self):
         user = self.login()
         org1 = OrganizationFactory(editors=[user])
@@ -451,20 +509,19 @@ class DiscussionsTest(APITestCase):
         self.login()
         dataset = Dataset.objects.create(title="Test dataset")
 
-        with assert_not_emit(on_new_discussion):
-            with assert_emit(on_new_potential_spam):
-                response = self.post(
-                    url_for("api.discussions"),
-                    {
-                        "title": "title and blah",
-                        "comment": "bla bla spam",
-                        "subject": {
-                            "class": "Dataset",
-                            "id": dataset.id,
-                        },
+        with assert_not_emit(on_new_discussion), assert_emit(on_new_potential_spam):
+            response = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "title and blah",
+                    "comment": "bla bla spam",
+                    "subject": {
+                        "class": "Dataset",
+                        "id": dataset.id,
                     },
-                )
-                self.assertStatus(response, 201)
+                },
+            )
+            self.assertStatus(response, 201)
 
         discussions = Discussion.objects(subject=dataset)
         self.assertEqual(len(discussions), 1)
@@ -618,7 +675,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             open_discussions.append(discussion)
@@ -628,7 +685,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
                 closed=datetime.now(UTC),
                 closed_by=user,
@@ -675,7 +732,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             open_discussions.append(discussion)
@@ -685,7 +742,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
                 closed=datetime.now(UTC),
                 closed_by=user,
@@ -707,7 +764,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             discussions.append(discussion)
@@ -716,7 +773,7 @@ class DiscussionsTest(APITestCase):
         Discussion.objects.create(
             subject=DatasetFactory(),
             user=user,
-            title="test discussion {}".format(i),
+            title=f"test discussion {i}",
             discussion=[message],
         )
 
@@ -942,7 +999,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             discussions.append(discussion)
@@ -951,7 +1008,7 @@ class DiscussionsTest(APITestCase):
         Discussion.objects.create(
             subject=DatasetFactory(),
             user=user,
-            title="test discussion {}".format(i + 1),
+            title=f"test discussion {i + 1}",
             discussion=[message],
         )
 
@@ -974,7 +1031,7 @@ class DiscussionsTest(APITestCase):
             subject=dataset, user=user, title="test discussion", discussion=[message]
         )
 
-        response = self.get(url_for("api.discussion", **{"id": discussion.id}))
+        response = self.get(url_for("api.discussion", id=discussion.id))
         self.assert200(response)
 
         data = response.json
@@ -1027,6 +1084,20 @@ class DiscussionsTest(APITestCase):
         self.assertIsNotNone(data["discussion"][1]["posted_on"])
         discussion.reload()
         self.assertFalse(self.has_spam_report(discussion, discussion.discussion[1].id))
+
+    def test_add_comment_to_discussion_on_a_subject_hidden_from_the_user(self):
+        owner = UserFactory()
+        dataset = DatasetFactory(private=True, owner=owner)
+        discussion = DiscussionFactory(
+            subject=dataset, user=owner, discussion=[MessageDiscussionFactory(posted_by=owner)]
+        )
+
+        self.login()
+        response = self.post(url_for("api.discussion", id=discussion.id), {"comment": "intrusion"})
+
+        self.assert404(response)
+        discussion.reload()
+        self.assertEqual(len(discussion.discussion), 1)
 
     def test_comment_discussion_without_comment_nor_close(self):
         """Nothing to post and nothing to close is a 400, whatever shape the emptiness takes."""
@@ -2147,7 +2218,28 @@ class DiscussionExternalNotificationTest(APITestCase):
         assert mail.recipients[0] == owner.email
         # The subject type label comes from the Topic's verbose_name.
         assert "collection" in mail.subject
-        assert f"https://eco.example.com/bouquets/foo/#discussion-{discussion.id}" in mail.body
+        assert f"https://eco.example.com/bouquets/foo/?discussion_id={discussion.id}" in mail.body
+
+    @pytest.mark.options(DISCUSSION_ALLOWED_EXTERNAL_DOMAINS=["*.example.com"])
+    def test_notification_url_merges_discussion_id_into_query(self):
+        base = "https://eco.example.com/b/foo/"
+        cases = [
+            (base, f"{base}?discussion_id={{id}}"),
+            (f"{base}?tab=x", f"{base}?tab=x&discussion_id={{id}}"),
+            (f"{base}#top", f"{base}?discussion_id={{id}}#top"),
+            (f"{base}?flag&a=", f"{base}?flag=&a=&discussion_id={{id}}"),
+        ]
+        for external_url, expected in cases:
+            with self.subTest(external_url=external_url):
+                discussion = Discussion.objects.create(
+                    subject=TopicFactory(),
+                    user=UserFactory(),
+                    title=faker.sentence(),
+                    discussion=[Message(content=faker.sentence(), posted_by=UserFactory())],
+                    extras={"notification": {"external_url": external_url}},
+                )
+
+                assert discussion.notification_url == expected.format(id=discussion.id)
 
     @pytest.mark.options(DISCUSSION_ALLOWED_EXTERNAL_DOMAINS=["*.example.com"])
     def test_a_digest_links_to_the_external_page_too(self):
@@ -2268,7 +2360,7 @@ class DiscussionExternalNotificationTest(APITestCase):
 
         assert len(mails) >= 1
         assert all(
-            f"https://eco.example.com/bouquets/foo/#discussion-{discussion.id}" in m.body
+            f"https://eco.example.com/bouquets/foo/?discussion_id={discussion.id}" in m.body
             for m in mails
         )
 
@@ -2281,7 +2373,7 @@ class DiscussionExternalNotificationTest(APITestCase):
 
         assert len(mails) >= 1
         assert all(
-            f"https://eco.example.com/bouquets/foo/#discussion-{discussion.id}" in m.body
+            f"https://eco.example.com/bouquets/foo/?discussion_id={discussion.id}" in m.body
             for m in mails
         )
 

@@ -23,7 +23,6 @@ from .constants import (
 )
 from .models import GeoLevel, GeoZone, spatial_granularities
 
-GEOM_TYPES = ("Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon")
 LEGACY_GEOID_PATTERN = r"^([a-z]+:[a-z]+:\d+)@(\d{4}-\d{2}-\d{2})$"
 
 
@@ -41,6 +40,13 @@ suggest_parser.add_argument(
 )
 suggest_parser.add_argument(
     "size", type=int, help="The amount of suggestion to fetch", location="args", default=10
+)
+suggest_parser.add_argument(
+    "level",
+    type=str,
+    action="append",
+    location="args",
+    help="Only suggest zones of this level, repeat it to accept several levels",
 )
 
 
@@ -74,14 +80,28 @@ class SuggestZonesAPI(API):
         before its department and the "Grand Paris" intercommunalities, and
         "Val Parisis" (a mere substring) is relegated. An empty query returns
         broad default zones (regions and departments).
+
+        An explicit ``level`` filter replaces both level restrictions: the
+        caller scopes the selector, so any known level can be requested.
         """
         args = suggest_parser.parse_args()
         query = args["q"]
         size = args["size"]
 
+        levels = [level for level in args["level"] or [] if level]
+        if levels:
+            known_levels = set(GeoLevel.objects(id__in=levels).distinct("id"))
+            unknown_levels = [level for level in levels if level not in known_levels]
+            if unknown_levels:
+                api.abort(400, "Unknown levels: {}".format(", ".join(unknown_levels)))
+
         norm = normalize(query)
         if not norm:
-            zones = GeoZone.objects(level__in=DEFAULT_SUGGEST_LEVELS).order_by("name").limit(size)
+            zones = (
+                GeoZone.objects(level__in=levels or DEFAULT_SUGGEST_LEVELS)
+                .order_by("name")
+                .limit(size)
+            )
         else:
             # Candidates are a superset restricted to suggestable levels: match
             # the name (accent-sensitive) and the accent-folded slug (so
@@ -92,7 +112,7 @@ class SuggestZonesAPI(API):
                 | Q(slug__icontains=norm)
                 | Q(code__icontains=query)
                 | Q(id__icontains=query),
-                level__in=SUGGESTABLE_LEVELS,
+                level__in=levels or SUGGESTABLE_LEVELS,
             )
             zones = sorted_suggestions(
                 candidates,
@@ -137,7 +157,7 @@ class ZonesAPI(API):
         zones = GeoZone.objects.in_bulk(ids_list)
         unknown_ids = [id for id in ids_list if id not in zones]
         if unknown_ids:
-            api.abort(404, "Unknown zone identifiers: {0}".format(", ".join(unknown_ids)))
+            api.abort(404, "Unknown zone identifiers: {}".format(", ".join(unknown_ids)))
         return {
             "type": "FeatureCollection",
             "features": [zones[id].toGeoJSON() for id in ids_list],

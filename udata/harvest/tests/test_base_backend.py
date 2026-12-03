@@ -3,6 +3,7 @@ from abc import ABC
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from urllib.parse import urlparse
 
 import pytest
@@ -13,6 +14,7 @@ from pytest_mock import MockerFixture
 from typing_extensions import override
 from voluptuous import Schema
 
+from udata.core import storages
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset import tasks
@@ -35,6 +37,7 @@ from ..backends import (
     HarvestFilter,
     get_all_backends,
 )
+from ..backends.ckan.harvesters import CkanBackend
 from ..exceptions import HarvestException, HarvestSkipException, HarvestValidationError
 from .factories import HarvestSourceFactory
 
@@ -217,6 +220,29 @@ class BaseBackendTest(PytestOnlyDBTestCase):
             assert dataset.harvest.domain == source.domain
             assert dataset.harvest.remote_id.startswith("dataset-")
 
+    @pytest.mark.parametrize("dryrun", [False, True], ids=["liverun", "dryrun"])
+    def test_a_rebuild_deletes_the_file_it_drops(self, dryrun, instance_path):
+        source = HarvestSourceFactory()
+        MockBackend(source, mock_items=[DatasetFactory.build(remote_id="rebuilt")]).harvest()
+        dataset = Dataset.objects.get(harvest__remote_id="rebuilt")
+        fs_filename = storages.resources.save(BytesIO(b"uploaded"), filename="uploaded.csv")
+        dataset.resources.append(
+            ResourceFactory(
+                filetype="file",
+                fs_filename=fs_filename,
+                url=storages.resources.url(fs_filename, external=True),
+            )
+        )
+        dataset.save()
+
+        MockBackend(
+            source,
+            dryrun=dryrun,
+            mock_items=[DatasetFactory.build(remote_id="rebuilt", resources=[])],
+        ).harvest()
+
+        assert storages.resources.exists(fs_filename) == dryrun
+
     def test_has_feature_defaults(self):
         backend = MockBackend(HarvestSourceFactory())
         assert not backend.has_feature("feature")
@@ -324,7 +350,7 @@ class BaseBackendTest(PytestOnlyDBTestCase):
         job = backend.harvest()
 
         assert len(job.items) == 2 * n
-        assert all([item.remote_url for item in job.items])
+        assert all(item.remote_url for item in job.items)
 
     def test_harvest_source_id(self):
         nb_datasets = 3
@@ -465,15 +491,13 @@ class BaseBackendTest(PytestOnlyDBTestCase):
         assert "archived_reason" not in dataservice_no_arch.harvest
 
         # test unarchive: archive manually then relaunch harvest
-        dataset = Dataset.objects.get(**{"harvest__remote_id": mock_datasets[0].remote_id})
+        dataset = Dataset.objects.get(harvest__remote_id=mock_datasets[0].remote_id)
         dataset.archived = datetime.now(UTC)
         dataset.harvest.archived_at = datetime.now(UTC)
         dataset.harvest.archived_reason = "not-on-remote"
         dataset.save()
 
-        dataservice = Dataservice.objects.get(
-            **{"harvest__remote_id": mock_dataservices[0].remote_id}
-        )
+        dataservice = Dataservice.objects.get(harvest__remote_id=mock_dataservices[0].remote_id)
         dataservice.archived_at = datetime.now(UTC)
         dataservice.harvest.archived_at = datetime.now(UTC)
         dataservice.harvest.archived_reason = "not-on-remote"
@@ -641,13 +665,13 @@ class BaseBackendTest(PytestOnlyDBTestCase):
         assert Dataset.objects.count() == len({d.remote_id for d in dataset_records})
         assert Dataservice.objects.count() == len({d.remote_id for d in dataservice_records})
         seen = set()
-        for job in job.items:
-            if job.remote_id not in seen:
-                assert job.status == "done"
-                seen.add(job.remote_id)
+        for item in job.items:
+            if item.remote_id not in seen:
+                assert item.status == "done"
+                seen.add(item.remote_id)
             else:
-                assert job.status == "failed"
-                assert job.remote_id in job.errors[0].message
+                assert item.status == "failed"
+                assert item.remote_id in item.errors[0].message
 
     @pytest.mark.options(CDATA_BASE_URL="http://localhost")
     @pytest.mark.parametrize(
@@ -820,7 +844,7 @@ class BaseBackendTest(PytestOnlyDBTestCase):
 
             # gated metrics (behind Organization.compute_aggregate_metrics)
             for metric in ["datasets_by_months", "dataservices_by_months"]:
-                assert (metric in org.metrics) is (True if liverun else False)
+                assert (metric in org.metrics) is bool(liverun)
 
             # signals
             signals[before_harvest_job].assert_called_with(backend)
@@ -1034,13 +1058,13 @@ class BaseBackendTest(PytestOnlyDBTestCase):
         ),
     )
     def test_get_item_existing(self, match_field, match_value):
-        source = HarvestSourceFactory()
+        source = HarvestSourceFactory(url="https://data.example.com/catalog")
         last_update = datetime(2026, 1, 1)
         dataset = DatasetFactory(
             harvest={
                 "remote_id": "dataset",
                 "last_update": last_update,
-                **{match_field: match_value(source)},
+                match_field: match_value(source),
             }
         )
         backend = MockBackend(source)
@@ -1057,7 +1081,7 @@ class BaseBackendTest(PytestOnlyDBTestCase):
         assert item.id is None  # newly instantiated dataservice
 
         # different source/domain => new item
-        backend2 = MockBackend(HarvestSourceFactory())
+        backend2 = MockBackend(HarvestSourceFactory(url="https://other.example.com/catalog"))
         item = backend2.get_item(dataset.harvest.remote_id, Dataset)
         assert item.id is None  # newly instantiated dataset
 
@@ -1103,6 +1127,25 @@ class BaseBackendTest(PytestOnlyDBTestCase):
         finally:
             for signal, receiver in signals.items():
                 signal.disconnect(receiver)
+
+
+class BaseBackendHeadersTest(PytestOnlyDBTestCase):
+    @pytest.mark.parametrize("method", ["head", "get", "post"])
+    def test_api_key_of_a_source_is_not_sent_to_another_source(self, rmock, method):
+        # CKAN sends the API key of its source as an `Authorization` header.
+        key_url = "https://with-key.example.com/api/3/action/package_list"
+        other_url = "https://without-key.example.com/api/3/action/package_list"
+        getattr(rmock, method)(key_url)
+        getattr(rmock, method)(other_url)
+        args = {"data": {}} if method == "post" else {}
+
+        with_key = CkanBackend(HarvestSourceFactory(config={"apikey": "secret-key"}))
+        getattr(with_key, method)(key_url, **args)
+        without_key = CkanBackend(HarvestSourceFactory(config={}))
+        getattr(without_key, method)(other_url, **args)
+
+        assert rmock.request_history[0].headers["Authorization"] == "secret-key"
+        assert "Authorization" not in rmock.request_history[1].headers
 
 
 class HarvestItemLogsTest(PytestOnlyDBTestCase):
