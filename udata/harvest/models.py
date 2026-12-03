@@ -23,12 +23,11 @@ from udata.api import fields
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth import admin_permission
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataservices.models import HarvestMetadata as HarvestDataserviceMetadata
 from udata.core.dataset.api_fields import dataset_ref_fields
-from udata.core.dataset.models import HarvestDatasetMetadata
+from udata.core.dataset.models import Dataset
+from udata.core.jobs.models import PeriodicTask
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.i18n import lazy_gettext as _
-from udata.models import Dataset
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.slug_fields import SlugField
@@ -76,6 +75,9 @@ DEFAULT_HARVEST_JOB_STATUS = "pending"
 DEFAULT_HARVEST_ITEM_STATUS = "pending"
 
 
+Harvestable = Dataset | Dataservice
+
+
 @generate_fields()
 class HarvestError(EmbeddedDocument):
     """Store harvesting errors"""
@@ -89,7 +91,7 @@ class HarvestError(EmbeddedDocument):
     details = field(
         StringField(),
         readonly=True,
-        attribute=lambda o: o.details if admin_permission.can() else None,
+        visible_if=lambda _error: admin_permission.can(),
         description="Optional details (only for super-admins)",
     )
 
@@ -248,17 +250,18 @@ def check_config_matches_backend(_value, data, obj, **_kwargs):
             )
 
 
-# Both must run even when their field is absent from the payload: an update can
-# change the backend without resending the config (and the other way around),
-# and a stored backend that is no longer enabled must keep being rejected.
-check_backend_is_enabled.run_even_if_missing = True
-check_config_matches_backend.run_even_if_missing = True
+# Both must run whatever the payload does with their field: an update can change the
+# backend without resending the config (and the other way around), and a stored backend
+# that is no longer enabled must keep being rejected.
+check_backend_is_enabled.always_run = True
+check_config_matches_backend.always_run = True
 
 
 @generate_fields(searchable=True)
 class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
     name = field(
         StringField(max_length=255, required=True),
+        show_as_ref=True,
         description="The source display name",
     )
     slug = field(
@@ -285,7 +288,7 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
         checks=[check_config_matches_backend],
         description="The configuration as key-value pairs",
     )
-    periodic_task = ReferenceField("PeriodicTask", reverse_delete_rule=NULLIFY)
+    periodic_task = ReferenceField(PeriodicTask, reverse_delete_rule=NULLIFY)
     created_at = field(
         DateTimeField(default=lambda: datetime.now(UTC), required=True),
         readonly=True,
@@ -413,7 +416,7 @@ class HarvestJob(Document):
     items = field(
         ListField(EmbeddedDocumentField(HarvestItem)),
         readonly=True,
-        href=lambda o: url_for("api.harvest_job_items", ident=o.id),
+        href=lambda o: url_for("api.harvest_job_items", job=o.id),
         href_total=lambda o: o.items_total,
         href_extra=lambda o: {
             "by_status": o.items_by_status,
@@ -468,37 +471,18 @@ HarvestSource.__read_fields__["last_job"] = fields.Nested(
 )
 
 
-def archive_harvested_dataset(dataset, reason, dryrun=False):
+def archive_harvested(obj: Harvestable, reason: str, dryrun: bool = False):
     """
-    Archive an harvested dataset, setting extras accordingly.
-    If `dryrun` is True, the dataset is not saved but validated only.
+    Archive an harvested object, setting extras accordingly.
+    If `dryrun` is True, the object is not saved but validated only.
     """
-    log.debug("Archiving dataset %s", dataset.id)
+    log.debug(f"Archiving {obj.__class__.__name__.lower()} {obj.id}")
     archival_date = datetime.now(UTC)
-    dataset.archived = archival_date
-    if not dataset.harvest:
-        dataset.harvest = HarvestDatasetMetadata()
-    dataset.harvest.archived = reason
-    dataset.harvest.archived_at = archival_date
+    obj.archived_at = archival_date
+    obj.set_harvested()
+    obj.harvest.archived_at = archival_date
+    obj.harvest.archived_reason = reason
     if dryrun:
-        dataset.validate()
+        obj.validate()
     else:
-        dataset.save()
-
-
-def archive_harvested_dataservice(dataservice, reason, dryrun=False):
-    """
-    Archive an harvested dataservice, setting extras accordingly.
-    If `dryrun` is True, the dataservice is not saved but validated only.
-    """
-    log.debug("Archiving dataservice %s", dataservice.id)
-    archival_date = datetime.now(UTC)
-    dataservice.archived_at = archival_date
-    if not dataservice.harvest:
-        dataservice.harvest = HarvestDataserviceMetadata()
-    dataservice.harvest.archived_reason = reason
-    dataservice.harvest.archived_at = archival_date
-    if dryrun:
-        dataservice.validate()
-    else:
-        dataservice.save()
+        obj.save()

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from bson import DBRef, ObjectId
@@ -13,7 +13,7 @@ from udata.core.discussions.constants import COMMENT_SIZE_LIMIT, DISCUSSION_SUBJ
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.discussions.metrics import update_discussions_metric  # noqa
 from udata.core.discussions.models import Discussion, Message
-from udata.core.discussions.notifications import DiscussionNotificationDetails, DiscussionStatus
+from udata.core.discussions.notifications import DiscussionNotificationDetails
 from udata.core.discussions.signals import (
     on_discussion_closed,
     on_discussion_deleted,
@@ -26,8 +26,10 @@ from udata.core.discussions.tasks import (
     notify_new_discussion_comment,
 )
 from udata.core.linkable import Linkable
+from udata.core.organization.assignment import Assignment
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
+from udata.core.post.factories import PostFactory
 from udata.core.reports.constants import REASON_AUTO_SPAM, REASON_SPAM
 from udata.core.reports.models import Report
 from udata.core.reuse.factories import ReuseFactory
@@ -36,7 +38,9 @@ from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
 from udata.db.migrations import load_migration
+from udata.features.notifications.constants import MailCadence, NotificationType
 from udata.features.notifications.models import Notification
+from udata.features.notifications.tasks import send_notification_digests
 from udata.models import Dataset, License, Member
 from udata.mongo import db
 from udata.tests.helpers import capture_mails
@@ -126,6 +130,64 @@ class DiscussionsTest(APITestCase):
         self.assertEqual(message.posted_by, user)
         self.assertIsNotNone(message.posted_on)
         self.assertFalse(self.has_spam_report(discussion, message.id))
+
+    def test_new_discussion_on_a_subject_hidden_from_the_user(self):
+        """A subject the user cannot read answers like an unknown id: no thread is
+        planted on it, and the answer doesn't tell the object exists."""
+        self.login()
+        hidden_subjects = [
+            DatasetFactory(private=True),
+            DatasetFactory(deleted=datetime.now(UTC)),
+            ReuseFactory(private=True),
+            DataserviceFactory(private=True),
+            PostFactory(published=None),
+        ]
+
+        for subject in hidden_subjects:
+            response = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "test title",
+                    "comment": "bla bla",
+                    "subject": {"class": subject.__class__.__name__, "id": subject.id},
+                },
+            )
+            self.assert400(response)
+            unknown_id = ObjectId()
+            unknown = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "test title",
+                    "comment": "bla bla",
+                    "subject": {"class": subject.__class__.__name__, "id": unknown_id},
+                },
+            )
+            self.assertEqual(
+                response.json["errors"],
+                {
+                    "subject": unknown.json["errors"]["subject"].replace(
+                        str(unknown_id), str(subject.id)
+                    )
+                },
+            )
+
+        self.assertEqual(Discussion.objects.count(), 0)
+
+    def test_new_discussion_on_own_private_dataset(self):
+        user = self.login()
+        dataset = DatasetFactory(private=True, owner=user)
+
+        response = self.post(
+            url_for("api.discussions"),
+            {
+                "title": "test title",
+                "comment": "bla bla",
+                "subject": {"class": "Dataset", "id": dataset.id},
+            },
+        )
+
+        self.assert201(response)
+        self.assertEqual(Discussion.objects(subject=dataset).count(), 1)
 
     def test_new_discussion_on_behalf_of_org(self):
         user = self.login()
@@ -244,6 +306,27 @@ class DiscussionsTest(APITestCase):
 
         discussion.reload()
         assert discussion.closed_by_organization == org
+
+    def test_close_discussion_on_a_post(self):
+        """A `Post` has no owner in the permission sense, only sysadmins manage it:
+        closing stays open to the discussion author, and to nobody else.
+        """
+        author = UserFactory()
+        post = PostFactory(owner=UserFactory())
+        discussion = DiscussionFactory(
+            subject=post,
+            user=author,
+            discussion=[Message(content="bla bla", posted_by=author)],
+        )
+
+        self.login(post.owner)
+        self.assert403(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
+
+        self.login(author)
+        self.assert200(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
+
+        discussion.reload()
+        assert discussion.closed is not None
 
     def test_write_endpoints_reject_a_non_object_payload(self):
         """A JSON body decoding to anything but an object must be a 400, not a 500."""
@@ -426,20 +509,19 @@ class DiscussionsTest(APITestCase):
         self.login()
         dataset = Dataset.objects.create(title="Test dataset")
 
-        with assert_not_emit(on_new_discussion):
-            with assert_emit(on_new_potential_spam):
-                response = self.post(
-                    url_for("api.discussions"),
-                    {
-                        "title": "title and blah",
-                        "comment": "bla bla spam",
-                        "subject": {
-                            "class": "Dataset",
-                            "id": dataset.id,
-                        },
+        with assert_not_emit(on_new_discussion), assert_emit(on_new_potential_spam):
+            response = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "title and blah",
+                    "comment": "bla bla spam",
+                    "subject": {
+                        "class": "Dataset",
+                        "id": dataset.id,
                     },
-                )
-                self.assertStatus(response, 201)
+                },
+            )
+            self.assertStatus(response, 201)
 
         discussions = Discussion.objects(subject=dataset)
         self.assertEqual(len(discussions), 1)
@@ -593,7 +675,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             open_discussions.append(discussion)
@@ -603,7 +685,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
                 closed=datetime.now(UTC),
                 closed_by=user,
@@ -615,6 +697,31 @@ class DiscussionsTest(APITestCase):
 
         self.assertEqual(len(response.json["data"]), len(open_discussions + closed_discussions))
 
+    def test_list_discussions_on_every_subject_class(self):
+        """Marshalling `permissions.close` reads the subject's ownership, which a `Post`
+        has no notion of: a single discussion on one used to 500 the whole listing.
+        """
+        factories = {
+            "Dataset": DatasetFactory,
+            "Dataservice": DataserviceFactory,
+            "Post": PostFactory,
+            "Reuse": ReuseFactory,
+            "Topic": TopicFactory,
+        }
+        assert set(factories) == set(DISCUSSION_SUBJECTS)
+
+        user = UserFactory()
+        for subject_factory in factories.values():
+            DiscussionFactory(
+                subject=subject_factory(),
+                user=user,
+                discussion=[Message(content=faker.sentence(), posted_by=user)],
+            )
+
+        response = self.get(url_for("api.discussions"))
+        self.assert200(response)
+        self.assertEqual(len(response.json["data"]), len(DISCUSSION_SUBJECTS))
+
     def test_list_discussions_closed_filter(self):
         dataset = Dataset.objects.create(title="Test dataset")
         open_discussions = []
@@ -625,7 +732,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             open_discussions.append(discussion)
@@ -635,7 +742,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
                 closed=datetime.now(UTC),
                 closed_by=user,
@@ -657,7 +764,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             discussions.append(discussion)
@@ -666,7 +773,7 @@ class DiscussionsTest(APITestCase):
         Discussion.objects.create(
             subject=DatasetFactory(),
             user=user,
-            title="test discussion {}".format(i),
+            title=f"test discussion {i}",
             discussion=[message],
         )
 
@@ -892,7 +999,7 @@ class DiscussionsTest(APITestCase):
             discussion = Discussion.objects.create(
                 subject=dataset,
                 user=user,
-                title="test discussion {}".format(i),
+                title=f"test discussion {i}",
                 discussion=[message],
             )
             discussions.append(discussion)
@@ -901,7 +1008,7 @@ class DiscussionsTest(APITestCase):
         Discussion.objects.create(
             subject=DatasetFactory(),
             user=user,
-            title="test discussion {}".format(i + 1),
+            title=f"test discussion {i + 1}",
             discussion=[message],
         )
 
@@ -924,7 +1031,7 @@ class DiscussionsTest(APITestCase):
             subject=dataset, user=user, title="test discussion", discussion=[message]
         )
 
-        response = self.get(url_for("api.discussion", **{"id": discussion.id}))
+        response = self.get(url_for("api.discussion", id=discussion.id))
         self.assert200(response)
 
         data = response.json
@@ -977,6 +1084,20 @@ class DiscussionsTest(APITestCase):
         self.assertIsNotNone(data["discussion"][1]["posted_on"])
         discussion.reload()
         self.assertFalse(self.has_spam_report(discussion, discussion.discussion[1].id))
+
+    def test_add_comment_to_discussion_on_a_subject_hidden_from_the_user(self):
+        owner = UserFactory()
+        dataset = DatasetFactory(private=True, owner=owner)
+        discussion = DiscussionFactory(
+            subject=dataset, user=owner, discussion=[MessageDiscussionFactory(posted_by=owner)]
+        )
+
+        self.login()
+        response = self.post(url_for("api.discussion", id=discussion.id), {"comment": "intrusion"})
+
+        self.assert404(response)
+        discussion.reload()
+        self.assertEqual(len(discussion.discussion), 1)
 
     def test_comment_discussion_without_comment_nor_close(self):
         """Nothing to post and nothing to close is a 400, whatever shape the emptiness takes."""
@@ -1597,6 +1718,286 @@ class DiscussionsTest(APITestCase):
         self.assert403(response)
 
 
+class DiscussionOnBehalfOfOrgAsPartialEditorTest(APITestCase):
+    """A partial editor speaks in the name of the organization only on the objects
+    assigned to them, and keeps control over what they posted there.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.partial_editor = UserFactory()
+        self.editor = UserFactory()
+        self.org = OrganizationFactory(partial_editors=[self.partial_editor], editors=[self.editor])
+        self.assigned_dataset = DatasetFactory(organization=self.org)
+        self.unassigned_dataset = DatasetFactory(organization=self.org)
+        Assignment(
+            user=self.partial_editor, organization=self.org, subject=self.assigned_dataset
+        ).save()
+
+    def start_discussion(self, dataset, organization=None):
+        payload = {
+            "title": "test title",
+            "comment": "bla bla",
+            "subject": {"class": "Dataset", "id": dataset.id},
+        }
+        if organization:
+            payload["organization"] = organization.id
+        return self.post(url_for("api.discussions"), payload)
+
+    def existing_discussion(self, dataset):
+        author = UserFactory()
+        return DiscussionFactory(
+            subject=dataset,
+            user=author,
+            discussion=[Message(content="bla bla", posted_by=author)],
+        )
+
+    def test_start_discussion_on_assigned_dataset(self):
+        self.login(self.partial_editor)
+
+        response = self.start_discussion(self.assigned_dataset, self.org)
+
+        self.assert201(response)
+        assert response.json["organization"]["id"] == str(self.org.id)
+        assert response.json["discussion"][0]["posted_by_organization"]["id"] == str(self.org.id)
+
+    def test_cannot_start_discussion_on_unassigned_dataset(self):
+        self.login(self.partial_editor)
+
+        response = self.start_discussion(self.unassigned_dataset, self.org)
+
+        self.assert400(response)
+        assert Discussion.objects(subject=self.unassigned_dataset).count() == 0
+
+    def test_cannot_start_discussion_on_another_org_dataset(self):
+        self.login(self.partial_editor)
+        dataset = DatasetFactory(organization=OrganizationFactory())
+
+        response = self.start_discussion(dataset, self.org)
+
+        self.assert400(response)
+        assert Discussion.objects(subject=dataset).count() == 0
+
+    def test_cannot_start_discussion_on_user_dataset(self):
+        self.login(self.partial_editor)
+        dataset = DatasetFactory(owner=UserFactory())
+
+        response = self.start_discussion(dataset, self.org)
+
+        self.assert400(response)
+        assert Discussion.objects(subject=dataset).count() == 0
+
+    def test_cannot_start_discussion_in_the_name_of_another_org_of_theirs(self):
+        """The assignment is on a dataset of `self.org`: it grants nothing to speak
+        in the name of another organization the user is also a partial editor of.
+        """
+        other_org = OrganizationFactory(partial_editors=[self.partial_editor])
+        self.login(self.partial_editor)
+
+        response = self.start_discussion(self.assigned_dataset, other_org)
+
+        self.assert400(response)
+        assert Discussion.objects(subject=self.assigned_dataset).count() == 0
+
+    def test_start_discussion_in_their_own_name_on_unassigned_dataset(self):
+        self.login(self.partial_editor)
+
+        response = self.start_discussion(self.unassigned_dataset)
+
+        self.assert201(response)
+        assert response.json["organization"] is None
+
+    def test_reply_on_assigned_dataset(self):
+        discussion = self.existing_discussion(self.assigned_dataset)
+        self.login(self.partial_editor)
+
+        response = self.post(
+            url_for("api.discussion", id=discussion.id),
+            {"organization": self.org.id, "comment": "A comment"},
+        )
+
+        self.assert200(response)
+        assert response.json["discussion"][1]["posted_by_organization"]["id"] == str(self.org.id)
+
+    def test_cannot_reply_on_unassigned_dataset(self):
+        discussion = self.existing_discussion(self.unassigned_dataset)
+        self.login(self.partial_editor)
+
+        response = self.post(
+            url_for("api.discussion", id=discussion.id),
+            {"organization": self.org.id, "comment": "A comment"},
+        )
+
+        self.assert400(response)
+        discussion.reload()
+        assert len(discussion.discussion) == 1
+
+    def test_cannot_reply_on_another_org_dataset(self):
+        discussion = self.existing_discussion(DatasetFactory(organization=OrganizationFactory()))
+        self.login(self.partial_editor)
+
+        response = self.post(
+            url_for("api.discussion", id=discussion.id),
+            {"organization": self.org.id, "comment": "A comment"},
+        )
+
+        self.assert400(response)
+        discussion.reload()
+        assert len(discussion.discussion) == 1
+
+    def test_cannot_reply_in_the_name_of_another_org_of_theirs(self):
+        other_org = OrganizationFactory(partial_editors=[self.partial_editor])
+        discussion = self.existing_discussion(self.assigned_dataset)
+        self.login(self.partial_editor)
+
+        response = self.post(
+            url_for("api.discussion", id=discussion.id),
+            {"organization": other_org.id, "comment": "A comment"},
+        )
+
+        self.assert400(response)
+        discussion.reload()
+        assert len(discussion.discussion) == 1
+
+    def test_reply_in_their_own_name_on_unassigned_dataset(self):
+        discussion = self.existing_discussion(self.unassigned_dataset)
+        self.login(self.partial_editor)
+
+        response = self.post(url_for("api.discussion", id=discussion.id), {"comment": "A comment"})
+
+        self.assert200(response)
+        assert response.json["discussion"][1]["posted_by_organization"] is None
+
+    def test_cannot_close_on_unassigned_dataset(self):
+        """The partial editor opened the discussion in their own name, so they may close
+        it — but not in the name of an organization they cannot speak for here.
+        """
+        discussion = DiscussionFactory(
+            subject=self.unassigned_dataset,
+            user=self.partial_editor,
+            discussion=[Message(content="bla bla", posted_by=self.partial_editor)],
+        )
+        self.login(self.partial_editor)
+
+        response = self.post(
+            url_for("api.discussion", id=discussion.id),
+            {"organization": self.org.id, "close": True},
+        )
+
+        self.assert400(response)
+        discussion.reload()
+        assert discussion.closed is None
+
+    def test_editor_replies_in_the_name_of_their_org_on_another_org_dataset(self):
+        """Full members speak for their organization everywhere, not only on its own
+        content: a reuser organization writing to a producer is the common case.
+        """
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        discussion = self.existing_discussion(DatasetFactory(organization=OrganizationFactory()))
+        self.login(editor)
+
+        response = self.post(
+            url_for("api.discussion", id=discussion.id),
+            {"organization": org.id, "comment": "A comment"},
+        )
+
+        self.assert200(response)
+        assert response.json["discussion"][1]["posted_by_organization"]["id"] == str(org.id)
+
+    def test_admin_starts_discussion_in_the_name_of_their_org_on_another_org_dataset(self):
+        admin = UserFactory()
+        org = OrganizationFactory(admins=[admin])
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        self.login(admin)
+
+        response = self.start_discussion(dataset, org)
+
+        self.assert201(response)
+        assert response.json["organization"]["id"] == str(org.id)
+
+    def test_edit_and_delete_their_org_message_on_assigned_dataset(self):
+        discussion = self.existing_discussion(self.assigned_dataset)
+        discussion.discussion.append(
+            Message(
+                content="in the name of the org",
+                posted_by=self.partial_editor,
+                posted_by_organization=self.org,
+            )
+        )
+        discussion.save()
+        self.login(self.partial_editor)
+
+        response = self.put(
+            url_for("api.discussion_comment", id=discussion.id, cidx=1), {"comment": "fixed"}
+        )
+        self.assert200(response)
+        discussion.reload()
+        assert discussion.discussion[1].content == "fixed"
+
+        response = self.delete(url_for("api.discussion_comment", id=discussion.id, cidx=1))
+        self.assertStatus(response, 204)
+        discussion.reload()
+        assert len(discussion.discussion) == 1
+
+    def test_cannot_edit_nor_delete_org_message_on_unassigned_dataset(self):
+        discussion = self.existing_discussion(self.unassigned_dataset)
+        discussion.discussion.append(
+            Message(
+                content="in the name of the org",
+                posted_by=self.editor,
+                posted_by_organization=self.org,
+            )
+        )
+        discussion.save()
+        self.login(self.partial_editor)
+
+        response = self.put(
+            url_for("api.discussion_comment", id=discussion.id, cidx=1), {"comment": "hacked"}
+        )
+        self.assert403(response)
+
+        response = self.delete(url_for("api.discussion_comment", id=discussion.id, cidx=1))
+        self.assert403(response)
+
+        discussion.reload()
+        assert discussion.discussion[1].content == "in the name of the org"
+
+    def test_edit_and_delete_their_org_discussion_on_assigned_dataset(self):
+        self.login(self.partial_editor)
+        response = self.start_discussion(self.assigned_dataset, self.org)
+        self.assert201(response)
+        discussion_id = response.json["id"]
+
+        response = self.put(url_for("api.discussion", id=discussion_id), {"title": "fixed"})
+        self.assert200(response)
+        assert response.json["title"] == "fixed"
+
+        response = self.delete(url_for("api.discussion", id=discussion_id))
+        self.assertStatus(response, 204)
+        assert Discussion.objects(id=discussion_id).count() == 0
+
+    def test_cannot_edit_nor_delete_org_discussion_on_unassigned_dataset(self):
+        discussion = DiscussionFactory(
+            subject=self.unassigned_dataset,
+            user=self.editor,
+            organization=self.org,
+            discussion=[
+                Message(content="bla bla", posted_by=self.editor, posted_by_organization=self.org)
+            ],
+        )
+        self.login(self.partial_editor)
+
+        response = self.put(url_for("api.discussion", id=discussion.id), {"title": "hacked"})
+        self.assert403(response)
+
+        response = self.delete(url_for("api.discussion", id=discussion.id))
+        self.assert403(response)
+
+        discussion.reload()
+        assert discussion.title != "hacked"
+
+
 class NotifyDiscussionsTest(APITestCase):
     def test_new_discussion_mail(self):
         user = UserFactory()
@@ -1619,7 +2020,7 @@ class NotifyDiscussionsTest(APITestCase):
         # Verify notification was created for the owner
         notifications = Notification.objects(user=owner)
         self.assertEqual(len(notifications), 1)
-        self.assertEqual(notifications[0].details.status, DiscussionStatus.NEW_DISCUSSION)
+        self.assertEqual(notifications[0].type, NotificationType.DISCUSSION_NEW)
 
     def test_new_discussion_comment_mail(self):
         owner = UserFactory()
@@ -1650,7 +2051,7 @@ class NotifyDiscussionsTest(APITestCase):
         # Verify notification was created for the owner
         notifications = Notification.objects(user=owner)
         self.assertEqual(len(notifications), 1)
-        self.assertEqual(notifications[0].details.status, DiscussionStatus.NEW_COMMENT)
+        self.assertEqual(notifications[0].type, NotificationType.DISCUSSION_COMMENT)
         self.assertEqual(notifications[0].details.message_id, new_message.id)
 
     def test_new_discussion_comment_handle_previous_notifications(self):
@@ -1672,9 +2073,7 @@ class NotifyDiscussionsTest(APITestCase):
             notify_new_discussion_comment(discussion.id, message=len(discussion.discussion) - 1)
 
         # Verify previous notifications were handled
-        notifications = Notification.objects(
-            user=commenter, details__status=DiscussionStatus.NEW_DISCUSSION
-        )
+        notifications = Notification.objects(user=commenter, type=NotificationType.DISCUSSION_NEW)
         for notification in notifications:
             assert notification.handled_at is not None
 
@@ -1708,7 +2107,7 @@ class NotifyDiscussionsTest(APITestCase):
         # Verify notifications were created for the expected recipients
         notifications = Notification.objects(user__in=[poster, commenter])
         assert len(notifications) == len(expected_recipients)
-        assert notifications[0].details.status == DiscussionStatus.CLOSED
+        assert notifications[0].type == NotificationType.DISCUSSION_CLOSED
 
     def test_new_discussion_closed_handle_previous_notifications(self):
         owner = UserFactory()
@@ -1737,7 +2136,7 @@ class NotifyDiscussionsTest(APITestCase):
 
         # Verify previous notifications (NEW_DISCUSSION and NEW_COMMENT) were handled
         notifications = Notification.objects(
-            user=commenter, details__status__ne=DiscussionStatus.CLOSED
+            user=commenter, type__ne=NotificationType.DISCUSSION_CLOSED
         )
         for notification in notifications:
             print(notification)
@@ -1819,7 +2218,76 @@ class DiscussionExternalNotificationTest(APITestCase):
         assert mail.recipients[0] == owner.email
         # The subject type label comes from the Topic's verbose_name.
         assert "collection" in mail.subject
-        assert f"https://eco.example.com/bouquets/foo/#discussion-{discussion.id}" in mail.body
+        assert f"https://eco.example.com/bouquets/foo/?discussion_id={discussion.id}" in mail.body
+
+    @pytest.mark.options(DISCUSSION_ALLOWED_EXTERNAL_DOMAINS=["*.example.com"])
+    def test_notification_url_merges_discussion_id_into_query(self):
+        base = "https://eco.example.com/b/foo/"
+        cases = [
+            (base, f"{base}?discussion_id={{id}}"),
+            (f"{base}?tab=x", f"{base}?tab=x&discussion_id={{id}}"),
+            (f"{base}#top", f"{base}?discussion_id={{id}}#top"),
+            (f"{base}?flag&a=", f"{base}?flag=&a=&discussion_id={{id}}"),
+        ]
+        for external_url, expected in cases:
+            with self.subTest(external_url=external_url):
+                discussion = Discussion.objects.create(
+                    subject=TopicFactory(),
+                    user=UserFactory(),
+                    title=faker.sentence(),
+                    discussion=[Message(content=faker.sentence(), posted_by=UserFactory())],
+                    extras={"notification": {"external_url": external_url}},
+                )
+
+                assert discussion.notification_url == expected.format(id=discussion.id)
+
+    @pytest.mark.options(DISCUSSION_ALLOWED_EXTERNAL_DOMAINS=["*.example.com"])
+    def test_a_digest_links_to_the_external_page_too(self):
+        """Mailed in a digest rather than at once, the thread still leads to the platform
+        it is displayed on, at the subject level the digest groups by."""
+        owner = UserFactory(mail_cadence=MailCadence.WEEKLY)
+        user = UserFactory()
+        discussion = Discussion.objects.create(
+            subject=TopicFactory(owner=owner),
+            user=user,
+            title=faker.sentence(),
+            discussion=[Message(content=faker.sentence(), posted_by=user)],
+            extras={"notification": {"external_url": "https://eco.example.com/bouquets/foo/"}},
+        )
+        notify_new_discussion(discussion.id)
+        Notification.objects(user=owner).update(
+            set__created_at=datetime.now(UTC) - timedelta(days=8)
+        )
+
+        with capture_mails() as mails:
+            send_notification_digests()
+
+        [mail] = mails
+        assert 'href="https://eco.example.com/bouquets/foo/"' in mail.html
+
+    @pytest.mark.options(DISCUSSION_ALLOWED_EXTERNAL_DOMAINS=["*.example.com"])
+    def test_a_digest_escapes_the_external_url(self):
+        """The URL is written by whoever opens the discussion: it cannot add markup."""
+        owner = UserFactory(mail_cadence=MailCadence.WEEKLY)
+        user = UserFactory()
+        discussion = Discussion.objects.create(
+            subject=TopicFactory(owner=owner),
+            user=user,
+            title=faker.sentence(),
+            discussion=[Message(content=faker.sentence(), posted_by=user)],
+            extras={"notification": {"external_url": 'https://eco.example.com/x"><b>injected</b>'}},
+        )
+        notify_new_discussion(discussion.id)
+        Notification.objects(user=owner).update(
+            set__created_at=datetime.now(UTC) - timedelta(days=8)
+        )
+
+        with capture_mails() as mails:
+            send_notification_digests()
+
+        [mail] = mails
+        assert "<b>injected</b>" not in mail.html
+        assert 'href="https://eco.example.com/x&quot;&gt;&lt;b&gt;injected&lt;/b&gt;"' in mail.html
 
     @pytest.mark.options(CDATA_BASE_URL="https://www.data.gouv.fr")
     def test_notify_topic_without_external_url_links_to_canonical_page(self):
@@ -1892,7 +2360,7 @@ class DiscussionExternalNotificationTest(APITestCase):
 
         assert len(mails) >= 1
         assert all(
-            f"https://eco.example.com/bouquets/foo/#discussion-{discussion.id}" in m.body
+            f"https://eco.example.com/bouquets/foo/?discussion_id={discussion.id}" in m.body
             for m in mails
         )
 
@@ -1905,7 +2373,7 @@ class DiscussionExternalNotificationTest(APITestCase):
 
         assert len(mails) >= 1
         assert all(
-            f"https://eco.example.com/bouquets/foo/#discussion-{discussion.id}" in m.body
+            f"https://eco.example.com/bouquets/foo/?discussion_id={discussion.id}" in m.body
             for m in mails
         )
 
@@ -2159,9 +2627,9 @@ class DeleteDiscussionsOnUnsupportedSubjectsMigrationTest(APITestCase):
     def notify_discussion(self, user, discussion_id):
         notification = Notification(
             user=user,
+            type=NotificationType.DISCUSSION_NEW,
             details=DiscussionNotificationDetails(
                 discussion=Discussion.objects.get(pk=discussion_id),
-                status=DiscussionStatus.NEW_DISCUSSION,
             ),
         )
         notification.save()

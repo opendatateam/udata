@@ -27,8 +27,9 @@ For field-specific metadata, see the `field()` function documentation.
 
 import functools
 import typing
+from collections.abc import Callable, Iterable
 from datetime import datetime
-from typing import Any, Callable, Iterable, TypedDict, TypeVar, Unpack, overload
+from typing import Any, Literal, TypedDict, TypeVar, Unpack, overload
 
 import flask_restx.fields as restx_fields
 import mongoengine
@@ -41,7 +42,8 @@ from flask_restx.reqparse import RequestParser
 from flask_storage.mongo import ImageField as FlaskStorageImageField
 
 import udata.api.fields as custom_restx_fields
-from udata.api import add_pagination_arguments, api, base_reference
+from udata.api import add_pagination_arguments, api, base_reference, geojson
+from udata.core.dataset.constants import FULL_OBJECTS_HEADER
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import DBPaginator, UDataQuerySet
 
@@ -73,8 +75,14 @@ def required_if(**conditions):
                     field=field,
                 )
 
-    check.run_even_if_missing = True
+    check.always_run = True
     return check
+
+
+def visible_only_if(attribute: str | Callable, visible_if: Callable[[Any], bool]) -> Callable:
+    """Read `attribute` like flask-restx does, but only when `visible_if(obj)` holds:
+    `None` otherwise, so the field stays in the schema whoever reads it."""
+    return lambda obj: restx_fields.get_value(attribute, obj) if visible_if(obj) else None
 
 
 lazy_reference = api.model(
@@ -87,14 +95,17 @@ lazy_reference = api.model(
 
 DEFAULT_GENERIC_KEY = "class"
 
-classes_by_names = {}
 classes_by_parents = {}
 
 
 class GenericField(restx_fields.Raw):
-    def __init__(self, fields_by_type, **kwargs):
-        super(GenericField, self).__init__(**kwargs)
+    def __init__(self, fields_by_type, generic_key=DEFAULT_GENERIC_KEY, **kwargs):
+        super().__init__(**kwargs)
         self.default = None
+        # Key under which the concrete class name is emitted on output. Comes from
+        # the field's kwargs `generic_key`, so it matches whatever the model
+        # declared — the write path reads the same key in `patch()`.
+        self.generic_key = generic_key
         # `fields_by_type` may be a callable resolved lazily on first use (and then
         # memoized). This lets generic embedded lists discover their subclasses at
         # marshalling time rather than at class-decoration time, when the subclass
@@ -111,7 +122,7 @@ class GenericField(restx_fields.Raw):
     def format(self, value):
         # Value is one of the generic object
         data = marshal(value, self.fields_by_type[value.__class__.__name__])
-        data[DEFAULT_GENERIC_KEY] = value.__class__.__name__
+        data[self.generic_key] = value.__class__.__name__
         return data
 
 
@@ -130,6 +141,37 @@ class PrefetchingList(restx_fields.List):
     def format(self, value):
         self.prefetch(value or [])
         return super().format(value)
+
+
+class FullObject(restx_fields.List):
+    """Render identifiers by default, and `full` when the client sets `FULL_OBJECTS_HEADER`.
+
+    Identifiers keep API responses light for clients that only need to match values, while
+    the header lets a client display them without one more request per value.
+
+    It is a `List` holding `full` as its container, even for a single value, because that
+    is what flask-restx walks: `Mask.apply` clones it with an `X-Fields` mask applied to the
+    container (any other `Raw` subclass is rejected with a 400), and the Swagger generation
+    registers the models the container nests.
+    """
+
+    def __init__(self, full, **kwargs):
+        super().__init__(full, **kwargs)
+
+    def output(self, key, obj, *args, **kwargs):
+        if request.headers.get(FULL_OBJECTS_HEADER, False, bool):
+            return self.container.output(key, obj, *args, **kwargs)
+        return restx_fields.Raw.output(self, key, obj, *args, **kwargs)
+
+    def format(self, value):
+        if isinstance(value, list):
+            return [self.format(item) for item in value]
+        if isinstance(value, mongoengine.Document):
+            return str(value.pk)
+        return value
+
+    def schema(self):
+        return restx_fields.Raw.schema(self)
 
 
 def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | None]:
@@ -156,11 +198,25 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
     constructor_read: Callable | None = None
     constructor_write: Callable | None = None
 
+    def generic_choices_fields(wrapper) -> dict:
+        # `choices` may name classes not registered yet at decoration time (a model
+        # declared early, such as `Activity`, referencing one declared later, or mutually
+        # recursive embedded documents like AndFilters/OrFilters), so they are resolved
+        # lazily, on first marshalling. Each choice is converted as its own plain field,
+        # e.g. `ReferenceField(Organization)` instead of the generic one.
+        return {
+            cls.__name__: convert_db_to_field(f"{key}.{cls.__name__}", wrapper(cls), info)
+            for cls in (
+                db.resolve_model(choice) if isinstance(choice, str) else choice
+                for choice in field.choices
+            )
+        }
+
     if info.get("convert_to"):
         # TODO: this is currently never used. We may remove it if the auto-conversion
         # is always good enough.
         return info.get("convert_to"), info.get("convert_to")
-    elif isinstance(field, mongo_fields.StringField) or isinstance(field, mongo_fields.EnumField):
+    elif isinstance(field, (mongo_fields.StringField, mongo_fields.EnumField)):
         constructor = (
             custom_restx_fields.Markdown if info.get("markdown", False) else restx_fields.String
         )
@@ -190,7 +246,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         constructor = custom_restx_fields.ISODateTime
     elif isinstance(field, mongo_fields.DictField):
         constructor = restx_fields.Raw
-    elif isinstance(field, mongo_fields.ImageField) or isinstance(field, FlaskStorageImageField):
+    elif isinstance(field, (mongo_fields.ImageField, FlaskStorageImageField)):
         size: int | None = info.get("size", None)
         if size:
             params["description"] = f"URL of the cropped and squared image ({size}x{size})"
@@ -238,9 +294,10 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         inner_info: dict = getattr(field.field, "__additional_field_info__", {})
         # `attribute` says where to read the list on the parent document. Propagating it
         # to the inner field would make every item look that same attribute up on itself
-        # (and serialize as null), so it stays on the list.
+        # (and serialize as null), so it stays on the list. So does `full_object`, which
+        # picks the representation of the whole list.
         nested_info = {
-            **{k: v for k, v in info.items() if k != "attribute"},
+            **{k: v for k, v in info.items() if k not in ("attribute", "full_object")},
             **inner_info,
             **info.get("inner_field_info", {}),
         }
@@ -262,7 +319,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
                     cls.__name__: convert_db_to_field(
                         f"{key}.{cls.__name__}",
                         # Instead of having EmbeddedDocumentField(Bloc) we'll create fields for each
-                        # of the subclasses with EmbededdDocumentField(DatasetsListBloc), EmbeddedDocumentFied(DataservicesListBloc)…
+                        # of the subclasses with EmbeddedDocumentField(DatasetBloc), EmbeddedDocumentField(DataserviceBloc)…
                         mongoengine.fields.EmbeddedDocumentField(cls),
                         nested_info,
                     )
@@ -279,6 +336,10 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
             # the model before `output()` (see `flask_restx.marshalling.marshal`), so it
             # costs nothing on responses that don't include the list.
             prefetch = getattr(parent, "__prefetch__", None)
+        elif field.field is None:
+            # An untyped `ListField()` holds arbitrary values, so there is no inner
+            # field to convert — expose them as-is, like `DictField` does.
+            field_read = field_write = restx_fields.Raw()
         else:
             field_read, field_write = convert_db_to_field(
                 f"{key}.inner",
@@ -335,19 +396,17 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
             def constructor_read(**kwargs):
                 return restx_fields.Nested(shared_nested_fields, **kwargs)
         elif field.choices:
-            generic_fields = {}
-            for cls in field.choices:
-                cls = db.resolve_model(cls) if isinstance(cls, str) else cls
-                generic_fields[cls.__name__] = convert_db_to_field(
-                    f"{key}.{cls.__name__}",
-                    # Instead of having GenericReferenceField() we'll create fields for each
-                    # of the subclasses with ReferenceField(Organization)…
-                    mongoengine.fields.ReferenceField(cls),
-                    info,
-                )
 
             def constructor_read(**kwargs):
-                return GenericField({k: v[0].model for k, v in generic_fields.items()}, **kwargs)
+                return GenericField(
+                    lambda: {
+                        k: v[0].model
+                        for k, v in generic_choices_fields(
+                            mongoengine.fields.ReferenceField
+                        ).items()
+                    },
+                    **kwargs,
+                )
 
     elif isinstance(field, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField):
         # For reference we accept while writing a String representing the ID of the referenced model.
@@ -372,22 +431,28 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         write_params["description"] = "ID of the reference"
         constructor_write = restx_fields.String
     elif isinstance(field, mongo_fields.GenericEmbeddedDocumentField):
-        generic_fields = {
-            cls.__name__: convert_db_to_field(
-                f"{key}.{cls.__name__}",
-                # Instead of having GenericEmbeddedDocumentField() we'll create fields for each
-                # of the subclasses with EmbededdDocumentField(MembershipRequestNotificationDetails)…
-                mongoengine.fields.EmbeddedDocumentField(cls),
-                info,
-            )
-            for cls in field.choices
-        }
 
         def constructor_read(**kwargs):
-            return GenericField({k: v[0].model for k, v in generic_fields.items()}, **kwargs)
+            return GenericField(
+                lambda: {
+                    k: v[0].model
+                    for k, v in generic_choices_fields(
+                        mongoengine.fields.EmbeddedDocumentField
+                    ).items()
+                },
+                **kwargs,
+            )
 
         def constructor_write(**kwargs):
-            return GenericField({k: v[1].model for k, v in generic_fields.items()}, **kwargs)
+            return GenericField(
+                lambda: {
+                    k: v[1].model
+                    for k, v in generic_choices_fields(
+                        mongoengine.fields.EmbeddedDocumentField
+                    ).items()
+                },
+                **kwargs,
+            )
     elif isinstance(field, mongo_fields.EmbeddedDocumentField):
         nested_fields = info.get("nested_fields")
         if nested_fields is not None:
@@ -409,7 +474,9 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
             )
 
     elif isinstance(field, mongo_fields.MultiPolygonField):
-        constructor = restx_fields.Raw
+
+        def constructor(**kwargs):
+            return restx_fields.Nested(geojson, **kwargs)
     else:
         raise ValueError(f"Unsupported MongoEngine field type {field.__class__}")
 
@@ -419,6 +486,15 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
     read: Callable = (
         constructor_read(**read_params) if constructor_read else constructor(**read_params)
     )
+    full_object = info.get("full_object")
+    if full_object is not None:
+        # References already render as nested objects, which is their full form. The
+        # identifiers are read like the generated field reads them, e.g. without the
+        # dangling references a list of references leaves out.
+        read = FullObject(
+            read if full_object is True else full_object,
+            **{**read_params, "attribute": read.attribute},
+        )
     if write_params.get("readonly", False) or (constructor_write is None and constructor is None):
         write: Callable | None = None
     else:
@@ -441,10 +517,15 @@ def get_fields(cls) -> Iterable[tuple[str, Callable, dict]]:
 
         yield key, field, info
 
-        if isinstance(field, mongo_fields.ImageField) or isinstance(field, FlaskStorageImageField):
+        if isinstance(field, (mongo_fields.ImageField, FlaskStorageImageField)):
+            if not getattr(field, "thumbnail_sizes", None) and not info.get("thumbnail_info"):
+                # The model generates no thumbnail files and no thumbnail is
+                # configured for the API: don't expose a `<key>_thumbnail` key
+                # that would only duplicate the main image URL.
+                continue
             thumbnail_info = {
                 **info,
-                **info.get("thumbnail_info", {}),
+                **(info.get("thumbnail_info") or {}),
                 "is_thumbnail": True,
                 "attribute": key,
             }
@@ -463,10 +544,7 @@ def save_class_by_parents(cls):
         if parent == UDataDocument:
             return
 
-        classes_by_parents[parent] = (
-            classes_by_parents[parent] if parent in classes_by_parents else set()
-        )
-        classes_by_parents[parent].add(cls)
+        classes_by_parents.setdefault(parent, set()).add(cls)
 
 
 def generate_fields(**kwargs) -> Callable:
@@ -497,7 +575,6 @@ def generate_fields(**kwargs) -> Callable:
         if issubclass(cls, mongoengine.Document) or issubclass(cls, mongoengine.DynamicDocument):
             read_fields["id"] = restx_fields.String(required=True, readonly=True)
 
-        classes_by_names[cls.__name__] = cls
         save_class_by_parents(cls)
 
         for key, field, info in get_fields(cls):
@@ -519,7 +596,7 @@ def generate_fields(**kwargs) -> Callable:
                 if not isinstance(
                     field, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
                 ):
-                    raise Exception("Cannot use nested_filters on a field that is not a ref.")
+                    raise TypeError("Cannot use nested_filters on a field that is not a ref.")
 
                 ref_model: mongoengine.Document = field.document_type
 
@@ -533,7 +610,7 @@ def generate_fields(**kwargs) -> Callable:
                     # Since MongoDB is not capable of doing joins with a column like `organization__slug` we need to
                     # do a custom filter by splitting the query in two.
 
-                    def query(filterable, query, value) -> UDataQuerySet:
+                    def query(filterable, ref_model, query, value) -> UDataQuerySet:
                         # We use the computed `filterable["column"]` here because the `compute_filter` function
                         # could have added a default filter at the end (for example `organization__badges` converted
                         # in `organization__badges__kind`)
@@ -544,7 +621,7 @@ def generate_fields(**kwargs) -> Callable:
                         return query.filter(**{f"{parts[0]}__in": models})
 
                     # do a query-based filter instead of a column based one
-                    filterable["query"] = functools.partial(query, filterable)
+                    filterable["query"] = functools.partial(query, filterable, ref_model)
                     filterables.append(filterable)
 
             read, write = convert_db_to_field(key, field, info)
@@ -563,6 +640,12 @@ def generate_fields(**kwargs) -> Callable:
                 # when `write` is set. Mapping a readonly field would be unreachable.
                 if write is not None:
                     api_key_to_attribute[api_key] = key
+
+            if read is not None and info.get("visible_if"):
+                # The full object reads its container, which this rewrite does not reach.
+                if info.get("full_object") is not None:
+                    raise ValueError(f"`{key}`: `visible_if` is not supported with `full_object`")
+                read.attribute = visible_only_if(read.attribute or key, info["visible_if"])
 
             if read:
                 read_fields[api_key] = read
@@ -595,29 +678,22 @@ def generate_fields(**kwargs) -> Callable:
             if additional_field_info is None:
                 continue
 
-            def make_lambda(method):
-                """
-                Factory function to create a lambda with the correct scope.
-                If we don't have this factory function, the `method` will be the
-                last method assigned in this loop?
-                """
-                return lambda o: method(o)
-
             nested_fields: dict | None = additional_field_info.get("nested_fields")
             if nested_fields is None:
                 return_type = typing.get_type_hints(method).get("return")
                 field_constructor = PYTHON_TYPE_TO_RESTX_FIELD.get(return_type, restx_fields.String)
             else:
-
-                def field_constructor(**kwargs):
-                    return restx_fields.Nested(nested_fields, **kwargs)
+                field_constructor = functools.partial(restx_fields.Nested, nested_fields)
 
             # Getters are readonly, so they never reach `__write_fields__` and need no
             # entry in `api_key_to_attribute`: the rename only applies on the read side.
             api_method_key = additional_field_info.get("rename") or method_name
 
+            visible_if = additional_field_info.get("visible_if")
+            # flask-restx calls a callable `attribute` with the object being serialized.
+            attribute = visible_only_if(method, visible_if) if visible_if else method
             read_fields[api_method_key] = field_constructor(
-                attribute=make_lambda(method), **{"readonly": True, **additional_field_info}
+                attribute=attribute, **{"readonly": True, **additional_field_info}
             )
             if additional_field_info.get("show_as_ref", False):
                 ref_fields[api_method_key] = read_fields[api_method_key]
@@ -652,13 +728,12 @@ def generate_fields(**kwargs) -> Callable:
         cls.__write_fields__ = api.model(f"{cls.__name__} (write)", write_fields, **kwargs)
         cls.__ref_fields__ = api.inherit(f"{cls.__name__}Reference", base_reference, ref_fields)
 
-        page_mask = None
         if page_mask_exclude:
-            page_mask = "data{{{0}}},*".format(
+            page_mask = "data{{{}}},*".format(
                 ",".join(k for k in read_fields if k not in page_mask_exclude)
             )
         elif page_mask is not None:
-            page_mask = "data{{{0}}},*".format(page_mask)
+            page_mask = f"data{{{page_mask}}},*"
         cls.__page_fields__ = api.model(
             f"{cls.__name__}Page",
             custom_restx_fields.pager(cls.__read_fields__),
@@ -734,7 +809,11 @@ def generate_fields(**kwargs) -> Callable:
                 # eg use `organization_badge` instead of `organization.badges` which is
                 # computed to `organization_badges`.
                 filter = args.get(filterable.get("label", filterable["key"]))
-                if filter is not None:
+                # An empty value leaves the filter unset, like for `q`, instead of
+                # matching documents whose field is "".
+                if filterable.get("is_list") and filter is not None:
+                    filter = [value for value in filter if value != ""] or None
+                if filter is not None and filter != "":
                     for constraint in filterable.get("constraints", []):
                         if constraint == "objectid":
                             values = filter if filterable.get("is_list") else [filter]
@@ -796,6 +875,8 @@ class _FieldKwargs(TypedDict, total=False):
     generic_key: str | None
     convert_to: Callable | None
     allow_null: bool | None
+    full_object: Literal[True] | restx_fields.Raw | None
+    visible_if: Callable[[Any], bool] | None
 
 
 @overload
@@ -851,6 +932,8 @@ def field(
     generic_key: str | None = None,
     convert_to: Callable | None = None,
     allow_null: bool | None = None,
+    full_object: Literal[True] | restx_fields.Raw | None = None,
+    visible_if: Callable[[Any], bool] | None = None,
     **kwargs: Any,  # Accept any additional parameters, forward to flask rest x constructor.
 ):
     """Universal field decorator/wrapper for API field metadata.
@@ -897,6 +980,15 @@ def field(
         generic_key: Key for generic type discrimination
         convert_to: Custom converter for RestX
         allow_null: If True, field can be null
+        full_object: Render the identifier(s) by default, and the full object(s) when
+            the client sets `X-Get-Datasets-Full-Objects`. Two forms only: `True` on a
+            `ReferenceField` or a `ListField(ReferenceField)`, whose nested reference
+            model is the full object, or the RestX field rendering the full object of a
+            scalar field (e.g. an `{id, label}` object for a value with a label). Not
+            supported with `rename`, `visible_if`, lazy or generic references.
+        visible_if: Predicate on the serialized object, e.g. "the reader is a sysadmin or
+            the owner": the field reads `None` when it does not hold. A getter is not even
+            called then. Not supported with `full_object`.
         **kwargs: Any additional parameters not explicitly defined
 
     Returns:
@@ -927,17 +1019,40 @@ def field(
 def run_check(check, value, key, obj, data):
     check(
         value,
-        **{
-            "is_creation": obj._created,
-            "is_update": not obj._created,
-            "field": key,
-            "obj": obj,
-            "data": data,
-        },
+        is_creation=obj._created,
+        is_update=not obj._created,
+        field=key,
+        obj=obj,
+        data=data,
     )
 
 
 _T = TypeVar("_T")
+
+
+def _patch_embedded(
+    value,
+    field: str,
+    document_class=None,
+    generic_key: str | None = None,
+    allowed_classes: Iterable = (),
+):
+    """Patch a new embedded document from a field value, `field` naming the value in errors.
+
+    A generic embedded document gets its class from `value[generic_key]`, which must be
+    one of `allowed_classes`, instead of `document_class`.
+    """
+    if not isinstance(value, dict):
+        raise FieldValidationError(message="Expected an object", field=field)
+    if generic_key is not None:
+        document_class = resolve_generic_class(value, generic_key, allowed_classes, field)
+    return patch(document_class(), value)
+
+
+def _expect_list(value, field: str) -> list:
+    if not isinstance(value, list):
+        raise FieldValidationError(message="Expected a list", field=field)
+    return value
 
 
 def patch(obj: _T, request) -> _T:
@@ -948,8 +1063,9 @@ def patch(obj: _T, request) -> _T:
     """
     from udata.mongo.engine import db
 
-    data = request.json if isinstance(request, Request) else request
+    data = api.json_payload() if isinstance(request, Request) else request
     api_key_to_attribute = getattr(obj.__class__, "__api_key_to_attribute__", {})
+    pending_checks = []
 
     for api_key, value in data.items():
         field = obj.__write_fields__.get(api_key)
@@ -1018,34 +1134,61 @@ def patch(obj: _T, request) -> _T:
                 model_attribute,
                 mongoengine.fields.GenericEmbeddedDocumentField,
             ):
-                generic_key = info.get("generic_key", DEFAULT_GENERIC_KEY)
-                embedded_field = classes_by_names[value[generic_key]]
-                value = patch(embedded_field(), value)
+                value = _patch_embedded(
+                    value,
+                    key,
+                    generic_key=info.get("generic_key", DEFAULT_GENERIC_KEY),
+                    allowed_classes=model_attribute.choices or [],
+                )
             elif value and isinstance(
                 model_attribute,
                 mongoengine.fields.EmbeddedDocumentField,
             ):
-                embedded_field = model_attribute.document_type().__class__
-                value = patch(embedded_field(), value)
+                value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,
                 mongoengine.fields.EmbeddedDocumentListField,
             ):
-                base_embedded_field = model_attribute.field.document_type().__class__
-                generic = info.get("generic", False)
-                generic_key = info.get("generic_key", DEFAULT_GENERIC_KEY)
-
-                objects = []
-                for embedded_value in value:
-                    # TODO add validation on generic_key presence and value
-                    embedded_field = (
-                        classes_by_names[embedded_value[generic_key]]
-                        if generic
-                        else base_embedded_field
+                document_class = model_attribute.field.document_type().__class__
+                generic_key = (
+                    info.get("generic_key", DEFAULT_GENERIC_KEY)
+                    if info.get("generic", False)
+                    else None
+                )
+                value = [
+                    _patch_embedded(
+                        embedded_value,
+                        key,
+                        document_class,
+                        generic_key,
+                        # Same subclasses as the ones the read side marshals.
+                        allowed_classes=classes_by_parents.get(document_class, set()),
                     )
-                    objects.append(patch(embedded_field(), embedded_value))
-
-                value = objects
+                    for embedded_value in _expect_list(value, key)
+                ]
+            elif (
+                value
+                and isinstance(
+                    model_attribute,
+                    mongoengine.fields.ListField,
+                )
+                and isinstance(
+                    model_attribute.field, mongoengine.fields.GenericEmbeddedDocumentField
+                )
+            ):
+                # A list of generic embedded documents (e.g. nested filter groups):
+                # discriminate each item on the generic key and patch it into an
+                # embedded document instance.
+                generic_key = info.get("generic_key", DEFAULT_GENERIC_KEY)
+                value = [
+                    _patch_embedded(
+                        embedded_value,
+                        key,
+                        generic_key=generic_key,
+                        allowed_classes=model_attribute.field.choices or [],
+                    )
+                    for embedded_value in _expect_list(value, key)
+                ]
 
             # Validate `choices` here because patch() never goes through
             # MongoEngine's validate(): without this, an invalid choice would only
@@ -1081,33 +1224,65 @@ def patch(obj: _T, request) -> _T:
                         message=f"'{value}' is not a valid choice. Valid choices: {valid_choices}",
                     )
 
-            # Run checks if value is modified.
-            # We run checks here (before setattr) to compare old vs new value.
-            checks = info.get("checks", [])
-            if is_value_modified(getattr(obj, key), value):
-                for check in checks:
+            # An unchanged value normally skips its checks, so that resending an object
+            # as-is stays idempotent: `only_creation` must not reject a PUT that echoes
+            # back the owner it was given, nor `check_url_does_not_exists` a reuse that
+            # keeps its own URL. Two cases have no such old value to be idempotent with:
+            #  - a creation, where the "old" value is just the field default. Writing the
+            #    default is still a caller-supplied value and must be validated.
+            #  - an `always_run` check, which validates the resulting state rather than
+            #    the write itself, and so cannot be escaped by leaving a field out or by
+            #    resending it unchanged.
+            modified = is_value_modified(getattr(obj, key), value)
+            for check in info.get("checks", []):
+                if obj._created or modified or getattr(check, "always_run", False):
                     # Pass the API key so error messages match the payload the caller sent.
-                    run_check(check, value, api_key, obj, data)
+                    pending_checks.append((check, value, api_key))
 
             setattr(obj, key, value)
 
-    # Run checks marked with `run_even_if_missing` on fields not in request.
-    # Some checks (like `required_if`) need to run even when their field is absent
-    # from the request, because they validate cross-field constraints based on
-    # other fields in the request (e.g. "page_id is required if body_type is blocs").
+    # Run `always_run` checks on fields absent from the request too. Some checks (like
+    # `required_if`) validate a cross-field constraint on the resulting object rather
+    # than on the value being written (e.g. "page_id is required if body_type is
+    # blocs"), so leaving the field out of the payload must not be a way to escape them.
     for key, _, info in get_fields(obj.__class__):
         api_key = info.get("rename") or key
         if api_key in data:
             continue
-        checks = info.get("checks", [])
-        value = getattr(obj, key, None)
+        for check in info.get("checks", []):
+            if getattr(check, "always_run", False):
+                pending_checks.append((check, getattr(obj, key, None), api_key))
 
-        for check in checks:
-            if not getattr(check, "run_even_if_missing", False):
-                continue
-            run_check(check, value, api_key, obj, data)
+    # Checks run once every field of the payload is written, so that a check reading
+    # another field on `obj` sees its new value whatever the order of the payload keys.
+    for check, value, api_key in pending_checks:
+        run_check(check, value, api_key, obj, data)
 
     return obj
+
+
+def resolve_generic_class(value, generic_key: str, allowed_classes: Iterable, field: str) -> type:
+    """Return the class a generic embedded payload names under `generic_key`.
+
+    The name comes from the client: it must be one of the classes the field accepts,
+    not any class registered with `generate_fields`.
+    """
+    from udata.mongo.engine import db
+
+    allowed = {
+        cls.__name__: cls
+        for cls in (db.resolve_model(c) if isinstance(c, str) else c for c in allowed_classes)
+    }
+    name = value.get(generic_key)
+    if not isinstance(name, str):
+        raise FieldValidationError(
+            message=f"Expected an object with a `{generic_key}` key", field=field
+        )
+    if name not in allowed:
+        raise FieldValidationError(
+            message=f"`{generic_key}` must be one of {sorted(allowed)}", field=field
+        )
+    return allowed[name]
 
 
 def is_value_modified(old_value, new_value) -> bool:
@@ -1190,7 +1365,7 @@ def wrap_primary_key(
         # … but it may be important to check before-hand that the reference point to a correct document.
         return foreign_document.to_dbref()
     else:
-        raise ValueError(
+        raise TypeError(
             f"Unknown ID field type {id_field.__class__} for {document_type} (ID field name is {id_field_name}, value was {value})"
         )
 
@@ -1224,7 +1399,7 @@ def get_fields_with_nested_filters(nested_filters: dict[str, str]) -> dict[str, 
                 }
             )
         else:
-            raise Exception(f"Do not support `nested_filters` without two parts: {key}.")
+            raise ValueError(f"Do not support `nested_filters` without two parts: {key}.")
 
     return results
 
@@ -1270,9 +1445,18 @@ def compute_filter(column: str, field, info, filterable) -> dict:
     if "constraints" not in filterable:
         filterable["constraints"] = []
 
-    if isinstance(field, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField) or (
-        isinstance(field, mongo_fields.ListField)
-        and isinstance(field.field, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField)
+    is_generic_reference = isinstance(
+        field, mongo_fields.GenericReferenceField | mongo_fields.GenericLazyReferenceField
+    )
+    if (
+        isinstance(field, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField)
+        or is_generic_reference
+        or (
+            isinstance(field, mongo_fields.ListField)
+            and isinstance(
+                field.field, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
+            )
+        )
     ):
         filterable["constraints"].append("objectid")
 
@@ -1284,9 +1468,16 @@ def compute_filter(column: str, field, info, filterable) -> dict:
     if field.validation:
         filterable["type"] = validation_to_type(field.validation)
 
-    filterable["choices"] = info.get("choices", None)
-    if hasattr(field, "choices") and field.choices:
-        filterable["choices"] = field.choices
+    if is_generic_reference:
+        # Its `choices` are the referenceable document classes, not values of the parameter.
+        filterable["choices"] = None
+        # Stored as `{_cls, _ref}`, which MongoEngine cannot match on an id alone.
+        if "query" not in filterable:
+            filterable["query"] = lambda query, value: query.generic_in(**{column: value})
+    else:
+        filterable["choices"] = info.get("choices", None)
+        if hasattr(field, "choices") and field.choices:
+            filterable["choices"] = field.choices
 
     return filterable
 
@@ -1300,13 +1491,9 @@ def validation_to_type(validation: Callable) -> Callable:
     In mongo, a field's validation function cannot return anything, so this
     helper wraps the mongo field's validation to return the value if it validated.
     """
-    from mongoengine.errors import ValidationError
 
     def wrapper(value: str) -> str:
-        try:
-            validation(value)
-        except ValidationError:
-            raise
+        validation(value)
         return value
 
     wrapper.__schema__ = {"type": "string", "format": "my-custom-format"}

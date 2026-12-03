@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from kombu import Exchange, Queue
 from tlds import tld_set
 
@@ -6,7 +8,7 @@ from udata.i18n import lazy_gettext as _
 HOUR = 60 * 60
 
 
-class Defaults(object):
+class Defaults:
     DEBUG = False
     TESTING = False
     SEND_MAIL = True
@@ -45,9 +47,7 @@ class Defaults(object):
     CELERY_RESULT_SERIALIZER = "pickle"
     CELERY_ACCEPT_CONTENT = ["pickle", "json"]
     CELERY_WORKER_HIJACK_ROOT_LOGGER = False
-    CELERY_BEAT_SCHEDULER = "udata.tasks.Scheduler"
-    CELERY_MONGODB_SCHEDULER_COLLECTION = "schedules"
-    CELERY_MONGODB_SCHEDULER_CONNECTION_ALIAS = "udata_scheduler"
+    CELERY_BEAT_SCHEDULER = "udata.core.jobs.scheduler.Scheduler"
 
     # Default celery routing
     CELERY_TASK_DEFAULT_QUEUE = "default"
@@ -96,6 +96,9 @@ class Defaults(object):
     SECURITY_CONFIRMABLE = True
     SECURITY_RECOVERABLE = True
     SECURITY_CHANGEABLE = True
+
+    # Flask-Security lowered its default to 2 days in 5.9.0
+    SECURITY_CONFIRM_EMAIL_WITHIN = timedelta(days=5)
 
     SECURITY_PASSWORD_HASH = "bcrypt"
     SECURITY_PASSWORD_NORMALIZE_FORM = "NFKD"
@@ -152,6 +155,7 @@ class Defaults(object):
     SECURITY_TWO_FACTOR = False
     SECURITY_TWO_FACTOR_REQUIRED = False  # Not required by default
     SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN = False
+    SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS = False
     SECURITY_TWO_FACTOR_ENABLED_METHODS = ["authenticator"]
     SECURITY_TOTP_SECRETS = {"1": "the udata totp secret"}
     SECURITY_TOTP_ISSUER = "udata"
@@ -161,6 +165,9 @@ class Defaults(object):
     SECURITY_TWO_FACTOR_RESCUE_MAIL = (
         "no-reply@data.gouv.fr"  # Should be a contact email for account rescue
     )
+    # Make ProConnect ask the agent for a second factor. Agents whose identity provider
+    # offers none are then denied access at ProConnect, without coming back.
+    PROCONNECT_REQUIRE_SECOND_FACTOR = False
 
     # Inactive users settings
     YEARS_OF_INACTIVITY_BEFORE_DELETION = None
@@ -219,10 +226,11 @@ class Defaults(object):
     OAUTH2_REFRESH_TOKEN_GENERATOR = True
     OAUTH2_TOKEN_EXPIRES_IN = {
         "authorization_code": 30 * 24 * HOUR,
-        "implicit": 10 * 24 * HOUR,
-        "password": 30 * 24 * HOUR,
+        "refresh_token": 30 * 24 * HOUR,
         "client_credentials": 30 * 24 * HOUR,
     }
+    # Counted from the expiration of the access token the refresh token came with.
+    OAUTH2_REFRESH_TOKEN_EXPIRES_IN = 30 * 24 * HOUR
     OAUTH2_ALLOW_WILDCARD_IN_REDIRECT_URI = False
 
     MD_ALLOWED_TAGS = [
@@ -293,7 +301,7 @@ class Defaults(object):
         "plaintext",
     ]
 
-    MD_ALLOWED_PROTOCOLS = ["http", "https", "ftp", "ftps"]
+    MD_ALLOWED_PROTOCOLS = ["http", "https", "ftp", "ftps", "mailto"]
 
     # Tags constraints
     TAG_MIN_LENGTH = 3
@@ -345,10 +353,6 @@ class Defaults(object):
 
     HARVEST_ISO19139_XSLT_URL = "https://raw.githubusercontent.com/datagouv/iso-19139-to-dcat-ap/refs/heads/3.x-datagouv/iso-19139-to-dcat-ap.xsl"
 
-    # If set, harvest emit activities associated with this user as actor
-    # It should be a dedicated service account
-    HARVEST_ACTIVITY_USER_ID = None
-
     # S3 connection details
     ###########################################################################
     S3_URL = None
@@ -362,14 +366,6 @@ class Defaults(object):
     # Specific support for inspire:
     # - add inspire keyword during harvest if GEMETE INSPIRE thesaurus is used in DCAT.theme
     INSPIRE_SUPPORT = True
-
-    # Ignore some endpoint from API tracking
-    # By default ignore the 3 most called APIs
-    TRACKING_BLACKLIST = [
-        "api.notifications",
-        "api.check_dataset_resource",
-        "api.avatar",
-    ]
 
     DELETE_ME = True
 
@@ -394,6 +390,7 @@ class Defaults(object):
         # Base
         "csv",
         "txt",
+        "md",
         "json",
         "pdf",
         "xml",
@@ -482,12 +479,13 @@ class Defaults(object):
         "image/webp",
         "text/html",
         "text/calendar",
+        "text/markdown",
         "text/plain",
         "text/xml",
         "text/turtle",
     ]
 
-    # How much time upload chunks are kept before cleanup
+    # How much time upload chunks, and content images nothing shows, are kept before cleanup
     UPLOAD_MAX_RETENTION = 24 * HOUR
 
     # Avatar providers parameters
@@ -587,6 +585,11 @@ class Defaults(object):
     ##################
     TRANSPORT_DATASETS_URL = None
 
+    # Ecologie extras
+    #################
+    # Datasets in this topic get the ecologie:universe extra
+    ECOLOGIE_TOPIC_ID = None
+
     # Schemas parameters
     ####################
     SCHEMA_CATALOG_URL = None
@@ -653,12 +656,43 @@ class Defaults(object):
     TCHAP_ROOM_ID = None
     TCHAP_BOT_TOKEN = None
 
+    # DOI (DataCite) settings
+    ###########################################################################
+    DOI_PREFIX = None
+    DOI_REPO_USER = None
+    DOI_REPO_PASSWORD = None
+    DOI_PLATFORM_URI = None
+
     # Tabular API Dataservice ID
     ###########################################################################
     TABULAR_API_DATASERVICE_ID = None
 
     TABULAR_EXPLORE_URL = None
     TABULAR_ALLOW_REMOTE = True
+    # api-tabular, read by the AI assistant for resource profiles and data.
+    TABULAR_API_URL = None
+
+    # AI assistant settings (see docs/adapting-settings.md)
+    ###########################################################################
+    # The assistant is disabled while AI_BASE_URL is None.
+    AI_BASE_URL = None
+    AI_API_KEY = None
+    # The first one is the default model, the others are offered to the user. `name`: the `id` of
+    # a model listed by `GET /v1/models`, never one of its `aliases`. `label`: the name displayed.
+    AI_MODELS = [
+        {
+            "name": "gpt-oss-120b",
+            "label": "GPT-OSS-120B",
+            "max_output_tokens": 8192,
+            "reasoning_effort": None,
+        },
+        {
+            "name": "mistral-medium-3-5",
+            "label": "Mistral Medium 3.5",
+            "max_output_tokens": 8192,
+            "reasoning_effort": None,
+        },
+    ]
 
     # JSON-LD settings
     ###########################################################################
@@ -667,6 +701,32 @@ class Defaults(object):
     # Metrics settings
     ###########################################################################
     METRICS_API = None
+
+    # Géoplateforme (geopf) integration
+    ###########################################################################
+    GEOPF_API_BASE = "https://data.geopf.fr/api"
+    # Base URL of the cartes.gouv.fr dashboard, used to build fiche URLs.
+    GEOPF_DASHBOARD_BASE = "https://cartes.gouv.fr"
+    # Resource formats eligible for push. Only gpkg is actually processed today
+    # (see udata/geopf/srs.py), so adding a format here without SRS-detection
+    # support for it would just fail at upload time.
+    GEOPF_PUSHABLE_FORMATS = frozenset({"gpkg"})
+    # Maximum size (bytes) of a resource file materialized to disk for a push,
+    # whether downloaded from a remote URL or copied from local storage.
+    GEOPF_MAX_FILE_SIZE = 1_000_000_000  # 1 GB
+    # Per-request timeout (seconds) for calls to the geopf API.
+    GEOPF_REQUEST_TIMEOUT = 120
+    # Max duration (seconds) of an upload-checks or processing poll loop.
+    GEOPF_POLL_TIMEOUT = 1800
+    # OAuth2/OIDC client registration against geopf's Keycloak (sso.geopf.fr, realm geoplateforme).
+    GEOPF_OAUTH_CLIENT_ID = None
+    GEOPF_OAUTH_CLIENT_SECRET = None
+    GEOPF_OAUTH_OPENID_CONF_URL = (
+        "https://sso.geopf.fr/realms/geoplateforme/.well-known/openid-configuration"
+    )
+    GEOPF_OAUTH_SCOPE = "openid"
+    # Fernet key used to encrypt GeopfToken.access_token/refresh_token at rest.
+    GEOPF_TOKEN_ENCRYPTION_KEY = None
 
     # Format families for search filtering
     ###########################################################################
@@ -693,11 +753,11 @@ class Defaults(object):
     DOCUMENTS_FORMATS = frozenset({"pdf", "doc", "docx", "md", "txt", "html", "htm", "rtf", "odt"})
 
 
-class Testing(object):
+class Testing:
     """Sane values for testing. Should be applied as override"""
 
     TESTING = True
-    # related to https://github.com/noirbizarre/flask-restplus/commit/93e412789f1ef8d1d2eab837f15535cf79bd144d#diff-68876137696247abc8c123622c73a11f  # noqa
+    # related to https://github.com/noirbizarre/flask-restplus/commit/93e412789f1ef8d1d2eab837f15535cf79bd144d#diff-68876137696247abc8c123622c73a11f
     # this keeps our legacy tests from failing, we should probably fix the tests instead someday
     PROPAGATE_EXCEPTIONS = False
     SEND_MAIL = False
@@ -716,7 +776,7 @@ class Testing(object):
     CELERYD_HIJACK_ROOT_LOGGER = False
     URLS_ALLOW_LOCAL = True  # Test server URL is local.test
     URLS_RESOLVE_HOSTNAME = False
-    URLS_ALLOWED_TLDS = tld_set | set(["test"])
+    URLS_ALLOWED_TLDS = tld_set | {"test"}
     URLS_ALLOW_PRIVATE = False
     FS_IMAGES_OPTIMIZE = True
     SECURITY_EMAIL_VALIDATOR_ARGS = {
@@ -724,7 +784,6 @@ class Testing(object):
     }  # Disables deliverability for email domain name
     SECURITY_TWO_FACTOR = True  # should be set before security init_app for views to be loaded
     PUBLISH_ON_RESOURCE_EVENTS = False
-    HARVEST_ACTIVITY_USER_ID = None
     CDATA_BASE_URL = None
     SCHEMA_CATALOG_URL = None
     API_TOKEN_SECRET = "test-secret"
@@ -733,6 +792,9 @@ class Testing(object):
     DATASET_HIDDEN_BADGES = []
     ELASTICSEARCH_URL = None
     ELASTICSEARCH_INDEX_BASENAME = "udata-test"
+    AI_BASE_URL = None
+    AI_API_KEY = None
+    TABULAR_API_URL = None
 
 
 class Debug(Defaults):

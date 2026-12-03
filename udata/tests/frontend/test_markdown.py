@@ -11,7 +11,7 @@ parser = html5lib.HTMLParser(tree=html5lib.getTreeBuilder("dom"))
 
 def assert_md_equal(value, expected):
     __tracebackhide__ = True
-    expected = '<div class="markdown">{0}</div>'.format(expected)
+    expected = f'<div class="markdown">{expected}</div>'
     assert value.strip() == expected
 
 
@@ -94,6 +94,7 @@ class MarkdownTest(PytestOnlyAPITestCase):
         [
             ("/", "http://local.test/"),
             ("bar", "http://local.test/bar"),
+            ("http:spam.com", "http://local.test/spam.com"),
             ("/?tag=test&sort=-followers", "http://local.test/?tag=test&sort=-followers"),
         ],
     )
@@ -124,6 +125,14 @@ class MarkdownTest(PytestOnlyAPITestCase):
         el = dom.getElementsByTagName("a")[0]
         assert el.getAttribute("href") == "ftp://random.net"
         assert el.firstChild.data == "foo"
+
+    def test_markdown_linkify_mailto(self, md2dom):
+        """Markdown filter should preserve mailto links"""
+        text = "[mail@domain.com](mailto:mail@domain.com)"
+        dom = md2dom(text)
+        el = dom.getElementsByTagName("a")[0]
+        assert el.getAttribute("href") == "mailto:mail@domain.com"
+        assert el.firstChild.data == "mail@domain.com"
 
     def test_markdown_linkify_relative_with_tooltip(self, app):
         """Markdown filter should transform + add tooltip"""
@@ -352,7 +361,7 @@ class HtmlToMarkdownTest:
 
     def test_parse_basic_html(self):
         text = faker.paragraph()
-        html = "<div>{0}</div>".format(text)
+        html = f"<div>{text}</div>"
 
         assert parse_html(html) == text
 
@@ -367,8 +376,8 @@ class HtmlToMarkdownTest:
 
     def test_parse_html_anchors_with_link_title(self):
         url = "http://somewhere.com/some/path"
-        html = '<a href="{0}">{0}</a>'.format(url)
-        assert parse_html(html) == "<{0}>".format(url)
+        html = f'<a href="{url}">{url}</a>'
+        assert parse_html(html) == f"<{url}>"
 
     def test_parse_html_anchors_with_attribute(self):
         url = "http://somewhere.com/some/path"

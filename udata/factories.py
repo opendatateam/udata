@@ -1,3 +1,4 @@
+import itertools
 from typing import TYPE_CHECKING, TypeVar
 
 import factory
@@ -27,3 +28,33 @@ class DateRangeFactory(ModelFactory):
 
     start = factory.Faker("date_between", start_date="-10y", end_date="-5y")
     end = factory.Faker("date_between", start_date="-5y", end_date="-2y")
+
+
+class HarvestableFactoryMixin(_ModelFactoryBase):
+    class Meta:
+        abstract = True
+
+    _ids = itertools.count()
+
+    @factory.post_generation
+    def remote_id(obj, create, extracted, **kwargs):
+        """Sets `obj.remote_id`. In-memory only.
+
+        If remote_id parameter passed to the factory is:
+        - falsy => attribute not set
+        - True => attribute set to "dataset-0", "dataset-1", ...
+        - string => attribute set to string value (will collide if more than one instance share the same id)
+        - callable(i) => attribute set to returned value (with i a sequence number)
+        """
+        if extracted is True:
+            extracted = lambda i: f"{type(obj).__name__.lower()}-{i}"
+        if callable(extracted):
+            extracted = extracted(next(HarvestableFactoryMixin._ids))
+        if extracted:
+            obj.remote_id = extracted
+
+    @factory.post_generation
+    def record_id(obj, create, extracted, **kwargs):
+        """Sets `obj.record_id`. In-memory only."""
+        if extracted:
+            obj.record_id = extracted

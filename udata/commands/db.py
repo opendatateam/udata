@@ -11,7 +11,7 @@ import click
 import mongoengine
 from bson import DBRef
 
-from udata.commands import cli, cyan, echo, green, magenta, red, white, yellow
+from udata.commands import cli, cyan, echo, exit_with_error, green, magenta, red, white, yellow
 from udata.core.dataset.models import Dataset, Resource
 from udata.db import migrations
 from udata.mongo.document import get_all_models
@@ -25,7 +25,6 @@ log = logging.getLogger(__name__)
 @cli.group("db")
 def grp():
     """Database related operations"""
-    pass
 
 
 def log_status(migration, status):
@@ -46,13 +45,13 @@ def status_label(record):
 def format_output(output, success=True, traceback=None):
     echo("  │")
     for level, msg in output:
-        echo("  │ {0}".format(msg))
+        echo(f"  │ {msg}")
     echo("  │")
     if traceback:
         for tb in traceback.split("\n"):
-            echo("  │ {0}".format(tb))
+            echo(f"  │ {tb}")
     echo("  │")
-    echo("  └──[{0}]".format(green("OK") if success else red("KO")))
+    echo("  └──[{}]".format(green("OK") if success else red("KO")))
     echo("")
 
 
@@ -82,7 +81,12 @@ def migrate(record, dry_run=False):
                 success = False
             else:
                 format_output(output, True)
-    return success
+
+    if not success:
+        # A failed migration holds back every migration after it, so the deployment that ran
+        # this command has to stop: click discards a callback's return value, only an explicit
+        # exit reaches the shell.
+        exit_with_error("Migrations left unapplied, see above", code=1)
 
 
 @grp.command()
@@ -95,9 +99,9 @@ def unrecord(filename):
     """
     removed = migrations.unrecord(filename)
     if removed:
-        echo("Removed migration {}".format(filename))
+        echo(f"Removed migration {filename}")
     else:
-        echo(red("Migration not found {}".format(filename)))
+        echo(red(f"Migration not found {filename}"))
 
 
 @grp.command()
@@ -122,7 +126,7 @@ def info(filename):
 def display_op(op):
     timestamp = white(op["date"].strftime(DATE_FORMAT))
     label = white(op["type"].title()) + " "
-    echo("{label:.<70} [{date}]".format(label=label, date=timestamp))
+    echo(f"{label:.<70} [{timestamp}]")
     format_output(op["output"], success=op["success"], traceback=op.get("traceback"))
 
 
@@ -139,14 +143,18 @@ def check_references(models_to_check=()):
 
     references = []
     for model in get_all_models():
-        if model.__name__ == "Activity":
-            print("Skipping Activity model, scheduled for deprecation")
+        if models_to_check and model.__name__ not in models_to_check:
+            continue
+
+        # This command dereferences every reference of every document, and `activity` is
+        # by far the largest collection (tens of millions of documents against hundreds
+        # of thousands for the next one). Left out of the default sweep for that reason
+        # only — `--models Activity` still runs it.
+        if not models_to_check and model.__name__ == "Activity":
+            print("Skipping Activity model, pass `--models Activity` to inspect it")
             continue
         if model.__name__ == "GeoLevel":
             print("Skipping GeoLevel model, scheduled for deprecation")
-            continue
-
-        if models_to_check and model.__name__ not in models_to_check:
             continue
 
         # find "root" ReferenceField fields
@@ -273,7 +281,7 @@ def check_references(models_to_check=()):
     print("Those references will be inspected:")
     for reference in references:
         print(f"- {reference['repr']}({reference['destination']}) — {reference['type']}")
-    print("")
+    print()
 
     total = 0
     for model, model_references in groupby(references, lambda i: i["model"]):
@@ -461,15 +469,15 @@ def check_duplicate_resources_ids(
         # Filter out meteo france
         if (
             exclude_org
-            and list(info["datasets"])[0].organization
-            and str(list(info["datasets"])[0].organization.id) == exclude_org
+            and next(iter(info["datasets"])).organization
+            and str(next(iter(info["datasets"])).organization.id) == exclude_org
         ):
             continue
 
         # Filter everything except meteo france
         if only_org and (
-            not list(info["datasets"])[0].organization
-            or str(list(info["datasets"])[0].organization.id) != only_org
+            not next(iter(info["datasets"])).organization
+            or str(next(iter(info["datasets"])).organization.id) != only_org
         ):
             continue
 
@@ -478,7 +486,7 @@ def check_duplicate_resources_ids(
         for dataset in info["datasets"]:
             count_datasets += 1
             print(f"\t- Dataset#{dataset.id} {dataset.title}")
-        print("")
+        print()
         for resource in info["resources"]:
             count_resources += 1
             print(

@@ -5,6 +5,8 @@ from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
 
 from udata.api_fields import field
+from udata.auth import admin_permission, current_user
+from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
 from udata.i18n import lazy_gettext as _
@@ -21,15 +23,16 @@ class OwnedQuerySet(UDataQuerySet):
             qs |= Q(owner=owner) | Q(organization=owner)
         return self(qs)
 
-    def visible_by_user(self, user: User, visible_query: Q):
-        """Return EVERYTHING visible to the user."""
-        if user.is_anonymous:
+    def visible_by_current_user(self, visible_query: Q):
+        """Return EVERYTHING visible to the user of the request. What a sysadmin sees depends
+        on the credential they came with, not on the user alone."""
+        if current_user.is_anonymous:
             return self(visible_query)
 
-        if user.sysadmin:
+        if admin_permission.can():
             return self()
 
-        owners = list(user.organizations) + [user.id]
+        owners = list(current_user.organizations) + [current_user.id]
         # We create a new queryset because we want a pristine self._query_obj.
         owned_qs: OwnedQuerySet = self.__class__(self._document, self._collection_obj).owned_by(
             *owners
@@ -53,20 +56,7 @@ def ownership_filter(owner: Organization | User) -> dict:
     }
 
 
-def only_creation(_value, is_update, field, **_kwargs):
-    from udata.auth import admin_permission, current_user
-
-    # Super-admins can modify only creation fields
-    if current_user.is_authenticated and admin_permission:
-        return
-
-    if is_update:
-        raise FieldValidationError(_(f"Cannot modify {field} after creation"), field=field)
-
-
 def check_owner_is_current_user(owner, **_kwargs):
-    from udata.auth import admin_permission, current_user
-
     if (
         current_user.is_authenticated
         and owner
@@ -77,8 +67,12 @@ def check_owner_is_current_user(owner, **_kwargs):
 
 
 def check_organization_is_valid_for_current_user(organization, **_kwargs):
-    from udata.auth import current_user
     from udata.models import Organization
+
+    # An explicit null clears the producer, like `check_owner_is_current_user` above:
+    # there is no organization to look up, let alone to check permissions on.
+    if not organization:
+        return
 
     org = Organization.objects(id=organization.id).first()
     if org is None:
@@ -90,7 +84,7 @@ def check_organization_is_valid_for_current_user(organization, **_kwargs):
         )
 
 
-class Owned(object):
+class Owned:
     """
     A mixin to factorize owning behavior between users and organizations.
     """
@@ -120,35 +114,36 @@ class Owned(object):
         "queryset_class": OwnedQuerySet,
     }
 
+    def validate(self, clean=True):
+        super().validate(clean=clean)
+        # After `clean`, which clears the field the object moves away from: what remains set
+        # on both is a creation, where no field counts as changed. Permissions would read the
+        # organization and listings the owner, each granting a different one.
+        if self.owner and self.organization:
+            raise FieldValidationError(
+                _("An object belongs either to a user or to an organization, not both"),
+                field="organization",
+            )
+
     def clean(self):
         """
         Verify owner consistency and fetch original owner before the new one erase it.
         """
 
         changed_fields = self._get_changed_fields()
-        if "organization" in changed_fields and "owner" in changed_fields:
-            # Ownership changes (org to owner or the other way around) have already been made
+        if "organization" not in changed_fields and "owner" not in changed_fields:
             return
-        if "organization" in changed_fields:
-            if self.owner:
-                # Change from owner to organization
-                self._previous_owner = self.owner
-                self.owner = None
-            else:
-                # Change from org to another
-                # Need to fetch previous value in base
-                original = self.__class__.objects.only("organization").get(pk=self.pk)
-                self._previous_owner = original.organization
-        elif "owner" in changed_fields:
-            if self.organization:
-                # Change from organization to owner
-                self._previous_owner = self.organization
-                self.organization = None
-            else:
-                # Change from owner to another
-                # Need to fetch previous value in base
-                original = self.__class__.objects.only("owner").get(pk=self.pk)
-                self._previous_owner = original.owner
+        # Setting one field moves the object away from the other one. Forms set both at once.
+        if "owner" not in changed_fields:
+            self.owner = None
+        elif "organization" not in changed_fields:
+            self.organization = None
+        original = self.__class__.objects.only("owner", "organization").get(pk=self.pk)
+        previous = original.organization or original.owner
+        # A save nested in a `post_save` receiver sees the same changed fields with the new
+        # owner already in base: it must keep the previous owner found by the outer save.
+        if previous != (self.organization or self.owner):
+            self._previous_owner = previous
 
 
 def owned_post_save(sender, document, **kwargs):
@@ -161,28 +156,11 @@ def owned_post_save(sender, document, **kwargs):
     ``def handler(document, previous)``
     """
     if isinstance(document, Owned) and hasattr(document, "_previous_owner"):
-        Owned.on_owner_change.send(document, previous=document._previous_owner)
+        # Consumed before sending: the instance outlives this save, and a later save of it
+        # (or one nested in a receiver) would otherwise report the same change again.
+        previous = document._previous_owner
+        del document._previous_owner
+        Owned.on_owner_change.send(document, previous=previous)
 
 
 post_save.connect(owned_post_save)
-
-
-def get_responsible_users(owned_obj: Owned, role: str = "admin") -> list[User]:
-    """
-    Get all users responsible for an owned object (owner + org members with role).
-
-    Useful for notifications, permissions, emails, etc.
-
-    Args:
-        owned_obj: An object with owner and organization attributes (from Owned mixin)
-        role: The organization member role to include (default: "admin")
-
-    Returns:
-        List of User objects (owner + org members with specified role)
-    """
-    recipients = []
-    if owned_obj.owner:
-        recipients.append(owned_obj.owner)
-    if owned_obj.organization:
-        recipients.extend([m.user for m in owned_obj.organization.members if m.role == role])
-    return recipients

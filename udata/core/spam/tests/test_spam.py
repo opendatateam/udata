@@ -177,7 +177,7 @@ class SpamTest(APITestCase):
         self.assertTrue(self.has_spam_report(dataset))
 
         report = Report.objects(subject=dataset, reason=REASON_AUTO_SPAM).first()
-        report.dismissed_at = datetime.utcnow()
+        report.dismissed_at = datetime.now(UTC)
         report.save()
 
         dataset.reload()
@@ -260,6 +260,18 @@ class SpamTest(APITestCase):
         user = UserFactory(about="Normal bio", website="https://example.com")
         self.assertFalse(self.has_spam_report(user))
 
+    @pytest.mark.options(SPAM_WORDS=["spam"], SPAM_ALLOWED_LANGS=["fr"])
+    def test_user_website_is_not_a_forbidden_language(self):
+        """langdetect strips URLs before analysing, so a bare URL has nothing left to detect."""
+        user = UserFactory(website="https://example.com/organizations/centre-de-la-propriete")
+        self.assertFalse(self.has_spam_report(user))
+
+    @pytest.mark.options(SPAM_WORDS=["spam"], SPAM_ALLOWED_LANGS=["fr"])
+    def test_text_without_detectable_language_is_not_flagged(self):
+        """A text made of digits only has no language, hence no forbidden one."""
+        dataset = DatasetFactory(title="Titre court", description="1234567890 " * 5)
+        self.assertFalse(self.has_spam_report(dataset))
+
     @pytest.mark.options(SPAM_WORDS=["spam"])
     def test_certified_org_dataset_not_flagged(self):
         org = OrganizationFactory(badges=[OrganizationBadge(kind=CERTIFIED)])
@@ -300,7 +312,7 @@ class SpamTest(APITestCase):
         TCHAP_BOT_TOKEN="token",
     )
     def test_tchap_send_message_builds_matrix_url(self):
-        with patch("udata.notifications.tchap.requests.post") as post:
+        with patch("requests.Session.post") as post:
             send_message.run("hello")
 
         post.assert_called_once()
@@ -316,7 +328,7 @@ class SpamTest(APITestCase):
 
     @pytest.mark.options(TCHAP_HOMESERVER=None, TCHAP_ROOM_ID="!room:example.org")
     def test_tchap_send_message_noop_without_config(self):
-        with patch("udata.notifications.tchap.requests.post") as post:
+        with patch("requests.Session.post") as post:
             send_message.run("hello")
 
         post.assert_not_called()

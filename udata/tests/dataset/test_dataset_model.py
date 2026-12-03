@@ -1,12 +1,13 @@
 import gc
 import logging
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 import requests
 from bson import ObjectId
 from flask import current_app
+from flask_login import login_user
 from mongoengine import ValidationError as MongoEngineValidationError
 from mongoengine import post_save
 from mongoengine.errors import ValidationError
@@ -35,7 +36,13 @@ from udata.core.dataset.factories import (
     ResourceFactory,
     ResourceSchemaMockData,
 )
-from udata.core.dataset.models import HarvestDatasetMetadata, HarvestResourceMetadata
+from udata.core.dataset.models import (
+    HarvestDatasetMetadata,
+    HarvestResourceMetadata,
+    get_dataset_and_resource_by_id,
+    get_dataset_by_resource_id,
+    get_resource,
+)
 from udata.core.followers.signals import on_follow, on_unfollow
 from udata.core.reuse.factories import ReuseFactory, VisibleReuseFactory
 from udata.core.user.factories import UserFactory
@@ -381,7 +388,7 @@ class DatasetModelTest(PytestOnlyDBTestCase):
             description="",
             frequency=UpdateFrequency.DAILY,
             harvest=HarvestDatasetMetadata(
-                modified_at=datetime.now(timezone.utc) - timedelta(hours=1),
+                modified_at=datetime.now(UTC) - timedelta(hours=1),
             ),
         )
         assert dataset.quality["update_frequency"] is True
@@ -509,7 +516,6 @@ class DatasetModelTest(PytestOnlyDBTestCase):
 
     def test_dataset_activities(self, app, mocker):
         # A user must be authenticated for activities to be emitted
-        from flask_login import login_user
 
         user = UserFactory()
 
@@ -552,6 +558,58 @@ class DatasetModelTest(PytestOnlyDBTestCase):
                 dataset.deleted = datetime.now(UTC)
                 dataset.save()
                 mock_deleted.assert_called()
+
+    def test_resource_activities_name_the_resource(self, app):
+        """Every resource activity carries the resource title it had that day.
+
+        Copied rather than looked up on read: a removed resource is gone from the
+        dataset, and a renamed one no longer carries the name it had back then.
+        """
+
+        user = UserFactory()
+        with app.test_request_context():
+            login_user(user)
+
+            dataset = DatasetFactory(owner=user)
+            dataset.add_resource(ResourceFactory(title="Original title"))
+            dataset.reload()
+            resource = dataset.resources[0]
+
+            added = UserAddedResourceToDataset.objects.get(related_to=dataset)
+            assert added.extras == {
+                "resource_id": str(resource.id),
+                "resource_title": "Original title",
+            }
+
+            resource.title = "Renamed"
+            dataset.update_resource(resource)
+            updated = UserUpdatedResource.objects.get(related_to=dataset)
+            assert updated.extras["resource_title"] == "Renamed"
+
+            dataset.remove_resource(resource)
+            removed = UserRemovedResourceFromDataset.objects.get(related_to=dataset)
+            assert removed.extras == {
+                "resource_id": str(resource.id),
+                "resource_title": "Renamed",
+            }
+
+    def test_resource_update_activity_ignores_platform_maintained_fields(self, app):
+        """`last_modified_internal` is rewritten on every update: it is not an edit."""
+
+        user = UserFactory()
+        with app.test_request_context():
+            login_user(user)
+
+            dataset = DatasetFactory(owner=user, resources=[ResourceFactory()])
+            dataset.reload()
+            resource = dataset.resources[0]
+
+            resource.description = "New description"
+            resource.last_modified_internal = datetime.now(UTC)
+            dataset.update_resource(resource)
+
+            activity = UserUpdatedResource.objects.get(related_to=dataset)
+            assert activity.changes == ["description"]
 
     def test_dataset_metrics(self):
         # We need to init metrics module
@@ -658,6 +716,92 @@ class ResourceModelTest(PytestOnlyDBTestCase):
             resource.save()
 
 
+class GetDatasetAndResourceByIdTest(PytestOnlyDBTestCase):
+    def test_found(self):
+        """The resource is picked among several, the dataset comes back without its resources"""
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[ResourceFactory() for _ in range(5)] + [resource])
+
+        found_dataset, found_resource = get_dataset_and_resource_by_id(resource.id)
+
+        assert found_dataset.id == dataset.id
+        assert found_dataset.resources == []
+        assert found_resource.id == resource.id
+
+    def test_ambiguous_id(self, caplog):
+        """A resource id duplicated across datasets resolves to nothing and is reported"""
+        shared_id = uuid4()
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+
+        with caplog.at_level(logging.ERROR, logger="udata.core.dataset.models"):
+            assert get_dataset_and_resource_by_id(shared_id) == (None, None)
+        assert str(shared_id) in caplog.text
+
+
+class GetDatasetByResourceIdTest(PytestOnlyDBTestCase):
+    def test_found(self):
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[resource])
+
+        found = get_dataset_by_resource_id(resource.id)
+
+        assert found.id == dataset.id
+
+    def test_not_found(self):
+        assert get_dataset_by_resource_id(uuid4()) is None
+
+    def test_ambiguous_id(self, caplog):
+        """A resource id duplicated across datasets resolves to nothing and is reported"""
+        shared_id = uuid4()
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+
+        with caplog.at_level(logging.ERROR, logger="udata.core.dataset.models"):
+            assert get_dataset_by_resource_id(shared_id) is None
+        assert str(shared_id) in caplog.text
+
+    def test_exclude_resources(self):
+        """The dataset comes back without its resources, so a heavy dataset isn't fetched whole"""
+        resource = ResourceFactory()
+        dataset = DatasetFactory(resources=[ResourceFactory() for _ in range(5)] + [resource])
+
+        found = get_dataset_by_resource_id(resource.id, exclude_resources=True)
+
+        assert found.id == dataset.id
+        assert found.resources == []
+
+
+class GetResourceTest(PytestOnlyDBTestCase):
+    def test_dataset_resource(self):
+        """The requested resource is picked among the dataset's resources"""
+        resource = ResourceFactory()
+        DatasetFactory(resources=[ResourceFactory() for _ in range(5)] + [resource])
+
+        found = get_resource(resource.id)
+
+        assert found.id == resource.id
+        assert found.title == resource.title
+
+    def test_community_resource(self):
+        com_resource = CommunityResourceFactory()
+
+        assert get_resource(com_resource.id).id == com_resource.id
+
+    def test_not_found(self):
+        assert get_resource(uuid4()) is None
+
+    def test_ambiguous_id(self, caplog):
+        """A resource id duplicated across datasets resolves to nothing and is reported"""
+        shared_id = uuid4()
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+        DatasetFactory(resources=[ResourceFactory(id=shared_id)])
+
+        with caplog.at_level(logging.ERROR, logger="udata.core.dataset.models"):
+            assert get_resource(shared_id) is None
+        assert str(shared_id) in caplog.text
+
+
 class LicenseModelTest(PytestOnlyDBTestCase):
     @pytest.fixture(autouse=True)
     def setUp(self):
@@ -695,7 +839,7 @@ class LicenseModelTest(PytestOnlyDBTestCase):
 
     def test_exact_match_by_id_with_spaces(self):
         license = LicenseFactory()
-        found = License.guess(" {0} ".format(license.id))
+        found = License.guess(f" {license.id} ")
         assert isinstance(found, License)
         assert license.id == found.id
 
@@ -751,7 +895,7 @@ class LicenseModelTest(PytestOnlyDBTestCase):
         assert license.id == found.id
 
     def test_imatch_by_url(self):
-        url = "%s/CAPS.php" % faker.uri()
+        url = f"{faker.uri()}/CAPS.php"
         license = LicenseFactory(url=url)
         found = License.guess(license.url)
         assert isinstance(found, License)
@@ -765,7 +909,7 @@ class LicenseModelTest(PytestOnlyDBTestCase):
         assert license.id == found.id
 
     def test_imatch_by_alternate_url(self):
-        alternate_url = "%s/CAPS.php" % faker.uri()
+        alternate_url = f"{faker.uri()}/CAPS.php"
         license = LicenseFactory(alternate_urls=[alternate_url])
         found = License.guess(alternate_url)
         assert isinstance(found, License)
@@ -792,7 +936,7 @@ class LicenseModelTest(PytestOnlyDBTestCase):
 
     def test_exact_match_by_title_with_spaces(self):
         license = LicenseFactory()
-        found = License.guess(" {0} ".format(license.title))
+        found = License.guess(f" {license.title} ")
         assert isinstance(found, License)
         assert license.id == found.id
 
@@ -824,7 +968,7 @@ class LicenseModelTest(PytestOnlyDBTestCase):
     def test_exact_match_by_alternate_title_with_spaces(self):
         alternate_title = faker.sentence()
         license = LicenseFactory(alternate_titles=[alternate_title])
-        found = License.guess(" {0} ".format(alternate_title))
+        found = License.guess(f" {alternate_title} ")
         assert isinstance(found, License)
         assert license.id == found.id
 
@@ -1010,7 +1154,7 @@ class HarvestMetadataTest(PytestOnlyDBTestCase):
             uri="http://domain.gouv.fr/dataset/uri",
             dct_identifier="http://domain.gouv.fr/dataset/identifier",
             archived_at=datetime.now(UTC),
-            archived="not-on-remote",
+            archived_reason="not-on-remote",
         )
         dataset.harvest = harvest_metadata
         dataset.save()

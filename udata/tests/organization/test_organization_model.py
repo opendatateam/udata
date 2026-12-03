@@ -1,9 +1,11 @@
 from datetime import UTC, datetime
 
 import pytest
+from flask import current_app
 from mongoengine.errors import ValidationError
 
 import udata.core.organization.constants as org_constants
+from udata.core import metrics
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.factories import DatasetFactory, HiddenDatasetFactory
@@ -23,6 +25,8 @@ class OrganizationModelTest(DBTestCase):
     import udata.core.followers.metrics  # noqa
 
     def test_organization_metrics(self):
+        # We need to init metrics module
+        metrics.init_app(current_app)
         # Members count update are in API calls, thus being tested in API dedicated tests
 
         member = Member(user=UserFactory(), role="admin")
@@ -86,6 +90,35 @@ class OrganizationModelTest(DBTestCase):
     def test_organization__url(self):
         with pytest.raises(ValidationError):
             OrganizationFactory(url="not-an-url")
+
+    def test_banner_defaults(self):
+        org = OrganizationFactory()
+        assert org.banner_color is None
+        assert not org.banner_image
+        assert org.banner_image_position == 50
+
+    def test_banner_color_accepts_six_digit_hex(self):
+        org = OrganizationFactory(banner_color="#000091")
+        org.save()
+        org.reload()
+        assert org.banner_color == "#000091"
+
+    def test_banner_color_rejects_other_formats(self):
+        org = OrganizationFactory(banner_color="#000091")
+        for invalid in ("white", "#fff", "#00009100", "000091"):
+            org.banner_color = invalid
+            with pytest.raises(ValidationError):
+                org.save()
+
+    def test_banner_image_position_bounds(self):
+        org = OrganizationFactory(banner_image_position=0)
+        org.save()
+        org.reload()
+        assert org.banner_image_position == 0
+
+        org.banner_image_position = 101
+        with pytest.raises(ValidationError):
+            org.save()
 
 
 class OrganizationBadgeTest(DBTestCase):

@@ -5,6 +5,7 @@ from mongoengine.fields import StringField
 from mongoengine.signals import post_delete, pre_save
 
 from udata.mongo.document import UDataDocument
+from udata.mongo.errors import FieldValidationError
 from udata.utils import is_uuid
 
 from .queryset import UDataQuerySet
@@ -37,7 +38,7 @@ class SlugField(StringField):
         self.separator = separator
         self.follow = follow
         self.instance = None
-        super(SlugField, self).__init__(**kwargs)
+        super().__init__(**kwargs)
 
     def register_signals(self, owner):
         # We register signals handlers here to have a owner reference
@@ -50,12 +51,12 @@ class SlugField(StringField):
     def __get__(self, instance, owner):
         # mongoengine calls this after document initialization
         self.register_signals(owner)
-        return super(SlugField, self).__get__(instance, owner)
+        return super().__get__(instance, owner)
 
     def __set__(self, instance, value):
         # mongoengine calls this on document update
         self.register_signals(instance.__class__)
-        return super(SlugField, self).__set__(instance, value)
+        return super().__set__(instance, value)
 
     def __deepcopy__(self, memo):
         # Fixes no_dereference by avoiding deep copying instance attribute
@@ -77,6 +78,15 @@ class SlugField(StringField):
         return slugify.slugify(
             value, max_length=self.max_length, separator=self.separator, to_lower=self.lower_case
         )
+
+    def from_input(self, value):
+        """
+        Normalize a slug written through the API, before `patch()` compares it with the
+        stored one and runs the field checks on it.
+        """
+        if value is not None and not isinstance(value, str):
+            raise FieldValidationError("Expected a string", field=self.name)
+        return self.slugify(value)
 
     def latest(self, value):
         """
@@ -126,6 +136,30 @@ class SlugFollow(UDataDocument):
     }
 
 
+def conflicting_slug_fields(instance, error):
+    """
+    The slug fields whose unique index rejected a save with the given NotUniqueError.
+
+    MongoEngine replaces pymongo's DuplicateKeyError by its own exception, but Python
+    keeps the original as the exception context, and it names the offending index keys.
+    """
+    duplicate_key_error = error.__cause__ or error.__context__
+    key_pattern = (getattr(duplicate_key_error, "details", None) or {}).get("keyPattern") or {}
+    return [
+        field
+        for field in instance._fields.values()
+        if isinstance(field, SlugField) and field.populate_from and field.db_field in key_pattern
+    ]
+
+
+def reset_slug(instance, field):
+    """
+    Reset a slug to the plain slugified source value, dropping any uniqueness suffix,
+    so that the next `populate_slug` looks for a free suffix again.
+    """
+    setattr(instance, field.db_field, field.slugify(getattr(instance, field.populate_from)))
+
+
 def populate_slug(instance, field):
     """
     Populate a slug field if needed.
@@ -134,7 +168,7 @@ def populate_slug(instance, field):
 
     try:
         previous = instance.__class__.objects.get(id=instance.id)
-    except Exception:
+    except Exception:  # noqa: BLE001 (no stored version to compare the slug with)
         previous = None
 
     # Field value has changed
@@ -184,7 +218,7 @@ def populate_slug(instance, field):
             return [getattr(obj, field.db_field) for obj in qs_suffix]
 
         def trim_base_slug(base_slug, index):
-            slug_overflow = len("{0}-{1}".format(base_slug, index)) - field.max_length
+            slug_overflow = len(f"{base_slug}-{index}") - field.max_length
             if slug_overflow >= 1:
                 base_slug = base_slug[:-slug_overflow]
             return base_slug
@@ -199,14 +233,14 @@ def populate_slug(instance, field):
                 # Find all existing slugs with suffixes
                 if existing_slugs is None or trimmed_slug != base_slug:
                     base_slug = trimmed_slug
-                    existing_slugs = set(sorted(get_existing_slug_suffixes(base_slug)))
-                slug = "{0}-{1}".format(base_slug, index)
+                    existing_slugs = set(get_existing_slug_suffixes(base_slug))
+                slug = f"{base_slug}-{index}"
                 if slug not in existing_slugs:
                     break
                 index += 1
 
         if is_uuid(slug):
-            slug = "{0}-uuid".format(slug)
+            slug = f"{slug}-uuid"
 
     # Track old slugs for this class
     if field.follow and old_slug != slug:

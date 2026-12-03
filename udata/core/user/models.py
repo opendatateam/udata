@@ -1,6 +1,6 @@
 import logging
 from copy import copy
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
@@ -11,6 +11,8 @@ from mongoengine import EmbeddedDocument
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
+    EmbeddedDocumentField,
+    EnumField,
     GenericEmbeddedDocumentField,
     IntField,
     ListField,
@@ -25,12 +27,13 @@ from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.auth.helpers import current_user_is_admin_or_self
 from udata.core import storages
-from udata.core.checks import check_is_email, check_no_urls
-from udata.core.followers.models import Follow
+from udata.core.checks import check_is_email, check_no_urls, only_creation
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
+from udata.core.organization.constants import CERTIFIED
 from udata.core.spam.models import SpamMixin
 from udata.core.storages import avatars, default_image_basename
+from udata.features.notifications.constants import MailCadence
 from udata.frontend.markdown import mdstrip
 from udata.i18n import lazy_gettext as _
 from udata.mongo import db
@@ -43,7 +46,7 @@ from udata.uris import cdata_url
 from . import mails
 from .constants import AVATAR_SIZES, BIGGEST_AVATAR_SIZE
 
-__all__ = ("User", "Role", "datastore")
+__all__ = ("Role", "User", "datastore")
 
 log = logging.getLogger(__name__)
 
@@ -76,34 +79,9 @@ def _visible_email(user):
     return f"***@{domain}"
 
 
-def _email_for_admin_or_self(user):
-    """Return the email only to a sysadmin or to the user themselves, `None` otherwise.
-
-    Stricter than `_visible_email`, which always yields at least a domain: the user API
-    (`/me`, `/users/`, `/users/<id>`) never hands a third party anything at all, whereas
-    `_visible_email` serves the org contexts where members are allowed to reach out.
-    """
-    if current_user_is_admin_or_self():
-        return user.email
-    return None
-
-
-def _visible_login_date(user):
-    if current_user_is_admin_or_self() or _is_org_private_context():
-        return user.current_login_at
-    return None
-
-
-def _visible_password_rotation_demanded(user):
-    if current_user_is_admin_or_self():
-        return user.password_rotation_demanded
-    return None
-
-
-def _visible_password_rotation_performed(user):
-    if current_user_is_admin_or_self():
-        return user.password_rotation_performed
-    return None
+def _admin_or_self(_user) -> bool:
+    """A `visible_if` for the fields only a sysadmin or the user themselves may read."""
+    return current_user_is_admin_or_self()
 
 
 # TODO: use simple text for role
@@ -122,6 +100,27 @@ class UserSettings(EmbeddedDocument):
 
 
 @generate_fields()
+class ProConnectIdentity(EmbeddedDocument):
+    """The ProConnect identity this account signs in with."""
+
+    sub = field(
+        StringField(required=True),
+        description="The ProConnect identifier (`sub`) of the identity",
+    )
+    second_factor = field(
+        BooleanField(default=False),
+        description="Whether the last login with this identity presented a second factor "
+        "held by the agent (key, passkey, authenticator app)",
+    )
+    # A second factor at ProConnect only stands for the udata one once we know whose it
+    # is: seen with the udata 2FA, or as the first second factor of an account without one.
+    verified_at = field(
+        DateTimeField(),
+        description="When this identity was trusted as the account holder's, null until then",
+    )
+
+
+@generate_fields()
 class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     slug = field(
         SlugField(max_length=255, required=True, populate_from="fullname"),
@@ -131,8 +130,16 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     )
     email = field(
         StringField(max_length=255, required=True, unique=True),
-        attribute=_email_for_admin_or_self,
-        checks=[check_is_email],
+        # Stricter than `_visible_email`, which always yields at least a domain: the user
+        # API (`/me`, `/users/`, `/users/<id>`) never hands a third party anything at all,
+        # whereas `_visible_email` serves the org contexts where members may reach out.
+        visible_if=_admin_or_self,
+        # The address is an identity: `Organization.create_invitation` resolves one into
+        # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
+        # the `/change-email` flow carries that proof over, by mailing a token to the new
+        # address. A plain `PUT` would let anyone claim an address they cannot read, while
+        # `confirmed_at` keeps saying it was verified.
+        checks=[check_is_email, only_creation],
     )
     password = StringField()
     # Admin-only writable, handled manually in the admin endpoints.
@@ -186,13 +193,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         DateTimeField(),
         auditable=False,
         readonly=True,
-        attribute=_visible_password_rotation_demanded,
+        visible_if=_admin_or_self,
     )
     password_rotation_performed = field(
         DateTimeField(),
         auditable=False,
         readonly=True,
-        attribute=_visible_password_rotation_performed,
+        visible_if=_admin_or_self,
     )
 
     # The 5 fields below are required for Flask-security when SECURITY_TRACKABLE is True.
@@ -204,7 +211,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         DateTimeField(),
         auditable=False,
         readonly=True,
-        attribute=_visible_login_date,
+        attribute="current_login_at",
+        visible_if=lambda _user: current_user_is_admin_or_self() or _is_org_private_context(),
     )
     current_login_at = DateTimeField()
     last_login_ip = StringField()
@@ -215,13 +223,42 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     tf_primary_method = StringField()
     tf_totp_secret = StringField()
 
-    deleted = DateTimeField()
+    # Written by the ProConnect login (`udata.auth.proconnect`), cleared by `udata user
+    # unset-proconnect`.
+    proconnect = field(
+        EmbeddedDocumentField(ProConnectIdentity),
+        allow_null=True,
+        auditable=False,
+        readonly=True,
+        visible_if=_admin_or_self,
+    )
+
+    deleted = field(
+        DateTimeField(),
+        auditable=False,
+        readonly=True,
+        show_as_ref=True,
+        description="The date the account was deleted, null for a live account",
+    )
     ext = MapField(GenericEmbeddedDocumentField())
     extras = ExtrasField()
 
     # Used to track notification for automatic inactive users deletion
     # when YEARS_OF_INACTIVITY_BEFORE_DELETION is set
     inactive_deletion_notified_at = DateTimeField()
+
+    # How often this user agrees to be mailed about what concerns them. What concerns
+    # them is decided by their `NotificationSetting` rules; this is only the rhythm.
+    mail_cadence = field(
+        EnumField(MailCadence, default=MailCadence.IMMEDIATE, required=True),
+        visible_if=_admin_or_self,
+    )
+    # "Turn everything off": nothing reaches the user but what asks for an action. A
+    # field rather than a rule, so that no rule, however precise, can bring anything back.
+    notifications_paused = field(
+        BooleanField(default=False),
+        visible_if=_admin_or_self,
+    )
 
     before_save = Signal()
     after_save = Signal()
@@ -240,6 +277,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             },
             "-created_at",
             "slug",
+            # Every ProConnect login looks the trusted identity up.
+            {"fields": ["proconnect.sub"], "sparse": True},
         ],
         "ordering": ["-created_at"],
         "auto_create_index_on_save": True,
@@ -273,7 +312,67 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
 
     @property
     def sysadmin(self):
+        """Whether the user holds the role. What the current request may do as one is
+        `admin_permission`: an API key can withhold the role."""
         return self.has_role("admin")
+
+    @property
+    def two_factor_required_by_policy(self) -> bool:
+        """Whether the configuration requires a second factor from this account, set up or not."""
+        config = current_app.config
+        return (
+            config["SECURITY_TWO_FACTOR_REQUIRED"]
+            or (config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin)
+            or (
+                config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]
+                and self.organizations.filter(badges__kind=CERTIFIED).first() is not None
+            )
+        )
+
+    @property
+    def trusted_proconnect_sub(self) -> str | None:
+        """The ProConnect identity trusted as the account holder's, if any."""
+        identity = self.proconnect
+        return identity.sub if identity is not None and identity.verified_at else None
+
+    @property
+    def second_factor_at_proconnect_only(self) -> bool:
+        """Whether the account's only second factor is the one of its trusted ProConnect identity,
+        which a login must then present as a udata one would be."""
+        return self.trusted_proconnect_sub is not None and not self.tf_primary_method
+
+    @property
+    def signs_in_with_proconnect_only(self) -> bool:
+        """Whether the account has no way in but its trusted ProConnect identity: no password to
+        give it back, which a reset only takes reading the mailbox to do."""
+        return not self.password and self.second_factor_at_proconnect_only
+
+    @field(
+        description="Whether this session may drop the password and the udata 2FA of the account",
+        allow_null=True,
+        visible_if=_admin_or_self,
+    )
+    def can_switch_to_proconnect_only(self) -> bool:
+        # Circular import: the ProConnect login imports this model.
+        from udata.auth.proconnect import can_switch_to_proconnect_only
+
+        return not self.signs_in_with_proconnect_only and can_switch_to_proconnect_only(self)
+
+    @field(
+        description="Whether the account can sign in with a password",
+        allow_null=True,
+        visible_if=_admin_or_self,
+    )
+    def has_password(self) -> bool:
+        return bool(self.password)
+
+    @field(
+        description="Whether the account has set up the udata 2FA",
+        allow_null=True,
+        visible_if=_admin_or_self,
+    )
+    def has_two_factor(self) -> bool:
+        return bool(self.tf_primary_method)
 
     def check_tf_required(
         self, tf_setup_methods: list[tuple[str, str]], tf_fresh: bool
@@ -290,13 +389,10 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
         This is called AFTER the user has successfully authenticated.
         """
-        if (
-            current_app.config["SECURITY_TWO_FACTOR_REQUIRED"]
-            or len(tf_setup_methods) > 0
-            or (current_app.config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin)
+        if (self.two_factor_required_by_policy or len(tf_setup_methods) > 0) and (
+            current_app.config["SECURITY_TWO_FACTOR_ALWAYS_VALIDATE"] or not tf_fresh
         ):
-            if current_app.config["SECURITY_TWO_FACTOR_ALWAYS_VALIDATE"] or not tf_fresh:
-                return True, tf_setup_methods
+            return True, tf_setup_methods
         return False, tf_setup_methods
 
     def check_tf_required_setup(self) -> bool:
@@ -308,9 +404,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         definitive answer in the authentication path.
         Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
         """
-        return super().check_tf_required_setup() or (
-            current_app.config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin
-        )
+        return self.two_factor_required_by_policy
 
     def self_web_url(self, **kwargs):
         return cdata_url(f"/users/{self._link_id(**kwargs)}", **kwargs)
@@ -423,14 +517,14 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
                 storage = storages.avatars
                 storage.delete(self.avatar.filename)
                 storage.delete(self.avatar.original)
-                for key, value in self.avatar.thumbnails.items():
+                for value in self.avatar.thumbnails.values():
                     storage.delete(value)
             except FileNotFoundError as e:
                 log.error(f"File not found while deleting user #{self.id} avatar: {e}")
 
         copied_user = copy(self)
-        self.email = "{}@deleted".format(self.id)
-        self.slug = "deleted-{}".format(self.id)
+        self.email = f"{self.id}@deleted"
+        self.slug = f"deleted-{self.id}"
         self.password = None
         self.active = False
         self.first_name = "DELETED"
@@ -444,14 +538,25 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         self.save()
         from udata.core.api_token.models import ApiToken
 
-        ApiToken.objects(user=self, revoked_at=None).update(
-            set__revoked_at=datetime.now(timezone.utc)
-        )
+        ApiToken.objects(user=self, revoked_at=None).update(set__revoked_at=datetime.now(UTC))
+        from udata.geopf.auth import revoke_token
+        from udata.geopf.models import GeopfToken
+
+        geopf_token = GeopfToken.objects(user=self).first()
+        if geopf_token:
+            revoke_token(geopf_token)
+            geopf_token.delete()
         for organization in self.organizations:
             organization.members = [
                 member for member in organization.members if member.user != self
             ]
             organization.save()
+        # A deleted account must not leave pending requests or invitations behind in organizations.
+        from udata.core.organization.models import Organization
+
+        Organization.objects(requests__user=self).update(
+            __raw__={"$pull": {"requests": {"user": self.id, "status": "pending"}}}
+        )
         if delete_comments:
             from udata.core.discussions.models import Discussion
 
@@ -465,6 +570,11 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
                     if message.posted_by == self:
                         message.content = "DELETED"
                 discussion.save()
+        from udata.core.assistant.models import AssistantConversation
+
+        AssistantConversation.objects(user=self).delete()
+        from udata.models import Follow  # Circular imports.
+
         Follow.objects(follower=self).delete()
         Follow.objects(following=self).delete()
         # Remove related notifications
@@ -527,7 +637,7 @@ datastore = MongoEngineUserDatastore(db, User, Role)
 #
 # `email` is declared here rather than reused from `__read_fields__` because the two
 # obey different rules: `_visible_email` grants org members a partial address, while the
-# user API hands third parties nothing (see `_email_for_admin_or_self`).
+# user API hands third parties nothing (see `User.email`).
 user_with_email_ref_fields = api.inherit(
     "UserReferenceWithEmail",
     User.__ref_fields__,
@@ -548,31 +658,53 @@ post_save.connect(SpamMixin.post_save, sender=User)
 
 
 def match_email_invitations(sender, **kwargs):
-    """Match pending email invitations when user registers."""
+    """Link pending email invitations to the user owning their address.
+
+    Runs on registration and on email change, keeping a single pending entry per organization.
+    An organization the user already belongs to, or is already invited to, keeps that state: the
+    email invitation is dropped. A pending request gives way to the invitation instead, since the
+    invitation carries the role and assignments an admin chose.
+    """
     from udata.core.organization.models import Organization
-    from udata.core.organization.notifications import _create_membership_notification
+    from udata.core.organization.notifications import MembershipInvitationMatched
+    from udata.features.notifications.constants import NotificationType
+    from udata.features.notifications.models import Notification
 
     user = sender
+    email = user.email.lower()
     for org in Organization.objects(
-        requests__kind="invitation", requests__email=user.email.lower(), requests__status="pending"
+        requests__match={"kind": "invitation", "email": email, "status": "pending"}
     ):
-        modified = False
-        matched_requests = []
-        for req in org.requests:
-            if (
-                req.kind == "invitation"
-                and req.email
-                and req.email.lower() == user.email.lower()
-                and req.status == "pending"
-            ):
-                req.user = user
-                req.email = None
-                modified = True
-                matched_requests.append(req)
-        if modified:
+        pending = org.pending_request(user)
+        matched_requests = [
+            r for r in org.pending_requests if r.kind == "invitation" and r.email == email
+        ]
+        if org.is_member(user) or (pending is not None and pending.kind == "invitation"):
+            matched_ids = {r.id for r in matched_requests}
+            org.requests = [r for r in org.requests if r.id not in matched_ids]
             org.save()
-            for req in matched_requests:
-                _create_membership_notification(req, org, user)
+            continue
+        if pending is not None:
+            org.requests = [r for r in org.requests if r.id != pending.id]
+            Notification.objects(
+                type=NotificationType.ORGANIZATION_MEMBERSHIP_REQUESTED,
+                details__request_organization=org,
+                details__request_user=user,
+                handled_at=None,
+            ).mark_handled()
+        for req in matched_requests:
+            req.user = user
+            req.email = None
+        org.save()
+        for req in matched_requests:
+            MembershipInvitationMatched(org, req).dispatch()
 
 
 User.on_create.connect(match_email_invitations)
+
+
+@User.on_update.connect
+def match_email_invitations_on_email_change(user, **kwargs):
+    # Covers `/change-email` as well as sysadmins editing an address through the API.
+    if "email" in user._get_changed_fields():
+        match_email_invitations(user)

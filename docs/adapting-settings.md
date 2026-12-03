@@ -38,9 +38,10 @@ A secret key used as salt for cryptographic parts.
 
 ### API_TOKEN_SECRET
 
-A secret key used for HMAC-SHA256 hashing of API tokens.
+A secret key used for HMAC-SHA256 hashing of API tokens, OAuth2 tokens and OAuth2 client secrets.
 **You must specify your own secure key, different from `SECRET_KEY`**.
-The app refuses to start without it.
+The app refuses to start without it. Changing it voids all of them: every API token, every
+OAuth2 token, and every OAuth2 client with a secret, which then has to be created again.
 
 ### SITE_ID
 
@@ -50,29 +51,10 @@ The site identifier. It is used to attached some database configuration, metrics
 
 ### ALLOWED_RESOURCES_EXTENSIONS
 
-**default**:
-```python
-[
-    # Base
-    'csv', 'txt', 'json', 'pdf', 'xml', 'rdf', 'rtf', 'xsd',
-    # OpenOffice
-    'ods', 'odt', 'odp', 'odg',
-    # Microsoft Office
-    'xls', 'xlsx', 'doc', 'docx', 'pps', 'ppt',
-    # Archives
-    'tar', 'gz', 'tgz', 'rar', 'zip', '7z', 'xz', 'bz2',
-    # Images
-    'jpeg', 'jpg', 'jpe', 'gif', 'png', 'dwg', 'svg', 'tiff', 'ecw', 'svgz', 'jp2',
-    # Geo
-    'shp', 'kml', 'kmz', 'gpx', 'shx', 'ovr', 'geojson',
-    # Meteorology
-    'grib2',
-    # Misc
-    'dbf', 'prj', 'sql', 'epub', 'sbn', 'sbx', 'cpg', 'lyr', 'owl',
-]
-```
+**default**: see `ALLOWED_RESOURCES_EXTENSIONS` in [`udata/settings.py`](https://github.com/opendatateam/udata/blob/main/udata/settings.py)
 
 This is the allowed resources extensions list that user can upload.
+The list effectively allowed by a running instance is returned by `GET /api/1/datasets/extensions/`.
 
 ### PREVIEW_MODE
 
@@ -94,7 +76,7 @@ The id of an existing user which will post a comment when a dataset is archived.
 
 **default**: `_('This dataset has been archived')`
 
-The title of the comment optionaly posted when a dataset is archived.
+The title of the comment optionally posted when a dataset is archived.
 NB: the content of the comment is located in `udata/templates/comments/dataset_archived.txt`.
 
 
@@ -119,7 +101,7 @@ Whether or not to allow private URLs (private IPs...) submission
 **default**: `False`
 
 Whether or not to allow local URLs (localhost...) submission.
-When developping you might need to set this to `True`.
+When developing you might need to set this to `True`.
 
 ### URLS_RESOLVE_HOSTNAME
 
@@ -150,7 +132,7 @@ When using udata on an intranet, you might want to add your own custom TLDs:
 ```python
 from udata.settings import Defaults
 
-URLS_ALLOWED_TLDS = Defaults.URLS_ALLOWED_TLDS + set(['custom', 'company'])
+URLS_ALLOWED_TLDS = Defaults.URLS_ALLOWED_TLDS + set(["custom", "company"])
 ```
 
 ### EXPORT_CSV_MODELS
@@ -187,7 +169,7 @@ If not specified, mongo full text search is used as a fallback.
 
 Ex:
 ```python
-ELASTICSEARCH_URL = 'http://localhost:9200'
+ELASTICSEARCH_URL = "http://localhost:9200"
 ```
 
 Before running the application, initialize the Elasticsearch indices:
@@ -242,7 +224,7 @@ for more details.
 Authentication is also supported in the URL:
 
 ```python
-MONGODB_HOST = 'mongodb://<user>:<password>@<host>:<port>/<database>'
+MONGODB_HOST = "mongodb://<user>:<password>@<host>:<port>/<database>"
 ```
 
 ### MONGODB_HOST_TEST
@@ -253,28 +235,28 @@ An optional alternative mongo database used for testing.
 
 ## Celery options
 
-By default, udata is configured to use Redis as Celery backend and a customized MongoDB scheduler.
+By default, udata is configured to use Redis as Celery backend and a scheduler running the
+jobs managed through the API (`PeriodicTask`).
 
 The defaults are:
 
 ```python
-CELERY_BROKER_URL = 'redis://localhost:6379'
+CELERY_BROKER_URL = "redis://localhost:6379"
 CELERY_BROKER_TRANSPORT_OPTIONS = {
-    'fanout_prefix': True,
-    'fanout_patterns': True,
+    "fanout_prefix": True,
+    "fanout_patterns": True,
 }
-CELERY_RESULT_BACKEND = 'redis://localhost:6379'
-CELERY_ACCEPT_CONTENT = ['pickle', 'json']
+CELERY_RESULT_BACKEND = "redis://localhost:6379"
+CELERY_ACCEPT_CONTENT = ["pickle", "json"]
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
-CELERY_BEAT_SCHEDULER = 'udata.tasks.Scheduler'
-CELERY_MONGODB_SCHEDULER_COLLECTION = "schedules"
+CELERY_BEAT_SCHEDULER = "udata.core.jobs.scheduler.Scheduler"
 ```
 
 Authentication is supported on Redis:
 
 ```python
-CELERY_RESULT_BACKEND = 'redis://u:<password>@<host>:<port>'
-CELERY_BROKER_URL = 'redis://u:<password>@<host>:<port>'
+CELERY_RESULT_BACKEND = "redis://u:<password>@<host>:<port>"
+CELERY_BROKER_URL = "redis://u:<password>@<host>:<port>"
 ```
 
 You can see the full list of Celery options in the [Celery official documentation][celery-doc].
@@ -308,15 +290,24 @@ The full option list is available in
 
 **default**:
 ```python
-    {
-        'authorization_code': 10 * 24 * HOUR,
-        'implicit': 10 * 24 * HOUR,
-        'password': 10 * 24 * HOUR,
-        'client_credentials': 10 * 24 * HOUR
-    }
+{
+    "authorization_code": 30 * 24 * HOUR,
+    "refresh_token": 30 * 24 * HOUR,
+    "client_credentials": 30 * 24 * HOUR,
+}
 ```
 
-The OAuth2 token duration.
+The OAuth2 access token duration, per grant type. A grant type missing from this dict falls
+back to Authlib's own defaults: 10 days for `authorization_code`, `password` and
+`client_credentials`, one hour for anything else, `refresh_token` included.
+
+### OAUTH2_REFRESH_TOKEN_EXPIRES_IN
+
+**default**: `30 * 24 * HOUR`
+
+How long, in seconds, a refresh token stays usable once the access token it came with has
+expired. With the default values, an application can refresh a token up to 60 days after it was
+issued.
 
 ## Flask-Security options
 
@@ -506,26 +497,26 @@ Enables the app's read only mode.
 **default**:
 ```python
 [
-    'OrganizationListAPI.post',
-    'MembershipRequestAPI.post',
-    'MemberAPI.post',
-    'ReuseListAPI.post',
-    'DatasetListAPI.post',
-    'ResourcesAPI.post',
-    'UploadNewDatasetResource.post',
-    'UploadDatasetResource.post',
-    'CommunityResourcesAPI.post',
-    'UploadNewCommunityResources.post',
-    'ReuploadCommunityResource.post',
-    'DiscussionAPI.post',
-    'DiscussionsAPI.post',
-    'SourcesAPI.post',
-    'PreviewSourceConfigAPI.post',
-    'FollowAPI.post',
-    'ContactPointsListAPI.post',
-    'DataservicesAPI.post',
-    'TopicsAPI.post',
-    'TransferRequestsAPI.post',
+    "OrganizationListAPI.post",
+    "MembershipRequestAPI.post",
+    "MemberAPI.post",
+    "ReuseListAPI.post",
+    "DatasetListAPI.post",
+    "ResourcesAPI.post",
+    "UploadNewDatasetResource.post",
+    "UploadDatasetResource.post",
+    "CommunityResourcesAPI.post",
+    "UploadNewCommunityResources.post",
+    "ReuploadCommunityResource.post",
+    "DiscussionAPI.post",
+    "DiscussionsAPI.post",
+    "SourcesAPI.post",
+    "PreviewSourceConfigAPI.post",
+    "FollowAPI.post",
+    "ContactPointsListAPI.post",
+    "DataservicesAPI.post",
+    "TopicsAPI.post",
+    "TransferRequestsAPI.post",
 ]
 ```
 
@@ -539,6 +530,65 @@ List of API's endpoints to block when `READ_ONLY_MODE` is set to `True`. Endpoin
 
 List of datasets slugs to query to fill the fixture file.
 
+## AI assistant
+
+The chart assistant (`POST /api/1/assistant/chat/`) talks to an OpenAI-compatible provider, such as [Albert](https://albert.sites.beta.gouv.fr/), and reads resource data from [api-tabular](https://github.com/datagouv/api-tabular).
+
+!!! warning
+    Each answer is streamed by the API worker that received it, from a background thread. A turn is cut after 120 seconds, but an api-tabular request running at that moment finishes first: each one can take 30 seconds and a tool can chain several, so a worker can be held for about four minutes in the worst case. Before enabling the assistant:
+
+    * size the API workers for the expected concurrent conversations: with the 5 uWSGI processes of the [installation guide](installation.md), five conversations at once leave no worker for the rest of the API;
+    * enable threads in uWSGI (`enable-threads = true`);
+    * raise the proxy read timeout to about 300 seconds (`uwsgi_read_timeout` or `proxy_read_timeout` with nginx, 60 seconds by default): a turn can stay silent while the model reasons or api-tabular answers, and the timeout message comes at its end.
+
+### AI_BASE_URL
+
+**default**: `None`
+
+Base URL of the OpenAI-compatible provider API (ex: `https://albert.api.etalab.gouv.fr/v1`). The assistant is disabled, and its chat endpoint answers `503`, while it is `None`.
+
+### AI_API_KEY
+
+**default**: `None`
+
+API key sent to the provider. The chat endpoint answers `503` when `AI_BASE_URL` is set without it.
+
+### AI_MODELS
+
+**default**:
+
+```python
+[
+    {
+        "name": "gpt-oss-120b",
+        "label": "GPT-OSS-120B",
+        "max_output_tokens": 8192,
+        "reasoning_effort": None,
+    },
+    {
+        "name": "mistral-medium-3-5",
+        "label": "Mistral Medium 3.5",
+        "max_output_tokens": 8192,
+        "reasoning_effort": None,
+    },
+]
+```
+
+Provider models offered to the user in the assistant, listed by `GET /api/1/assistant/models/` whatever the other settings. The first one is the default model. The chat endpoint answers `503` when the list is empty. Each model is a dict:
+
+* `name` (required): name of the provider model. With Albert, use the `id` of a model listed by `GET /v1/models`, never one of its `aliases`: Albert renames aliases without notice.
+* `label`: name displayed to the user. Missing, the `name` is displayed.
+* `max_output_tokens`: bound on the tokens of each model response, reasoning included. Missing or `None` keeps the provider default.
+* `reasoning_effort`: reasoning effort sent to the provider (`openai_reasoning_effort`). Missing or `None` keeps the provider default; `"none"` disables reasoning on models that would otherwise stream it.
+
+A conversation keeps the model it started with, by its `name`: reordering the list changes the default model of new conversations only. A conversation whose model is renamed or removed can no longer continue: the chat endpoint answers `409` and the user starts a new one.
+
+### TABULAR_API_URL
+
+**default**: `None`
+
+Base URL of the api-tabular service (ex: `https://tabular-api.data.gouv.fr`), from which the assistant reads resource profiles and data. Without it, the assistant answers that the tabular service is unavailable.
+
 ## Example configuration file
 
 Here a sample configuration file:
@@ -547,17 +597,17 @@ Here a sample configuration file:
 DEBUG = True
 SEND_MAIL = False
 
-SECRET_KEY = 'A unique secret key'
-API_TOKEN_SECRET = 'A different unique secret key'
+SECRET_KEY = "A unique secret key"
+API_TOKEN_SECRET = "A different unique secret key"
 
-SERVER_NAME = 'www.data.dev'
+SERVER_NAME = "www.data.dev"
 
-DEFAULT_LANGUAGE = 'fr'
-SITE_ID = 'www.data.dev'
-SITE_TITLE = 'data.dev'
+DEFAULT_LANGUAGE = "fr"
+SITE_ID = "www.data.dev"
+SITE_TITLE = "data.dev"
 
-FS_PREFIX = '/s'
-FS_ROOT = '/srv/http/www.data.dev/fs'
+FS_PREFIX = "/s"
+FS_ROOT = "/srv/http/www.data.dev/fs"
 ```
 
 [celery-doc]: http://docs.celeryproject.org/en/latest/userguide/configuration.html

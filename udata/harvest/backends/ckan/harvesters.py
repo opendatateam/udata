@@ -6,17 +6,18 @@ from uuid import UUID
 
 from dateutil.parser import ParserError
 from mongoengine import Q
+from typing_extensions import override
 
 from udata import uris
 from udata.core.dataset.constants import UpdateFrequency
-from udata.core.dataset.models import HarvestDatasetMetadata, HarvestResourceMetadata
+from udata.core.dataset.models import Dataset, HarvestResourceMetadata
 from udata.core.dataset.rdf import frequency_from_rdf
 from udata.frontend.markdown import parse_html
 from udata.harvest.backends.base import BaseBackend, HarvestFilter
 from udata.harvest.exceptions import HarvestException, HarvestSkipException
 from udata.harvest.models import HarvestItem
 from udata.i18n import lazy_gettext as _
-from udata.models import Dataset, GeoZone, License, Resource, SpatialCoverage
+from udata.models import GeoZone, License, Resource, SpatialCoverage
 from udata.mongo.datetime_fields import DateRange
 from udata.utils import daterange_end, daterange_start, get_by
 
@@ -63,18 +64,18 @@ class CkanBackend(BaseBackend):
     schema = ckan_schema
 
     def get_headers(self):
-        headers = super(CkanBackend, self).get_headers()
+        headers = super().get_headers()
         headers["content-type"] = "application/json"
         if self.config.get("apikey"):
             headers["Authorization"] = self.config["apikey"]
         return headers
 
     def action_url(self, endpoint):
-        path = "/".join(["api/3/action", endpoint])
+        path = f"api/3/action/{endpoint}"
         return urljoin(self.source.url, path)
 
     def dataset_url(self, name):
-        path = "/".join(["dataset", name])
+        path = f"dataset/{name}"
         return urljoin(self.source.url, path)
 
     def get_action(self, endpoint, fix=False, **kwargs):
@@ -108,7 +109,7 @@ class CkanBackend(BaseBackend):
                 raise HarvestException(msg)
 
         elif mime_type == "text/html":  # Standard html error page
-            raise HarvestException("Unknown Error: {} returned HTML".format(url))
+            raise HarvestException(f"Unknown Error: {url} returned HTML")
         else:
             # If it's not HTML, CKAN respond with raw quoted text
             msg = response.text.strip('"')
@@ -119,6 +120,7 @@ class CkanBackend(BaseBackend):
         response = self.get(url)
         return response.json()
 
+    @override
     def inner_harvest(self):
         """List all datasets for a given ..."""
         fix = False  # Fix should be True for CKAN < '1.8'
@@ -145,12 +147,10 @@ class CkanBackend(BaseBackend):
 
         for name in names:
             # We use `name` as `remote_id` for now, we'll be replace at the beginning of the process
-            self.process_dataset(name)
-            if self.has_reached_max_items():
-                return
+            self.process_item(name, self.process_dataset)
 
-    def inner_process_dataset(self, item: HarvestItem):
-        response = self.get_action("package_show", id=item.remote_id)
+    def process_dataset(self, harvest_item: HarvestItem) -> Dataset:
+        response = self.get_action("package_show", id=harvest_item.remote_id)
 
         result = response["result"]
         # DKAN returns a list where CKAN returns an object
@@ -160,7 +160,7 @@ class CkanBackend(BaseBackend):
 
         # Replace the `remote_id` from `name` to `id`.
         if result.get("id"):
-            item.remote_id = result["id"]
+            harvest_item.remote_id = result["id"]
 
         data = self.validate(result, self.schema)
 
@@ -168,10 +168,7 @@ class CkanBackend(BaseBackend):
         if not len(data.get("resources", [])):
             raise HarvestSkipException(f"Dataset {data['name']} has no record")
 
-        dataset = self.get_dataset(item.remote_id)
-
-        if not dataset.harvest:
-            dataset.harvest = HarvestDatasetMetadata()
+        dataset = self.get_item(harvest_item.remote_id, Dataset)
 
         # Core attributes
         if not dataset.slug:
@@ -296,6 +293,12 @@ class CkanBackend(BaseBackend):
             resource.description = parse_html(res.get("description"))
             resource.url = res["url"]
             resource.filetype = "remote"
+            if resource.fs_filename:
+                # The source wins over a file uploaded onto the harvested resource: it
+                # becomes a link again, and its file is deleted once the dataset is saved.
+                resource.fs_filename = None
+                resource.checksum = None
+                resource.filesize = None
             resource.format = res.get("format")
             resource.mime = res.get("mimetype")
             resource.hash = res.get("hash")

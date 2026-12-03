@@ -2,14 +2,17 @@ from datetime import date, datetime
 
 from blinker import Signal
 from mongoengine import EmbeddedDocument
+from mongoengine.errors import ValidationError
 from mongoengine.fields import EmbeddedDocumentField, ListField, ReferenceField, StringField
 from mongoengine.signals import post_save
 
 from udata.api_fields import field
 from udata.auth import login_user
-from udata.core.activity.models import Activity, Auditable
+from udata.core.activity.models import Activity
+from udata.core.auditable import Auditable
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import UserFactory
+from udata.harvest.tests.factories import HarvestSourceFactory
 from udata.mongo.datetime_fields import DateField, DateRange
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.taglist_field import TagListField
@@ -95,6 +98,17 @@ class ActivityTest(APITestCase):
         for activity in activities:
             self.assertIsInstance(activity, FakeActivity)
 
+    def test_actor_can_be_something_else_than_a_user(self):
+        """An activity is not necessarily the doing of a person."""
+        source = HarvestSourceFactory()
+        activity = FakeActivity.objects.create(actor=source, related_to=self.fake)
+
+        assert Activity.objects.get(id=activity.id).actor == source
+
+    def test_actor_cannot_be_an_arbitrary_document(self):
+        with self.assertRaises(ValidationError):
+            FakeActivity.objects.create(actor=self.fake, related_to=self.fake)
+
     def check_emitted(self, sender, activity):
         self.assertEqual(sender, FakeActivity)
         self.assertIsInstance(activity, FakeActivity)
@@ -121,6 +135,14 @@ class ActivityTest(APITestCase):
 
         self.assertEqual(Activity.objects(related_to=self.fake).count(), 1)
         self.assertEqual(Activity.objects(actor=self.user).count(), 1)
+
+    def test_emit_without_anyone_to_attribute_it_to_records_nothing(self):
+        """E.g. a command or a task changing an object outside of a request."""
+        self.logout()
+
+        FakeActivity.emit(self.fake)
+
+        assert Activity.objects(related_to=self.fake).count() == 0
 
 
 class AuditableTest(APITestCase):
