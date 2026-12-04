@@ -12,7 +12,9 @@ from mongoengine.fields import (
     DateTimeField,
     DictField,
     EmbeddedDocumentField,
+    EmbeddedDocumentListField,
     FloatField,
+    GenericEmbeddedDocumentField,
     IntField,
     ListField,
     ReferenceField,
@@ -416,6 +418,31 @@ class FakeWithFilteredList(Document):
     @property
     def visible_embeddeds(self) -> list[FakeEmbedded]:
         return [embedded for embedded in self.embeddeds if embedded.status == "active"]
+
+
+@generate_fields()
+class FakeShape(EmbeddedDocument):
+    meta = {"allow_inheritance": True}
+
+
+@generate_fields(api_name="Circle")
+class FakeCircleShape(FakeShape):
+    radius = field(IntField())
+
+
+@generate_fields()
+class FakeSquareShape(FakeShape):
+    side = field(IntField())
+
+
+@generate_fields()
+class FakeWithGenericShapes(Document):
+    shape = field(
+        GenericEmbeddedDocumentField(choices=[FakeCircleShape, FakeSquareShape]), generic=True
+    )
+    shapes = field(EmbeddedDocumentListField(FakeShape), generic=True)
+
+    meta = {"collection": "fake_with_generic_shapes_api_fields"}
 
 
 class IndexParserTest(PytestOnlyDBTestCase):
@@ -974,3 +1001,181 @@ class ListAttributeFieldTest(PytestOnlyDBTestCase):
         with app.test_request_context("/"):
             things = marshal(obj, FakeWithUntypedList.__read_fields__)["things"]
         assert things == ["a string", 42, {"a-key": "a-value"}]
+
+
+class GenericApiNameTest(PytestOnlyDBTestCase):
+    def test_a_choice_reads_under_its_api_name(self, app) -> None:
+        obj = FakeWithGenericShapes(shape=FakeCircleShape(radius=2))
+        with app.test_request_context("/"):
+            data = marshal(obj, FakeWithGenericShapes.__read_fields__)
+        assert data["shape"] == {"class": "Circle", "radius": 2}
+        assert obj.to_mongo()["shape"]["_cls"] == "FakeCircleShape"
+
+    def test_a_choice_without_api_name_reads_under_its_class_name(self, app) -> None:
+        obj = FakeWithGenericShapes(shape=FakeSquareShape(side=3))
+        with app.test_request_context("/"):
+            data = marshal(obj, FakeWithGenericShapes.__read_fields__)
+        assert data["shape"] == {"class": "FakeSquareShape", "side": 3}
+
+    def test_a_choice_is_written_by_its_api_name(self) -> None:
+        obj = patch(FakeWithGenericShapes(), {"shape": {"class": "Circle", "radius": 4}})
+        assert isinstance(obj.shape, FakeCircleShape)
+        assert obj.shape.radius == 4
+
+    def test_the_mongo_class_name_of_a_named_choice_is_refused(self) -> None:
+        with pytest.raises(FieldValidationError, match="Circle"):
+            patch(FakeWithGenericShapes(), {"shape": {"class": "FakeCircleShape", "radius": 4}})
+
+    def test_an_unknown_name_is_refused(self) -> None:
+        with pytest.raises(FieldValidationError, match="must be one of"):
+            patch(FakeWithGenericShapes(), {"shape": {"class": "Triangle"}})
+
+    def test_a_generic_list_reads_and_writes_by_api_name(self, app) -> None:
+        obj = patch(
+            FakeWithGenericShapes(),
+            {"shapes": [{"class": "Circle", "radius": 1}, {"class": "FakeSquareShape", "side": 2}]},
+        )
+        assert [type(shape) for shape in obj.shapes] == [FakeCircleShape, FakeSquareShape]
+        with app.test_request_context("/"):
+            data = marshal(obj, FakeWithGenericShapes.__read_fields__)
+        assert [shape["class"] for shape in data["shapes"]] == ["Circle", "FakeSquareShape"]
+
+    def test_a_generic_list_refuses_the_mongo_class_name_of_a_named_choice(self) -> None:
+        with pytest.raises(FieldValidationError, match="must be one of"):
+            patch(FakeWithGenericShapes(), {"shapes": [{"class": "FakeCircleShape"}]})
+
+    def test_two_choices_with_the_same_api_name_raise_at_decoration(self) -> None:
+        @generate_fields(api_name="Dot")
+        class FakeDot(EmbeddedDocument):
+            pass
+
+        @generate_fields(api_name="Dot")
+        class FakePoint(EmbeddedDocument):
+            pass
+
+        with pytest.raises(ValueError, match="Dot"):
+
+            @generate_fields()
+            class FakeWithDuplicateChoices(Document):
+                shape = field(
+                    GenericEmbeddedDocumentField(choices=[FakeDot, FakePoint]),
+                    generic=True,
+                )
+
+    def test_an_api_name_taken_by_a_choice_class_name_raises_at_decoration(self) -> None:
+        @generate_fields(api_name="FakeSquareShape")
+        class FakeLookalike(EmbeddedDocument):
+            pass
+
+        with pytest.raises(ValueError, match="FakeSquareShape"):
+
+            @generate_fields()
+            class FakeWithLookalikeChoices(Document):
+                shape = field(
+                    GenericEmbeddedDocumentField(choices=[FakeSquareShape, FakeLookalike]),
+                    generic=True,
+                )
+
+    def test_a_subclass_taking_a_sibling_api_name_raises_at_its_decoration(self) -> None:
+        """The subclasses of a generic list may be declared after the field that lists them."""
+
+        @generate_fields()
+        class FakeTile(EmbeddedDocument):
+            meta = {"allow_inheritance": True}
+
+        @generate_fields()
+        class FakeWithTiles(Document):
+            tiles = field(EmbeddedDocumentListField(FakeTile), generic=True)
+
+        @generate_fields(api_name="Tile")
+        class FakeRedTile(FakeTile):
+            pass
+
+        with pytest.raises(ValueError, match="Tile"):
+
+            @generate_fields(api_name="Tile")
+            class FakeBlueTile(FakeTile):
+                pass
+
+    def test_a_refused_subclass_does_not_block_a_valid_sibling(self) -> None:
+        @generate_fields()
+        class FakeBrick(EmbeddedDocument):
+            meta = {"allow_inheritance": True}
+
+        @generate_fields()
+        class FakeWithBricks(Document):
+            bricks = field(EmbeddedDocumentListField(FakeBrick), generic=True)
+
+        @generate_fields(api_name="Brick")
+        class FakeRedBrick(FakeBrick):
+            pass
+
+        with pytest.raises(ValueError, match="Brick"):
+
+            @generate_fields(api_name="Brick")
+            class FakeBlueBrick(FakeBrick):
+                pass
+
+        @generate_fields(api_name="GreenBrick")
+        class FakeGreenBrick(FakeBrick):
+            pass
+
+    def test_a_choice_named_by_string_raises_when_decorated_after_its_field(self) -> None:
+        @generate_fields()
+        class FakeWithLateChoice(Document):
+            shape = field(
+                GenericEmbeddedDocumentField(choices=[FakeSquareShape, "FakeLateShape"]),
+                generic=True,
+            )
+
+        with pytest.raises(ValueError, match="FakeSquareShape"):
+
+            @generate_fields(api_name="FakeSquareShape")
+            class FakeLateShape(EmbeddedDocument):
+                pass
+
+    @pytest.mark.parametrize(
+        "reference_field",
+        [mongoengine.fields.GenericReferenceField, mongoengine.fields.GenericLazyReferenceField],
+    )
+    def test_an_api_name_on_a_reference_choice_raises_at_decoration(self, reference_field) -> None:
+        """References are read and written by class name (`LazyReference`, `db.resolve_model`)."""
+
+        @generate_fields(api_name="Named")
+        class FakeNamedDocument(Document):
+            meta = {"collection": f"fake_named_document_{reference_field.__name__}"}
+
+        with pytest.raises(ValueError, match="reference"):
+
+            @generate_fields()
+            class FakeWithNamedReference(Document):
+                subject = field(reference_field(choices=[FakeNamedDocument]))
+
+    def test_an_api_name_under_the_cls_key_raises_at_decoration(self) -> None:
+        """`_cls` is also what MongoDB stores: an API name there would contradict it."""
+        with pytest.raises(ValueError, match="_cls"):
+
+            @generate_fields()
+            class FakeWithClsKey(Document):
+                shape = field(
+                    GenericEmbeddedDocumentField(choices=[FakeCircleShape]),
+                    generic=True,
+                    generic_key="_cls",
+                )
+
+    def test_a_subclass_with_an_api_name_under_the_cls_key_raises_at_its_decoration(
+        self,
+    ) -> None:
+        @generate_fields()
+        class FakeChip(EmbeddedDocument):
+            meta = {"allow_inheritance": True}
+
+        @generate_fields()
+        class FakeWithChips(Document):
+            chips = field(EmbeddedDocumentListField(FakeChip), generic=True, generic_key="_cls")
+
+        with pytest.raises(ValueError, match="_cls"):
+
+            @generate_fields(api_name="Chip")
+            class FakeGreenChip(FakeChip):
+                pass
