@@ -99,7 +99,7 @@ summary, quoting the value of an indicator when the tool returns it;
 changes (title, description, chart type, label, unit, Y axis bounds), call \
 update_chart alone, without creating the chart again;
 - update_chart only changes a chart: when the context holds an indicator, \
-call create_indicator again to change it;
+call create_indicator again to change it; without any visualization, create one first;
 - when the columns, aggregates, filters or X axis (column, sort, number of \
 values) change, call query_data to check the result, then create_chart, \
 which replaces the structure of the chart;

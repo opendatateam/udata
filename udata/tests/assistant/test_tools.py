@@ -219,8 +219,9 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         deps, _ = self.active()
         calls = [
             ("query_data", {}),
-            ("update_chart", {"patch": UpdateChartInput(title="Neuf")}),
             ("create_indicator", {"config": make_indicator_input()}),
+            ("create_chart", {"config": self.chart_config()}),
+            ("update_chart", {"patch": UpdateChartInput(title="Neuf")}),
         ]
         for index in range(MAX_STEPS):
             name, kwargs = calls[index % len(calls)]
@@ -243,7 +244,7 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
             return list(pool.map(lambda _: call(), range(calls)))
 
     def test_tool_budget_holds_under_parallel_calls(self):
-        deps = SlowCountersDeps(tabular=TabularClient())
+        deps = SlowCountersDeps(tabular=TabularClient(), visualization_class="Chart")
         results = self._race(
             "update_chart", deps, 2 * MAX_STEPS, patch=UpdateChartInput(title="Neuf")
         )
@@ -581,7 +582,8 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
 
     def test_update_chart_returns_the_changes_as_a_visualization(self):
         patch = UpdateChartInput(title="Neuf", content={"type": "histogram"})
-        result = self.call("update_chart", self.make_deps(), patch=patch)
+        deps = self.make_deps(visualization_class="Chart")
+        result = self.call("update_chart", deps, patch=patch)
         assert result.model_dump() == {
             "status": "ok",
             "visualization": {
@@ -591,7 +593,8 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         }
 
     def test_update_chart_rejects_an_empty_patch(self):
-        result = self.call("update_chart", self.make_deps(), patch=UpdateChartInput())
+        deps = self.make_deps(visualization_class="Chart")
+        result = self.call("update_chart", deps, patch=UpdateChartInput())
         assert result == ToolError(errors=["At least one change is required."])
 
     def test_update_chart_changes_a_saved_chart(self):
@@ -599,10 +602,30 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result.status == "ok"
 
-    def test_update_chart_refuses_to_update_an_indicator(self):
-        deps = self.make_deps(visualization_class="Indicator")
+    @pytest.mark.parametrize("visualization_class", ["Indicator", "Map", None])
+    def test_update_chart_refuses_anything_but_a_chart(self, visualization_class):
+        deps = self.make_deps(visualization_class=visualization_class)
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result == ToolError(errors=[NO_CHART_TO_UPDATE])
+
+    def test_update_chart_refuses_a_chart_replaced_by_an_indicator_in_the_same_turn(self):
+        deps, _ = self.active()
+        deps.visualization_class = "Chart"
+        assert self.call("create_indicator", deps, config=make_indicator_input()).status == "ok"
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result == ToolError(errors=[NO_CHART_TO_UPDATE])
+
+    def test_update_chart_changes_a_chart_created_in_the_same_turn(self):
+        deps, _ = self.active()
+        deps.visualization_class = "Indicator"
+        assert self.call("create_chart", deps, config=self.chart_config()).status == "ok"
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result.status == "ok"
+
+    def test_a_refused_create_keeps_the_current_visualization_type(self):
+        deps = self.make_deps(visualization_class="Chart")
+        assert self.call("create_indicator", deps, config=make_indicator_input()).status == "error"
+        assert deps.visualization_class == "Chart"
 
     # create_indicator.
 

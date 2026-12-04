@@ -221,6 +221,15 @@ def test_update_output_drops_nulls_but_keeps_y_axis_nulls():
     }
 
 
+def test_update_output_leaves_a_null_unit_position_unchanged():
+    patch = UpdateChartInput(content={"y_axis": {"unit": "u", "unit_position": None}})
+    assert changes(patch) == {"content": {"class": "Chart", "y_axis": {"unit": "u"}}}
+
+
+def test_update_output_of_a_null_unit_position_alone_is_none():
+    assert to_update_output(UpdateChartInput(content={"y_axis": {"unit_position": None}})) is None
+
+
 def test_update_output_changes_the_type_of_the_whole_chart():
     patch = UpdateChartInput(content={"type": "histogram"})
     assert changes(patch) == {"content": {"class": "Chart", "type": "histogram"}}
