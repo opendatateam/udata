@@ -54,7 +54,7 @@ from udata.api import API, api, fields
 from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
-from udata.core.assistant.prompts import language_instructions
+from udata.core.assistant.prompts import language_instructions, model_instructions
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import (
     MODEL_REQUEST_LIMIT,
@@ -580,7 +580,12 @@ class AssistantChatAPI(API):
         )
         context = build_context(active, chat_context.visualization)
         cancellation_token = CancellationToken()
-        instructions = language_instructions(get_locale())
+        instructions = "\n\n".join(
+            [
+                language_instructions(get_locale()),
+                model_instructions(model.label, current_app.config["AI_BASE_URL"]),
+            ]
+        )
 
         stream = adapter.encode_stream(
             adapter.run_stream(
