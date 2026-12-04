@@ -462,12 +462,24 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
 
     def _chat_calling(self, mocker, tool, args, **extra):
         """A turn whose model calls `tool` once, then answers: the tool outputs streamed."""
+        return list(self._chat_calling_together(mocker, [(tool, args)], **extra).values())
+
+    def _chat_calling_together(self, mocker, calls, **extra):
+        """A turn whose model emits every `(tool, args)` of `calls` in one response, then answers.
+
+        Returns the streamed outputs by tool name.
+        """
 
         async def call_then_answer(messages, info):
             if any(getattr(p, "part_kind", "") == "tool-return" for m in messages for p in m.parts):
                 yield "Voilà."
             else:
-                yield {0: DeltaToolCall(name=tool, json_args=json.dumps(args))}
+                yield {
+                    index: DeltaToolCall(
+                        name=tool, json_args=json.dumps(args), tool_call_id=f"call-{tool}"
+                    )
+                    for index, (tool, args) in enumerate(calls)
+                }
 
         mocker.patch(
             "udata.core.assistant.api.get_agent",
@@ -475,9 +487,11 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         )
         response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, **extra})
         assert response.status_code == 200
-        return [
-            c["output"] for c in sse_chunks(response) if c.get("type") == "tool-output-available"
-        ]
+        return {
+            c["toolCallId"].removeprefix("call-"): c["output"]
+            for c in sse_chunks(response)
+            if c.get("type") == "tool-output-available"
+        }
 
     def test_chat_streams_a_create_indicator_result_with_its_value(self, mocker, tabular):
         user = self.login()
@@ -561,6 +575,60 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         )
 
         assert outputs[0]["status"] == "ok"
+
+    def _doses_resource(self, tabular):
+        user = self.login()
+        resource = ResourceFactory(title="Doses")
+        DatasetFactory(title="Vaccins", owner=user, resources=[resource])
+        rows = [{"dep": "01", "n": 3}, {"dep": "75", "n": 4}]
+        tabular.add_resource(resource.id, {"dep": "string", "n": "int"}, rows)
+        return resource
+
+    def test_update_chart_after_create_indicator_in_the_same_response_is_refused(
+        self, mocker, tabular
+    ):
+        resource = self._doses_resource(tabular)
+        indicator = {
+            "title": "Doses",
+            "description": "Total des doses",
+            "content": {"aggregate": "sum", "column": "n"},
+        }
+        tabular.answers_slowly(0.3)
+
+        outputs = self._chat_calling_together(
+            mocker,
+            [
+                ("create_indicator", {"config": indicator}),
+                ("update_chart", {"patch": {"title": "Neuf"}}),
+            ],
+            resource_id=str(resource.id),
+            visualization={"exists": True, "content": {"class": "Chart"}},
+        )
+
+        assert outputs["create_indicator"]["status"] == "ok"
+        assert outputs["update_chart"] == {"status": "error", "errors": [NO_CHART_TO_UPDATE]}
+
+    def test_update_chart_after_create_chart_in_the_same_response_updates_it(self, mocker, tabular):
+        resource = self._doses_resource(tabular)
+        chart = {
+            "title": "Doses",
+            "description": "Doses par département",
+            "content": {
+                "type": "line",
+                "x_axis": {"column_x": "dep", "type": "discrete"},
+                "series": [{"column_y": "n", "aggregate_y": "sum"}],
+            },
+        }
+        tabular.answers_slowly(0.3)
+
+        outputs = self._chat_calling_together(
+            mocker,
+            [("create_chart", {"config": chart}), ("update_chart", {"patch": {"title": "Neuf"}})],
+            resource_id=str(resource.id),
+        )
+
+        assert outputs["create_chart"]["status"] == "ok"
+        assert outputs["update_chart"]["status"] == "ok"
 
     def test_the_query_purpose_reaches_the_client_as_the_tool_input(self, mocker, tabular):
         user = self.login()
