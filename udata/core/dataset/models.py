@@ -257,6 +257,10 @@ class License(Document):
     maintainer = StringField()
     flags = ListField(StringField())
 
+    # Mapping to EU Vocabularies Licence NAL concepts
+    skos_exact_match = URLField()
+    skos_narrow_match = URLField()
+
     active = BooleanField()
 
     def __str__(self):
