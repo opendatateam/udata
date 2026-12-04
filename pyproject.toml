@@ -143,6 +143,10 @@ dev = [
     "ruff >= 0.11.0, < 1",
 ]
 
+[tool.uv]
+# watchdog 7 breaks werkzeug's reloader (pallets/werkzeug#3342), remove with werkzeug 3.2
+constraint-dependencies = ["watchdog < 7"]
+
 [tool.setuptools_scm]
 version_scheme = "guess-next-dev"
 local_scheme = "no-local-version"

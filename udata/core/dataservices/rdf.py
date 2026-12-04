@@ -4,7 +4,11 @@ from rdflib import RDF, BNode, Graph, Literal, Node, URIRef
 from udata.core.constants import HVD
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset, License
-from udata.core.dataset.rdf import dataset_to_graph_id, sanitize_html
+from udata.core.dataset.rdf import (
+    add_legal_info_to_rdf,
+    dataset_to_graph_id,
+    sanitize_html,
+)
 from udata.rdf import (
     CONTACT_POINT_ENTITY_TO_ROLE,
     DCAT,
@@ -102,6 +106,10 @@ def dataservice_from_rdf(
         if dataset is not None and dataset not in dataservice.datasets:
             dataservice.datasets.append(dataset)
 
+    # Legal info is export-only (for now): only `dct:license` is read back.
+    # `dct:accessRights` and `dct:rights` (URL-less license, INSPIRE limitation)
+    # are ignored for now. We can implement when we encounter real life examples
+    # we want to support (datasets read such rights back into extras instead).
     license = rdf_value(d, DCT.license)
     if license is not None:
         dataservice.license = License.guess(license)
@@ -171,6 +179,10 @@ def dataservice_to_rdf(dataservice: Dataservice, graph=None):
     if dataservice.machine_documentation_url:
         d.set(DCAT.endpointDescription, URIRef(dataservice.machine_documentation_url))
 
+    # The dataservice's own terms of use (a URL-less license is exposed as dct:rights).
+    # Export-only for now: see `dataservice_from_rdf`.
+    add_legal_info_to_rdf(d, dataservice, graph, with_access_rights=True)
+
     # Add DCAT-AP HVD properties if the dataservice is tagged hvd.
     # See https://semiceu.github.io/DCAT-AP/releases/2.2.0-hvd/
     is_hvd = current_app.config["HVD_SUPPORT"] and any(b.kind == HVD for b in dataservice.badges)
@@ -218,11 +230,20 @@ def dataservice_to_rdf(dataservice: Dataservice, graph=None):
 
 
 def dataservice_as_distribution_to_rdf(
-    dataservice: Dataservice, graph: Graph | None = None, is_hvd: bool = True
+    dataservice: Dataservice,
+    graph: Graph | None = None,
+    is_hvd: bool = True,
+    dataset: Dataset | None = None,
 ):
     """
-    Create a blank distribution pointing towards a dataservice with DCAT.accessService property
+    Create a blank distribution pointing towards a dataservice with DCAT.accessService property.
+
+    The distribution is an access route to the dataset, so it carries the dataset legal
+    information (license + rights), like any other distribution. The dataservice own
+    terms of use are exposed on the DataService node itself instead, to avoid
+    conflicting licenses.
     """
+    graph = graph or Graph(namespace_manager=namespace_manager)
     id = BNode()
     distribution = graph.resource(id)
     distribution.set(RDF.type, DCAT.Distribution)
@@ -232,6 +253,11 @@ def dataservice_as_distribution_to_rdf(
     if is_hvd:
         # DCAT-AP HVD applicable legislation is also expected at the distribution level
         distribution.add(DCATAP.applicableLegislation, URIRef(HVD_LEGISLATION))
+
+    if dataset:
+        # Legal information is exposed on the distribution using the dataset info,
+        # like any other distribution (see `add_legal_info_to_rdf`).
+        add_legal_info_to_rdf(distribution, dataset, graph)
 
     distribution.add(DCAT.accessService, dataservice_to_rdf(dataservice, graph))
 
