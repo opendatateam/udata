@@ -356,6 +356,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
             constructor = custom_restx_fields.ImageField
 
     elif isinstance(field, mongo_fields.ListField):
+        params["max_items"] = field.max_length
         # For lists, we can expose them only by showing a link to the API
         # with the results of the list to avoid listing a lot of sub-ressources
         # (for example for a dataservices with thousands of datasets).

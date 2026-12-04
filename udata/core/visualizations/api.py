@@ -13,11 +13,21 @@ from udata.core.storages.api import (
     uploaded_image_fields,
 )
 
-from .models import Visualization
+from .models import VISUALIZATION_TYPES, Visualization
 
 ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
+
+# Registers the content models Swagger skips; validate=False: restx would check the body on each
+expected_models = [
+    *(
+        model
+        for cls in VISUALIZATION_TYPES.values()
+        for model in (cls.__read_fields__, cls.__write_fields__)
+    ),
+    Visualization.__write_fields__,
+]
 
 
 @ns.route("/", endpoint="visualizations")
@@ -37,7 +47,7 @@ class VisualizationsAPI(API):
 
     @api.secure
     @api.doc("create_visualization", responses={400: "Validation error"})
-    @api.expect(Visualization.__write_fields__)
+    @api.expect(*expected_models, validate=False)
     @api.marshal_with(Visualization.__read_fields__, code=201)
     def post(self):
         """Create a new visualization, of the type named by `content.class`"""
@@ -62,7 +72,7 @@ class VisualizationAPI(API):
 
     @api.secure
     @api.doc("update_visualization", responses={400: "Validation error"})
-    @api.expect(Visualization.__write_fields__)
+    @api.expect(*expected_models, validate=False)
     @api.marshal_with(Visualization.__read_fields__)
     def patch(self, visualization):
         """Update a visualization given its identifier"""
