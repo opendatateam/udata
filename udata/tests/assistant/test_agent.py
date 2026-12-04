@@ -76,6 +76,14 @@ class AssistantAgentTest(PytestOnlyDBTestCase):
         assert SYSTEM_INSTRUCTIONS in info.instructions
         assert descriptions["query_data"]
         assert descriptions["create_chart"]
+        assert descriptions["create_indicator"]
+
+    def test_the_instructions_describe_the_visualization_context_and_its_types(self):
+        assert "`exists`" in SYSTEM_INSTRUCTIONS
+        assert "`content.class`" in SYSTEM_INSTRUCTIONS
+        assert '"Chart"' in SYSTEM_INSTRUCTIONS
+        assert '"Indicator"' in SYSTEM_INSTRUCTIONS
+        assert "create_indicator" in SYSTEM_INSTRUCTIONS
 
     def test_query_data_requires_a_purpose(self):
         info = what_the_model_receives()
