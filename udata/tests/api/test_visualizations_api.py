@@ -1,40 +1,65 @@
 from datetime import UTC, datetime
 from io import BytesIO
+from uuid import uuid4
 
 import pytest
 from flask import url_for
 
+from udata.api_fields import api_class_name
 from udata.core import storages
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
 from udata.core.user.factories import UserFactory
-from udata.core.visualizations.factories import ChartFactory, FilterFactory
-from udata.core.visualizations.models import AndFilters, Chart, Filter, OrFilters
+from udata.core.visualizations.constants import MAX_CHART_SERIES
+from udata.core.visualizations.factories import (
+    FilterFactory,
+    IndicatorContentFactory,
+    VisualizationFactory,
+)
+from udata.core.visualizations.models import (
+    INDICATOR_COLUMN_REQUIRED,
+    VISUALIZATION_TYPES,
+    AndFilters,
+    ChartContent,
+    Filter,
+    IndicatorContent,
+    OrFilters,
+    Visualization,
+)
 from udata.tests.helpers import create_test_image
 
 from . import PytestOnlyAPITestCase
 
 
+def payload(visualization):
+    """The API payload of a visualization: its content names its type by its `api_name`
+    under `class`, where MongoDB stores the class name under `_cls`."""
+    data = visualization.to_dict()
+    del data["content"]["_cls"]
+    data["content"]["class"] = api_class_name(type(visualization.content))
+    return data
+
+
 class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_list(self):
         """It should list visualizations"""
-        ChartFactory()
+        VisualizationFactory()
         response = self.get(url_for("api.visualizations"))
         assert response.status_code == 200
         assert len(response.json["data"]) == 1
 
     def test_visualization_api_list_excludes_private(self):
         """It should not list private visualizations"""
-        ChartFactory()
-        ChartFactory(private=True)
+        VisualizationFactory()
+        VisualizationFactory(private=True)
         response = self.get(url_for("api.visualizations"))
         assert response.status_code == 200
         assert len(response.json["data"]) == 1
 
     def test_visualization_api_list_excludes_deleted(self):
         """It should not list deleted visualizations"""
-        ChartFactory()
-        ChartFactory(deleted_at=datetime.now(UTC))
+        VisualizationFactory()
+        VisualizationFactory(deleted_at=datetime.now(UTC))
         response = self.get(url_for("api.visualizations"))
         assert response.status_code == 200
         assert len(response.json["data"]) == 1
@@ -42,65 +67,65 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_list_includes_own_private(self):
         """It should list private visualizations owned by the authenticated user"""
         user = self.login()
-        ChartFactory()
-        ChartFactory(owner=user, private=True)
+        VisualizationFactory()
+        VisualizationFactory(owner=user, private=True)
         response = self.get(url_for("api.visualizations"))
         assert response.status_code == 200
         assert len(response.json["data"]) == 2
 
     def test_visualization_api_get(self):
         """It should fetch a visualization from the API"""
-        visualization = ChartFactory()
+        visualization = VisualizationFactory()
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
         assert response.json["title"] == visualization.title
 
     def test_visualization_api_get_by_slug(self):
         """It should fetch a visualization by slug"""
-        visualization = ChartFactory(title="My Test Visualization")
+        visualization = VisualizationFactory(title="My Test Visualization")
         response = self.get(url_for("api.visualization", visualization=visualization.slug))
         assert response.status_code == 200
         assert response.json["id"] == str(visualization.id)
 
     def test_visualization_api_get_deleted(self):
         """It should return 410 for deleted visualization"""
-        visualization = ChartFactory(deleted_at=datetime.now(UTC))
+        visualization = VisualizationFactory(deleted_at=datetime.now(UTC))
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 410
 
     def test_visualization_api_get_deleted_but_authorized(self):
         """It should fetch deleted visualization if user is owner"""
         user = self.login()
-        visualization = ChartFactory(deleted_at=datetime.now(UTC), owner=user)
+        visualization = VisualizationFactory(deleted_at=datetime.now(UTC), owner=user)
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
 
     def test_visualization_api_get_private(self):
         """It should return 404 for private visualization"""
-        visualization = ChartFactory(private=True)
+        visualization = VisualizationFactory(private=True)
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 404
 
     def test_visualization_api_get_private_but_authorized(self):
         """It should fetch private visualization if user is owner"""
         user = self.login()
-        visualization = ChartFactory(owner=user, private=True)
+        visualization = VisualizationFactory(owner=user, private=True)
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
 
     def test_visualization_api_create(self):
         """It should create a visualization"""
         user = self.login()
-        chart = ChartFactory.build(owner=user)
+        chart = VisualizationFactory.build(owner=user)
         chart.owner = str(user.id)
         response = self.post(
             url_for("api.visualizations"),
-            chart.to_dict(),
+            payload(chart),
         )
         assert response.status_code == 201
-        assert Chart.objects.count() == 1
+        assert Visualization.objects.count() == 1
 
-        visualization = Chart.objects.first()
+        visualization = Visualization.objects.first()
         assert visualization.title == chart.title
         assert visualization.description == chart.description
         assert visualization.owner == user
@@ -109,53 +134,53 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_create_with_x_axis_limit(self, limit):
         """It should create a visualization with an X axis value limit"""
         user = self.login()
-        chart = ChartFactory.build(owner=user)
+        chart = VisualizationFactory.build(owner=user)
         chart.owner = str(user.id)
-        data = chart.to_dict()
-        data["x_axis"]["limit"] = limit
+        data = payload(chart)
+        data["content"]["x_axis"]["limit"] = limit
         response = self.post(url_for("api.visualizations"), data)
         assert response.status_code == 201
 
-        visualization = Chart.objects.first()
-        assert visualization.x_axis.limit == limit
+        visualization = Visualization.objects.first()
+        assert visualization.content.x_axis.limit == limit
 
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
-        assert response.json["x_axis"]["limit"] == limit
+        assert response.json["content"]["x_axis"]["limit"] == limit
 
     def test_visualization_api_create_without_x_axis_limit(self):
         """It should create a visualization without an X axis value limit"""
         user = self.login()
-        chart = ChartFactory.build(owner=user)
+        chart = VisualizationFactory.build(owner=user)
         chart.owner = str(user.id)
-        response = self.post(url_for("api.visualizations"), chart.to_dict())
+        response = self.post(url_for("api.visualizations"), payload(chart))
         assert response.status_code == 201
 
-        visualization = Chart.objects.first()
-        assert visualization.x_axis.limit is None
+        visualization = Visualization.objects.first()
+        assert visualization.content.x_axis.limit is None
 
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
-        assert response.json["x_axis"]["limit"] is None
+        assert response.json["content"]["x_axis"]["limit"] is None
 
     @pytest.mark.parametrize("limit", [0, 51])
     def test_visualization_api_rejects_out_of_range_x_axis_limit(self, limit):
         user = self.login()
-        chart = ChartFactory.build(owner=user)
+        chart = VisualizationFactory.build(owner=user)
         chart.owner = str(user.id)
-        data = chart.to_dict()
-        data["x_axis"]["limit"] = limit
+        data = payload(chart)
+        data["content"]["x_axis"]["limit"] = limit
         response = self.post(url_for("api.visualizations"), data)
         assert response.status_code == 400
-        assert "limit" in response.json["errors"]["x_axis"]
-        assert Chart.objects.count() == 0
+        assert "limit" in response.json["errors"]["content"]["x_axis"]
+        assert Visualization.objects.count() == 0
 
     def test_visualization_api_create_with_non_object_embedded_document(self):
         user = self.login()
-        chart = ChartFactory.build(owner=user)
+        chart = VisualizationFactory.build(owner=user)
         chart.owner = str(user.id)
 
-        serie = chart.to_dict()["series"][0]
+        serie = payload(chart)["content"]["series"][0]
         cases = [
             ("x_axis", [1, 2, 3], "x_axis"),
             ("series", 1, "series"),
@@ -166,37 +191,37 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
             ("series", [{**serie, "filters": {"_cls": "AndFilters", "filters": 1}}], "filters"),
         ]
         for key, value, error_field in cases:
-            data = chart.to_dict()
-            data[key] = value
+            data = payload(chart)
+            data["content"][key] = value
             response = self.post(url_for("api.visualizations"), data)
             assert response.status_code == 400, (key, value)
             assert error_field in response.json["errors"], (key, value)
 
-        assert Chart.objects.count() == 0
+        assert Visualization.objects.count() == 0
 
     def test_visualization_api_create_filter(self):
         """It should create a visualization"""
         user = self.login()
         filter = FilterFactory()
-        chart = ChartFactory.build(owner=user, series__0__filters=filter)
+        chart = VisualizationFactory.build(owner=user, content__series__0__filters=filter)
         chart.owner = str(user.id)
         response = self.post(
             url_for("api.visualizations"),
-            chart.to_dict(),
+            payload(chart),
         )
         assert response.status_code == 201
-        assert Chart.objects.count() == 1
+        assert Visualization.objects.count() == 1
 
-        visualization = Chart.objects.first()
+        visualization = Visualization.objects.first()
         assert visualization.title == chart.title
         assert visualization.description == chart.description
         assert visualization.owner == user
-        assert visualization.series[0].filters == filter
+        assert visualization.content.series[0].filters == filter
 
         # GET should serialize the filter fields, not return an empty dict
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
-        filters_data = response.json["series"][0]["filters"]
+        filters_data = response.json["content"]["series"][0]["filters"]
         assert filters_data["column"] == filter.column
         assert filters_data["condition"] == filter.condition
         assert filters_data["value"] == filter.value
@@ -205,41 +230,41 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         """It should create a visualization"""
         user = self.login()
         filters = AndFilters(filters=[FilterFactory(), FilterFactory()])
-        chart = ChartFactory.build(owner=user, series__0__filters=filters)
+        chart = VisualizationFactory.build(owner=user, content__series__0__filters=filters)
         chart.owner = str(user.id)
         response = self.post(
             url_for("api.visualizations"),
-            chart.to_dict(),
+            payload(chart),
         )
         assert response.status_code == 201
-        assert Chart.objects.count() == 1
+        assert Visualization.objects.count() == 1
 
-        visualization = Chart.objects.first()
+        visualization = Visualization.objects.first()
         assert visualization.title == chart.title
         assert visualization.description == chart.description
         assert visualization.owner == user
-        assert visualization.series[0].filters == filters
+        assert visualization.content.series[0].filters == filters
 
     def test_visualization_api_create_or_filter(self):
         """It should create a visualization with an OrFilters group"""
         user = self.login()
         filters = OrFilters(filters=[FilterFactory(), FilterFactory()])
-        chart = ChartFactory.build(owner=user, series__0__filters=filters)
+        chart = VisualizationFactory.build(owner=user, content__series__0__filters=filters)
         chart.owner = str(user.id)
         response = self.post(
             url_for("api.visualizations"),
-            chart.to_dict(),
+            payload(chart),
         )
         assert response.status_code == 201
-        assert Chart.objects.count() == 1
+        assert Visualization.objects.count() == 1
 
-        visualization = Chart.objects.first()
-        assert visualization.series[0].filters == filters
+        visualization = Visualization.objects.first()
+        assert visualization.content.series[0].filters == filters
 
         # GET should serialize the nested filter fields, not return empty dicts
         response = self.get(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 200
-        filters_data = response.json["series"][0]["filters"]
+        filters_data = response.json["content"]["series"][0]["filters"]
         assert filters_data["_cls"] == "OrFilters"
         assert len(filters_data["filters"]) == 2
         assert filters_data["filters"][0]["column"] == filters.filters[0].column
@@ -249,16 +274,16 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         user = self.login()
 
         def check_nested(filters, outer_type, inner_type):
-            chart = ChartFactory.build(owner=user, series__0__filters=filters)
+            chart = VisualizationFactory.build(owner=user, content__series__0__filters=filters)
             chart.owner = str(user.id)
             response = self.post(
                 url_for("api.visualizations"),
-                chart.to_dict(),
+                payload(chart),
             )
             assert response.status_code == 201
 
-            visualization = Chart.objects.get(title=chart.title)
-            stored = visualization.series[0].filters
+            visualization = Visualization.objects.get(title=chart.title)
+            stored = visualization.content.series[0].filters
             assert isinstance(stored, outer_type)
             assert isinstance(stored.filters[0], Filter)
             assert isinstance(stored.filters[1], inner_type)
@@ -266,7 +291,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
 
             response = self.get(url_for("api.visualization", visualization=visualization))
             assert response.status_code == 200
-            filters_data = response.json["series"][0]["filters"]
+            filters_data = response.json["content"]["series"][0]["filters"]
             assert filters_data["filters"][1]["_cls"] == inner_type.__name__
 
         check_nested(
@@ -302,13 +327,13 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     )
     def test_visualization_api_create_rejects_filter_without_valid_cls(self, filters):
         user = self.login()
-        chart = ChartFactory.build(owner=user)
+        chart = VisualizationFactory.build(owner=user)
         chart.owner = str(user.id)
-        data = chart.to_dict()
-        data["series"][0]["filters"] = filters
+        data = payload(chart)
+        data["content"]["series"][0]["filters"] = filters
         response = self.post(url_for("api.visualizations"), data)
         assert response.status_code == 400
-        assert Chart.objects.count() == 0
+        assert Visualization.objects.count() == 0
 
     def test_visualization_api_create_for_org(self):
         """It should create a visualization for an organization"""
@@ -316,28 +341,28 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         org = OrganizationFactory()
         org.members.append(Member(user=user, role="admin"))
         org.save()
-        chart = ChartFactory.build(organization=org)
+        chart = VisualizationFactory.build(organization=org)
         chart.organization = str(org.id)
         response = self.post(
             url_for("api.visualizations"),
-            chart.to_dict(),
+            payload(chart),
         )
         assert response.status_code == 201
 
-        visualization = Chart.objects.first()
+        visualization = Visualization.objects.first()
         assert visualization.organization == org
 
     def test_visualization_api_create_assigns_current_user_as_owner(self):
         """It should assign current user as owner when no owner or org is provided"""
         user = self.login()
-        chart = ChartFactory.build()
-        data = chart.to_dict()
+        chart = VisualizationFactory.build()
+        data = payload(chart)
         data.pop("owner", None)
         data.pop("organization", None)
         response = self.post(url_for("api.visualizations"), data)
         assert response.status_code == 201
 
-        visualization = Chart.objects.first()
+        visualization = Visualization.objects.first()
         assert visualization.owner == user
 
     def test_visualization_api_create_requires_auth(self):
@@ -354,7 +379,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_update(self):
         """It should update a visualization"""
         user = self.login()
-        visualization = ChartFactory(owner=user)
+        visualization = VisualizationFactory(owner=user)
 
         response = self.patch(
             url_for("api.visualization", visualization=visualization),
@@ -367,7 +392,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         """It should allow an org editor to update an org-owned visualization"""
         user = self.login()
         org = OrganizationFactory(members=[Member(user=user, role="editor")])
-        visualization = ChartFactory(organization=org)
+        visualization = VisualizationFactory(organization=org)
 
         response = self.patch(
             url_for("api.visualization", visualization=visualization),
@@ -380,7 +405,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         """It should require permission to update"""
         self.login()
         other_user = UserFactory()
-        visualization = ChartFactory(owner=other_user)
+        visualization = VisualizationFactory(owner=other_user)
 
         response = self.patch(
             url_for("api.visualization", visualization=visualization),
@@ -391,7 +416,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_update_deleted(self):
         """It should return 410 when updating deleted visualization"""
         user = self.login()
-        visualization = ChartFactory(owner=user, deleted_at=datetime.now(UTC))
+        visualization = VisualizationFactory(owner=user, deleted_at=datetime.now(UTC))
 
         response = self.patch(
             url_for("api.visualization", visualization=visualization),
@@ -402,7 +427,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_delete(self):
         """It should soft delete a visualization"""
         user = self.login()
-        visualization = ChartFactory(owner=user)
+        visualization = VisualizationFactory(owner=user)
 
         response = self.delete(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 204
@@ -410,11 +435,27 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         visualization.reload()
         assert visualization.deleted_at is not None
 
+    def test_visualization_api_delete_emits_on_delete_only(self):
+        user = self.login()
+        visualization = VisualizationFactory(owner=user)
+        deleted = []
+        updated = []
+
+        with (
+            Visualization.on_delete.connected_to(lambda sender, **kw: deleted.append(sender)),
+            Visualization.on_update.connected_to(lambda sender, **kw: updated.append(sender)),
+        ):
+            response = self.delete(url_for("api.visualization", visualization=visualization))
+
+        assert response.status_code == 204
+        assert deleted == [visualization]
+        assert updated == []
+
     def test_visualization_api_delete_requires_permission(self):
         """It should require permission to delete"""
         self.login()
         other_user = UserFactory()
-        visualization = ChartFactory(owner=other_user)
+        visualization = VisualizationFactory(owner=other_user)
 
         response = self.delete(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 403
@@ -422,7 +463,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_delete_already_deleted(self):
         """It should return 410 when deleting already deleted chart"""
         user = self.login()
-        visualization = ChartFactory(owner=user, deleted_at=datetime.now(UTC))
+        visualization = VisualizationFactory(owner=user, deleted_at=datetime.now(UTC))
 
         response = self.delete(url_for("api.visualization", visualization=visualization))
         assert response.status_code == 410
@@ -430,18 +471,138 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
 
 class ChartAPITest(PytestOnlyAPITestCase):
     def test_chart_api_get(self):
-        """It should fetch a chart"""
-        chart = ChartFactory()
+        """It should fetch a chart, its type under `content.class`"""
+        chart = VisualizationFactory()
         response = self.get(url_for("api.visualization", visualization=chart))
         assert response.status_code == 200
         assert response.json["title"] == chart.title
+        assert response.json["content"]["class"] == "Chart"
+
+
+class VisualizationTypeAPITest(PytestOnlyAPITestCase):
+    def test_list_filter_on_type(self):
+        chart = VisualizationFactory()
+        indicator = VisualizationFactory(content=IndicatorContentFactory())
+
+        for type_, expected in (("Chart", chart), ("Indicator", indicator)):
+            response = self.get(url_for("api.visualizations", type=type_))
+            assert response.status_code == 200
+            assert [v["id"] for v in response.json["data"]] == [str(expected.id)]
+            assert response.json["data"][0]["content"]["class"] == type_
+
+    def test_list_rejects_an_unknown_type(self):
+        response = self.get(url_for("api.visualizations", type="Map"))
+        assert response.status_code == 400
+
+    @pytest.mark.parametrize("content_class", [None, "Unknown", "Filter", "ChartContent"])
+    def test_create_rejects_a_content_without_a_valid_class(self, content_class):
+        self.login()
+        data = payload(VisualizationFactory.build())
+        data["content"]["class"] = content_class
+        response = self.post(url_for("api.visualizations"), data)
+        assert response.status_code == 400
+        assert Visualization.objects.count() == 0
+
+    @pytest.mark.usefixtures("instance_path")
+    def test_patch_changes_the_type(self):
+        """The content is replaced whole; the image of the previous type goes."""
+        user = self.login()
+        visualization = VisualizationFactory(owner=user)
+        visualization.image.save(create_test_image(), filename="chart.png")
+        visualization.save()
+        filenames = [visualization.image.filename, visualization.image.original]
+        updated = []
+
+        with Visualization.on_update.connected_to(
+            lambda sender, **kw: updated.append(kw["changed_fields"])
+        ):
+            response = self.patch(
+                url_for("api.visualization", visualization=visualization),
+                {
+                    "content": {
+                        "class": "Indicator",
+                        "resource_id": str(uuid4()),
+                        "aggregate": "count",
+                    }
+                },
+            )
+
+        assert response.status_code == 200, response.json
+        assert response.json["content"]["class"] == "Indicator"
+        assert response.json["image"] is None
+        assert (response.json["id"], response.json["slug"]) == (
+            str(visualization.id),
+            visualization.slug,
+        )
+        assert isinstance(visualization.reload().content, IndicatorContent)
+        assert not any(filename in storages.images for filename in filenames)
+        assert len(updated) == 1
+        assert "content" in {field.split(".")[0] for field in updated[0]}
+
+
+class IndicatorAPITest(PytestOnlyAPITestCase):
+    def indicator_payload(self, **content):
+        return {
+            "title": "Indicator",
+            "description": "One value",
+            "content": {"class": "Indicator", "resource_id": str(uuid4()), **content},
+        }
+
+    def test_create_a_count(self):
+        self.login()
+        response = self.post(
+            url_for("api.visualizations"), self.indicator_payload(aggregate="count")
+        )
+        assert response.status_code == 201, response.json
+        assert response.json["content"]["class"] == "Indicator"
+        assert response.json["content"]["column"] is None
+
+    def test_create_a_sum_with_filters_and_unit(self):
+        self.login()
+        data = self.indicator_payload(
+            aggregate="sum",
+            column="amount",
+            unit="€",
+            unit_position="prefix",
+            filters={"_cls": "Filter", "column": "dep", "condition": "exact", "value": "75"},
+        )
+        response = self.post(url_for("api.visualizations"), data)
+        assert response.status_code == 201, response.json
+        content = Visualization.objects.get().content
+        assert (content.aggregate, content.column, content.unit) == ("sum", "amount", "€")
+        assert content.filters.column == "dep"
+
+    @pytest.mark.parametrize("column", [None, "", "  "])
+    def test_a_column_aggregate_needs_a_column(self, column):
+        self.login()
+        response = self.post(
+            url_for("api.visualizations"), self.indicator_payload(aggregate="avg", column=column)
+        )
+        assert response.status_code == 400
+        assert INDICATOR_COLUMN_REQUIRED in str(response.json)
+        assert Visualization.objects.count() == 0
+
+    def test_a_blank_column_is_stored_as_null_for_a_count(self):
+        self.login()
+        response = self.post(
+            url_for("api.visualizations"), self.indicator_payload(aggregate="count", column=" ")
+        )
+        assert response.status_code == 201
+        assert Visualization.objects.get().content.column is None
+
+    def test_a_non_string_column_is_a_400(self):
+        self.login()
+        response = self.post(
+            url_for("api.visualizations"), self.indicator_payload(aggregate="sum", column=3)
+        )
+        assert response.status_code == 400
 
 
 class VisualizationImageAPITest(PytestOnlyAPITestCase):
     def test_upload_image_success(self):
         """It should upload an image to a visualization"""
         user = self.login()
-        visualization = ChartFactory(owner=user)
+        visualization = VisualizationFactory(owner=user)
         file = create_test_image()
 
         response = self.post(
@@ -455,7 +616,7 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
     def test_upload_image_replaces_previous_files(self):
         """Re-uploading an image should delete the files it replaces"""
         user = self.login()
-        visualization = ChartFactory(owner=user)
+        visualization = VisualizationFactory(owner=user)
 
         def upload():
             return self.post(
@@ -482,7 +643,7 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
         """It should deny upload for non-owner"""
         self.login()
         other_user = UserFactory()
-        visualization = ChartFactory(owner=other_user)
+        visualization = VisualizationFactory(owner=other_user)
         file = create_test_image()
 
         response = self.post(
@@ -495,7 +656,7 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
     def test_upload_image_invalid_format(self):
         """It should reject non-image files"""
         user = self.login()
-        visualization = ChartFactory(owner=user)
+        visualization = VisualizationFactory(owner=user)
 
         response = self.post(
             url_for("api.visualization_image", visualization=visualization),
@@ -503,3 +664,52 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
             json=False,
         )
         assert response.status_code == 400
+
+
+class VisualizationSwaggerTest(PytestOnlyAPITestCase):
+    def specs(self):
+        return self.get(url_for("api.specs")).json
+
+    def test_content_models_are_registered_and_named_by_the_content_description(self):
+        definitions = self.specs()["definitions"]
+        description = definitions["Visualization (read)"]["properties"]["content"]["description"]
+        for name, cls in VISUALIZATION_TYPES.items():
+            for model in cls.__read_fields__, cls.__write_fields__:
+                assert model.name in definitions
+                assert f"`{model.name}`" in description
+            assert f"`{name}`" in description
+
+    def test_content_models_document_their_class(self):
+        definitions = self.specs()["definitions"]
+        for name, cls in VISUALIZATION_TYPES.items():
+            for model in cls.__read_fields__, cls.__write_fields__:
+                schema = definitions[model.name]
+                assert schema["properties"]["class"]["enum"] == [name]
+                assert "class" in schema["required"]
+
+    def test_chart_series_document_their_cap(self):
+        definitions = self.specs()["definitions"]
+        for model in ChartContent.__read_fields__, ChartContent.__write_fields__:
+            series = definitions[model.name]["properties"]["series"]
+            assert series["maxItems"] == MAX_CHART_SERIES
+
+    def test_type_filter_documents_its_enum(self):
+        operation = self.specs()["paths"]["/visualizations/"]["get"]
+        params = {param["name"]: param for param in operation["parameters"]}
+        assert params["type"]["enum"] == list(VISUALIZATION_TYPES)
+
+    def test_detail_documents_the_fields_mask(self):
+        detail = self.specs()["paths"]["/visualizations/{visualization}/"]
+        for method in "get", "patch":
+            assert "X-Fields" in {param["name"] for param in detail[method]["parameters"]}
+
+    def test_get_honours_the_fields_mask(self):
+        visualization = VisualizationFactory()
+
+        response = self.get(
+            url_for("api.visualization", visualization=visualization),
+            headers={"X-Fields": "id,title"},
+        )
+
+        assert response.status_code == 200
+        assert response.json == {"id": str(visualization.id), "title": visualization.title}

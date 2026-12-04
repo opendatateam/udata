@@ -10,13 +10,15 @@ import json
 import logging
 import threading
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
 from udata.core.assistant.charts import (
+    CHART_CLASS,
+    ChartChanges,
     ChartOutput,
     CreateChartInput,
     UpdateChartInput,
@@ -38,6 +40,14 @@ from udata.core.assistant.data_query import (
     filter_errors,
     with_page,
 )
+from udata.core.assistant.indicators import (
+    INDICATOR_CLASS,
+    CreateIndicatorInput,
+    IndicatorOutput,
+    indicator_value,
+    to_indicator_output,
+    validate_indicator,
+)
 from udata.core.assistant.tabular import (
     TabularClient,
     TabularError,
@@ -48,6 +58,7 @@ from udata.core.assistant.tabular import (
     has_more_rows,
 )
 from udata.core.dataset.models import Dataset, Resource, get_dataset_and_resource_by_id
+from udata.core.visualizations.constants import MAX_CHART_SERIES
 
 log = logging.getLogger(__name__)
 
@@ -65,12 +76,15 @@ class AssistantDeps:
     `resource_id` is the active resource, set only when the requesting user can read
     it (see `load_active_resource`), and `columns` its profile columns, None while
     the profile could not be fetched, and `profile_error` a failure that would repeat.
+    `visualization_class` is the `content.class` of the visualization the client has open,
+    then of the last one a tool created in the turn.
     """
 
     tabular: TabularClient
     resource_id: UUID | None = None
     columns: dict[str, str] | None = None
     profile_error: TabularError | None = None
+    visualization_class: str | None = None
     tool_count: int = 0
     query_count: int = 0
     # Parallel tool calls run in separate threads: budgets are checked and spent atomically.
@@ -175,14 +189,21 @@ class QueryOutput(BaseModel):
 
 class ChartToolOutput(BaseModel):
     status: Literal["ok"] = "ok"
-    chart: ChartOutput
+    visualization: ChartOutput
     more_groups: bool | None
 
 
 class UpdateToolOutput(BaseModel):
     status: Literal["ok"] = "ok"
-    # A dict, not a model: fields left out must not come out as nulls.
-    patch: dict[str, Any]
+    visualization: ChartChanges
+
+
+class IndicatorToolOutput(BaseModel):
+    status: Literal["ok"] = "ok"
+    visualization: IndicatorOutput
+    value: int | float | None = Field(
+        description="The value of the indicator, null when it could not be read"
+    )
 
 
 def _refused(*errors: str) -> ToolError:
@@ -224,6 +245,10 @@ def _render_result(page: TabularPage) -> QueryOutput | ToolError:
 
 
 NO_ACTIVE_RESOURCE = "No active resource: open a resource in the data studio."
+NO_CHART_TO_UPDATE = (
+    "There is no chart to update: the current visualization is not a chart. "
+    "Call create_chart to create one, or create_indicator to change an indicator."
+)
 TABULAR_UNAVAILABLE = "The tabular service is unavailable."
 TABULAR_UNREADABLE = "The tabular service answered in a form the assistant cannot read."
 
@@ -278,11 +303,12 @@ def _chart_has_more_groups(
     keeps the first values of the extract, which are the right ones. The series are
     still read, to catch a refused query.
     """
-    x = config.x_axis.column_x
+    content = config.content
+    x = content.x_axis.column_x
     read = set()
     more_groups = False
     try:
-        for series in sorted(config.series, key=lambda series: series.aggregate_y is not None):
+        for series in sorted(content.series, key=lambda series: series.aggregate_y is not None):
             aggregated = series.aggregate_y is not None
             # Like the chart output: a count series counts the X column.
             column_y = x if series.aggregate_y == "count" else series.column_y
@@ -291,7 +317,7 @@ def _chart_has_more_groups(
                 columns=None if aggregated else [x, column_y],
                 groupby=x if aggregated else None,
                 aggregate=Aggregation(column_y, series.aggregate_y) if aggregated else None,
-                filters=config.filters,
+                filters=content.filters,
                 sort=Sort(x, "asc"),
             )
             key = query if aggregated else None
@@ -305,10 +331,31 @@ def _chart_has_more_groups(
             raise
         log.warning("Could not check the group count of a chart", exc_info=True)
         return None
-    limit = config.x_axis.limit
-    if config.x_axis.sort_x_by != "axis_y" and limit is not None and limit <= PAGE_SIZE:
+    limit = content.x_axis.limit
+    if content.x_axis.sort_x_by != "axis_y" and limit is not None and limit <= PAGE_SIZE:
         return False
     return more_groups
+
+
+def _read_indicator_value(
+    tabular: TabularClient, resource_id: UUID, config: CreateIndicatorInput
+) -> int | float | None:
+    """The value read like the viewer reads it, None when the service is unavailable.
+
+    A query api-tabular refuses raises `TabularRequestRefused`; an outage is only
+    logged: the indicator is valid against the profile, and the viewer reports it.
+    """
+    content = config.content
+    aggregate = Aggregation(content.column, content.aggregate) if content.column else None
+    query = build_data_query(aggregate=aggregate, filters=content.filters)
+    try:
+        page = tabular.get_data(resource_id, with_page(query, page_size=1))
+    except TabularError as error:
+        if isinstance(error, TabularRequestRefused) and error.status < 500:
+            raise
+        log.warning("Could not read the value of an indicator", exc_info=True)
+        return None
+    return indicator_value(content, page)
 
 
 def serialize_dataset_metadata(dataset: Dataset) -> str:
@@ -321,9 +368,9 @@ def serialize_dataset_metadata(dataset: Dataset) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
-# Tool descriptions given explicitly, as f-strings, to quote the page size.
+# Tool descriptions given explicitly; f-strings where they quote the page size and series cap.
 QUERY_DATA_DESCRIPTION = f"""\
-Query the active resource (read only) to check the data before a chart.
+Query the active resource (read only) to check the data before a visualization.
 
 `purpose` is shown to the user as your understanding of their request.
 An aggregate without `groupby` is allowed: it gives an overall total.
@@ -336,15 +383,28 @@ shown, `total` the number of matching rows when known (without aggregate),
 and `more_groups` true when there are more than {PAGE_SIZE} groups."""
 
 CREATE_CHART_DESCRIPTION = f"""\
-Create a chart on the active resource, replacing the structure of the current chart.
+Create a chart on the active resource, replacing the current visualization: for a series
+or several categories; for a single value, use create_indicator.
 
-Only call it after a check with `query_data`. Types: line or histogram,
-1 to 4 series. Returns the validated chart or the list of errors to fix.
+Only call it after a check with `query_data`. `content` follows the chart model,
+with one `type` (line or histogram) and one `filters` for its 1 to {MAX_CHART_SERIES}
+series. Returns the validated chart as a visualization, or the list of errors to fix.
 `more_groups` is true when a series has more than {PAGE_SIZE} points (groups,
 or rows without aggregate) and the chart only shows the first {PAGE_SIZE}: tell
 the user and suggest a filter or an aggregate. It is false with an X sort and a
 limit up to {PAGE_SIZE}, which the chart shows in full. null: the check was not
 possible."""
+
+CREATE_INDICATOR_DESCRIPTION = """\
+Create an indicator on the active resource, replacing the current visualization: one value,
+the result of a single aggregate without grouping (count, sum, avg, min, max). Use it for a
+key number, a total or an average; never for a series or several categories, which
+need create_chart.
+
+Only call it after a check with `query_data` using the same aggregate and filters and no
+`groupby`. Omit `content.column` to count the rows; sum, avg and the others need a column.
+Returns the validated indicator as a visualization and its `value`, read once, which you
+may quote (null: it could not be read), or the list of errors to fix."""
 
 
 def register_tools(agent: Agent) -> None:
@@ -424,7 +484,7 @@ def register_tools(agent: Agent) -> None:
             output.more_groups = has_more_rows(result)
         return output
 
-    @agent.tool(description=CREATE_CHART_DESCRIPTION)
+    @agent.tool(description=CREATE_CHART_DESCRIPTION, sequential=True)
     def create_chart(
         ctx: RunContext[AssistantDeps], config: CreateChartInput
     ) -> ChartToolOutput | ToolError:
@@ -440,21 +500,45 @@ def register_tools(agent: Agent) -> None:
             more_groups = _chart_has_more_groups(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
             return _refused(_tabular_error_message(refusal))
+        ctx.deps.visualization_class = CHART_CLASS
         return ChartToolOutput(
-            chart=to_chart_output(config, str(resource_id)), more_groups=more_groups
+            visualization=to_chart_output(config, str(resource_id)), more_groups=more_groups
         )
 
-    @agent.tool
+    @agent.tool(description=CREATE_INDICATOR_DESCRIPTION, sequential=True)
+    def create_indicator(
+        ctx: RunContext[AssistantDeps], config: CreateIndicatorInput
+    ) -> IndicatorToolOutput | ToolError:
+        if refusal := _consume_tool_budget(ctx):
+            return _refused(refusal)
+        try:
+            resource_id, known = _active_columns(ctx)
+        except _ToolRefusal as refusal:
+            return _refused(str(refusal))
+        if errors := validate_indicator(config, known):
+            return _refused(*errors)
+        try:
+            value = _read_indicator_value(ctx.deps.tabular, resource_id, config)
+        except TabularRequestRefused as refusal:
+            return _refused(_tabular_error_message(refusal))
+        ctx.deps.visualization_class = INDICATOR_CLASS
+        return IndicatorToolOutput(
+            visualization=to_indicator_output(config, str(resource_id)), value=value
+        )
+
+    @agent.tool(sequential=True)
     def update_chart(
         ctx: RunContext[AssistantDeps], patch: UpdateChartInput
     ) -> UpdateToolOutput | ToolError:
         """Update the presentation of the current chart: title, description, type, Y axis.
 
         Never use it to change the columns, aggregates, filters or X axis:
-        use `create_chart` for that.
+        use `create_chart` for that. It cannot change an indicator.
         """
         if refusal := _consume_tool_budget(ctx):
             return _refused(refusal)
+        if ctx.deps.visualization_class != CHART_CLASS:
+            return _refused(NO_CHART_TO_UPDATE)
         if not (changes := to_update_output(patch)):
             return _refused("At least one change is required.")
-        return UpdateToolOutput(patch=changes)
+        return UpdateToolOutput(visualization=changes)

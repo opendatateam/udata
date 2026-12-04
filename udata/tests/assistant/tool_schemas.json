@@ -1,0 +1,1799 @@
+{
+  "create_chart": {
+    "description": "Create a chart on the active resource, replacing the current visualization: for a series\nor several categories; for a single value, use create_indicator.\n\nOnly call it after a check with `query_data`. `content` follows the chart model,\nwith one `type` (line or histogram) and one `filters` for its 1 to 8\nseries. Returns the validated chart as a visualization, or the list of errors to fix.\n`more_groups` is true when a series has more than 50 points (groups,\nor rows without aggregate) and the chart only shows the first 50: tell\nthe user and suggest a filter or an aggregate. It is false with an X sort and a\nlimit up to 50, which the chart shows in full. null: the check was not\npossible.",
+    "parameters": {
+      "$defs": {
+        "AndFilters": {
+          "properties": {
+            "_cls": {
+              "const": "AndFilters",
+              "default": "AndFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/OrFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "AndFilters",
+          "type": "object"
+        },
+        "ChartContentInput": {
+          "properties": {
+            "filters": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/AndFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/OrFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/Filter"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Filters of every series"
+            },
+            "series": {
+              "items": {
+                "$ref": "#/$defs/SeriesInput"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            "type": {
+              "description": "Type of every series of the chart",
+              "enum": [
+                "line",
+                "histogram"
+              ],
+              "type": "string"
+            },
+            "x_axis": {
+              "$ref": "#/$defs/XAxis"
+            },
+            "y_axis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/YAxis"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "x_axis",
+            "series",
+            "type"
+          ],
+          "title": "ChartContentInput",
+          "type": "object"
+        },
+        "Filter": {
+          "properties": {
+            "_cls": {
+              "const": "Filter",
+              "default": "Filter",
+              "type": "string"
+            },
+            "column": {
+              "type": "string"
+            },
+            "condition": {
+              "enum": [
+                "exact",
+                "differs",
+                "is_null",
+                "is_not_null",
+                "greater",
+                "less",
+                "strictly_greater",
+                "strictly_less"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "column",
+            "condition"
+          ],
+          "title": "Filter",
+          "type": "object"
+        },
+        "OrFilters": {
+          "properties": {
+            "_cls": {
+              "const": "OrFilters",
+              "default": "OrFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/AndFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "OrFilters",
+          "type": "object"
+        },
+        "SeriesInput": {
+          "additionalProperties": false,
+          "properties": {
+            "aggregate_y": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "count",
+                    "sum",
+                    "avg",
+                    "min",
+                    "max"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "column_y": {
+              "description": "Column of the Y values; a count counts the rows of each X value",
+              "type": "string"
+            }
+          },
+          "required": [
+            "column_y"
+          ],
+          "title": "SeriesInput",
+          "type": "object"
+        },
+        "XAxis": {
+          "properties": {
+            "column_x": {
+              "description": "Column of the X axis",
+              "type": "string"
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Number of values shown after the sort (1 to 50)"
+            },
+            "sort_x_by": {
+              "default": "axis_x",
+              "description": "axis_x: sort by X; axis_y: sort by the Y value",
+              "enum": [
+                "axis_x",
+                "axis_y"
+              ],
+              "type": "string"
+            },
+            "sort_x_direction": {
+              "default": "asc",
+              "description": "Sort direction",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "type": {
+              "description": "discrete for categories, continuous for ordered dates or numbers",
+              "enum": [
+                "discrete",
+                "continuous"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "column_x",
+            "type"
+          ],
+          "title": "XAxis",
+          "type": "object"
+        },
+        "YAxis": {
+          "properties": {
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Label of the Y axis"
+            },
+            "max": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Upper bound of the Y axis"
+            },
+            "min": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Lower bound of the Y axis"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Unit of the values"
+            },
+            "unit_position": {
+              "default": "suffix",
+              "description": "Whether the unit is written before or after the value",
+              "enum": [
+                "prefix",
+                "suffix"
+              ],
+              "type": "string"
+            }
+          },
+          "title": "YAxis",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/ChartContentInput"
+        },
+        "description": {
+          "description": "Description of the chart, not empty",
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "description": "Title of the chart, not empty",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "content"
+      ],
+      "title": "CreateChartInput",
+      "type": "object"
+    },
+    "returns": {
+      "$defs": {
+        "AndFilters": {
+          "properties": {
+            "_cls": {
+              "const": "AndFilters",
+              "default": "AndFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/OrFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "AndFilters",
+          "type": "object"
+        },
+        "ChartContentOutput": {
+          "properties": {
+            "class": {
+              "const": "Chart",
+              "default": "Chart",
+              "type": "string"
+            },
+            "series": {
+              "items": {
+                "$ref": "#/$defs/DataSeries"
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            "x_axis": {
+              "$ref": "#/$defs/XAxis"
+            },
+            "y_axis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/YAxis"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "x_axis",
+            "series"
+          ],
+          "title": "ChartContentOutput",
+          "type": "object"
+        },
+        "ChartOutput": {
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/ChartContentOutput"
+            },
+            "description": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "description",
+            "content"
+          ],
+          "title": "ChartOutput",
+          "type": "object"
+        },
+        "ChartToolOutput": {
+          "properties": {
+            "more_groups": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "const": "ok",
+              "default": "ok",
+              "type": "string"
+            },
+            "visualization": {
+              "$ref": "#/$defs/ChartOutput"
+            }
+          },
+          "required": [
+            "visualization",
+            "more_groups"
+          ],
+          "title": "ChartToolOutput",
+          "type": "object"
+        },
+        "DataSeries": {
+          "properties": {
+            "aggregate_y": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "count",
+                    "sum",
+                    "avg",
+                    "min",
+                    "max"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "column_x_name_override": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "column_y": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "filters": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/AndFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/OrFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/Filter"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "resource_id": {
+              "type": "string"
+            },
+            "type": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "line",
+                    "histogram"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "resource_id"
+          ],
+          "title": "DataSeries",
+          "type": "object"
+        },
+        "Filter": {
+          "properties": {
+            "_cls": {
+              "const": "Filter",
+              "default": "Filter",
+              "type": "string"
+            },
+            "column": {
+              "type": "string"
+            },
+            "condition": {
+              "enum": [
+                "exact",
+                "differs",
+                "is_null",
+                "is_not_null",
+                "greater",
+                "less",
+                "strictly_greater",
+                "strictly_less"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "column",
+            "condition"
+          ],
+          "title": "Filter",
+          "type": "object"
+        },
+        "OrFilters": {
+          "properties": {
+            "_cls": {
+              "const": "OrFilters",
+              "default": "OrFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/AndFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "OrFilters",
+          "type": "object"
+        },
+        "ToolError": {
+          "properties": {
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "error",
+              "default": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "errors"
+          ],
+          "title": "ToolError",
+          "type": "object"
+        },
+        "XAxis": {
+          "properties": {
+            "column_x": {
+              "description": "Column of the X axis",
+              "type": "string"
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "maximum": 50,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Number of values shown after the sort (1 to 50)"
+            },
+            "sort_x_by": {
+              "default": "axis_x",
+              "description": "axis_x: sort by X; axis_y: sort by the Y value",
+              "enum": [
+                "axis_x",
+                "axis_y"
+              ],
+              "type": "string"
+            },
+            "sort_x_direction": {
+              "default": "asc",
+              "description": "Sort direction",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            },
+            "type": {
+              "description": "discrete for categories, continuous for ordered dates or numbers",
+              "enum": [
+                "discrete",
+                "continuous"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "column_x",
+            "type"
+          ],
+          "title": "XAxis",
+          "type": "object"
+        },
+        "YAxis": {
+          "properties": {
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Label of the Y axis"
+            },
+            "max": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Upper bound of the Y axis"
+            },
+            "min": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Lower bound of the Y axis"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Unit of the values"
+            },
+            "unit_position": {
+              "default": "suffix",
+              "description": "Whether the unit is written before or after the value",
+              "enum": [
+                "prefix",
+                "suffix"
+              ],
+              "type": "string"
+            }
+          },
+          "title": "YAxis",
+          "type": "object"
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChartToolOutput"
+        },
+        {
+          "$ref": "#/$defs/ToolError"
+        }
+      ]
+    }
+  },
+  "create_indicator": {
+    "description": "Create an indicator on the active resource, replacing the current visualization: one value,\nthe result of a single aggregate without grouping (count, sum, avg, min, max). Use it for a\nkey number, a total or an average; never for a series or several categories, which\nneed create_chart.\n\nOnly call it after a check with `query_data` using the same aggregate and filters and no\n`groupby`. Omit `content.column` to count the rows; sum, avg and the others need a column.\nReturns the validated indicator as a visualization and its `value`, read once, which you\nmay quote (null: it could not be read), or the list of errors to fix.",
+    "parameters": {
+      "$defs": {
+        "AndFilters": {
+          "properties": {
+            "_cls": {
+              "const": "AndFilters",
+              "default": "AndFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/OrFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "AndFilters",
+          "type": "object"
+        },
+        "Filter": {
+          "properties": {
+            "_cls": {
+              "const": "Filter",
+              "default": "Filter",
+              "type": "string"
+            },
+            "column": {
+              "type": "string"
+            },
+            "condition": {
+              "enum": [
+                "exact",
+                "differs",
+                "is_null",
+                "is_not_null",
+                "greater",
+                "less",
+                "strictly_greater",
+                "strictly_less"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "column",
+            "condition"
+          ],
+          "title": "Filter",
+          "type": "object"
+        },
+        "IndicatorContentInput": {
+          "properties": {
+            "aggregate": {
+              "enum": [
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ],
+              "type": "string"
+            },
+            "column": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Column of the aggregate; omit it to count the rows"
+            },
+            "filters": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/AndFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/OrFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/Filter"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Unit of the values"
+            },
+            "unit_position": {
+              "default": "suffix",
+              "description": "Whether the unit is written before or after the value",
+              "enum": [
+                "prefix",
+                "suffix"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "aggregate"
+          ],
+          "title": "IndicatorContentInput",
+          "type": "object"
+        },
+        "OrFilters": {
+          "properties": {
+            "_cls": {
+              "const": "OrFilters",
+              "default": "OrFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/AndFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "OrFilters",
+          "type": "object"
+        }
+      },
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/IndicatorContentInput"
+        },
+        "description": {
+          "description": "Description of the indicator, not empty",
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "description": "Title of the indicator, not empty",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "content"
+      ],
+      "title": "CreateIndicatorInput",
+      "type": "object"
+    },
+    "returns": {
+      "$defs": {
+        "AndFilters": {
+          "properties": {
+            "_cls": {
+              "const": "AndFilters",
+              "default": "AndFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/OrFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "AndFilters",
+          "type": "object"
+        },
+        "Filter": {
+          "properties": {
+            "_cls": {
+              "const": "Filter",
+              "default": "Filter",
+              "type": "string"
+            },
+            "column": {
+              "type": "string"
+            },
+            "condition": {
+              "enum": [
+                "exact",
+                "differs",
+                "is_null",
+                "is_not_null",
+                "greater",
+                "less",
+                "strictly_greater",
+                "strictly_less"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "column",
+            "condition"
+          ],
+          "title": "Filter",
+          "type": "object"
+        },
+        "IndicatorContentOutput": {
+          "properties": {
+            "aggregate": {
+              "enum": [
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ],
+              "type": "string"
+            },
+            "class": {
+              "const": "Indicator",
+              "default": "Indicator",
+              "type": "string"
+            },
+            "column": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "filters": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "$ref": "#/$defs/AndFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/OrFilters"
+                    },
+                    {
+                      "$ref": "#/$defs/Filter"
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "resource_id": {
+              "type": "string"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Unit of the values"
+            },
+            "unit_position": {
+              "default": "suffix",
+              "description": "Whether the unit is written before or after the value",
+              "enum": [
+                "prefix",
+                "suffix"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "resource_id",
+            "aggregate"
+          ],
+          "title": "IndicatorContentOutput",
+          "type": "object"
+        },
+        "IndicatorOutput": {
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/IndicatorContentOutput"
+            },
+            "description": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "description",
+            "content"
+          ],
+          "title": "IndicatorOutput",
+          "type": "object"
+        },
+        "IndicatorToolOutput": {
+          "properties": {
+            "status": {
+              "const": "ok",
+              "default": "ok",
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The value of the indicator, null when it could not be read"
+            },
+            "visualization": {
+              "$ref": "#/$defs/IndicatorOutput"
+            }
+          },
+          "required": [
+            "visualization",
+            "value"
+          ],
+          "title": "IndicatorToolOutput",
+          "type": "object"
+        },
+        "OrFilters": {
+          "properties": {
+            "_cls": {
+              "const": "OrFilters",
+              "default": "OrFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/AndFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "OrFilters",
+          "type": "object"
+        },
+        "ToolError": {
+          "properties": {
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "error",
+              "default": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "errors"
+          ],
+          "title": "ToolError",
+          "type": "object"
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/IndicatorToolOutput"
+        },
+        {
+          "$ref": "#/$defs/ToolError"
+        }
+      ]
+    }
+  },
+  "query_data": {
+    "description": "Query the active resource (read only) to check the data before a visualization.\n\n`purpose` is shown to the user as your understanding of their request.\nAn aggregate without `groupby` is allowed: it gives an overall total.\nTo group, set `groupby`, `aggregate_column` and `aggregate`\n(avg, sum, count, min, max). Without an explicit sort, a grouping is sorted\non the groupby column. With an aggregate, do not pass `columns` and only\nsort on the `groupby` column (the service does not sort on an aggregated\nvalue). Returns at most 50 rows in `table`, with `rows` the number\nshown, `total` the number of matching rows when known (without aggregate),\nand `more_groups` true when there are more than 50 groups.",
+    "parameters": {
+      "$defs": {
+        "AndFilters": {
+          "properties": {
+            "_cls": {
+              "const": "AndFilters",
+              "default": "AndFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/OrFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "AndFilters",
+          "type": "object"
+        },
+        "Filter": {
+          "properties": {
+            "_cls": {
+              "const": "Filter",
+              "default": "Filter",
+              "type": "string"
+            },
+            "column": {
+              "type": "string"
+            },
+            "condition": {
+              "enum": [
+                "exact",
+                "differs",
+                "is_null",
+                "is_not_null",
+                "greater",
+                "less",
+                "strictly_greater",
+                "strictly_less"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "column",
+            "condition"
+          ],
+          "title": "Filter",
+          "type": "object"
+        },
+        "OrFilters": {
+          "properties": {
+            "_cls": {
+              "const": "OrFilters",
+              "default": "OrFilters",
+              "type": "string"
+            },
+            "filters": {
+              "items": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Filter"
+                  },
+                  {
+                    "$ref": "#/$defs/AndFilters"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "title": "OrFilters",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "aggregate": {
+          "anyOf": [
+            {
+              "enum": [
+                "count",
+                "sum",
+                "avg",
+                "min",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "aggregate_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "filters": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/AndFilters"
+                },
+                {
+                  "$ref": "#/$defs/OrFilters"
+                },
+                {
+                  "$ref": "#/$defs/Filter"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "groupby": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "purpose": {
+          "description": "The user's request as you understand it, in one short sentence written for the user; the same sentence on every call of the turn.",
+          "type": "string"
+        },
+        "sort_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sort_direction": {
+          "default": "asc",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "purpose"
+      ],
+      "type": "object"
+    },
+    "returns": {
+      "$defs": {
+        "QueryOutput": {
+          "description": "A `query_data` result: the table the model reads, and its counts for cdata.",
+          "properties": {
+            "more_groups": {
+              "default": false,
+              "type": "boolean"
+            },
+            "rows": {
+              "type": "integer"
+            },
+            "status": {
+              "const": "ok",
+              "default": "ok",
+              "type": "string"
+            },
+            "table": {
+              "type": "string"
+            },
+            "total": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "table",
+            "rows"
+          ],
+          "title": "QueryOutput",
+          "type": "object"
+        },
+        "ToolError": {
+          "properties": {
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "error",
+              "default": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "errors"
+          ],
+          "title": "ToolError",
+          "type": "object"
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/QueryOutput"
+        },
+        {
+          "$ref": "#/$defs/ToolError"
+        }
+      ]
+    }
+  },
+  "update_chart": {
+    "description": "Update the presentation of the current chart: title, description, type, Y axis.\n\nNever use it to change the columns, aggregates, filters or X axis:\nuse `create_chart` for that. It cannot change an indicator.",
+    "parameters": {
+      "$defs": {
+        "ContentUpdate": {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "line",
+                    "histogram"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Type of every series of the chart"
+            },
+            "y_axis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/YAxisUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "title": "ContentUpdate",
+          "type": "object"
+        },
+        "YAxisUpdate": {
+          "properties": {
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Label of the Y axis"
+            },
+            "max": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Upper bound of the Y axis"
+            },
+            "min": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Lower bound of the Y axis"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Unit of the values"
+            },
+            "unit_position": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "prefix",
+                    "suffix"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Whether the unit is written before or after the value"
+            }
+          },
+          "title": "YAxisUpdate",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContentUpdate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "title": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "UpdateChartInput",
+      "type": "object"
+    },
+    "returns": {
+      "$defs": {
+        "ChartChanges": {
+          "properties": {
+            "content": {
+              "$ref": "#/$defs/ChartContentChanges"
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "title": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "title": "ChartChanges",
+          "type": "object"
+        },
+        "ChartContentChanges": {
+          "properties": {
+            "class": {
+              "const": "Chart",
+              "type": "string"
+            },
+            "type": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "line",
+                    "histogram"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "y_axis": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/YAxis"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "class"
+          ],
+          "title": "ChartContentChanges",
+          "type": "object"
+        },
+        "ToolError": {
+          "properties": {
+            "errors": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "status": {
+              "const": "error",
+              "default": "error",
+              "type": "string"
+            }
+          },
+          "required": [
+            "errors"
+          ],
+          "title": "ToolError",
+          "type": "object"
+        },
+        "UpdateToolOutput": {
+          "properties": {
+            "status": {
+              "const": "ok",
+              "default": "ok",
+              "type": "string"
+            },
+            "visualization": {
+              "$ref": "#/$defs/ChartChanges"
+            }
+          },
+          "required": [
+            "visualization"
+          ],
+          "title": "UpdateToolOutput",
+          "type": "object"
+        },
+        "YAxis": {
+          "properties": {
+            "label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Label of the Y axis"
+            },
+            "max": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Upper bound of the Y axis"
+            },
+            "min": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Lower bound of the Y axis"
+            },
+            "unit": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Unit of the values"
+            },
+            "unit_position": {
+              "default": "suffix",
+              "description": "Whether the unit is written before or after the value",
+              "enum": [
+                "prefix",
+                "suffix"
+              ],
+              "type": "string"
+            }
+          },
+          "title": "YAxis",
+          "type": "object"
+        }
+      },
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UpdateToolOutput"
+        },
+        {
+          "$ref": "#/$defs/ToolError"
+        }
+      ]
+    }
+  }
+}

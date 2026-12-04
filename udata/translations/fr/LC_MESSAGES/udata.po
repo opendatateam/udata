@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-03 09:13+0100\n"
+"POT-Creation-Date: 2026-12-04 13:12+0100\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -558,22 +558,22 @@ msgstr "resource_id invalide : un UUID de ressource est attendu."
 msgid "Invalid visualization context."
 msgstr "Contexte de visualisation invalide."
 
-#: udata/core/assistant/api.py:290
+#: udata/core/assistant/api.py:297
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr "Le service d'IA reçoit trop de demandes. Réessayez dans quelques instants."
 
-#: udata/core/assistant/api.py:293 udata/core/assistant/api.py:531
-#: udata/core/assistant/api.py:534
+#: udata/core/assistant/api.py:300 udata/core/assistant/api.py:538
+#: udata/core/assistant/api.py:541
 msgid "The assistant is not available."
 msgstr "L'assistant n'est pas disponible."
 
-#: udata/core/assistant/api.py:295
+#: udata/core/assistant/api.py:302
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 "La réponse était trop longue et a été interrompue. Demandez un graphique "
 "plus simple."
 
-#: udata/core/assistant/api.py:298
+#: udata/core/assistant/api.py:305
 msgid ""
 "The request needed too many steps. Rephrase it or split it into simpler "
 "ones."
@@ -581,17 +581,17 @@ msgstr ""
 "Cette demande nécessite trop d’étapes. Reformulez-la ou découpez-la en "
 "demandes plus simples."
 
-#: udata/core/assistant/api.py:302
+#: udata/core/assistant/api.py:309
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr "Le service d'IA est momentanément indisponible. Réessayez plus tard."
 
-#: udata/core/assistant/api.py:304
+#: udata/core/assistant/api.py:311
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 "La conversation est trop longue pour l'assistant. Commencez-en une "
 "nouvelle."
 
-#: udata/core/assistant/api.py:306
+#: udata/core/assistant/api.py:313
 msgid ""
 "This conversation was continued elsewhere in the meantime. Start a new "
 "one."
@@ -599,23 +599,23 @@ msgstr ""
 "Cette conversation a été poursuivie ailleurs entre-temps. Démarrez-en une"
 " nouvelle."
 
-#: udata/core/assistant/api.py:307 udata/core/assistant/api.py:443
+#: udata/core/assistant/api.py:314 udata/core/assistant/api.py:450
 msgid "An error occurred while generating the response."
 msgstr "Une erreur est survenue lors de la génération de la réponse."
 
-#: udata/core/assistant/api.py:357
+#: udata/core/assistant/api.py:364
 msgid "The response took too long and was interrupted."
 msgstr "La réponse a pris trop de temps et a été interrompue."
 
-#: udata/core/assistant/api.py:359
+#: udata/core/assistant/api.py:366
 msgid "The response was interrupted."
 msgstr "La réponse a été interrompue."
 
-#: udata/core/assistant/api.py:546
+#: udata/core/assistant/api.py:553
 msgid "Invalid request body."
 msgstr "Corps de requête invalide."
 
-#: udata/core/assistant/api.py:551
+#: udata/core/assistant/api.py:558
 msgid "Invalid conversation id."
 msgstr "Identifiant de conversation invalide."
 
@@ -2092,8 +2092,8 @@ msgstr "Editorialiste"
 msgid "Site moderator"
 msgstr "Moderateur"
 
-#: udata/core/visualizations/models.py:228
-msgid "chart"
+#: udata/core/visualizations/models.py:325
+msgid "visualization"
 msgstr "visualisation"
 
 #: udata/features/notifications/events.py:325
@@ -2800,4 +2800,7 @@ msgstr "Suppression de votre compte {site} inactif"
 
 #~ msgid "Cannot modify filetype after creation"
 #~ msgstr "Le type de fichier ne peut pas être modifié après la création"
+
+#~ msgid "chart"
+#~ msgstr "visualisation"
 
