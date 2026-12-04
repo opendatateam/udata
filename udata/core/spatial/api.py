@@ -34,7 +34,7 @@ suggest_parser.add_argument(
     type=str,
     action="append",
     location="args",
-    help="Only suggest zones of this level, repeat it to accept several levels",
+    help="Suggest zones of this level, repeat it to accept several levels",
 )
 suggest_parser.add_argument(
     "zone",
@@ -42,8 +42,8 @@ suggest_parser.add_argument(
     action="append",
     location="args",
     help=(
-        "Only suggest this zone (by id), repeat it to accept several zones. "
-        "Combined with level using OR. Zones must still match q"
+        "Also suggest this zone (by id), whatever its level, repeat it to accept "
+        "several zones. Zones must still match q"
     ),
 )
 
@@ -88,12 +88,8 @@ class SuggestZonesAPI(API):
                 api.abort(400, "Unknown zones: {}".format(", ".join(unknown_zones)))
 
         # A zone matches if it's at one of the levels or is one of the listed zones.
-        if levels and zones:
+        if levels or zones:
             geozones = geozones.filter(Q(level__in=levels) | Q(id__in=zones))
-        elif levels:
-            geozones = geozones.filter(level__in=levels)
-        elif zones:
-            geozones = geozones.filter(id__in=zones)
 
         geozones = sorted(geozones, key=lambda zone: level_id_to_int_level[zone.level])
 

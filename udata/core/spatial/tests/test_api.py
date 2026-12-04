@@ -168,6 +168,10 @@ class SpatialApiTest(APITestCase):
         self.assert200(response)
         self.assertEqual([zone["id"] for zone in response.json], [region_zone.id])
 
+        response = self.get(url_for("api.suggest_zones", q="name-test", zone=""))
+        self.assert200(response)
+        self.assertEqual(len(response.json), 3)
+
     def test_suggest_zones_unknown_zone(self):
         """It should reject an unknown zone"""
         GeoZoneFactory(id="country:fr", name="name-test-france")
