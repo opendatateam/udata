@@ -1042,6 +1042,21 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         self.assertEqual([resource.id for resource in dataset.resources], initial_ids)
 
+    def test_dataset_api_update_with_resource_id_sent_as_list_keeps_the_resource(self):
+        """An existing id sent as a JSON list updates its resource, as the id field reads it"""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, nb_resources=1)
+        resource = dataset.resources[0]
+        data = dataset.to_dict()
+        data["resources"] = [{"id": [str(resource.id)], "title": "New title"}]
+
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+
+        dataset.reload()
+        self.assertEqual([r.id for r in dataset.resources], [resource.id])
+        self.assertEqual(dataset.resources[0].title, "New title")
+
     def test_dataset_api_update_private(self):
         user = self.login()
         dataset = HiddenDatasetFactory(owner=user)
