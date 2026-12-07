@@ -15,8 +15,8 @@ TWO_MODELS = [
 ]
 
 
-def what_the_model_receives() -> AgentInfo:
-    """The instructions and tools the assistant agent gives the model on a first message."""
+def what_the_model_receives(ai_model: AIModel | None = None) -> AgentInfo:
+    """The instructions and tools the agent of `ai_model` (the default one) gives the model on a first message."""
     received = []
 
     def record(messages, info: AgentInfo):
@@ -24,7 +24,8 @@ def what_the_model_receives() -> AgentInfo:
         return ModelResponse(parts=[TextPart("ok")])
 
     deps = AssistantDeps(tabular=TabularClient())
-    get_agent(default_model()).run_sync("Bonjour", model=FunctionModel(record), deps=deps)
+    agent = get_agent(ai_model or default_model())
+    agent.run_sync("Bonjour", model=FunctionModel(record), deps=deps)
     return received[0]
 
 
@@ -76,6 +77,16 @@ class AssistantAgentTest(PytestOnlyDBTestCase):
         assert SYSTEM_INSTRUCTIONS in info.instructions
         assert descriptions["query_data"]
         assert descriptions["create_chart"]
+
+    @pytest.mark.options(AI_BASE_URL="https://albert.test/v1")
+    @pytest.mark.parametrize("name,label", [("first", "First"), ("second", "second")])
+    def test_the_model_knows_its_label_and_provider(self, name, label):
+        self.app.config["AI_MODELS"] = TWO_MODELS
+        info = what_the_model_receives(find_model(name))
+        assert (
+            f"The active model is {label}, provided through albert.test: "
+            "that host is the access provider, not the name of the model."
+        ) in info.instructions
 
     def test_query_data_requires_a_purpose(self):
         info = what_the_model_receives()
