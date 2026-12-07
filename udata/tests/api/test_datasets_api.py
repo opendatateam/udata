@@ -803,6 +803,26 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(Dataset.objects.count(), 1)
         self.assertEqual(Dataset.objects.first().description, "new description")
 
+    def test_dataset_api_update_keeps_tags_when_not_sent(self):
+        """A PUT that does not mention the tags must leave them as they were"""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, tags=["xxx", "yyy"])
+        data = {"temporal_coverage": {"start": "2023-01-01", "end": "2024-01-01"}}
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.tags == ["xxx", "yyy"]
+        assert dataset.temporal_coverage.start.year == 2023
+
+    def test_dataset_api_update_clears_tags_when_sent_empty(self):
+        """An explicit empty list of tags still removes them"""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, tags=["xxx", "yyy"])
+        response = self.put(url_for("api.dataset", dataset=dataset), {"tags": []})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.tags == []
+
     def test_dataset_api_update_with_non_object_body(self):
         user = self.login()
         dataset = DatasetFactory(owner=user)
