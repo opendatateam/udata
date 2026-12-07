@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-03 09:13+0100\n"
+"POT-Creation-Date: 2026-12-07 09:37+0000\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: ar\n"
@@ -653,12 +653,12 @@ msgstr ""
 msgid "dataservice"
 msgstr ""
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:678
+#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:682
 #: udata/mongo/datetime_fields.py:62
 msgid "Creation date"
 msgstr "تاريخ الإنشاء"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:684
+#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:688
 #: udata/mongo/datetime_fields.py:69
 msgid "Last modification date"
 msgstr "تاريخ التعديل الأخير"
@@ -1094,34 +1094,34 @@ msgid ""
 "Allowed versions: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:510 udata/core/dataset/rdf.py:755
-#: udata/tests/dataset/test_dataset_rdf.py:992
-#: udata/tests/dataset/test_dataset_rdf.py:1005
+#: udata/core/dataset/models.py:514 udata/core/dataset/rdf.py:794
+#: udata/tests/dataset/test_dataset_rdf.py:1109
+#: udata/tests/dataset/test_dataset_rdf.py:1122
 msgid "Nameless resource"
 msgstr "مورد مجهول"
 
-#: udata/core/dataset/models.py:629
+#: udata/core/dataset/models.py:633
 msgid "Future date of update"
 msgstr "تاريخ التحديث في المستقبل"
 
-#: udata/core/dataset/models.py:692
+#: udata/core/dataset/models.py:696
 msgid "Last update of the dataset resources"
 msgstr ""
 
-#: udata/core/dataset/models.py:758
+#: udata/core/dataset/models.py:762
 msgid "dataset"
 msgstr "مجموعة البيانات"
 
-#: udata/core/dataset/models.py:822
+#: udata/core/dataset/models.py:826
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 
-#: udata/core/dataset/models.py:827
+#: udata/core/dataset/models.py:831
 msgid "A dataset with a DOI cannot be made private"
 msgstr ""
 
-#: udata/core/dataset/rdf.py:753 udata/tests/dataset/test_dataset_rdf.py:962
-#: udata/tests/dataset/test_dataset_rdf.py:979
+#: udata/core/dataset/rdf.py:792 udata/tests/dataset/test_dataset_rdf.py:1079
+#: udata/tests/dataset/test_dataset_rdf.py:1096
 #, python-brace-format
 msgid "{format} resource"
 msgstr ""
@@ -1622,6 +1622,10 @@ msgstr ""
 
 #: udata/core/reports/constants.py:30
 msgid "Spam"
+msgstr ""
+
+#: udata/core/reports/models.py:55
+msgid "This reason is reserved to the spam detection"
 msgstr ""
 
 #: udata/core/reuse/activities.py:18
