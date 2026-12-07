@@ -309,12 +309,17 @@ class TagField(Field):
         else:
             return ""
 
+    def process(self, formdata, data=unset_value, **kwargs):
+        self.is_submitted = bool(formdata) and self.name in formdata
+        super().process(formdata, data, **kwargs)
+
     def process_formdata(self, valuelist):
         if valuelist and len(valuelist) > 1:
             self.data = [tags.slug(value) for value in valuelist]
         elif valuelist:
             self.data = tags.tags_list(valuelist[0])
-        else:
+        elif self.is_submitted:
+            # An explicit empty list clears the tags, a missing field keeps them.
             self.data = []
 
     def pre_validate(self, form):
