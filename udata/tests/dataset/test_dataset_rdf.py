@@ -290,12 +290,27 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         r = resource_to_rdf(resource_1, dataset)
         service = r.value(DCAT.accessService)
         assert service is not None
+        assert service.value(DCT.title) == Literal(resource_1.title)
+        # An OGC resource detected by its format only exposes the base endpoint:
+        # there is no capabilities URL, hence no service documentation page
+        # (foaf:page) nor endpoint description is emitted.
+        assert service.value(FOAF.page) is None
+        assert service.value(DCAT.endpointDescription) is None
+        assert service.value(DCAT.endpointURL).identifier == URIRef(
+            "https://services.data.shom.fr/INSPIRE/wms/"
+        )
+        assert service.value(DCT.conformsTo).identifier == URIRef(
+            "http://www.opengeospatial.org/standards/wms"
+        )
 
         r = resource_to_rdf(resource_2, dataset)
         service = r.value(DCAT.accessService)
         assert service is not None
         assert service.value(RDF.type).identifier == DCAT.DataService
         assert service.value(DCT.title) == Literal(resource_2.title)
+        assert service.value(FOAF.page).identifier == URIRef(
+            "https://services.data.shom.fr/INSPIRE/wms/r?service=WMS&request=GetCapabilities&version=1.3.0"
+        )
         assert service.value(DCAT.endpointDescription).identifier == URIRef(
             "https://services.data.shom.fr/INSPIRE/wms/r?service=WMS&request=GetCapabilities&version=1.3.0"
         )

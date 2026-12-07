@@ -36,6 +36,7 @@ from udata.rdf import (
     DQV,
     EUFORMAT,
     EUFREQ,
+    FOAF,
     FREQ,
     GEODCAT,
     GEOSPARQL,
@@ -303,6 +304,13 @@ def ogc_service_to_rdf(
     service.set(DCAT.endpointURL, URIRef(resource.url.split("?")[0]))
     if "request=getcapabilities" in resource.url.lower():
         service.set(DCAT.endpointDescription, URIRef(resource.url))
+        # DCAT-AP-HVD makes the documentation property (`foaf:page`) mandatory
+        # for (HVD) data services, and a Resource has no dedicated
+        # documentation field, so the capabilities document is the closest
+        # thing we can point to. Reusing it as the documentation page is the
+        # practice of Czech INSPIRE geoportals on data.europa.eu. It is only
+        # emitted for capabilities URLs, not for generic OGC endpoints.
+        service.set(FOAF.page, URIRef(resource.url))
     if ogc_service_type:
         service.set(
             DCT.conformsTo,
