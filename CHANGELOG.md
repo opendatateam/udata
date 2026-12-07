@@ -1,5 +1,17 @@
 # Changelog
 
+## 17.32.0 (2026-12-07)
+
+- chore(deps): lock file maintenance ([#4160](https://github.com/opendatateam/udata/pull/4160))
+- chore(deps): update astral-sh/setup-uv action to v10.4.2 ([#4151](https://github.com/opendatateam/udata/pull/4151))
+- chore(deps): update redis:alpine docker digest to 87c6160 ([#4159](https://github.com/opendatateam/udata/pull/4159))
+- feat(assistant): model picker ([#4143](https://github.com/opendatateam/udata/pull/4143))
+- feat(geozones): inject zones into suggest ([#4154](https://github.com/opendatateam/udata/pull/4154))
+- feat(rdf): add license skos exact and narrow match and expose dataservices legal information ([#4156](https://github.com/opendatateam/udata/pull/4156))
+- test(datasets): pin filesize so the re-upload always changes it ([#4157](https://github.com/opendatateam/udata/pull/4157))
+- test: suffix the test database with UDATA_TEST_DATABASE_SUFFIX ([#4158](https://github.com/opendatateam/udata/pull/4158))
+
+
 ## 17.31.0 (2026-12-03)
 
 - chore(deps): lock file maintenance ([#3890](https://github.com/opendatateam/udata/pull/3890))
