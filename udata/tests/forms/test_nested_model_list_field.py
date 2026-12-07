@@ -227,36 +227,41 @@ class NestedModelListFieldTest(TestCase):
         self.assertIsNotNone(fake.nested[2].id)
 
     def test_with_unknown_id_on_existing_instance(self):
-        fake = Fake.objects.create(nested=[Nested(name=faker.name())])
         unknown_id = str(uuid4())
-        name = faker.name()
-        form = self.factory({"nested": [{"id": unknown_id, "name": name}]}, fake)
+        # A JSON list is read as its first value by the id field: it cannot pick the id either
+        for submitted in (unknown_id, [unknown_id]):
+            with self.subTest(submitted=submitted):
+                fake = Fake.objects.create(nested=[Nested(name=faker.name())])
+                name = faker.name()
+                form = self.factory({"nested": [{"id": submitted, "name": name}]}, fake)
 
-        form.validate()
-        self.assertEqual(form.errors, {})
+                form.validate()
+                self.assertEqual(form.errors, {})
 
-        form.populate_obj(fake)
+                form.populate_obj(fake)
 
-        self.assertEqual(len(fake.nested), 1)
-        self.assertEqual(fake.nested[0].name, name)
-        self.assertIsNotNone(fake.nested[0].id)
-        self.assertNotEqual(str(fake.nested[0].id), unknown_id)
+                self.assertEqual(len(fake.nested), 1)
+                self.assertEqual(fake.nested[0].name, name)
+                self.assertIsNotNone(fake.nested[0].id)
+                self.assertNotEqual(str(fake.nested[0].id), unknown_id)
 
     def test_with_id_without_instance(self):
-        fake = Fake()
         unknown_id = str(uuid4())
-        name = faker.name()
-        form = self.factory({"nested": [{"id": unknown_id, "name": name}]})
+        for submitted in (unknown_id, [unknown_id]):
+            with self.subTest(submitted=submitted):
+                fake = Fake()
+                name = faker.name()
+                form = self.factory({"nested": [{"id": submitted, "name": name}]})
 
-        form.validate()
-        self.assertEqual(form.errors, {})
+                form.validate()
+                self.assertEqual(form.errors, {})
 
-        form.populate_obj(fake)
+                form.populate_obj(fake)
 
-        self.assertEqual(len(fake.nested), 1)
-        self.assertEqual(fake.nested[0].name, name)
-        self.assertIsNotNone(fake.nested[0].id)
-        self.assertNotEqual(str(fake.nested[0].id), unknown_id)
+                self.assertEqual(len(fake.nested), 1)
+                self.assertEqual(fake.nested[0].name, name)
+                self.assertIsNotNone(fake.nested[0].id)
+                self.assertNotEqual(str(fake.nested[0].id), unknown_id)
 
     def test_with_malformed_id(self):
         """A malformed id is a client error, not an entry to create"""

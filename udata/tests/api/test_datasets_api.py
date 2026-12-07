@@ -1004,6 +1004,25 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(len(dataset.resources), 1)
         self.assertNotEqual(str(dataset.resources[0].id), chosen_id)
 
+    def test_dataset_api_create_cannot_squat_resource_id_sent_as_list(self):
+        """Sending the id as a JSON list does not get around the guarantee"""
+        victim = DatasetFactory(nb_resources=1)
+        victim_id = victim.resources[0].id
+
+        self.login()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
+        resource_data["id"] = [str(victim_id)]
+        data = DatasetFactory.as_dict()
+        data["resources"] = [resource_data]
+
+        response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+
+        dataset = Dataset.objects.get(id=response.json["id"])
+        self.assertEqual(len(dataset.resources), 1)
+        self.assertNotEqual(dataset.resources[0].id, victim_id)
+        self.assertEqual(Dataset.objects(resources__id=victim_id).count(), 1)
+
     def test_dataset_api_update_from_api_payload_keeps_resource_ids(self):
         """A client doing GET then PUT must not renumber the resources
 
