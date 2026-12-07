@@ -1,5 +1,11 @@
 # Changelog
 
+## 17.32.1 (2026-12-07)
+
+- feat(reports): dismiss a report through a dedicated endpoint ([#4162](https://github.com/opendatateam/udata/pull/4162))
+- fix(datasets): always generate the id of a new resource server-side ([#4163](https://github.com/opendatateam/udata/pull/4163))
+
+
 ## 17.32.0 (2026-12-07)
 
 - chore(deps): lock file maintenance ([#4160](https://github.com/opendatateam/udata/pull/4160))
