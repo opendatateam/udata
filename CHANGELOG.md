@@ -1,5 +1,11 @@
 # Changelog
 
+## 17.32.2 (2026-12-07)
+
+- feat(assistant): tell the model its name and provider ([#4161](https://github.com/opendatateam/udata/pull/4161))
+- fix(datasets): match a resource by the id the form reads, even sent as a list ([#4164](https://github.com/opendatateam/udata/pull/4164))
+
+
 ## 17.32.1 (2026-12-07)
 
 - feat(reports): dismiss a report through a dedicated endpoint ([#4162](https://github.com/opendatateam/udata/pull/4162))
