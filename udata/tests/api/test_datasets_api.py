@@ -1008,6 +1008,25 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(len(dataset.resources), 1)
         self.assertNotEqual(str(dataset.resources[0].id), chosen_id)
 
+    def test_dataset_api_create_cannot_squat_resource_id_sent_as_list(self):
+        """Sending the id as a JSON list does not get around the guarantee"""
+        victim = DatasetFactory(nb_resources=1)
+        victim_id = victim.resources[0].id
+
+        self.login()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
+        resource_data["id"] = [str(victim_id)]
+        data = DatasetFactory.as_dict()
+        data["resources"] = [resource_data]
+
+        response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+
+        dataset = Dataset.objects.get(id=response.json["id"])
+        self.assertEqual(len(dataset.resources), 1)
+        self.assertNotEqual(dataset.resources[0].id, victim_id)
+        self.assertEqual(Dataset.objects(resources__id=victim_id).count(), 1)
+
     def test_dataset_api_update_from_api_payload_keeps_resource_ids(self):
         """A client doing GET then PUT must not renumber the resources
 
@@ -1026,6 +1045,21 @@ class DatasetAPITest(APITestCase):
 
         dataset.reload()
         self.assertEqual([resource.id for resource in dataset.resources], initial_ids)
+
+    def test_dataset_api_update_with_resource_id_sent_as_list_keeps_the_resource(self):
+        """An existing id sent as a JSON list updates its resource, as the id field reads it"""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, nb_resources=1)
+        resource = dataset.resources[0]
+        data = dataset.to_dict()
+        data["resources"] = [{"id": [str(resource.id)], "title": "New title"}]
+
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+
+        dataset.reload()
+        self.assertEqual([r.id for r in dataset.resources], [resource.id])
+        self.assertEqual(dataset.resources[0].title, "New title")
 
     def test_dataset_api_update_private(self):
         user = self.login()
@@ -2963,7 +2997,8 @@ class DatasetResourceAPITest(APITestCase):
 
     def test_file_update_records_the_new_file_metadata_as_changed(self):
         """Re-uploading reports what describes the new file, not its storage key."""
-        resource = ResourceFactory(format="csv", mime="text/csv")
+        # Pin filesize: the factory draws a random int, which can equal the 3 bytes uploaded below.
+        resource = ResourceFactory(format="csv", mime="text/csv", filesize=1024)
         dataset = DatasetFactory(owner=self.user, resources=[resource])
 
         response = self.post(
@@ -3260,6 +3295,27 @@ class DatasetReferencesAPITest(APITestCase):
         response = self.get(url_for("api.licenses"))
         self.assert200(response)
         self.assertEqual(len(response.json), len(licenses))
+
+    def test_dataset_licenses_list_exposes_skos_mapping(self):
+        """It should expose the SKOS HVD mapping fields on the licenses API"""
+        mapped_license = LicenseFactory(
+            skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+        )
+        unmapped_license = LicenseFactory()
+
+        response = self.get(url_for("api.licenses"))
+        self.assert200(response)
+
+        mapped = next(l for l in response.json if l["id"] == mapped_license.id)
+        self.assertEqual(
+            mapped["skos_exact_match"],
+            "http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+        )
+        self.assertIsNone(mapped["skos_narrow_match"])
+
+        unmapped = next(l for l in response.json if l["id"] == unmapped_license.id)
+        self.assertIsNone(unmapped["skos_exact_match"])
+        self.assertIsNone(unmapped["skos_narrow_match"])
 
     def test_dataset_frequencies_list(self):
         """It should fetch the dataset frequencies list from the API"""

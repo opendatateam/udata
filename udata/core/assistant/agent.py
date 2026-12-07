@@ -12,7 +12,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS
+from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS, model_instructions
 from udata.core.assistant.tools import AssistantDeps, register_tools
 from udata.http import user_agent
 
@@ -78,7 +78,12 @@ def get_agent(ai_model: AIModel) -> Agent[AssistantDeps, str]:
     agent: Agent[AssistantDeps, str] = Agent(
         model,
         output_type=str,
-        instructions=SYSTEM_INSTRUCTIONS,
+        instructions="\n\n".join(
+            [
+                SYSTEM_INSTRUCTIONS,
+                model_instructions(ai_model.label, current_app.config["AI_BASE_URL"]),
+            ]
+        ),
         deps_type=AssistantDeps,
         retries=MODEL_RETRIES,
         model_settings=model_settings,

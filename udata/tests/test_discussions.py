@@ -448,10 +448,7 @@ class DiscussionsTest(APITestCase):
 
         # Non-admin cannot dismiss the report
         with assert_not_emit(on_new_discussion):
-            response = self.patch(
-                url_for("api.report", report=report),
-                {"dismissed_at": datetime.now(UTC).isoformat()},
-            )
+            response = self.post(url_for("api.dismiss_report", report=report))
             self.assertStatus(response, 403)
             self.assertTrue(self.has_spam_report(discussion.reload()))
 
@@ -464,10 +461,7 @@ class DiscussionsTest(APITestCase):
 
         # Admin can dismiss the report (mark as not spam) which executes callbacks
         with assert_emit(on_new_discussion):
-            response = self.patch(
-                url_for("api.report", report=report),
-                {"dismissed_at": datetime.now(UTC).isoformat()},
-            )
+            response = self.post(url_for("api.dismiss_report", report=report))
             self.assertStatus(response, 200)
             self.assertFalse(self.has_spam_report(discussion.reload()))
 
@@ -1214,10 +1208,7 @@ class DiscussionsTest(APITestCase):
 
         # Admin can dismiss the report (mark as not spam) which executes callbacks
         with assert_emit(on_new_discussion_comment):
-            response = self.patch(
-                url_for("api.report", report=report),
-                {"dismissed_at": datetime.now(UTC).isoformat()},
-            )
+            response = self.post(url_for("api.dismiss_report", report=report))
             self.assertStatus(response, 200)
             discussion.reload()
             self.assertFalse(self.has_spam_report(discussion, spam_message.id))

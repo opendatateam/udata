@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-03 13:42+0000\n"
+"POT-Creation-Date: 2026-12-07 14:35+0000\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -47,7 +47,7 @@ msgstr "Ce jeu de données a été archivé"
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr "URL invalide \"{url}\" : {reason}"
 
-#: udata/tests/api/test_datasets_api.py:1595 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1629 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -362,7 +362,7 @@ msgid "Field cannot be longer than {limit} characters"
 msgstr "Le champ ne peut pas dépasser {limit} caractères"
 
 #: udata/core/checks.py:42 udata/core/dataset/forms.py:110
-#: udata/core/dataset/models.py:493
+#: udata/core/dataset/models.py:497
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr "Impossible de modifier %(field)s après la création"
@@ -371,7 +371,7 @@ msgstr "Impossible de modifier %(field)s après la création"
 msgid "Invalid email address"
 msgstr "Adresse e-mail invalide"
 
-#: udata/core/owned.py:66 udata/forms/fields.py:678
+#: udata/core/owned.py:66 udata/forms/fields.py:676
 #: udata/tests/api/test_dataservices_api.py:613
 msgid "You can only set yourself as owner"
 msgstr "Vous ne pouvez définir que vous-même en tant que propriétaire"
@@ -381,7 +381,7 @@ msgid "Unknown organization"
 msgstr "Organisation inconnue"
 
 #: udata/core/discussions/models.py:236 udata/core/owned.py:83
-#: udata/forms/fields.py:713 udata/tests/api/test_dataservices_api.py:626
+#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:626
 msgid "Permission denied for this organization"
 msgstr "Permission refusée pour cette organisation"
 
@@ -692,7 +692,7 @@ msgid "A contact point cannot change owner."
 msgstr "Un point de contact ne peut pas changer de propriétaire."
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1505
+#: udata/tests/api/test_datasets_api.py:1539
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr "Le point de contact {id} n'appartient pas au propriétaire de cet objet"
@@ -721,12 +721,12 @@ msgstr "API servant des jeux de données de haute valeur"
 msgid "dataservice"
 msgstr "API"
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:846
+#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:850
 #: udata/mongo/datetime_fields.py:62
 msgid "Creation date"
 msgstr "Date de création"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:852
+#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:856
 #: udata/mongo/datetime_fields.py:69
 msgid "Last modification date"
 msgstr "Date de dernière modification"
@@ -1151,15 +1151,15 @@ msgstr "Séries statistiques reconnues d’intérêt général"
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr "Un schéma doit contenir un nom ou une URL lorsqu'une version est fournie."
 
-#: udata/core/dataset/models.py:268 udata/tests/api/test_datasets_api.py:1603
-#: udata/tests/api/test_datasets_api.py:1614
+#: udata/core/dataset/models.py:268 udata/tests/api/test_datasets_api.py:1637
+#: udata/tests/api/test_datasets_api.py:1648
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 "Le nom du schéma \"{schema}\" n'est pas une valeur autorisée. Valeurs "
 "autorisées : {values}"
 
-#: udata/core/dataset/models.py:285 udata/tests/api/test_datasets_api.py:1626
+#: udata/core/dataset/models.py:285 udata/tests/api/test_datasets_api.py:1660
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1168,36 +1168,36 @@ msgstr ""
 "La version \"{version}\" n'est pas une valeur autorisée pour le schéma "
 "\"{name}\". Versions autorisées : {values}"
 
-#: udata/core/dataset/models.py:678 udata/core/dataset/rdf.py:755
-#: udata/tests/dataset/test_dataset_rdf.py:992
-#: udata/tests/dataset/test_dataset_rdf.py:1005
+#: udata/core/dataset/models.py:682 udata/core/dataset/rdf.py:794
+#: udata/tests/dataset/test_dataset_rdf.py:1109
+#: udata/tests/dataset/test_dataset_rdf.py:1122
 msgid "Nameless resource"
 msgstr "Ressource sans nom"
 
-#: udata/core/dataset/models.py:797
+#: udata/core/dataset/models.py:801
 msgid "Future date of update"
 msgstr "Future date de mise à jour"
 
-#: udata/core/dataset/models.py:860
+#: udata/core/dataset/models.py:864
 msgid "Last update of the dataset resources"
 msgstr "Dernière mise à jour des ressources de ce jeu de données"
 
-#: udata/core/dataset/models.py:926
+#: udata/core/dataset/models.py:930
 msgid "dataset"
 msgstr "jeu de données"
 
-#: udata/core/dataset/models.py:990
+#: udata/core/dataset/models.py:994
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 "Un jeu de données avec un DOI ne peut pas être supprimé, il peut "
 "seulement être archivé"
 
-#: udata/core/dataset/models.py:995
+#: udata/core/dataset/models.py:999
 msgid "A dataset with a DOI cannot be made private"
 msgstr "Un jeu de données avec un DOI ne peut pas être rendu privé"
 
-#: udata/core/dataset/rdf.py:753 udata/tests/dataset/test_dataset_rdf.py:962
-#: udata/tests/dataset/test_dataset_rdf.py:979
+#: udata/core/dataset/rdf.py:792 udata/tests/dataset/test_dataset_rdf.py:1079
+#: udata/tests/dataset/test_dataset_rdf.py:1096
 #, python-brace-format
 msgid "{format} resource"
 msgstr "Ressource {format}"
@@ -1736,6 +1736,10 @@ msgstr "Sécurité"
 msgid "Spam"
 msgstr "Spam"
 
+#: udata/core/reports/models.py:55
+msgid "This reason is reserved to the spam detection"
+msgstr "Ce motif est réservé à la détection de spam"
+
 #: udata/core/reuse/activities.py:18
 msgid "created a reuse"
 msgstr "a créé une réutilisation"
@@ -2243,15 +2247,15 @@ msgstr "Modèle pour {0} non trouvé"
 msgid "Unknown identifiers: {identifiers}"
 msgstr "Identifiants inconnus : {identifiers}"
 
-#: udata/forms/fields.py:627 udata/forms/fields.py:630
+#: udata/forms/fields.py:625 udata/forms/fields.py:628
 msgid "Date must be a string"
 msgstr "La date doit être une chaîne de caractères"
 
-#: udata/forms/fields.py:639
+#: udata/forms/fields.py:637
 msgid "Unable to parse date range"
 msgstr "Incapable de comprendre la date"
 
-#: udata/forms/fields.py:671 udata/forms/fields.py:706
+#: udata/forms/fields.py:669 udata/forms/fields.py:704
 #: udata/tests/forms/test_publish_as_field.py:214
 #: udata/tests/forms/test_publish_as_field.py:315
 #: udata/tests/forms/test_publish_as_field.py:333
@@ -2262,7 +2266,7 @@ msgstr ""
 "Impossible de modifier le propriétaire après la création. Veuillez "
 "utiliser la fonctionnalité de transfert."
 
-#: udata/forms/fields.py:676 udata/forms/fields.py:711
+#: udata/forms/fields.py:674 udata/forms/fields.py:709
 msgid "You must be authenticated"
 msgstr "Vous devez être authentifié"
 

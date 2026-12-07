@@ -6,6 +6,8 @@ built declaratively through tools. The answer language is the request's,
 given per request by :func:`language_instructions`.
 """
 
+from urllib.parse import urlparse
+
 from babel import Locale
 
 from udata.core.assistant.data_query import MAX_QUERIES_PER_QUESTION, PAGE_SIZE
@@ -135,4 +137,13 @@ def language_instructions(locale: str) -> str:
     return (
         f"Always answer in {language}, and write in {language} every text you pass "
         "to the tools (titles, descriptions, labels, purposes, questions and choices)."
+    )
+
+
+def model_instructions(label: str, base_url: str) -> str:
+    """The model's name, so it does not answer from its training data when asked."""
+    provider = urlparse(base_url).hostname
+    return (
+        f"The active model is {label}, provided through {provider}: "
+        "that host is the access provider, not the name of the model."
     )
