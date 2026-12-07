@@ -49,6 +49,10 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
 from udata.core.spatial.factories import SAMPLE_GEOM, SpatialCoverageFactory
 from udata.core.storages.api import META, chunk_filename
+from udata.core.themes.constants import (
+    INSPIRE_GEMET_SCHEME_URIS,
+    THEME_SOURCE_MANUAL,
+)
 from udata.core.topic.factories import TopicElementDatasetFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.geopf.models import (
@@ -1855,6 +1859,70 @@ class DatasetAPITest(APITestCase):
 
         dataset.reload()
         assert dataset.license is None
+
+
+class DatasetThemesAPITest(APITestCase):
+    def test_dataset_api_create_with_themes(self):
+        """It should create a dataset with structured themes from the API"""
+        data = DatasetFactory.as_dict()
+        data["themes"] = [{"uri": f"{INSPIRE_GEMET_SCHEME_URIS[0]}/ge"}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+
+        dataset = Dataset.objects.first()
+        self.assertEqual(len(dataset.themes), 1)
+        self.assertEqual(dataset.themes[0].uri, f"{INSPIRE_GEMET_SCHEME_URIS[0]}/ge")
+        self.assertEqual(dataset.themes[0].source, THEME_SOURCE_MANUAL)
+
+    def test_dataset_api_create_with_themes_rejects_literal(self):
+        """It should reject a theme value without a URI scheme"""
+        data = DatasetFactory.as_dict()
+        data["themes"] = [{"uri": "Géologie"}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert400(response)
+        self.assertEqual(Dataset.objects.count(), 0)
+
+    def test_dataset_api_create_with_themes_rejects_non_list(self):
+        """It should reject a non-list themes payload"""
+        data = DatasetFactory.as_dict()
+        data["themes"] = "Géologie"
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert400(response)
+        self.assertEqual(Dataset.objects.count(), 0)
+
+    def test_dataset_api_create_with_themes_rejects_unknown_uri_without_label(self):
+        """It should reject an unknown theme URI without a label"""
+        data = DatasetFactory.as_dict()
+        data["themes"] = [{"uri": "https://example.org/unknown-concept"}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert400(response)
+        self.assertEqual(Dataset.objects.count(), 0)
+
+    def test_dataset_api_create_with_themes_accepts_unknown_uri_with_label(self):
+        """It should accept an unknown theme URI carrying a label"""
+        data = DatasetFactory.as_dict()
+        data["themes"] = [{"uri": "https://example.org/unknown-concept", "label": "Custom"}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+        dataset = Dataset.objects.first()
+        self.assertEqual(dataset.themes[0].label, "Custom")
+
+    def test_dataset_api_update_themes(self):
+        """It should update the themes of an existing dataset from the API"""
+        self.login()
+        dataset = DatasetFactory(owner=self.user)
+        data = dataset.to_dict()
+        data["themes"] = [{"uri": f"{INSPIRE_GEMET_SCHEME_URIS[0]}/tn"}]
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        self.assertEqual(len(dataset.themes), 1)
+        self.assertEqual(dataset.themes[0].uri, f"{INSPIRE_GEMET_SCHEME_URIS[0]}/tn")
 
 
 class DatasetsFeedAPItest(APITestCase):

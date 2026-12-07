@@ -16,6 +16,7 @@ from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
+from udata.core.themes.constants import INSPIRE_GEMET_SCHEME_URIS, THEME_SOURCE_MANUAL
 from udata.core.topic.factories import ReuseFactory, TopicElementFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.i18n import gettext as _
@@ -715,6 +716,83 @@ class DataserviceAPITest(APITestCase):
         self.assert200(response)
         self.assertEqual(Dataservice.objects.count(), 1)
         self.assertEqual(Dataservice.objects.first().organization.id, new_org.id)
+
+
+class DataserviceThemesAPITest(APITestCase):
+    def test_dataservice_api_update_themes(self):
+        """It should set structured themes on a dataservice from the API"""
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        data = dataservice.to_dict()
+        data["themes"] = [{"uri": f"{INSPIRE_GEMET_SCHEME_URIS[0]}/ge"}]
+        response = self.patch(url_for("api.dataservice", dataservice=dataservice), data)
+        self.assert200(response)
+        self.assertEqual(response.json["themes"][0]["uri"], f"{INSPIRE_GEMET_SCHEME_URIS[0]}/ge")
+        self.assertEqual(response.json["themes"][0]["source"], THEME_SOURCE_MANUAL)
+        dataservice.reload()
+        self.assertEqual(len(dataservice.themes), 1)
+        self.assertEqual(dataservice.themes[0].uri, f"{INSPIRE_GEMET_SCHEME_URIS[0]}/ge")
+        self.assertEqual(dataservice.themes[0].source, THEME_SOURCE_MANUAL)
+
+    def test_dataservice_api_update_themes_rejects_literal(self):
+        """It should reject a theme literal on a dataservice from the API"""
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        data = dataservice.to_dict()
+        data["themes"] = [{"uri": "Géologie"}]
+        response = self.patch(url_for("api.dataservice", dataservice=dataservice), data)
+        self.assert400(response)
+        self.assertEqual(Dataservice.objects.count(), 1)
+        self.assertEqual(Dataservice.objects.first().themes, [])
+
+    def test_dataservice_api_update_themes_rejects_unknown_uri_without_label(self):
+        """It should reject an unknown theme URI without label on a dataservice"""
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        data = dataservice.to_dict()
+        data["themes"] = [{"uri": "https://example.org/unknown-concept"}]
+        response = self.patch(url_for("api.dataservice", dataservice=dataservice), data)
+        self.assert400(response)
+        dataservice.reload()
+        self.assertEqual(dataservice.themes, [])
+
+    def test_dataservice_api_update_themes_rejects_non_list(self):
+        """It should reject a non-list themes payload on a dataservice"""
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        data = dataservice.to_dict()
+        data["themes"] = "Géologie"
+        response = self.patch(url_for("api.dataservice", dataservice=dataservice), data)
+        self.assert400(response)
+        dataservice.reload()
+        self.assertEqual(dataservice.themes, [])
+
+    def test_dataservice_api_create_with_themes(self):
+        """It should create a dataservice with structured themes from the API"""
+        self.login()
+        data = DataserviceFactory.as_dict()
+        data["themes"] = [{"uri": f"{INSPIRE_GEMET_SCHEME_URIS[0]}/tn"}]
+        response = self.post(url_for("api.dataservices"), data)
+        self.assert201(response)
+        self.assertEqual(response.json["themes"][0]["uri"], f"{INSPIRE_GEMET_SCHEME_URIS[0]}/tn")
+        self.assertEqual(Dataservice.objects.count(), 1)
+        dataservice = Dataservice.objects.first()
+        self.assertEqual(len(dataservice.themes), 1)
+        self.assertEqual(dataservice.themes[0].uri, f"{INSPIRE_GEMET_SCHEME_URIS[0]}/tn")
+
+    def test_dataservice_api_get_themes(self):
+        """It should serialize structured themes (with labels) when reading a dataservice"""
+        user = self.login()
+        theme = f"{INSPIRE_GEMET_SCHEME_URIS[0]}/ge"
+        dataservice = DataserviceFactory(owner=user)
+        data = dataservice.to_dict()
+        data["themes"] = [{"uri": theme}]
+        self.patch(url_for("api.dataservice", dataservice=dataservice), data)
+        dataservice.reload()
+        response = self.get(url_for("api.dataservice", dataservice=dataservice))
+        self.assert200(response)
+        self.assertEqual(response.json["themes"][0]["uri"], theme)
+        self.assertIsNotNone(response.json["themes"][0]["label"])
 
 
 class DataserviceSuggestAPITest(APITestCase):

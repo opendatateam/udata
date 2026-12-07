@@ -167,6 +167,19 @@ frequency_fields = api.model(
     },
 )
 
+theme_fields = api.model(
+    "Theme",
+    {
+        "uri": fields.String(description="The theme concept URI", required=True),
+        "label": fields.String(
+            description="The theme label (computed from the catalog when the URI is known)",
+            required=False,
+        ),
+        "scheme": fields.String(description="The theme scheme URI"),
+        "source": fields.String(description="Where the theme was set (manual or harvest)"),
+    },
+)
+
 resource_internal_fields = api.model(
     "ResourceInternals",
     {
@@ -340,6 +353,7 @@ DEFAULT_MASK = ",".join(
         "deleted",
         "private",
         "tags",
+        "themes",
         "badges",
         "resources",
         "frequency",
@@ -420,6 +434,11 @@ dataset_fields = api.model(
             description="Is the dataset private to the owner or the organization"
         ),
         "tags": fields.List(fields.String),
+        "themes": fields.List(
+            fields.Nested(theme_fields),
+            description="The structured themes (concept URIs)",
+            required=False,
+        ),
         "badges": fields.List(
             fields.Nested(Badge.__read_fields__), description="The dataset badges", readonly=True
         ),

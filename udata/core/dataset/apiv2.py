@@ -32,6 +32,7 @@ from .api_fields import (
     resource_internal_fields,
     schema_fields,
     temporal_coverage_fields,
+    theme_fields,
 )
 from .constants import DEFAULT_LICENSE, FULL_OBJECTS_HEADER, UpdateFrequency
 from .models import CommunityResource, Dataset, Resource, get_dataset_and_resource_by_id
@@ -53,6 +54,7 @@ DEFAULT_MASK_APIV2 = ",".join(
         "deleted",
         "private",
         "tags",
+        "themes",
         "badges",
         "resources",
         "community_resources",
@@ -128,6 +130,11 @@ dataset_fields = apiv2.model(
             description="Is the dataset private to the owner or the organization"
         ),
         "tags": fields.List(fields.String),
+        "themes": fields.List(
+            fields.Nested(theme_fields),
+            description="The structured themes (concept URIs)",
+            required=False,
+        ),
         "badges": fields.List(
             fields.Nested(Badge.__read_fields__), description="The dataset badges", readonly=True
         ),

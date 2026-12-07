@@ -302,6 +302,28 @@ class ModelSelectField(FieldHelper, BaseModelSelectField):
     pass
 
 
+class ThemeField(Field):
+    """A list of structured themes (concept URIs with optional labels).
+
+    Accepts a JSON list of `{uri, label, source}` objects. Literals are
+    rejected (they belong in `tags`) and unknown URIs require a label.
+    """
+
+    def _value(self):
+        return None
+
+    def process_formdata(self, valuelist):
+        if not valuelist or valuelist[0] is None:
+            self.data = []
+            return
+        from udata.core.themes.helpers import themes_from_input
+
+        try:
+            self.data = themes_from_input(valuelist)
+        except (ValueError, TypeError) as err:
+            raise validators.ValidationError(str(err))
+
+
 class TagField(Field):
     def _value(self):
         if self.data:

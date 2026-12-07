@@ -7,7 +7,9 @@ from udata.core.dataset.models import Dataset, License
 from udata.core.dataset.rdf import (
     add_legal_info_to_rdf,
     dataset_to_graph_id,
+    hvd_categories_for,
     sanitize_html,
+    set_dcat_extra,
 )
 from udata.rdf import (
     CONTACT_POINT_ENTITY_TO_ROLE,
@@ -19,14 +21,17 @@ from udata.rdf import (
     contact_points_from_rdf,
     contact_points_to_rdf,
     default_lang_value,
+    hvd_categories_from_rdf,
     namespace_manager,
     rdf_value,
     record_id_from_rdf,
     remote_url_from_rdf,
     set_harvested_date,
+    tags_from_rdf,
     themes_from_rdf,
     url_from_rdf,
 )
+from udata.utils import uniquify
 
 
 def dataservice_from_rdf(
@@ -124,7 +129,11 @@ def dataservice_from_rdf(
 
     dataservice.metadata_modified_at = dataservice.harvest.modified_at
 
-    dataservice.tags = themes_from_rdf(d)
+    dataservice.tags = tags_from_rdf(d)
+    dataservice.themes = themes_from_rdf(d)
+
+    if hvd_categories := hvd_categories_from_rdf(d):
+        set_dcat_extra(dataservice, DCATAP.hvdCategory, hvd_categories)
 
     return dataservice
 
@@ -189,22 +198,25 @@ def dataservice_to_rdf(dataservice: Dataservice, graph=None):
     if is_hvd:
         d.add(DCATAP.applicableLegislation, URIRef(HVD_LEGISLATION))
 
-    hvd_category_tags = set()
     for tag in dataservice.tags:
         d.add(DCAT.keyword, Literal(tag))
-        # Add HVD category if this dataservice is tagged HVD
-        if is_hvd and tag in TAG_TO_EU_HVD_CATEGORIES:
-            hvd_category_tags.add(tag)
+
+    for theme in dataservice.themes:
+        d.add(DCAT.theme, URIRef(theme.uri))
+
+    hvd_category_uris: list = hvd_categories_for(dataservice)
 
     dataset_ids = [dataset.id for dataset in dataservice.datasets]
     if is_hvd:
         # We also want to automatically add any HVD category tags of the dataservice's datasets.
         hvd_datasets_tags = Dataset.objects(id__in=dataset_ids, tags="hvd").distinct("tags")
-        hvd_category_tags.update(
-            tag for tag in hvd_datasets_tags if tag in TAG_TO_EU_HVD_CATEGORIES
+        hvd_category_uris.extend(
+            URIRef(TAG_TO_EU_HVD_CATEGORIES[tag])
+            for tag in hvd_datasets_tags
+            if tag in TAG_TO_EU_HVD_CATEGORIES
         )
-    for tag in hvd_category_tags:
-        d.add(DCATAP.hvdCategory, URIRef(TAG_TO_EU_HVD_CATEGORIES[tag]))
+    for category in uniquify(hvd_category_uris):
+        d.add(DCATAP.hvdCategory, category)
 
     # `dataset_to_graph_id(dataset)` URIRef may not exist in the current page
     # but should exists in the catalog somewhere. Maybe we should create a Node

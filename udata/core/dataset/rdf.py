@@ -49,10 +49,11 @@ from udata.rdf import (
     SDMXA,
     SKOS,
     SPDX,
-    TAG_TO_EU_HVD_CATEGORIES,
     contact_points_from_rdf,
     contact_points_to_rdf,
     default_lang_value,
+    hvd_categories_for,
+    hvd_categories_from_rdf,
     localname,
     namespace_manager,
     rdf_unique_values,
@@ -62,6 +63,7 @@ from udata.rdf import (
     sanitize_html,
     schema_from_rdf,
     set_harvested_date,
+    tags_from_rdf,
     themes_from_rdf,
     url_from_rdf,
     vocabulary_key,
@@ -322,10 +324,8 @@ def ogc_service_to_rdf(
     if is_hvd:
         # DCAT-AP HVD applicable legislation is also expected at the distribution > accessService level
         service.add(DCATAP.applicableLegislation, URIRef(HVD_LEGISLATION))
-        for tag in dataset.tags:
-            # Add HVD category if this dataset is tagged HVD
-            if tag in TAG_TO_EU_HVD_CATEGORIES:
-                service.add(DCATAP.hvdCategory, URIRef(TAG_TO_EU_HVD_CATEGORIES[tag]))
+        for category in hvd_categories_for(dataset):
+            service.add(DCATAP.hvdCategory, category)
 
     return service
 
@@ -447,9 +447,13 @@ def dataset_to_rdf(dataset: Dataset, graph: Graph | None = None) -> RdfResource:
 
     for tag in dataset.tags:
         d.add(DCAT.keyword, Literal(tag))
-        # Add HVD category if this dataset is tagged HVD
-        if is_hvd and tag in TAG_TO_EU_HVD_CATEGORIES:
-            d.add(DCATAP.hvdCategory, URIRef(TAG_TO_EU_HVD_CATEGORIES[tag]))
+
+    for theme in dataset.themes:
+        d.add(DCAT.theme, URIRef(theme.uri))
+
+    if is_hvd:
+        for category in hvd_categories_for(dataset):
+            d.add(DCATAP.hvdCategory, category)
 
     for resource in dataset.resources:
         d.add(DCAT.distribution, resource_to_rdf(resource, dataset, graph, is_hvd))
@@ -1068,7 +1072,11 @@ def dataset_from_rdf(
     if acronym:
         dataset.acronym = acronym
 
-    dataset.tags = themes_from_rdf(d)
+    dataset.tags = tags_from_rdf(d)
+    dataset.themes = themes_from_rdf(d)
+
+    if hvd_categories := hvd_categories_from_rdf(d):
+        set_dcat_extra(dataset, DCATAP.hvdCategory, hvd_categories)
 
     temporal_coverage = temporal_from_rdf(d.value(DCT.temporal))
     if temporal_coverage:

@@ -37,6 +37,7 @@ from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.spam.models import SpamMixin
+from udata.core.themes.fields import ThemeListField
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.extras_fields import ExtrasField
@@ -277,6 +278,8 @@ class Dataservice(
             "key": "tag",
         },
     )
+
+    themes = field(ThemeListField(), auditable=False)
 
     private = field(
         BooleanField(default=False),

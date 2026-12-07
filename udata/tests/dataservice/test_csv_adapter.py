@@ -20,6 +20,10 @@ class DataserviceCSVAdapterTest(PytestOnlyDBTestCase):
             organization=OrganizationFactory(),
             datasets=[DatasetFactory(), DatasetFactory()],
             metrics={"views": 42},
+            availability=99.9,
+            availability_url="https://status.example.com",
+            rate_limiting="100 req/min",
+            rate_limiting_url="https://api.example.com/docs#rate-limit",
         )
         harvest_dataservice = DataserviceFactory(
             created_at=date_created,
@@ -58,6 +62,10 @@ class DataserviceCSVAdapterTest(PytestOnlyDBTestCase):
             str(dataset.id) for dataset in dataservice.datasets
         )
         assert dataservice_values["metric.views"] == dataservice.metrics["views"]
+        assert dataservice_values["availability"] == dataservice.availability
+        assert dataservice_values["availability_url"] == dataservice.availability_url
+        assert dataservice_values["rate_limiting"] == dataservice.rate_limiting
+        assert dataservice_values["rate_limiting_url"] == dataservice.rate_limiting_url
 
         harvest_dataservice_values = csv[str(harvest_dataservice.id)]
         assert harvest_dataservice_values["harvest.backend"] == "dummy_backend"

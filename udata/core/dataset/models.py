@@ -49,6 +49,7 @@ from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.spam.models import SpamMixin
 from udata.core.spatial.models import SpatialCoverage
+from udata.core.themes.fields import ThemeListField
 from udata.frontend.markdown import mdstrip
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
 from udata.http import http_session
@@ -625,6 +626,7 @@ class Dataset(
     license = field(ReferenceField("License"))
 
     tags = field(TagListField())
+    themes = field(ThemeListField(), auditable=False)
     resources = field(ListField(EmbeddedDocumentField(Resource)), auditable=False)
 
     private = field(BooleanField(default=False))

@@ -12,11 +12,14 @@ from udata.core.dataservices.factories import DataserviceFactory, HarvestMetadat
 from udata.core.dataservices.rdf import dataservice_to_rdf
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory
 from udata.core.dataset.models import HarvestDatasetMetadata
+from udata.core.themes.constants import THEME_SOURCE_HARVEST
+from udata.core.themes.models import Theme
 from udata.rdf import (
     DCAT,
     DCATAP,
     DCT,
     HVD_LEGISLATION,
+    INSPIRE_GEMET_THEME_NAMESPACE,
     SKOS,
     TAG_TO_EU_HVD_CATEGORIES,
 )
@@ -157,6 +160,30 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
         assert URIRef(TAG_TO_EU_HVD_CATEGORIES["meteorologiques"]) not in hvd_categories
         for distrib in d.objects(DCAT.distribution):
             assert distrib.value(DCATAP.applicableLegislation).identifier == URIRef(HVD_LEGISLATION)
+
+    def test_themes_exported_as_dcat_theme_dataservice(self):
+        dataservice = DataserviceFactory(
+            themes=[Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge", source=THEME_SOURCE_HARVEST)]
+        )
+        d = dataservice_to_rdf(dataservice)
+
+        themes = list(d.objects(DCAT.theme))
+        assert len(themes) == 1
+        assert themes[0].identifier.toPython() == f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge"
+        assert isinstance(themes[0].identifier, URIRef)
+
+    def test_hvd_categories_from_inspire_theme(self):
+        dataservice = DataserviceFactory(
+            tags=["hvd"],
+            themes=[Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge", source=THEME_SOURCE_HARVEST)],
+        )
+        dataservice.add_badge(HVD)
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCATAP.applicableLegislation).identifier == URIRef(HVD_LEGISLATION)
+        assert [cat.identifier for cat in d.objects(DCATAP.hvdCategory)] == [
+            URIRef("http://data.europa.eu/bna/c_dd313021")
+        ]
 
 
 class DataserviceRdfViewsTest(PytestOnlyAPITestCase):

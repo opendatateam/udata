@@ -1084,7 +1084,10 @@ def patch(obj: _T, request) -> _T:
                 value = None
 
             if hasattr(model_attribute, "from_input"):
-                value = model_attribute.from_input(value)
+                try:
+                    value = model_attribute.from_input(value)
+                except (ValueError, TypeError) as e:
+                    raise FieldValidationError(message=str(e), field=key) from e
             elif isinstance(model_attribute, mongoengine.fields.ListField) and isinstance(
                 model_attribute.field,
                 mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,

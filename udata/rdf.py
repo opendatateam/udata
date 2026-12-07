@@ -36,9 +36,14 @@ from rdflib.util import SUFFIX_FORMAT_MAP
 from rdflib.util import guess_format as raw_guess_format
 
 from udata import uris
+from udata.core.constants import HVD
 from udata.core.contact_point.models import ContactPoint
+from udata.core.dataset.constants import DCAT_EXTRAS_KEY
 from udata.core.organization.models import Organization
 from udata.core.owned import ownership_filter
+from udata.core.themes.constants import THEME_SOURCE_HARVEST
+from udata.core.themes.helpers import hvd_aligned_category_uri
+from udata.core.themes.models import Theme
 from udata.core.user.models import User
 from udata.frontend.markdown import parse_html
 from udata.harvest.filters import normalize_tag
@@ -437,7 +442,7 @@ def theme_labels_from_rdf(rdf):
             yield label
 
 
-def themes_from_rdf(rdf):
+def tags_from_rdf(rdf):
     tags = []
     for tag in rdf.objects(DCAT.keyword):
         if isinstance(tag, RdfResource):
@@ -447,6 +452,78 @@ def themes_from_rdf(rdf):
         tags.append(tag.toPython())
     tags += theme_labels_from_rdf(rdf)
     return sorted({normalize_tag(tag) for tag in tags if normalize_tag(tag)})
+
+
+def themes_from_rdf(rdf) -> list[Theme]:
+    """Build structured themes (concept URIs) from the `dcat:theme` values.
+
+    Only concepts whose URI belongs to the INSPIRE GEMET theme scheme are kept:
+    literal values and URIs from unknown schemes remain in `tags` (see
+    `tags_from_rdf`). Returned themes are flagged as harvested.
+    """
+    themes: list[Theme] = []
+    seen: set[str] = set()
+    for theme in rdf.objects(DCAT.theme):
+        if not isinstance(theme, RdfResource):
+            continue
+        uri = theme.identifier.toPython()
+        if not uri.startswith(INSPIRE_GEMET_THEME_NAMESPACE) or uri in seen:
+            continue
+        seen.add(uri)
+        label = rdf_value(theme, SKOS.prefLabel)
+        themes.append(Theme(uri=uri, label=label or None, source=THEME_SOURCE_HARVEST))
+    return themes
+
+
+def hvd_categories_from_rdf(rdf) -> list[str]:
+    """Extract the explicit `dcatap:hvdCategory` values from a resource."""
+    categories: list[str] = []
+    for hvd_category in rdf.objects(DCATAP.hvdCategory):
+        uri = (
+            hvd_category.identifier.toPython()
+            if isinstance(hvd_category, RdfResource)
+            else hvd_category.toPython()
+        )
+        if uri:
+            categories.append(uri)
+    return uniquify(categories)
+
+
+def hvd_categories_for(obj) -> list[URIRef]:
+    """Compute the HVD category URIs for a dataset or dataservice.
+
+    Priority:
+    1. explicit categories declared through `dcatap:hvdCategory`
+       (stored in `extras["dcat"]["hvdCategory"]`) or known HVD tags;
+    2. otherwise, categories derived from the INSPIRE themes of the object.
+
+    Only meaningful when the object carries the HVD badge: otherwise `[]`.
+    """
+    if not current_app.config["HVD_SUPPORT"] or not any(
+        b.kind == HVD for b in (getattr(obj, "badges", None) or [])
+    ):
+        return []
+
+    explicit: list[str] = []
+    if dcat := (getattr(obj, "extras", None) or {}).get(DCAT_EXTRAS_KEY):
+        explicit.extend(dcat.get("hvdCategory", []))
+    explicit.extend(
+        category
+        for tag in (getattr(obj, "tags", None) or [])
+        if (category := TAG_TO_EU_HVD_CATEGORIES.get(tag))
+    )
+
+    if explicit:
+        return [URIRef(uri) for uri in uniquify(explicit)]
+
+    categories = [
+        category
+        for theme in (getattr(obj, "themes", None) or [])
+        if (category := hvd_aligned_category_uri(theme.uri))
+    ]
+    if not categories:
+        log.warning(f"No HVD category found while exporting an HVD entity: {obj}")
+    return [URIRef(uri) for uri in uniquify(categories)]
 
 
 def contact_point_name(agent_name: str | None, org_name: str | None) -> str | None:

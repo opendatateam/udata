@@ -788,6 +788,11 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             "inspire",
             "biodiversity-dynamics",
         }  # The DCAT.theme with rdf:resource don't have labels properly defined
+        assert {theme.uri for theme in dataset.themes} == {
+            "http://inspire.ec.europa.eu/theme/ef",
+            "http://inspire.ec.europa.eu/theme/hb",
+        }
+        assert all(theme.source == "harvest" for theme in dataset.themes)
 
     def test_sigoreme_xml_catalog(self, rmock):
         LicenseFactory(id="fr-lo", title="Licence ouverte / Open Licence")

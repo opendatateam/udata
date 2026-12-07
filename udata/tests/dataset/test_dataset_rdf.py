@@ -11,7 +11,7 @@ from udata.core.access_type.constants import AccessType, InspireLimitationCatego
 from udata.core.constants import HVD
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataset.constants import OGC_SERVICE_FORMATS, UpdateFrequency
+from udata.core.dataset.constants import DCAT_EXTRAS_KEY, OGC_SERVICE_FORMATS, UpdateFrequency
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
 from udata.core.dataset.models import (
     Checksum,
@@ -50,6 +50,8 @@ from udata.core.dataset.rdf import (
     unset_dcat_extra,
 )
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.themes.constants import THEME_SOURCE_HARVEST
+from udata.core.themes.models import Theme
 from udata.i18n import gettext as _
 from udata.mongo.datetime_fields import DateRange
 from udata.rdf import (
@@ -63,6 +65,7 @@ from udata.rdf import (
     GEODCAT,
     GEOSPARQL,
     HVD_LEGISLATION,
+    INSPIRE_GEMET_THEME_NAMESPACE,
     LOCN,
     QUDT,
     SCHEMA,
@@ -72,6 +75,7 @@ from udata.rdf import (
     TAG_TO_EU_HVD_CATEGORIES,
     VCARD,
     default_lang_value,
+    hvd_categories_for,
     record_id_from_rdf,
     remote_url_from_rdf,
     slugify_tag,
@@ -121,6 +125,23 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         assert d.value(DCT.created) == Literal(dataset.created_at)
         assert d.value(DCT.modified) == Literal(dataset.last_modified)
         assert d.value(DCAT.landingPage) is None
+
+    def test_themes_exported_as_dcat_theme_uriref(self, app):
+        dataset = DatasetFactory(
+            tags=["a-tag"],
+            themes=[
+                Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge", source=THEME_SOURCE_HARVEST),
+                Theme(uri="http://example.org/concept/unknown", source=THEME_SOURCE_HARVEST),
+            ],
+        )
+        d = dataset_to_rdf(dataset)
+
+        assert {theme.identifier.toPython() for theme in d.objects(DCAT.theme)} == {
+            f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge",
+            "http://example.org/concept/unknown",
+        }
+        assert all(isinstance(theme.identifier, URIRef) for theme in d.objects(DCAT.theme))
+        assert set(d.objects(DCAT.keyword)) == {Literal("a-tag")}
 
     def test_all_dataset_fields(self, app):
         resources = ResourceFactory.build_batch(3)
@@ -850,6 +871,29 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert isinstance(dataset, Dataset)
         assert set(dataset.tags) == {slugify_tag(t) for t in tags + themes}
 
+    def test_inspire_themes(self):
+        node = BNode()
+        g = Graph()
+
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        g.add((node, DCAT.theme, URIRef(f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge")))
+        g.add((node, DCAT.theme, URIRef(f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge")))
+        g.add((node, DCAT.theme, URIRef("http://www.eionet.europa.eu/gemet/concept/834")))
+        g.add((node, DCATAP.hvdCategory, URIRef("http://data.europa.eu/bna/c_dd313021")))
+
+        dataset = dataset_from_rdf(g)
+        dataset.validate()
+
+        assert isinstance(dataset, Dataset)
+        assert len(dataset.themes) == 1
+        assert dataset.themes[0].uri == f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge"
+        assert dataset.themes[0].source == THEME_SOURCE_HARVEST
+        assert dataset.themes[0].label is None
+        assert get_dcat_extra(dataset, DCATAP.hvdCategory) == [
+            "http://data.europa.eu/bna/c_dd313021"
+        ]
+
     def test_keyword_as_uriref(self):
         """Regression test: keywords can be URIRef instead of Literal in some DCAT feeds."""
         node = BNode()
@@ -871,7 +915,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         """Regression test: a dirty dcat:keyword (punctuation-only, too short or
         too long) must be normalized away instead of aborting the whole document.
 
-        Harvesters set keywords by attribute (`dataset.tags = themes_from_rdf(d)`),
+        Harvesters set keywords by attribute (`dataset.tags = tags_from_rdf(d)`),
         which bypasses TagListField.clean(). Before the fix, a single bad keyword
         raised at the Mongo-level validator, losing the dataset and its resources.
         """
@@ -2320,6 +2364,62 @@ class DatasetToRdfUtilsTest(PytestOnlyDBTestCase):
         assert node.value(DCT.accessRights).identifier == URIRef(AccessType.RESTRICTED.url)
         assert node.value(DCT.license) is None
         assert node.value(DCT.rights) == Literal("custom terms")
+
+
+class HvdCategoriesHelperTest(PytestOnlyDBTestCase):
+    def test_empty_without_hvd_badge(self, app):
+        dataset = DatasetFactory(tags=["hvd"])
+        assert hvd_categories_for(dataset) == []
+
+    def test_explicit_from_known_tag(self, app):
+        dataset = DatasetFactory(tags=["hvd", "mobilite", "geospatiales"])
+        dataset.add_badge(HVD)
+        assert {str(uri) for uri in hvd_categories_for(dataset)} == {
+            TAG_TO_EU_HVD_CATEGORIES["mobilite"],
+            TAG_TO_EU_HVD_CATEGORIES["geospatiales"],
+        }
+
+    def test_explicit_from_extras_wins_over_theme(self, app):
+        dataset = DatasetFactory(
+            tags=["hvd"],
+            extras={DCAT_EXTRAS_KEY: {"hvdCategory": ["http://data.europa.eu/bna/c_custom"]}},
+            themes=[Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge", source=THEME_SOURCE_HARVEST)],
+        )
+        dataset.add_badge(HVD)
+        assert [str(uri) for uri in hvd_categories_for(dataset)] == [
+            "http://data.europa.eu/bna/c_custom"
+        ]
+
+    def test_derived_from_inspire_theme(self, app):
+        dataset = DatasetFactory(
+            tags=["hvd"],
+            themes=[Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge", source=THEME_SOURCE_HARVEST)],
+        )
+        dataset.add_badge(HVD)
+        assert [str(uri) for uri in hvd_categories_for(dataset)] == [
+            "http://data.europa.eu/bna/c_dd313021"
+        ]
+
+    def test_derived_deduped(self, app):
+        dataset = DatasetFactory(
+            tags=["hvd"],
+            themes=[
+                Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/ge", source=THEME_SOURCE_HARVEST),
+                Theme(uri=f"{INSPIRE_GEMET_THEME_NAMESPACE}/er", source=THEME_SOURCE_HARVEST),
+            ],
+        )
+        dataset.add_badge(HVD)
+        assert [str(uri) for uri in hvd_categories_for(dataset)] == [
+            "http://data.europa.eu/bna/c_dd313021"
+        ]
+
+    def test_empty_when_no_category_and_no_mapping(self, app):
+        dataset = DatasetFactory(
+            tags=["hvd"],
+            themes=[Theme(uri="http://example.org/concept/unknown", source=THEME_SOURCE_HARVEST)],
+        )
+        dataset.add_badge(HVD)
+        assert hvd_categories_for(dataset) == []
 
 
 class RdfToDatasetUtilsTest(PytestOnlyDBTestCase):

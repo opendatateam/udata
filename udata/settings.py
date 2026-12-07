@@ -592,7 +592,17 @@ class Defaults:
 
     # Schemas parameters
     ####################
+    # URL of the reference schema catalog (optional, see ResourceSchema).
     SCHEMA_CATALOG_URL = None
+
+    # Themes parameters
+    ###################
+    # URL of the reference themes catalog (optional, cache-first with an embedded
+    # fallback, see udata.core.themes). Themes need the catalog to normalize known
+    # URIs; an unknown URI remains acceptable as long as a label is provided.
+    THEME_CATALOG_URL = None
+    # Short-lived cache duration for the themes catalog, in seconds.
+    THEME_CACHE_DURATION = 60 * 5
 
     API_DOC_EXTERNAL_LINK = (
         "https://guides.data.gouv.fr/publier-des-donnees/guide-data.gouv.fr/api/reference"
@@ -786,6 +796,8 @@ class Testing:
     PUBLISH_ON_RESOURCE_EVENTS = False
     CDATA_BASE_URL = None
     SCHEMA_CATALOG_URL = None
+    THEME_CATALOG_URL = None
+    THEME_CACHE_DURATION = 60 * 5
     API_TOKEN_SECRET = "test-secret"
     SPAM_WORDS = []
     SPAM_ALLOWED_LANGS = []
