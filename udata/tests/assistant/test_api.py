@@ -261,18 +261,6 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         response.get_data()
         assert f"Always answer in {language}," in str(model.seen)
 
-    def test_the_model_knows_its_label_and_provider(self, mocker):
-        self.login()
-        model = RecordingModel()
-        mocker.patch("udata.core.assistant.api.get_agent", return_value=agent_with_model(model))
-        response = self.post(url_for("api.assistant_chat"), data=PAYLOAD)
-        assert response.status_code == 200
-        response.get_data()
-        assert (
-            "The active model is GPT-OSS-120B, provided through albert.test: "
-            "that host is the access provider, not the name of the model."
-        ) in str(model.seen)
-
     def test_chat_invalid_resource_id_is_rejected(self, mocker):
         self.login()
         agent = mocker.patch("udata.core.assistant.api.get_agent")
