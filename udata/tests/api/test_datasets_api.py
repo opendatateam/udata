@@ -1010,7 +1010,7 @@ class DatasetAPITest(APITestCase):
         victim_id = victim.resources[0].id
 
         self.login()
-        resource_data = ResourceFactory.as_dict()
+        resource_data = ResourceFactory.as_dict(filetype="remote")
         resource_data["id"] = [str(victim_id)]
         data = DatasetFactory.as_dict()
         data["resources"] = [resource_data]
