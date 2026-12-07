@@ -116,7 +116,7 @@ class Report(Document[ReportQuerySet]):
         sortable=True,
     )
 
-    # Dismissing is a moderation action with side effects (callbacks), set by the PATCH
+    # Dismissing is a moderation action with side effects (callbacks), set by the dismiss
     # endpoint only: a writable field would let the public POST create a dismissed report.
     dismissed_at = field(
         DateTimeField(),
