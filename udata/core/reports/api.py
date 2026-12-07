@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from flask import request
 from flask_login import current_user
 
@@ -5,7 +7,7 @@ from udata.api import API, api, fields
 from udata.api_fields import patch
 from udata.auth import admin_permission
 
-from .constants import REASON_AUTO_SPAM, reports_reasons_translations
+from .constants import reports_reasons_translations
 from .models import Report
 
 ns = api.namespace("reports", "User reported objects related operations (beta)")
@@ -47,34 +49,36 @@ class ReportAPI(API):
     @api.expect(Report.__write_fields__)
     @api.marshal_with(Report.__read_fields__, code=200)
     def patch(self, report):
-        payload = api.json_payload()
-        dismiss_has_changed = (
-            "dismissed_at" in payload and payload["dismissed_at"] != report.dismissed_at
-        )
-
         report = patch(report, request)
-        if dismiss_has_changed:
-            report.dismissed_by = (
-                current_user._get_current_object() if report.dismissed_at else None
-            )
-
-            # For auto_spam reports, execute callbacks when dismissing (marking as not spam)
-            if report.dismissed_at and report.reason == REASON_AUTO_SPAM and report.callbacks:
-                callbacks = report.callbacks
-                report.callbacks = {}
-                report.save()
-                # Execute callbacks after save
-                subject = (
-                    report.subject.fetch() if hasattr(report.subject, "fetch") else report.subject
-                )
-                for method_name, call_info in callbacks.items():
-                    method = getattr(subject, method_name, None)
-                    if method:
-                        method(*call_info.get("args", []), **call_info.get("kwargs", {}))
-                return report, 200
-
         report.save()
         return report, 200
+
+
+@ns.route("/<report:report>/dismiss/", endpoint="dismiss_report")
+class DismissReportAPI(API):
+    @api.doc("dismiss_report")
+    @api.secure(admin_permission)
+    @api.marshal_with(Report.__read_fields__)
+    def post(self, report):
+        """Mark a report as handled without action on its subject"""
+        if report.dismissed_at:
+            return report
+
+        report.dismissed_at = datetime.now(UTC)
+        report.dismissed_by = current_user._get_current_object()
+        # The callbacks are the actions spam detection held back (notifications…): dismissing
+        # the report means the subject is not a spam, so they are run now.
+        callbacks = report.callbacks
+        report.callbacks = {}
+        report.save()
+
+        if callbacks:
+            subject = report.subject.fetch()
+            for method_name, call_info in callbacks.items():
+                method = getattr(subject, method_name, None)
+                if method:
+                    method(*call_info.get("args", []), **call_info.get("kwargs", {}))
+        return report
 
 
 @ns.route("/reasons/", endpoint="reports_reasons")
