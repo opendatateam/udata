@@ -2840,7 +2840,8 @@ class DatasetResourceAPITest(APITestCase):
 
     def test_file_update_records_the_new_file_metadata_as_changed(self):
         """Re-uploading reports what describes the new file, not its storage key."""
-        resource = ResourceFactory(format="csv", mime="text/csv")
+        # Pin filesize: the factory draws a random int, which can equal the 3 bytes uploaded below.
+        resource = ResourceFactory(format="csv", mime="text/csv", filesize=1024)
         dataset = DatasetFactory(owner=self.user, resources=[resource])
 
         response = self.post(
