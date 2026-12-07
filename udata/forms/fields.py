@@ -559,8 +559,11 @@ class NestedModelList(fields.FieldList):
             if prefix in formdata:
                 formdata[idkey] = formdata.pop(prefix)
             data = None
-            if hasattr(self.nested_model, "id") and idkey in formdata:
-                id = self.nested_model.id.to_python(formdata[idkey])
+            # The first value, as the id field reads it: a JSON list holding an existing id
+            # must match its entry, or the entry would be replaced by a new one.
+            submitted_ids = formdata.getlist(idkey) if idkey in formdata else []
+            if hasattr(self.nested_model, "id") and submitted_ids:
+                id = self.nested_model.id.to_python(submitted_ids[0])
                 data = get_by(self.initial_data, id=id)
                 if data is not None:
                     initial = flatten_json(self.nested_form, data.to_mongo(), prefix)

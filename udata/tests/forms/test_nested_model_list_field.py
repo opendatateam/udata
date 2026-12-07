@@ -245,6 +245,22 @@ class NestedModelListFieldTest(TestCase):
                 self.assertIsNotNone(fake.nested[0].id)
                 self.assertNotEqual(str(fake.nested[0].id), unknown_id)
 
+    def test_with_known_id_sent_as_list(self):
+        """The entry is matched by the id the field reads, so it keeps its id"""
+        known = Nested(name=faker.name())
+        fake = Fake.objects.create(nested=[known])
+        name = faker.name()
+        form = self.factory({"nested": [{"id": [str(known.id)], "name": name}]}, fake)
+
+        form.validate()
+        self.assertEqual(form.errors, {})
+
+        form.populate_obj(fake)
+
+        self.assertEqual(len(fake.nested), 1)
+        self.assertEqual(fake.nested[0].id, known.id)
+        self.assertEqual(fake.nested[0].name, name)
+
     def test_with_id_without_instance(self):
         unknown_id = str(uuid4())
         for submitted in (unknown_id, [unknown_id]):
