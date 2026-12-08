@@ -1040,6 +1040,17 @@ class GenericApiNameTest(PytestOnlyDBTestCase):
         assert isinstance(obj.shape, FakeCircleShape)
         assert obj.shape.radius == 4
 
+    def test_a_named_choice_documents_its_name_under_the_generic_key(self) -> None:
+        for model in FakeCircleShape.__read_fields__, FakeCircleShape.__write_fields__:
+            schema = model.__schema__
+            assert schema["properties"]["class"]["enum"] == ["Circle"]
+            assert "class" in schema["required"]
+
+    def test_a_named_choice_reads_its_name_marshalled_on_its_own(self, app) -> None:
+        with app.test_request_context("/"):
+            data = marshal(FakeCircleShape(radius=2), FakeCircleShape.__read_fields__)
+        assert data == {"class": "Circle", "radius": 2}
+
     def test_the_mongo_class_name_of_a_named_choice_is_refused(self) -> None:
         with pytest.raises(FieldValidationError, match="Circle"):
             patch(FakeWithGenericShapes(), {"shape": {"class": "FakeCircleShape", "radius": 4}})

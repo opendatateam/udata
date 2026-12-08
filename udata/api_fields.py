@@ -16,7 +16,7 @@ The `@generate_fields` decorator parameters:
 - page_mask: explicit mask string applied to `__page_fields__` (e.g. "*,datasets{id,title}").
 - read_mask_exclude: list of field names to exclude from `__read_fields__` default response.
 - page_mask_exclude: list of field names to exclude from `__page_fields__` (paginated list) default response.
-- api_name: the name a client reads and sends for this class under the key of a generic field (`class` by default), instead of the class name. MongoDB still stores the class name. Two choices of one generic field cannot end up with the same name, and a field whose generic key is `_cls` refuses choices with an `api_name`: both raise `ValueError` when the last class involved is decorated.
+- api_name: the name a client reads and sends for this class under the key of a generic field (`class` by default), instead of the class name. MongoDB still stores the class name. Two choices of one generic field cannot end up with the same name, and a field whose generic key is `_cls` refuses choices with an `api_name`: both raise `ValueError` when the last class involved is decorated. Its read and write models document it under `class`, required.
 
 Generated attributes on decorated classes:
 - ref_fields: Minimal fields for embedded/referenced documents
@@ -219,6 +219,18 @@ class GenericField(restx_fields.Raw):
         data = marshal(value, self.fields_by_type[name])
         data[self.generic_key] = name
         return data
+
+
+class GenericName(restx_fields.String):
+    """An `api_name` documented under `class`: `patch()` reads the class from it, never sets it."""
+
+    def __init__(self, name: str):
+        super().__init__(
+            attribute=lambda _: name,
+            required=True,
+            enum=[name],
+            description="The type of the object",
+        )
 
 
 class PrefetchingList(restx_fields.List):
@@ -668,6 +680,10 @@ def generate_fields(**kwargs) -> Callable:
             cls.__api_class_name__ = api_name
         read_fields: dict = {}
         write_fields: dict = {}
+        if api_name is not None:
+            read_fields[DEFAULT_GENERIC_KEY] = write_fields[DEFAULT_GENERIC_KEY] = GenericName(
+                api_name
+            )
         ref_fields: dict = {}
         api_key_to_attribute: dict[str, str] = {}
         sortables: list = kwargs.get("additional_sorts", [])
@@ -1186,7 +1202,7 @@ def patch(obj: _T, request) -> _T:
 
     for api_key, value in data.items():
         field = obj.__write_fields__.get(api_key)
-        if field is not None and not field.readonly:
+        if field is not None and not field.readonly and not isinstance(field, GenericName):
             key = api_key_to_attribute.get(api_key, api_key)
             model_attribute = getattr(obj.__class__, key)
             info = getattr(model_attribute, "__additional_field_info__", {})
