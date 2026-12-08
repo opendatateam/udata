@@ -3837,6 +3837,25 @@ class CommunityResourceAPITest(APITestCase):
         assert community_resource.owner is None
         assert community_resource.url.endswith("comptes.csv")
 
+    def test_community_resource_upload_with_metadata_for_another_dataset(self):
+        """The dataset of the metadata cannot contradict the one of the upload URL"""
+        self.login()
+        dataset = DatasetFactory()
+        for other in (None, str(DatasetFactory().id)):
+            response = self.post(
+                url_for("api.upload_new_community_resource", dataset=dataset),
+                {
+                    "file": (BytesIO(b"aaa"), "comptes.csv"),
+                    "metadata": json.dumps({"title": "Comptes 2025", "dataset": other}),
+                },
+                json=False,
+            )
+            self.assert400(response)
+            assert "dataset" in response.json["errors"]
+
+        assert CommunityResource.objects.count() == 0
+        assert list(storages.resources.list_files()) == []
+
     def test_community_resource_upload_with_metadata_without_title(self):
         self.login()
         dataset = DatasetFactory()

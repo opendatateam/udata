@@ -752,6 +752,10 @@ class UploadNewCommunityResources(UploadMixin, API):
             if metadata is not None:
                 form = self.validate_metadata(CommunityResourceForm, community_resource, metadata)
                 populate_resource(form, community_resource, metadata)
+                if community_resource.dataset != dataset:
+                    api.abort(
+                        400, errors={"dataset": "The dataset must be the one of the upload URL"}
+                    )
                 if not community_resource.organization:
                     community_resource.owner = current_user._get_current_object()
             community_resource.save()
