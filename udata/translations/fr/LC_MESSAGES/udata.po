@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-14 11:13+0000\n"
+"POT-Creation-Date: 2026-12-08 12:21+0100\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -14,15 +14,15 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: udata/api_fields.py:1048
+#: udata/api_fields.py:1175
 msgid "Expected an object"
 msgstr "Un objet est attendu"
 
-#: udata/api_fields.py:1056
+#: udata/api_fields.py:1184
 msgid "Expected a list"
 msgstr "Une liste est attendue"
 
-#: udata/api_fields.py:1101
+#: udata/api_fields.py:1229
 msgid "Expected a string"
 msgstr "Une chaîne de caractères est attendue"
 
@@ -59,7 +59,7 @@ msgstr "Ce jeu de données a été archivé"
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr "URL invalide \"{url}\" : {reason}"
 
-#: udata/tests/api/test_datasets_api.py:1631 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1699 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -378,21 +378,22 @@ msgstr "Impossible de modifier %(field)s après la création"
 msgid "Invalid email address"
 msgstr "Adresse e-mail invalide"
 
-#: udata/core/owned.py:66 udata/forms/fields.py:676
+#: udata/core/owned.py:65 udata/forms/fields.py:667
 #: udata/tests/api/test_dataservices_api.py:643
 msgid "You can only set yourself as owner"
 msgstr "Vous ne pouvez définir que vous-même en tant que propriétaire"
 
-#: udata/core/owned.py:79
+#: udata/core/owned.py:78
 msgid "Unknown organization"
 msgstr "Organisation inconnue"
 
-#: udata/core/discussions/models.py:236 udata/core/owned.py:83
-#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:656
+#: udata/core/discussions/models.py:235 udata/core/owned.py:82
+#: udata/forms/fields.py:698 udata/tests/api/test_dataservices_api.py:656
+#: udata/tests/test_owned.py:405
 msgid "Permission denied for this organization"
 msgstr "Permission refusée pour cette organisation"
 
-#: udata/core/owned.py:124
+#: udata/core/owned.py:123
 msgid "An object belongs either to a user or to an organization, not both"
 msgstr ""
 "Un objet appartient soit à un utilisateur, soit à une organisation, pas "
@@ -588,27 +589,27 @@ msgstr "resource_id invalide : un UUID de ressource est attendu."
 msgid "Invalid visualization context."
 msgstr "Contexte de visualisation invalide."
 
-#: udata/core/assistant/api.py:358
+#: udata/core/assistant/api.py:365
 #, python-format
 msgid "The AI service is receiving too many requests. Try again in %(delay)s."
 msgstr "Le service d'IA reçoit trop de demandes. Réessayez dans %(delay)s."
 
-#: udata/core/assistant/api.py:361
+#: udata/core/assistant/api.py:368
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr "Le service d'IA reçoit trop de demandes. Réessayez dans quelques instants."
 
-#: udata/core/assistant/api.py:364 udata/core/assistant/api.py:601
-#: udata/core/assistant/api.py:604
+#: udata/core/assistant/api.py:371 udata/core/assistant/api.py:608
+#: udata/core/assistant/api.py:611
 msgid "The assistant is not available."
 msgstr "L'assistant n'est pas disponible."
 
-#: udata/core/assistant/api.py:366
+#: udata/core/assistant/api.py:373
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 "La réponse était trop longue et a été interrompue. Demandez un graphique "
 "plus simple."
 
-#: udata/core/assistant/api.py:369
+#: udata/core/assistant/api.py:376
 msgid ""
 "The request needed too many steps. Rephrase it or split it into simpler "
 "ones."
@@ -616,33 +617,33 @@ msgstr ""
 "Cette demande nécessite trop d’étapes. Reformulez-la ou découpez-la en "
 "demandes plus simples."
 
-#: udata/core/assistant/api.py:373
+#: udata/core/assistant/api.py:380
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr "Le service d'IA est momentanément indisponible. Réessayez plus tard."
 
-#: udata/core/assistant/api.py:375
+#: udata/core/assistant/api.py:382
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 "La conversation est trop longue pour l'assistant. Commencez-en une "
 "nouvelle."
 
-#: udata/core/assistant/api.py:376 udata/core/assistant/api.py:512
+#: udata/core/assistant/api.py:383 udata/core/assistant/api.py:519
 msgid "An error occurred while generating the response."
 msgstr "Une erreur est survenue lors de la génération de la réponse."
 
-#: udata/core/assistant/api.py:426
+#: udata/core/assistant/api.py:433
 msgid "The response took too long and was interrupted."
 msgstr "La réponse a pris trop de temps et a été interrompue."
 
-#: udata/core/assistant/api.py:428
+#: udata/core/assistant/api.py:435
 msgid "The response was interrupted."
 msgstr "La réponse a été interrompue."
 
-#: udata/core/assistant/api.py:616
+#: udata/core/assistant/api.py:623
 msgid "Invalid request body."
 msgstr "Corps de requête invalide."
 
-#: udata/core/assistant/api.py:621
+#: udata/core/assistant/api.py:628
 msgid "Invalid conversation id."
 msgstr "Identifiant de conversation invalide."
 
@@ -713,7 +714,7 @@ msgid "A contact point cannot change owner."
 msgstr "Un point de contact ne peut pas changer de propriétaire."
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1541
+#: udata/tests/api/test_datasets_api.py:1609
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr "Le point de contact {id} n'appartient pas au propriétaire de cet objet"
@@ -730,7 +731,7 @@ msgstr "a mis à jour une API"
 msgid "deleted a dataservice"
 msgstr "a supprimé une API"
 
-#: udata/core/dataservices/api.py:81
+#: udata/core/dataservices/api.py:80
 msgid "Latest APIs"
 msgstr "Dernières APIs"
 
@@ -780,38 +781,38 @@ msgstr "a mis à jour une ressource"
 msgid "removed a resource from a dataset"
 msgstr "a supprimé une ressource d'un jeu de données"
 
-#: udata/core/dataset/api.py:371
+#: udata/core/dataset/api.py:370
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr "Recherche de jeux de données : {q}"
 
-#: udata/core/dataset/api.py:373
+#: udata/core/dataset/api.py:372
 msgid "Filtered datasets"
 msgstr "Jeux de données filtrés"
 
-#: udata/core/dataset/api.py:375
+#: udata/core/dataset/api.py:374
 msgid "Latest datasets"
 msgstr "Derniers jeux de données"
 
-#: udata/core/dataset/api.py:653 udata/core/dataset/forms.py:106
+#: udata/core/dataset/api.py:652 udata/core/dataset/forms.py:106
 msgid "Only remote resources can be created without an upload"
 msgstr "Seules les ressources distantes peuvent être créées sans fichier uploadé"
 
-#: udata/core/dataset/api.py:744
+#: udata/core/dataset/api.py:743
 msgid "Expecting a form field, not a file"
 msgstr "Un champ de formulaire est attendu, pas un fichier"
 
-#: udata/core/dataset/api.py:753
+#: udata/core/dataset/api.py:752
 msgid "Expecting a JSON object"
 msgstr "Un objet JSON est attendu"
 
-#: udata/core/dataset/api.py:763
+#: udata/core/dataset/api.py:762
 msgid "An upload always makes a hosted file: filetype can only be 'file'"
 msgstr ""
 "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que "
 "'file'"
 
-#: udata/core/dataset/api.py:851
+#: udata/core/dataset/api.py:850
 msgid "The dataset must be the one of the upload URL"
 msgstr "Le jeu de données doit être celui de l'URL d'upload"
 
@@ -1190,15 +1191,15 @@ msgstr "Séries statistiques reconnues d’intérêt général"
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr "Un schéma doit contenir un nom ou une URL lorsqu'une version est fournie."
 
-#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1639
-#: udata/tests/api/test_datasets_api.py:1650
+#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1707
+#: udata/tests/api/test_datasets_api.py:1718
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 "Le nom du schéma \"{schema}\" n'est pas une valeur autorisée. Valeurs "
 "autorisées : {values}"
 
-#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1662
+#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1730
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1211,7 +1212,7 @@ msgstr ""
 msgid "This field is required"
 msgstr "Ce champ est requis"
 
-#: udata/core/dataset/models.py:689 udata/core/dataset/rdf.py:802
+#: udata/core/dataset/models.py:689 udata/core/dataset/rdf.py:760
 #: udata/tests/dataset/test_dataset_rdf.py:1124
 #: udata/tests/dataset/test_dataset_rdf.py:1137
 msgid "Nameless resource"
@@ -1239,7 +1240,7 @@ msgstr ""
 msgid "A dataset with a DOI cannot be made private"
 msgstr "Un jeu de données avec un DOI ne peut pas être rendu privé"
 
-#: udata/core/dataset/rdf.py:800 udata/tests/dataset/test_dataset_rdf.py:1094
+#: udata/core/dataset/rdf.py:758 udata/tests/dataset/test_dataset_rdf.py:1094
 #: udata/tests/dataset/test_dataset_rdf.py:1111
 #, python-brace-format
 msgid "{format} resource"
@@ -1299,11 +1300,11 @@ msgstr ""
 msgid "View the discussion"
 msgstr "Voir la discussion"
 
-#: udata/core/discussions/models.py:62
+#: udata/core/discussions/models.py:61
 msgid "message"
 msgstr "message"
 
-#: udata/core/discussions/models.py:268
+#: udata/core/discussions/models.py:267
 msgid "discussion"
 msgstr "discussion"
 
@@ -1354,7 +1355,7 @@ msgstr "chaque {0.period_singular}"
 msgid "every {0.every} {0.period}"
 msgstr "chaque {0.every} {0.period}"
 
-#: udata/core/legal/mails.py:82
+#: udata/core/legal/mails.py:81
 #, python-format
 msgid ""
 "Our %(terms_link)s specify in point %(article)s that the platform is not "
@@ -1378,7 +1379,7 @@ msgstr ""
 "contraires aux présentes modalités d'utilisation, il agit rapidement pour"
 " les supprimer ou les rendre inaccessibles\"."
 
-#: udata/core/legal/mails.py:96
+#: udata/core/legal/mails.py:95
 msgid ""
 "The platform is not \"intended to disseminate advertising content, "
 "promotions of private interests, content contrary to public order, "
@@ -1401,7 +1402,7 @@ msgstr ""
 "d'utilisation, il agit rapidement pour les supprimer ou les rendre "
 "inaccessibles\"."
 
-#: udata/core/legal/mails.py:108
+#: udata/core/legal/mails.py:107
 #, python-format
 msgid ""
 "You may contest this decision within two months of its notification by "
@@ -1414,25 +1415,25 @@ msgstr ""
 "pouvez saisir la juridiction administrative par l'application "
 "\"%(telerecours_link)s\"."
 
-#: udata/core/legal/mails.py:115
+#: udata/core/legal/mails.py:114
 msgid "You may contest this decision by contacting us."
 msgstr "Vous pouvez contester cette décision en nous contactant."
 
-#: udata/core/legal/mails.py:118
+#: udata/core/legal/mails.py:117
 #, python-format
 msgid "Your %(content_type)s has been deleted."
 msgstr "Votre %(content_type)s a été supprimé."
 
-#: udata/core/legal/mails.py:121
+#: udata/core/legal/mails.py:120
 msgid "Best regards,"
 msgstr "Cordialement,"
 
-#: udata/core/legal/mails.py:123
+#: udata/core/legal/mails.py:122
 #, python-format
 msgid "%(site)s team member"
 msgstr "Membre de l'équipe %(site)s"
 
-#: udata/core/legal/mails.py:127
+#: udata/core/legal/mails.py:126
 #, python-format
 msgid "Deletion of your %(content_type)s"
 msgstr "Suppression de votre %(content_type)s"
@@ -1711,11 +1712,11 @@ msgstr "Adhésions acceptées"
 msgid "Refused memberships"
 msgstr "Adhésions refusées"
 
-#: udata/core/post/api.py:74
+#: udata/core/post/api.py:73
 msgid "Latests posts"
 msgstr "Derniers articles"
 
-#: udata/core/post/api.py:127
+#: udata/core/post/api.py:126
 msgid "This page has sub-pages: move or delete them first"
 msgstr "Cette page a des sous-pages : déplacez-les ou supprimez-les d'abord"
 
@@ -1795,7 +1796,7 @@ msgstr "a mis à jour une réutilisation"
 msgid "deleted a reuse"
 msgstr "a supprimé une réutilisation"
 
-#: udata/core/reuse/api.py:114
+#: udata/core/reuse/api.py:113
 msgid "Latests reuses"
 msgstr "Dernières réutilisations"
 
@@ -2025,8 +2026,8 @@ msgstr "a mis à jour un élément dans une thématique"
 msgid "removed an element from a topic"
 msgstr "a supprimé un élément d'une thématique"
 
-#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1155
-#: udata/tests/apiv2/test_topics.py:1168
+#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1209
+#: udata/tests/apiv2/test_topics.py:1222
 msgid "A topic element must have a title or an element."
 msgstr "Un élément de thématique doit avoir un titre ou un élément."
 
@@ -2141,10 +2142,6 @@ msgstr "Editorialiste"
 msgid "Site moderator"
 msgstr "Moderateur"
 
-#: udata/core/visualizations/models.py:228
-msgid "chart"
-msgstr "visualisation"
-
 #: udata/features/notifications/events.py:325
 #, python-format
 msgid "Receive nothing more about %(subject)s"
@@ -2239,66 +2236,66 @@ msgstr ""
 msgid "Not a valid choice"
 msgstr "Choix invalide"
 
-#: udata/forms/fields.py:135
+#: udata/forms/fields.py:131
 msgid "Please input a date/time value"
 msgstr "Merci d'indiquer une date/heure valide"
 
-#: udata/forms/fields.py:147
+#: udata/forms/fields.py:143
 msgid "Invalid date/time input"
 msgstr "Date/heure non valide"
 
-#: udata/forms/fields.py:182
+#: udata/forms/fields.py:178
 msgid "Not a valid UUID"
 msgstr "N'est pas un UUID"
 
-#: udata/forms/fields.py:227
+#: udata/forms/fields.py:223
 msgid "Not a valid URL"
 msgstr "URL invalide"
 
-#: udata/forms/fields.py:326 udata/mongo/taglist_field.py:39
+#: udata/forms/fields.py:322 udata/mongo/taglist_field.py:39
 #, python-format
 msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
 msgstr "Le mot-clé \"%(tag)s\" doit avoir entre %(min)d et %(max)d caractères."
 
-#: udata/forms/fields.py:366 udata/forms/fields.py:424
+#: udata/forms/fields.py:362 udata/forms/fields.py:420
 #, python-brace-format
 msgid "{0} does not exists"
 msgstr "{0} n'existe pas"
 
-#: udata/forms/fields.py:399 udata/tests/forms/test_model_field.py:332
+#: udata/forms/fields.py:395 udata/tests/forms/test_model_field.py:332
 #: udata/tests/forms/test_model_field.py:348
 msgid "Missing \"id\" field"
 msgstr "Champ \"id\" manquant"
 
-#: udata/forms/fields.py:406
+#: udata/forms/fields.py:402
 #, python-brace-format
 msgid "Expect a \"{0}\" class but \"{1}\" was found"
 msgstr "Attend une classe \"{0}\" mais \"{1}\" a été trouvée"
 
-#: udata/forms/fields.py:411 udata/tests/forms/test_model_field.py:40
+#: udata/forms/fields.py:407 udata/tests/forms/test_model_field.py:40
 #: udata/tests/forms/test_model_field.py:55
 msgid "Expect both class and identifier"
 msgstr "Attends à la fois une classe et un identifiant"
 
-#: udata/forms/fields.py:456
+#: udata/forms/fields.py:452
 #, python-brace-format
 msgid "Model for {0} not found"
 msgstr "Modèle pour {0} non trouvé"
 
-#: udata/forms/fields.py:490
+#: udata/forms/fields.py:486
 #, python-brace-format
 msgid "Unknown identifiers: {identifiers}"
 msgstr "Identifiants inconnus : {identifiers}"
 
-#: udata/forms/fields.py:625 udata/forms/fields.py:628
+#: udata/forms/fields.py:621 udata/forms/fields.py:624
 msgid "Date must be a string"
 msgstr "La date doit être une chaîne de caractères"
 
-#: udata/forms/fields.py:637
+#: udata/forms/fields.py:633
 msgid "Unable to parse date range"
 msgstr "Incapable de comprendre la date"
 
-#: udata/forms/fields.py:669 udata/forms/fields.py:704
+#: udata/forms/fields.py:659 udata/forms/fields.py:691
 #: udata/tests/forms/test_publish_as_field.py:214
 #: udata/tests/forms/test_publish_as_field.py:315
 #: udata/tests/forms/test_publish_as_field.py:333
@@ -2309,7 +2306,7 @@ msgstr ""
 "Impossible de modifier le propriétaire après la création. Veuillez "
 "utiliser la fonctionnalité de transfert."
 
-#: udata/forms/fields.py:674 udata/forms/fields.py:709
+#: udata/forms/fields.py:665 udata/forms/fields.py:696
 msgid "You must be authenticated"
 msgstr "Vous devez être authentifié"
 
@@ -2856,4 +2853,7 @@ msgstr "Suppression de votre compte {site} inactif"
 
 #~ msgid "Related dataset"
 #~ msgstr "Jeu de données concerné"
+
+#~ msgid "chart"
+#~ msgstr "visualisation"
 
