@@ -3073,7 +3073,7 @@ class DatasetResourceAPITest(APITestCase):
         self.dataset.reload()
         assert self.dataset.resources[0].extras == {"check:date": datetime(2024, 4, 14, 8, 42)}
 
-    def test_update_as_admin_with_a_string_boolean_extra_is_refused(self):
+    def test_update_as_admin_parses_string_extras_as_their_registered_type(self):
         self.login(AdminFactory())
         resource = ResourceFactory(filetype="remote")
         self.dataset.resources.append(resource)
@@ -3081,12 +3081,12 @@ class DatasetResourceAPITest(APITestCase):
 
         response = self.put(
             url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
-            {"extras": {"check:available": "false"}},
+            {"extras": {"check:available": "false", "check:status": "200"}},
         )
 
-        self.assert400(response)
+        self.assert200(response)
         self.dataset.reload()
-        assert "check:available" not in self.dataset.resources[0].extras
+        assert self.dataset.resources[0].extras == {"check:available": False, "check:status": 200}
 
     def test_update_as_admin_with_an_invalid_date_extra_names_the_value(self):
         self.login(AdminFactory())

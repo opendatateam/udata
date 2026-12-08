@@ -30,6 +30,7 @@ from flask import abort, current_app, make_response, redirect, request, url_for
 from flask_restx.inputs import boolean
 from flask_security import current_user
 from mongoengine.queryset.visitor import Q
+from wtforms import validators
 
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
@@ -48,9 +49,12 @@ from udata.core.reuse.models import Reuse
 from udata.core.storages.api import handle_upload, upload_parser
 from udata.core.storages.utils import CHECKSUM_TYPE
 from udata.core.topic.models import Topic
+from udata.forms.fields import ExtrasField as FormExtrasField
+from udata.forms.fields import field_parse
 from udata.frontend.markdown import md
 from udata.http import http_session
 from udata.i18n import gettext as _
+from udata.mongo.extras_fields import ExtrasField as MongoExtrasField
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 from udata.utils import get_by, get_rss_feed_list
 
@@ -596,11 +600,36 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
         data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
     # A null `extras` clears the extras the client may write, not the reserved ones.
     if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
-        extras = type(resource).extras.merge_input(
-            resource.extras or {}, data["extras"] or {}, admin_permission.can
+        payload = data["extras"] or {}
+        merged = type(resource).extras.merge_input(
+            resource.extras or {}, payload, admin_permission.can
         )
-        data = {**data, "extras": extras}
+        # Only the values the caller sent are parsed: the stored ones are already typed.
+        sent = {key: value for key, value in merged.items() if value is payload.get(key)}
+        data = {**data, "extras": merged | parse_extras(type(resource).extras, sent)}
     return data
+
+
+def parse_extras(extras_field: MongoExtrasField, extras: dict) -> dict:
+    """Read the registered extras of a JSON payload as the resource forms did.
+
+    A string is parsed as the registered type, as WTForms reads a form value: `"false"`
+    is `False`, `"200"` is `200`, a date string is a datetime.
+    """
+    parsed = {}
+    errors = {}
+    for key, value in extras.items():
+        form_field = FormExtrasField.KNOWN_TYPES.get(extras_field.registered.get(key))
+        if form_field is None:
+            parsed[key] = value
+            continue
+        try:
+            parsed[key] = field_parse(form_field, value)
+        except (validators.ValidationError, ValueError) as e:
+            errors[key] = f'{getattr(e, "message", str(e))} ("{value}")'
+    if errors:
+        raise mongoengine.errors.ValidationError("Invalid extras", errors={"extras": errors})
+    return parsed
 
 
 def check_created_without_upload(resource: Resource | CommunityResource) -> None:

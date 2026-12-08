@@ -4,7 +4,7 @@ from datetime import date, datetime
 from fnmatch import fnmatchcase
 
 from mongoengine import EmbeddedDocument
-from mongoengine.fields import BaseField, DateField, DateTimeField, DictField
+from mongoengine.fields import BaseField, DictField
 
 log = logging.getLogger(__name__)
 
@@ -52,26 +52,6 @@ class ExtrasField(DictField):
             return payload
         writable = {key: value for key, value in payload.items() if not self.is_reserved(key)}
         return writable | {key: value for key, value in stored.items() if self.is_reserved(key)}
-
-    def from_input(self, value):
-        """Parse the registered date keys of an API payload, which JSON sends as strings.
-
-        The other types arrive typed from JSON and are left to `validate`: converting them
-        would turn the string `"false"` into `True`.
-        """
-        if not isinstance(value, dict):
-            return value
-        return {key: self._parse_date(key, item) for key, item in value.items()}
-
-    def _parse_date(self, key, item):
-        field_class = self.registered.get(key)
-        if not isinstance(item, str) or not (
-            field_class and issubclass(field_class, (DateTimeField, DateField))
-        ):
-            return item
-        parsed = field_class().to_mongo(item)
-        # An unparsable string is kept, so that `validate` names it in its error.
-        return item if parsed is None else parsed
 
     def validate(self, values):
         super().validate(values)
