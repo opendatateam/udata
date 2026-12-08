@@ -65,7 +65,7 @@ from .api_fields import (
     upload_community_fields,
     upload_fields,
 )
-from .constants import RESOURCE_TYPES, UpdateFrequency
+from .constants import DEFAULT_CHECKSUM_TYPE, RESOURCE_TYPES, UpdateFrequency
 from .doi import create_doi
 from .events import analyser_enabled, analyser_headers
 from .exceptions import (
@@ -588,6 +588,12 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
     for key in ("schema", "checksum"):
         if data.get(key) == {}:
             data = {**data, key: None}
+    # Like the resource forms, a checksum sent without its type keeps the stored one, or
+    # is a sha1. A `null` type stays refused.
+    if isinstance(data.get("checksum"), dict) and "type" not in data["checksum"]:
+        stored_type = resource.checksum.type if resource.checksum else None
+        checksum_type = stored_type or DEFAULT_CHECKSUM_TYPE
+        data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
     # A null `extras` clears the extras the client may write, not the reserved ones.
     if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
         extras = type(resource).extras.merge_input(
@@ -619,7 +625,6 @@ class ResourcesAPI(API):
         resource = Resource(type="other")
         patch(resource, resource_input(resource, api.json_payload()))
         check_created_without_upload(resource)
-        resource.validate()
         dataset.add_resource(resource)
         return resource, 201
 
@@ -653,7 +658,7 @@ class ResourcesAPI(API):
                 except mongoengine.errors.ValidationError as error:
                     # Says which resource of the payload is invalid.
                     raise mongoengine.errors.ValidationError(
-                        f"Invalid resource at index {index}: {error}",
+                        f"Invalid resource at index {index}",
                         errors={"resources": {str(index): error.errors}},
                     )
             else:

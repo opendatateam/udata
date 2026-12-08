@@ -98,16 +98,14 @@ class DatasetModelTest(PytestOnlyDBTestCase):
         with pytest.raises(MongoEngineValidationError):
             dataset.add_resource(resource_b)
 
-    def test_add_resource_missing_checksum_type_is_sha1(self):
+    def test_add_resource_missing_checksum_type(self):
         user = UserFactory()
         dataset = DatasetFactory(owner=user)
         resource = ResourceFactory()
         resource.checksum.type = None
 
-        dataset.add_resource(resource)
-
-        dataset.reload()
-        assert dataset.resources[0].checksum.type == "sha1"
+        with pytest.raises(ValidationError):
+            dataset.add_resource(resource)
 
     def test_clean_rejects_custom_extras_without_organization(self):
         # custom: metadatas are declared by an organization, so a dataset owned by a
@@ -286,16 +284,14 @@ class DatasetModelTest(PytestOnlyDBTestCase):
 
         assert dataset.last_modified > old
 
-    def test_update_resource_missing_checksum_type_is_sha1(self):
+    def test_update_resource_missing_checksum_type(self):
         user = UserFactory()
         resource = ResourceFactory()
         dataset = DatasetFactory(owner=user, resources=[resource])
         resource.checksum.type = None
 
-        dataset.update_resource(resource)
-
-        dataset.reload()
-        assert dataset.resources[0].checksum.type == "sha1"
+        with pytest.raises(ValidationError):
+            dataset.update_resource(resource)
 
     def test_last_update_with_resource(self):
         user = UserFactory()

@@ -79,7 +79,6 @@ from .constants import (
     CHECKSUM_TYPES,
     CLOSED_FORMATS,
     DCAT_EXTRAS_KEY,
-    DEFAULT_CHECKSUM_TYPE,
     DEFAULT_LICENSE,
     DESCRIPTION_SHORT_SIZE_LIMIT,
     DESCRIPTION_SIZE_LIMIT,
@@ -431,7 +430,7 @@ class DatasetQuerySet(OwnedQuerySet):
 @generate_fields()
 class Checksum(EmbeddedDocument):
     type = field(
-        StringField(choices=CHECKSUM_TYPES, default=DEFAULT_CHECKSUM_TYPE, required=True),
+        StringField(choices=CHECKSUM_TYPES, required=True),
         description="The hashing algorithm used to compute the checksum",
     )
     value = field(StringField(required=True), description="The resulting checksum/hash")
@@ -473,6 +472,8 @@ def normalize_format(value: str | None) -> str | None:
 
 class FormatField(StringField):
     def from_input(self, value):
+        if value is not None and not isinstance(value, str):
+            raise FieldValidationError("Expected a string", field=self.name)
         return normalize_format(value)
 
 
@@ -1504,15 +1505,12 @@ post_save.connect(SpamMixin.post_save, sender=Dataset)
 def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     """`only_creation`, except for giving an organization to a community resource that has none.
 
-    Workaround for the two-request creation of a hosted file: the upload endpoint only
-    takes the file, so it creates the resource owned by the uploading user, and the client
-    sets the metadata, including the publishing organization, with a PUT right after. That
-    PUT is still part of the creation, but it is an update to `only_creation`.
+    A community resource owned by a user can be published by one of their organizations
+    at any time, as the resource forms allowed: once it has an organization, it keeps it.
 
-    To be removed once the upload endpoints accept the metadata along with the file, so
-    that the resource is created at once with its final values (and without the
-    provisional title, type and owner that the activity and the analyser get today), and
-    cdata sends them there.
+    The two-request creation of a hosted file relies on it: the upload endpoint only takes
+    the file, so it creates the resource owned by the uploading user, and the client sets
+    the metadata, including the publishing organization, with a PUT right after.
     """
     moves_to_organization = obj.organization and (field != "owner" or value is None)
     if is_update and moves_to_organization:

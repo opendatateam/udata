@@ -2575,6 +2575,37 @@ class DatasetResourceAPITest(APITestCase):
         self.assert400(response)
         assert list(response.json["errors"]["resources"]) == ["1"]
         assert "url" in response.json["errors"]["resources"]["1"]
+        assert response.json["message"].startswith("Invalid resource at index 1(")
+        assert "ValidationError" not in response.json["message"]
+
+    def test_reorder_ignores_the_protected_fields_of_a_hosted_file(self):
+        resource = ResourceFactory(extras={"check:status": 200})
+        self.dataset.resources = [resource]
+        self.dataset.save()
+        original_url = resource.url
+        original_checksum = resource.checksum.value
+
+        response = self.put(
+            url_for("api.resources", dataset=self.dataset),
+            [
+                {
+                    "id": str(resource.id),
+                    "url": "https://evil.example.org/f.csv",
+                    "checksum": {"type": "sha1", "value": "0" * 40},
+                    "extras": {
+                        "check:status": 500,
+                        "analysis:parsing:parquet_url": "https://evil.example.org/f.parquet",
+                    },
+                }
+            ],
+        )
+
+        self.assert200(response)
+        self.dataset.reload()
+        stored = self.dataset.resources[0]
+        assert stored.url == original_url
+        assert stored.checksum.value == original_checksum
+        assert stored.extras == {"check:status": 200}
 
     def test_update_local(self):
         resource = ResourceFactory()
@@ -2881,6 +2912,57 @@ class DatasetResourceAPITest(APITestCase):
         assert self.dataset.resources[0].checksum.type == "sha1"
         assert self.dataset.resources[0].checksum.value == "0" * 40
 
+    def test_update_checksum_without_type_keeps_the_stored_type(self):
+        resource = ResourceFactory(filetype="remote", checksum=Checksum(type="md5", value="0" * 32))
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"checksum": {"value": "1" * 32}},
+        )
+
+        self.assert200(response)
+        self.dataset.reload()
+        assert self.dataset.resources[0].checksum.type == "md5"
+        assert self.dataset.resources[0].checksum.value == "1" * 32
+
+    def test_update_null_checksum_type_is_refused(self):
+        resource = ResourceFactory(filetype="remote", checksum=Checksum(type="md5", value="0" * 32))
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"checksum": {"type": None, "value": "1" * 32}},
+        )
+
+        self.assert400(response)
+        assert "checksum" in response.json["errors"]
+        self.dataset.reload()
+        assert self.dataset.resources[0].checksum.type == "md5"
+
+    def test_create_with_reserved_extras_drops_them(self):
+        data = ResourceFactory.as_dict()
+        data["filetype"] = "remote"
+        data["extras"] = {
+            "check:available": True,
+            "analysis:parsing:parquet_url": "https://evil.example.org/f.parquet",
+            "my:extra": "kept",
+        }
+        response = self.post(url_for("api.resources", dataset=self.dataset), data)
+        self.assert201(response)
+        self.dataset.reload()
+        assert self.dataset.resources[0].extras == {"my:extra": "kept"}
+
+    def test_create_with_a_non_string_format(self):
+        data = ResourceFactory.as_dict()
+        data["filetype"] = "remote"
+        data["format"] = 5
+        response = self.post(url_for("api.resources", dataset=self.dataset), data)
+        self.assert400(response)
+        assert "format" in response.json["errors"]
+
     def test_update_normalize_format(self):
         resource = ResourceFactory(filetype="remote")
         self.dataset.resources.append(resource)
@@ -2990,6 +3072,35 @@ class DatasetResourceAPITest(APITestCase):
         self.assert200(response)
         self.dataset.reload()
         assert self.dataset.resources[0].extras == {"check:date": datetime(2024, 4, 14, 8, 42)}
+
+    def test_update_as_admin_with_a_string_boolean_extra_is_refused(self):
+        self.login(AdminFactory())
+        resource = ResourceFactory(filetype="remote")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"extras": {"check:available": "false"}},
+        )
+
+        self.assert400(response)
+        self.dataset.reload()
+        assert "check:available" not in self.dataset.resources[0].extras
+
+    def test_update_as_admin_with_an_invalid_date_extra_names_the_value(self):
+        self.login(AdminFactory())
+        resource = ResourceFactory(filetype="remote")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"extras": {"check:date": "garbage"}},
+        )
+
+        self.assert400(response)
+        assert "garbage" in str(response.json["errors"]["extras"])
 
     def test_reorder_cannot_turn_remote_resource_into_file(self):
         """A remote link must not be turned into a hosted file without any upload"""
@@ -3652,6 +3763,43 @@ class CommunityResourceAPITest(APITestCase):
         community_resource = CommunityResource.objects.first()
         self.assertEqual(community_resource.owner, self.user)
         self.assertIsNone(community_resource.organization)
+
+    def test_community_resource_api_create_with_owner_and_organization(self):
+        """A creation names either its organization or its owner, not both.
+
+        The forms dropped the owner when an organization was given: sending both is a
+        client bug, answered with a 400 since resources are written through `patch()`.
+        """
+        dataset = DatasetFactory()
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        data = CommunityResourceFactory.as_dict()
+        data.update(
+            filetype="remote",
+            dataset=str(dataset.id),
+            organization=str(org.id),
+            owner=str(user.id),
+        )
+
+        response = self.post(url_for("api.community_resources"), data)
+
+        self.assert400(response)
+        assert CommunityResource.objects.count() == 0
+
+    def test_community_resource_api_create_with_reserved_extras_drops_them(self):
+        dataset = DatasetFactory()
+        self.login()
+        data = CommunityResourceFactory.as_dict()
+        data.update(
+            filetype="remote",
+            dataset=str(dataset.id),
+            extras={"check:available": True, "my:extra": "kept"},
+        )
+
+        response = self.post(url_for("api.community_resources"), data)
+
+        self.assert201(response)
+        assert CommunityResource.objects.first().extras == {"my:extra": "kept"}
 
     def test_community_resource_api_create_as_org(self):
         """It should create a community resource as org from the API"""

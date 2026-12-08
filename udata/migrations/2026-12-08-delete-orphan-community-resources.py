@@ -23,13 +23,21 @@ def migrate(db):
     orphans = list(
         db.community_resource.find({"dataset": None}, {"fs_filename": 1, "created_at_internal": 1})
     )
+    deleted_files = 0
     for orphan in orphans:
-        if orphan.get("fs_filename"):
-            storages.resources.delete(orphan["fs_filename"])
+        # The document goes first: an interrupted run leaves at worst a file nothing
+        # points to, never a resource whose file is gone.
+        db.community_resource.delete_one({"_id": orphan["_id"]})
+        fs_filename = orphan.get("fs_filename")
+        if fs_filename:
+            try:
+                storages.resources.delete(fs_filename)
+                deleted_files += 1
+            except FileNotFoundError:
+                log.warning(f"File already missing for orphan {orphan['_id']}: {fs_filename}")
         log.info(
             f"Deleted orphan community resource {orphan['_id']} "
-            f"created at {orphan.get('created_at_internal')}, "
-            f"fs_filename {orphan.get('fs_filename')}"
+            f"created at {orphan.get('created_at_internal')}"
+            + (f", file {fs_filename}" if fs_filename else "")
         )
-    result = db.community_resource.delete_many({"_id": {"$in": [o["_id"] for o in orphans]}})
-    log.info(f"Deleted {result.deleted_count} orphan community resources")
+    log.info(f"Deleted {len(orphans)} orphan community resources and {deleted_files} files")

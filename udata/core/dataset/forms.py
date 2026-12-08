@@ -97,9 +97,9 @@ class BaseResourceForm(ModelForm):
 
     def validate_filetype(self, field):
         # Only an upload makes a hosted file, and uploads never go through this
-        # form: they build the resource or set the filetype themselves. Every
-        # other API endpoint creating or editing a resource does, nested dataset
-        # entries included, so a resource created here is a link.
+        # form: they build the resource or set the filetype themselves. Only the
+        # resources nested in a dataset payload do, so a resource created here is a
+        # link (the resource endpoints apply the same rules through `patch()`).
         if self._obj is None:
             if field.data != "remote":
                 raise validators.ValidationError(
