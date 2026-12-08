@@ -28,7 +28,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save, pre_init, pre_save
 from werkzeug.utils import cached_property
 
-from udata.api import api, fields
+from udata.api import api, base_reference, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
 from udata.core import storages
@@ -1513,6 +1513,37 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     only_creation(value, is_update=is_update, field=field, **kwargs)
 
 
+# Here rather than in `api_fields.py`, which imports this module, because
+# `CommunityResource` renders its dataset with it. To be replaced by
+# `Dataset.__ref_fields__` once `Dataset` marks these fields `show_as_ref`.
+dataset_ref_fields = api.inherit(
+    "DatasetReference",
+    base_reference,
+    {
+        "title": fields.String(description="The dataset title", readonly=True),
+        "acronym": fields.String(description="An optional dataset acronym", readonly=True),
+        "uri": fields.String(
+            attribute=lambda d: d.self_api_url(),
+            description="The API URI for this dataset",
+            readonly=True,
+        ),
+        "page": fields.String(
+            attribute=lambda d: d.self_web_url(),
+            description="The dataset web page URL",
+            readonly=True,
+        ),
+    },
+)
+
+community_resource_permissions_fields = api.model(
+    "CommunityResourcePermissions",
+    {
+        "delete": fields.Permission(),
+        "edit": fields.Permission(),
+    },
+)
+
+
 @generate_fields()
 class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
     """
@@ -1540,6 +1571,7 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
         # `purge_datasets` deletes the community resources of a dataset first, with their
         # files: the cascade only covers a dataset deleted by another path.
         ReferenceField(Dataset, reverse_delete_rule=CASCADE, required=True),
+        nested_fields=dataset_ref_fields,
         description="The associated dataset",
     )
 
@@ -1557,6 +1589,7 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
         return True
 
     @property
+    @field(nested_fields=community_resource_permissions_fields)
     def permissions(self):
         from .permissions import ResourceEditPermission
 

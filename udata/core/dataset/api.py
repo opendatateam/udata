@@ -56,8 +56,6 @@ from udata.utils import get_by, get_rss_feed_list
 
 from .api_fields import (
     catalog_schema_fields,
-    community_resource_fields,
-    community_resource_page_fields,
     dataset_fields,
     dataset_page_fields,
     dataset_suggestion_fields,
@@ -871,7 +869,7 @@ class ResourceAnalysisAPI(ResourceMixin, API):
 class CommunityResourcesAPI(API):
     @api.doc("list_community_resources")
     @api.expect(community_parser)
-    @api.marshal_with(community_resource_page_fields)
+    @api.marshal_with(CommunityResource.__page_fields__)
     def get(self):
         """List all community resources"""
         args = community_parser.parse_args()
@@ -889,7 +887,7 @@ class CommunityResourcesAPI(API):
     @api.secure
     @api.doc("create_community_resource", responses={400: "Validation error"})
     @api.expect(CommunityResource.__write_fields__)
-    @api.marshal_with(community_resource_fields, code=201)
+    @api.marshal_with(CommunityResource.__read_fields__, code=201)
     def post(self):
         """Create a new community resource"""
         # Same "other" default as the resources of a dataset created through the API.
@@ -907,7 +905,7 @@ class CommunityResourcesAPI(API):
 @api.param("community", "The community resource unique identifier")
 class CommunityResourceAPI(API):
     @api.doc("retrieve_community_resource")
-    @api.marshal_with(community_resource_fields)
+    @api.marshal_with(CommunityResource.__read_fields__)
     def get(self, community):
         """Retrieve a community resource given its identifier"""
         return community
@@ -915,7 +913,7 @@ class CommunityResourceAPI(API):
     @api.secure
     @api.doc("update_community_resource", responses={400: "Validation error"})
     @api.expect(CommunityResource.__write_fields__)
-    @api.marshal_with(community_resource_fields)
+    @api.marshal_with(CommunityResource.__read_fields__)
     def put(self, community):
         """Update a given community resource"""
         community.permissions["edit"].test()

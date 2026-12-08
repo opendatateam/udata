@@ -1,4 +1,4 @@
-from udata.api import api, base_reference, fields
+from udata.api import api, fields
 from udata.core.access_type.models import AccessAudience
 from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
@@ -8,7 +8,13 @@ from udata.core.spatial.models import SpatialCoverage
 from udata.core.user.models import User
 
 from .constants import DEFAULT_LICENSE, UpdateFrequency
-from .models import Resource, Schema, temporal_coverage_fields
+from .models import (
+    CommunityResource,
+    Resource,
+    Schema,
+    dataset_ref_fields,  # noqa: F401 (imported from here by the other modules)
+    temporal_coverage_fields,
+)
 
 dataset_harvest_fields = api.model(
     "HarvestDatasetMetadata",
@@ -112,64 +118,14 @@ upload_fields = api.inherit(
 
 resources_order = api.as_list(fields.String(description="Resource ID"))
 
-dataset_ref_fields = api.inherit(
-    "DatasetReference",
-    base_reference,
-    {
-        "title": fields.String(description="The dataset title", readonly=True),
-        "acronym": fields.String(description="An optional dataset acronym", readonly=True),
-        "uri": fields.String(
-            attribute=lambda d: d.self_api_url(),
-            description="The API URI for this dataset",
-            readonly=True,
-        ),
-        "page": fields.String(
-            attribute=lambda d: d.self_web_url(),
-            description="The dataset web page URL",
-            readonly=True,
-        ),
-    },
-)
-
-
-community_resource_permissions_fields = api.model(
-    "CommunityResourcePermissions",
-    {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-    },
-)
-
-community_resource_fields = api.inherit(
-    "CommunityResource",
-    Resource.__read_fields__,
-    {
-        "dataset": fields.Nested(
-            dataset_ref_fields, allow_null=True, description="Reference to the associated dataset"
-        ),
-        "organization": fields.Nested(
-            Organization.__ref_fields__, allow_null=True, description="The producer organization"
-        ),
-        "owner": fields.Nested(
-            User.__ref_fields__, allow_null=True, description="The user information"
-        ),
-        "permissions": fields.Nested(community_resource_permissions_fields),
-    },
-)
-
-
 upload_community_fields = api.inherit(
     "UploadedCommunityResource",
-    community_resource_fields,
+    CommunityResource.__read_fields__,
     {
         "success": fields.Boolean(
             description="Whether the upload succeeded or not.", readonly=True, default=True
         ),
     },
-)
-
-community_resource_page_fields = api.model(
-    "CommunityResourcePage", fields.pager(community_resource_fields)
 )
 
 #: Default mask to make it lightweight by default
@@ -274,7 +230,8 @@ dataset_fields = api.model(
         ),
         "community_resources": fields.List(
             fields.Nested(
-                community_resource_fields, description="The dataset community submitted resources"
+                CommunityResource.__read_fields__,
+                description="The dataset community submitted resources",
             )
         ),
         "frequency": fields.String(
