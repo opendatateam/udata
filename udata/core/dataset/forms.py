@@ -117,10 +117,10 @@ class BaseResourceForm(ModelForm):
     schema = fields.FormField(SchemaForm)
 
     def validate_filetype(self, field):
-        # Only an upload makes a hosted file, and uploads never go through this
-        # form: they build the resource or set the filetype themselves. Every
-        # other API endpoint creating or editing a resource does, nested dataset
-        # entries included, so a resource created here is a link.
+        # Only an upload makes a hosted file. An upload validates its metadata against
+        # the resource already describing the stored file, filetype set: a form without
+        # an object is a creation without upload, nested dataset entries included, so
+        # the resource it creates is a link.
         if self._obj is None:
             if field.data != "remote":
                 raise validators.ValidationError(
@@ -132,8 +132,9 @@ class BaseResourceForm(ModelForm):
             )
 
     def populate_obj(self, obj):
-        # Only protect existing hosted files: a brand new resource has no url
-        # yet and must be populated normally. The protected fields are skipped
+        # Only protect hosted files, whose url the upload has set: a link created
+        # without upload has no url yet and must be populated normally. The protected
+        # fields are skipped
         # rather than written then restored: mongoengine keeps a field marked as
         # changed once written, and those marks are what the activity records.
         protect = obj.filetype == "file" and obj.url
