@@ -20,6 +20,7 @@ These changes might lead to backward compatibility breakage meaning:
 import json
 import logging
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -669,15 +670,20 @@ class UploadMixin:
         return metadata
 
     def validate_metadata(self, form_cls, obj, metadata: dict) -> BaseResourceForm:
-        """Validate the metadata against `obj`, which already describes the stored file.
-
-        Invalid metadata drop that file: nothing references it, `obj` is not saved.
-        """
+        """Validate the metadata against `obj`, which already describes the stored file"""
         form = form_cls.from_json(metadata, obj=obj, instance=obj, meta={"csrf": False})
         if not form.validate():
-            storages.resources.delete(obj.fs_filename)
             api.abort(400, errors=form.errors)
         return form
+
+    @contextmanager
+    def dropping_file_on_error(self, fs_filename: str):
+        """Delete the file just stored when saving what references it fails"""
+        try:
+            yield
+        except Exception:
+            storages.resources.delete(fs_filename)
+            raise
 
     def handle_upload(self, dataset, resource_id):
         # The resource id keeps apart two uploads of the same file name in the same
@@ -687,6 +693,7 @@ class UploadMixin:
         )
         infos = handle_upload(storages.resources, prefix)
         if "html" in infos["mime"]:
+            storages.resources.delete(infos["fs_filename"])
             api.abort(415, "Incorrect file content type: HTML")
         infos["title"] = os.path.basename(infos["filename"])
         infos["checksum"] = Checksum(type=CHECKSUM_TYPE, value=infos.pop(CHECKSUM_TYPE))
@@ -714,11 +721,12 @@ class UploadNewDatasetResource(UploadMixin, API):
         metadata = self.parse_metadata()
         resource_id = uuid4()
         infos = self.handle_upload(dataset, resource_id)
-        resource = Resource(id=resource_id, **infos)
-        if metadata is not None:
-            form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
-            populate_resource(form, resource, metadata)
-        dataset.add_resource(resource)
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            resource = Resource(id=resource_id, **infos)
+            if metadata is not None:
+                form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
+                populate_resource(form, resource, metadata)
+            dataset.add_resource(resource)
         return resource, 201
 
 
@@ -739,13 +747,14 @@ class UploadNewCommunityResources(UploadMixin, API):
         infos = self.handle_upload(dataset, community_resource_id)
         infos["owner"] = current_user._get_current_object()
         infos["dataset"] = dataset
-        community_resource = CommunityResource(id=community_resource_id, **infos)
-        if metadata is not None:
-            form = self.validate_metadata(CommunityResourceForm, community_resource, metadata)
-            populate_resource(form, community_resource, metadata)
-            if not community_resource.organization:
-                community_resource.owner = current_user._get_current_object()
-        community_resource.save()
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            community_resource = CommunityResource(id=community_resource_id, **infos)
+            if metadata is not None:
+                form = self.validate_metadata(CommunityResourceForm, community_resource, metadata)
+                populate_resource(form, community_resource, metadata)
+                if not community_resource.organization:
+                    community_resource.owner = current_user._get_current_object()
+            community_resource.save()
         return community_resource, 201
 
 
@@ -782,13 +791,14 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
             # Re-uploading with metadata keeps the current title unless they change it:
             # written then restored, it would be recorded as changed in the activity.
             del infos["title"]
-        for k, v in infos.items():
-            resource[k] = v
-        if metadata is not None:
-            form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
-            populate_resource(form, resource, metadata)
-        resource.last_modified_internal = datetime.now(UTC)
-        dataset.update_resource(resource)
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            for k, v in infos.items():
+                resource[k] = v
+            if metadata is not None:
+                form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
+                populate_resource(form, resource, metadata)
+            resource.last_modified_internal = datetime.now(UTC)
+            dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
         return resource
@@ -817,21 +827,21 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
         if metadata is not None:
             # Re-uploading with metadata keeps the current title unless they change it.
             del infos["title"]
-        for k, v in infos.items():
-            community[k] = v
-        if metadata is not None:
-            form = self.validate_metadata(CommunityResourceForm, community, metadata)
-            populate_resource(form, community, metadata)
-            if not community.organization and not community.owner:
-                community.owner = current_user._get_current_object()
-        community.last_modified_internal = datetime.now(UTC)
-        try:
-            # Without a condition, save() upserts: a community resource deleted during
-            # its upload would come back as a document holding only the new file.
-            community.save(save_condition={"id": community.id})
-        except mongoengine.errors.SaveConditionError:
-            storages.resources.delete(community.fs_filename)
-            api.abort(404, "Community resource does not exist")
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            for k, v in infos.items():
+                community[k] = v
+            if metadata is not None:
+                form = self.validate_metadata(CommunityResourceForm, community, metadata)
+                populate_resource(form, community, metadata)
+                if not community.organization and not community.owner:
+                    community.owner = current_user._get_current_object()
+            community.last_modified_internal = datetime.now(UTC)
+            try:
+                # Without a condition, save() upserts: a community resource deleted during
+                # its upload would come back as a document holding only the new file.
+                community.save(save_condition={"id": community.id})
+            except mongoengine.errors.SaveConditionError:
+                api.abort(404, "Community resource does not exist")
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
         return community

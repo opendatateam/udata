@@ -10,6 +10,7 @@ import pytest
 import requests
 import requests_mock
 from flask import url_for
+from mongoengine.errors import ValidationError as MongoEngineValidationError
 from mongoengine.fields import BooleanField
 from werkzeug.test import TestResponse
 
@@ -2981,6 +2982,28 @@ class DatasetResourceAPITest(APITestCase):
         [resource] = self.dataset.resources
         assert resource.title == "comptes.csv"
         assert resource.description == "Les comptes"
+
+    @pytest.mark.options(ALLOWED_RESOURCES_EXTENSIONS=["html"])
+    def test_upload_of_html_leaves_no_file(self):
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {"file": (BytesIO(b"<!DOCTYPE html><html><body>x</body></html>"), "page.html")},
+            json=False,
+        )
+        self.assertStatus(response, 415)
+        assert list(storages.resources.list_files()) == []
+
+    def test_upload_leaves_no_file_when_the_resource_cannot_be_saved(self):
+        with patch.object(
+            Dataset, "add_resource", side_effect=MongoEngineValidationError("invalid")
+        ):
+            response = self.post(
+                url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+                {"file": (BytesIO(b"aaa"), "comptes.csv")},
+                json=False,
+            )
+        self.assert400(response)
+        assert list(storages.resources.list_files()) == []
 
     def test_create_with_file_and_metadata_not_a_json_object(self):
         for metadata in ("not json", json.dumps(["title"])):
