@@ -1131,7 +1131,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         get_agent = self._get_agent(mocker)
         self.login()
         assert self._chat("second").status_code == 200
-        get_agent.assert_called_once_with(AIModel.from_config(MODELS[1]))
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[1]), None)
 
     @pytest.mark.parametrize("model", [..., None], ids=["absent", "null"])
     def test_a_new_conversation_without_model_uses_the_first_one(self, mocker, model):
@@ -1139,7 +1139,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         get_agent = self._get_agent(mocker)
         self.login()
         assert self._chat(model).status_code == 200
-        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]), None)
         assert AssistantConversation.objects.get().ai_model == "first"
 
     @pytest.mark.parametrize("model", [..., None], ids=["absent", "null"])
@@ -1150,7 +1150,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         user = self.login()
         AssistantConversation(user=user, chat_id=PAYLOAD["id"], ai_model="first").save()
         assert self._chat(model).status_code == 200
-        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]), None)
         assert AssistantConversation.objects.get(user=user).ai_model == "first"
 
     @pytest.mark.parametrize(
@@ -1205,7 +1205,7 @@ class AssistantChatModelTest(PytestOnlyAPITestCase):
         get_agent.assert_not_called()
 
         assert self._chat("first", msg_id="msg-3").status_code == 200
-        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]))
+        get_agent.assert_called_once_with(AIModel.from_config(MODELS[0]), None)
 
     def test_a_conversation_is_never_stored_without_its_model(self):
         user = self.login()

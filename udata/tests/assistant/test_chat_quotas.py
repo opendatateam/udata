@@ -1,20 +1,24 @@
 import asyncio
 import gc
+import json
 import threading
 import time
 
+import httpx2
 import pytest
 from flask import Response, request, url_for
+from pydantic_ai import Agent
 from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.models import create_async_httpx2_client
 from pydantic_ai.models.function import FunctionModel
 
 from udata.app import cache
 from udata.core.assistant import quotas
 from udata.core.assistant.api import AssistantAdapter
-from udata.core.assistant.quotas import KEY_PREFIX, GlobalBudget, QuotaStore
+from udata.core.assistant.quotas import DAY, KEY_PREFIX, MINUTE, GlobalBudget, QuotaStore
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.tests.api import PytestOnlyAPITestCase
-from udata.tests.assistant.test_api import PAYLOAD, RecordingModel, agent_with_model
+from udata.tests.assistant.test_api import PAYLOAD, RecordingModel, agent_with_model, sse_chunks
 
 pytestmark = [
     pytest.mark.options(AI_BASE_URL="http://albert.test/v1", AI_API_KEY="test-key"),
@@ -223,3 +227,178 @@ class ChatQuotaTest(PytestOnlyAPITestCase):
     def test_the_refusal_is_documented(self):
         specs = self.get(url_for("api.specs")).json
         assert "429" in specs["paths"]["/assistant/chat/"]["post"]["responses"]
+
+
+HIGH_GLOBAL_LIMITS = {
+    "AI_GLOBAL_REQUESTS_PER_MINUTE": 10**9,
+    "AI_GLOBAL_REQUESTS_PER_DAY": 10**9,
+    "AI_GLOBAL_TOKENS_PER_MINUTE": 10**9,
+    "AI_GLOBAL_TOKENS_PER_DAY": 10**9,
+}
+TOKENS_PER_REQUEST = 12
+
+
+def global_counts(unit):
+    return QuotaStore(cache.cache).read(
+        [(f"global:{unit}:{window}", window) for window in (MINUTE, DAY)], T
+    )
+
+
+def completion_stream(delta, finish_reason):
+    chunks = [
+        {"index": 0, "delta": delta, "finish_reason": None},
+        {"index": 0, "delta": {}, "finish_reason": finish_reason},
+    ]
+    usage = {
+        "prompt_tokens": TOKENS_PER_REQUEST - 2,
+        "completion_tokens": 2,
+        "total_tokens": TOKENS_PER_REQUEST,
+    }
+    events = [
+        {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": [c]}
+        for c in chunks
+    ]
+    events[-1]["usage"] = usage
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n"
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+
+def text_reply():
+    return completion_stream({"role": "assistant", "content": "Bonjour"}, "stop")
+
+
+def tool_call():
+    call = {
+        "index": 0,
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "update_chart", "arguments": '{"patch": {}}'},
+    }
+    return completion_stream({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+
+
+def failure(status):
+    return httpx2.Response(
+        status, headers={"retry-after-ms": "1"}, json={"error": {"message": "m"}}
+    )
+
+
+@pytest.mark.usefixtures("frozen_clock")
+class ChatBudgetCountTest(PytestOnlyAPITestCase):
+    def chat_with_albert(self, mocker, *replies, **kwargs):
+        """A turn against an Albert answering each HTTP request with the next reply."""
+        answers = iter(replies)
+        clients = self.clients = []
+
+        def counting_client():
+            client = create_async_httpx2_client(
+                transport=httpx2.MockTransport(lambda request: next(answers))
+            )
+            clients.append(client)
+            return client
+
+        mocker.patch.object(quotas, "create_async_httpx2_client", counting_client)
+        self.login()
+        response = self.post(url_for("api.assistant_chat"), data=PAYLOAD, **kwargs)
+        return response, clients
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_each_model_request_of_a_turn_is_counted(self, mocker):
+        response, _clients = self.chat_with_albert(mocker, tool_call(), text_reply())
+        response.get_data()
+        assert global_counts("requests") == [2, 2]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_a_retried_model_request_counts_twice(self, mocker):
+        response, _clients = self.chat_with_albert(mocker, failure(429), text_reply())
+        assert "finish" in [chunk["type"] for chunk in sse_chunks(response)]
+        assert global_counts("requests") == [2, 2]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_tokens_of_each_model_request_are_added(self, mocker):
+        response, _clients = self.chat_with_albert(mocker, tool_call(), text_reply())
+        response.get_data()
+        assert global_counts("tokens") == [2 * TOKENS_PER_REQUEST] * 2
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_requests_and_tokens_of_an_interrupted_turn_are_counted(self, mocker):
+        response, _clients = self.chat_with_albert(
+            mocker, tool_call(), failure(503), failure(503), failure(503)
+        )
+        assert "error" in [chunk["type"] for chunk in sse_chunks(response)]
+        assert global_counts("requests") == [4, 4]
+        assert global_counts("tokens") == [TOKENS_PER_REQUEST] * 2
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_counting_client_is_closed_at_the_end_of_the_turn(self, mocker):
+        response, clients = self.chat_with_albert(mocker, text_reply())
+        response.get_data()
+        assert [client.is_closed for client in clients] == [True]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_counting_client_is_closed_when_building_the_stream_fails(self, mocker):
+        mocker.patch.object(AssistantAdapter, "encode_stream", side_effect=RuntimeError("boom"))
+        response, clients = self.chat_with_albert(mocker)
+        assert response.status_code == 500
+        assert [client.is_closed for client in clients] == [True]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_counting_client_is_closed_when_an_after_request_replaces_the_response(
+        self, app, mocker
+    ):
+        @app.after_request
+        def replace(response):
+            if request.endpoint == "api.assistant_chat":
+                return Response("{}", content_type="application/json")
+            return response
+
+        response, clients = self.chat_with_albert(mocker)
+        assert response.json == {}
+        gc.collect()
+        assert [client.is_closed for client in clients] == [True]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_counting_client_is_closed_when_the_stream_thread_cannot_start(self, mocker):
+        mocker.patch.object(threading.Thread, "start", side_effect=RuntimeError("no thread"))
+        with pytest.raises(RuntimeError, match="no thread"):
+            self.chat_with_albert(mocker, buffered=True)
+        assert [client.is_closed for client in self.clients] == [True]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_counting_client_is_closed_when_the_agent_fails_to_exit(self, mocker):
+        mocker.patch.object(Agent, "__aexit__", side_effect=RuntimeError("boom"))
+        response, clients = self.chat_with_albert(mocker, text_reply())
+        response.get_data()
+        assert [client.is_closed for client in clients] == [True]
+
+    @pytest.mark.options(**HIGH_GLOBAL_LIMITS)
+    def test_the_budget_is_counted_off_the_event_loop(self, mocker):
+        on_the_loop = []
+
+        def record(*args):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                on_the_loop.append(False)
+            else:
+                on_the_loop.append(True)
+
+        mocker.patch.object(quotas.QuotaStore, "add", side_effect=record)
+        response, _clients = self.chat_with_albert(mocker, tool_call(), text_reply())
+        response.get_data()
+        assert on_the_loop == [False] * 4
+
+    @pytest.mark.options(AI_GLOBAL_REQUESTS_PER_MINUTE=1)
+    def test_a_running_turn_is_not_cut_by_the_budget(self, mocker):
+        response, _clients = self.chat_with_albert(mocker, tool_call(), text_reply())
+        types = [chunk["type"] for chunk in sse_chunks(response)]
+        assert "finish" in types
+        assert "error" not in types
+        assert global_counts("requests")[0] == 2
+
+    def test_nothing_is_counted_without_a_global_limit(self, mocker):
+        mocker.patch("udata.core.assistant.api.get_agent", return_value=agent_with_model())
+        self.login()
+        self.post(url_for("api.assistant_chat"), data=PAYLOAD).get_data()
+        assert global_counts("requests") == [0, 0]
+        assert global_counts("tokens") == [0, 0]

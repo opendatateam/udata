@@ -6,6 +6,7 @@ endpoint streams it through pydantic-ai's Vercel AI adapter.
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from flask import current_app
 from pydantic_ai import Agent
@@ -15,6 +16,9 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS, model_instructions
 from udata.core.assistant.tools import AssistantDeps, register_tools
 from udata.http import user_agent
+
+if TYPE_CHECKING:
+    import httpx2
 
 # Retries the model gets for invalid tool arguments or output. A failed model call is
 # retried by the OpenAI client itself (twice, on rate limits, 5xx and connection errors),
@@ -58,13 +62,16 @@ def default_model() -> AIModel:
     return AIModel.from_config(current_app.config["AI_MODELS"][0])
 
 
-def get_agent(ai_model: AIModel) -> Agent[AssistantDeps, str]:
-    """Build the assistant agent for an `AI_MODELS` entry."""
+def get_agent(
+    ai_model: AIModel, http_client: "httpx2.AsyncClient | None" = None
+) -> Agent[AssistantDeps, str]:
+    """Build the assistant agent for an `AI_MODELS` entry, on `http_client` if given."""
     model = OpenAIChatModel(
         ai_model.name,
         provider=OpenAIProvider(
             base_url=current_app.config["AI_BASE_URL"],
             api_key=current_app.config["AI_API_KEY"],
+            http_client=http_client,
         ),
     )
     # pydantic-ai sets its own User-Agent on each request: only a per-request header replaces it.

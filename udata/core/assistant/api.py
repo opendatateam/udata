@@ -15,6 +15,7 @@ import weakref
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import aclosing
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from flask import Response, current_app, request, stream_with_context
@@ -40,7 +41,13 @@ from pydantic_ai.exceptions import (
     RunTimedOut,
     UsageLimitExceeded,
 )
-from pydantic_ai.messages import ModelMessage, ThinkingPart, ThinkingPartDelta, UserPromptPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    ThinkingPart,
+    ThinkingPartDelta,
+    UserPromptPart,
+)
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.ui import SSE_CONTENT_TYPE
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
@@ -70,6 +77,9 @@ from udata.core.assistant.tools import (
 )
 from udata.i18n import get_locale, ngettext
 from udata.i18n import gettext as _
+
+if TYPE_CHECKING:
+    import httpx2
 
 log = logging.getLogger(__name__)
 
@@ -215,6 +225,19 @@ def _context_hook(context: str) -> Hooks:
         return request_context
 
     return Hooks(before_model_request=before_model_request)
+
+
+def _budget_hook(budget: GlobalBudget) -> Hooks:
+    def after_model_request(
+        ctx: RunContext[AssistantDeps],
+        *,
+        request_context: ModelRequestContext,
+        response: ModelResponse,
+    ) -> ModelResponse:
+        budget.add_tokens(response.usage.total_tokens)
+        return response
+
+    return Hooks(after_model_request=after_model_request)
 
 
 class ChatContext(BaseModel):
@@ -425,6 +448,7 @@ def _stream_in_thread(
     sdk_version: int,
     on_start: Callable[[], None],
     on_end: Callable[[], None],
+    http_client: "httpx2.AsyncClient | None" = None,
 ) -> Iterator[str]:
     """Relay the async SSE ``stream`` to this sync WSGI generator, chunk by chunk.
 
@@ -451,6 +475,9 @@ def _stream_in_thread(
         finally:
             on_end()
             chunks.put(_STREAM_END)
+            # Last, so that a failure to close it cannot lose the end of the turn.
+            if http_client is not None:
+                await http_client.aclose()
 
     task = loop.create_task(pump())
 
@@ -543,13 +570,21 @@ chat_fields = api.model(
 )
 
 
+def _abandon_turn(slot: TurnSlot, http_client: "httpx2.AsyncClient | None") -> None:
+    slot.release()
+    if http_client is not None:
+        asyncio.run(http_client.aclose())
+
+
 def _stream_turn(
     run_input: RequestData,
     chat_context: ChatContext,
     conversation: AssistantConversation,
     model: AIModel,
     message_history: list[ModelMessage],
+    budget: GlobalBudget | None,
     slot: TurnSlot,
+    http_client: "httpx2.AsyncClient | None",
 ) -> Response:
     tabular = TabularClient()
     active = (
@@ -563,7 +598,7 @@ def _stream_turn(
         columns=active.profile.columns() if active and active.profile else None,
         profile_error=active.profile_error if active else None,
     )
-    agent = get_agent(model)
+    agent = get_agent(model, http_client)
     adapter = AssistantAdapter(
         agent,
         run_input,
@@ -575,10 +610,13 @@ def _stream_turn(
     cancellation_token = CancellationToken()
     instructions = language_instructions(get_locale())
 
+    capabilities = [_context_hook(context)] if context else []
+    if budget is not None:
+        capabilities.append(_budget_hook(budget))
     stream = adapter.encode_stream(
         adapter.run_stream(
             message_history=message_history,
-            capabilities=[_context_hook(context)] if context else None,
+            capabilities=capabilities or None,
             # A failed or interrupted run is not kept: the client drops that turn too.
             on_complete=lambda result: _save_conversation(
                 conversation, compact_history(result.all_messages()), active
@@ -602,21 +640,22 @@ def _stream_turn(
             adapter.sdk_version,
             on_start=started.set,
             on_end=slot.release,
+            http_client=http_client,
         )
 
-    def release_unless_started():
+    def abandon_unless_started():
         if not started.is_set():
-            slot.release()
+            _abandon_turn(slot, http_client)
 
     response = Response(
         generate(),
         content_type=SSE_CONTENT_TYPE,
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
     )
-    # Closed before its first chunk, the generator never starts the run that releases the slot.
-    response.call_on_close(release_unless_started)
+    # Closed before its first chunk, the generator never starts the run that ends the turn.
+    response.call_on_close(abandon_unless_started)
     # An after_request handler replacing the response leaves it unclosed.
-    weakref.finalize(response, release_unless_started)
+    weakref.finalize(response, abandon_unless_started)
     return response
 
 
@@ -678,8 +717,19 @@ class AssistantChatAPI(API):
             slot = admit_turn(str(user.id), slot_ttl=TURN_SLOT_TTL, budget=budget)
         except QuotaExceeded as refusal:
             return _quota_refusal(refusal)
+        http_client = None
         try:
-            return _stream_turn(run_input, chat_context, conversation, model, message_history, slot)
+            http_client = budget.http_client() if budget is not None else None
+            return _stream_turn(
+                run_input,
+                chat_context,
+                conversation,
+                model,
+                message_history,
+                budget,
+                slot,
+                http_client,
+            )
         except BaseException:
-            slot.release()
+            _abandon_turn(slot, http_client)
             raise

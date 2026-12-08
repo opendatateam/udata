@@ -1,5 +1,6 @@
 """Per-user and global quotas of the assistant, counted in the app's cache."""
 
+import asyncio
 import logging
 import math
 import time
@@ -9,10 +10,12 @@ from typing import TYPE_CHECKING, Literal
 import redis
 from flask import current_app
 from flask_caching.backends import NullCache
+from pydantic_ai.models import create_async_httpx2_client
 
 from udata.app import cache
 
 if TYPE_CHECKING:
+    import httpx2
     from flask_caching.backends.base import BaseCache
 
 log = logging.getLogger(__name__)
@@ -154,6 +157,19 @@ class GlobalBudget:
 
     def add_tokens(self, tokens: int, now: float | None = None) -> None:
         self._add("tokens", tokens, now)
+
+    def http_client(self) -> "httpx2.AsyncClient":
+        async def count_request(request: "httpx2.Request") -> None:
+            # Off the event loop, so that a slow cache never holds the stream or its cancellation.
+            await asyncio.to_thread(self.add_request)
+
+        client = create_async_httpx2_client()
+        # Counted on the wire, so that each retry of the OpenAI client counts too.
+        client.event_hooks = {
+            **client.event_hooks,
+            "request": [*client.event_hooks["request"], count_request],
+        }
+        return client
 
     def _add(self, unit: str, amount: int, now: float | None) -> None:
         now = clock() if now is None else now

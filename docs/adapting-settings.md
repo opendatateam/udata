@@ -617,7 +617,7 @@ Turns a user may start per UTC day. A refused question does not count; a turn th
 
 **default**: `None`
 
-The global budget of the site, in the units the provider limits. Every request to the model counts, up to seven per turn, and the input and output tokens of each request are added when it ends. The budget is checked when a turn is admitted only: turns admitted together just under a maximum can go over it, and the provider's own `429` is then handled as without quotas. Once a counter reaches its maximum, the code is `global_budget` and `Retry-After` lasts until the end of the minute or of the UTC day reached.
+The global budget of the site, in the units the provider limits. Every HTTP request to the model counts, up to seven per turn plus the client's retries, and the input and output tokens of each request are added when it ends. A turn that fails at the provider still counts what it sent. The budget is checked when a turn is admitted only: turns admitted together just under a maximum can go over it, and the provider's own `429` is then handled as without quotas. Once a counter reaches its maximum, the code is `global_budget` and `Retry-After` lasts until the end of the minute or of the UTC day reached.
 
 Set them to about 80% of the provider's tier, a margin for the other uses of the API key and for the requests cut mid-stream, whose tokens are not known. Albert's tiers:
 
