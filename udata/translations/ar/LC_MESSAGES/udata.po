@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-07 09:37+0000\n"
+"POT-Creation-Date: 2026-12-08 12:21+0100\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: ar\n"
@@ -48,7 +48,7 @@ msgstr ""
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr ""
 
-#: udata/tests/api/test_datasets_api.py:1591 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1625 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -350,7 +350,7 @@ msgstr ""
 msgid "Invalid email address"
 msgstr ""
 
-#: udata/core/owned.py:66 udata/forms/fields.py:678
+#: udata/core/owned.py:66 udata/forms/fields.py:676
 #: udata/tests/api/test_dataservices_api.py:603
 msgid "You can only set yourself as owner"
 msgstr "يمكنك تعيين نفسك فقط كمالك"
@@ -360,7 +360,7 @@ msgid "Unknown organization"
 msgstr ""
 
 #: udata/core/discussions/models.py:236 udata/core/owned.py:83
-#: udata/forms/fields.py:713 udata/tests/api/test_dataservices_api.py:616
+#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:616
 msgid "Permission denied for this organization"
 msgstr "تم رفض الإذن لهذه المؤسسة"
 
@@ -508,56 +508,56 @@ msgstr ""
 msgid "Invalid visualization context."
 msgstr ""
 
-#: udata/core/assistant/api.py:290
+#: udata/core/assistant/api.py:297
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr ""
 
-#: udata/core/assistant/api.py:293 udata/core/assistant/api.py:531
-#: udata/core/assistant/api.py:534
+#: udata/core/assistant/api.py:300 udata/core/assistant/api.py:538
+#: udata/core/assistant/api.py:541
 msgid "The assistant is not available."
 msgstr ""
 
-#: udata/core/assistant/api.py:295
+#: udata/core/assistant/api.py:302
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 
-#: udata/core/assistant/api.py:298
+#: udata/core/assistant/api.py:305
 msgid ""
 "The request needed too many steps. Rephrase it or split it into simpler "
 "ones."
 msgstr ""
 
-#: udata/core/assistant/api.py:302
+#: udata/core/assistant/api.py:309
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr ""
 
-#: udata/core/assistant/api.py:304
+#: udata/core/assistant/api.py:311
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:306
+#: udata/core/assistant/api.py:313
 msgid ""
 "This conversation was continued elsewhere in the meantime. Start a new "
 "one."
 msgstr ""
 
-#: udata/core/assistant/api.py:307 udata/core/assistant/api.py:443
+#: udata/core/assistant/api.py:314 udata/core/assistant/api.py:450
 msgid "An error occurred while generating the response."
 msgstr ""
 
-#: udata/core/assistant/api.py:357
+#: udata/core/assistant/api.py:364
 msgid "The response took too long and was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:359
+#: udata/core/assistant/api.py:366
 msgid "The response was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:546
+#: udata/core/assistant/api.py:553
 msgid "Invalid request body."
 msgstr ""
 
-#: udata/core/assistant/api.py:551
+#: udata/core/assistant/api.py:558
 msgid "Invalid conversation id."
 msgstr ""
 
@@ -624,7 +624,7 @@ msgid "A contact point cannot change owner."
 msgstr ""
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1501
+#: udata/tests/api/test_datasets_api.py:1535
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr ""
@@ -1081,13 +1081,13 @@ msgstr ""
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr ""
 
-#: udata/core/dataset/models.py:221 udata/tests/api/test_datasets_api.py:1599
-#: udata/tests/api/test_datasets_api.py:1610
+#: udata/core/dataset/models.py:221 udata/tests/api/test_datasets_api.py:1633
+#: udata/tests/api/test_datasets_api.py:1644
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:238 udata/tests/api/test_datasets_api.py:1622
+#: udata/core/dataset/models.py:238 udata/tests/api/test_datasets_api.py:1656
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1974,10 +1974,6 @@ msgstr "رئيس تحرير الموقع"
 msgid "Site moderator"
 msgstr "مشرف الموقع"
 
-#: udata/core/visualizations/models.py:228
-msgid "chart"
-msgstr ""
-
 #: udata/features/notifications/events.py:325
 #, python-format
 msgid "Receive nothing more about %(subject)s"
@@ -2119,15 +2115,15 @@ msgstr ""
 msgid "Unknown identifiers: {identifiers}"
 msgstr ""
 
-#: udata/forms/fields.py:627 udata/forms/fields.py:630
+#: udata/forms/fields.py:625 udata/forms/fields.py:628
 msgid "Date must be a string"
 msgstr ""
 
-#: udata/forms/fields.py:639
+#: udata/forms/fields.py:637
 msgid "Unable to parse date range"
 msgstr ""
 
-#: udata/forms/fields.py:671 udata/forms/fields.py:706
+#: udata/forms/fields.py:669 udata/forms/fields.py:704
 #: udata/tests/forms/test_publish_as_field.py:214
 #: udata/tests/forms/test_publish_as_field.py:315
 #: udata/tests/forms/test_publish_as_field.py:333
@@ -2136,7 +2132,7 @@ msgstr ""
 msgid "Cannot change owner after creation. Please use transfer feature."
 msgstr ""
 
-#: udata/forms/fields.py:676 udata/forms/fields.py:711
+#: udata/forms/fields.py:674 udata/forms/fields.py:709
 msgid "You must be authenticated"
 msgstr "يجب ان تكون موثق"
 
@@ -2642,5 +2638,8 @@ msgstr ""
 #~ msgstr ""
 
 #~ msgid "Cannot modify filetype after creation"
+#~ msgstr ""
+
+#~ msgid "chart"
 #~ msgstr ""
 
