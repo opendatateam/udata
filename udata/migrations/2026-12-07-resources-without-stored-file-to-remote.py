@@ -84,5 +84,6 @@ def migrate(db):
     db.community_resource.update_many(
         {"_id": {"$in": community_ids}, **WITHOUT_STORED_FILE}, {"$set": {"filetype": "remote"}}
     )
-    log.info(f"Turned remote: community resources {[str(id) for id in community_ids]}")
+    if community_ids:
+        log.info(f"Turned remote: community resources {community_ids}")
     log.info(f"{len(community_ids)} community resources turned remote.")
