@@ -12,17 +12,19 @@ S3_TESTED_STORAGES = ("resources", "chunks", "images")
 
 
 def pytest_configure(config):
-    # Each xdist worker gets its own MongoDB database to avoid conflicts
+    # Each xdist worker gets its own MongoDB database and quota cache keys to avoid conflicts
     # when tests drop/recreate the database. UDATA_TEST_DATABASE_SUFFIX does the same
-    # for runs launched side by side on one MongoDB.
-    workerinput = getattr(config, "workerinput", None)
-    suffix = os.environ.get("UDATA_TEST_DATABASE_SUFFIX")
-    if workerinput is not None or suffix:
-        from udata import settings
+    # for runs launched side by side on one MongoDB and one Redis.
+    from udata import settings
 
-        worker_id = workerinput["workerid"] if workerinput is not None else None
+    workerinput = getattr(config, "workerinput", None)
+    worker_id = workerinput["workerid"] if workerinput is not None else None
+    suffix = os.environ.get("UDATA_TEST_DATABASE_SUFFIX")
+    if worker_id or suffix:
         name = "_".join(part for part in ("udata_test", worker_id, suffix) if part)
         settings.Testing.MONGODB_HOST_TEST = f"mongodb://localhost:27017/{name}"
+    prefix = "_".join(part for part in ("udata-test-quotas", worker_id, suffix) if part)
+    settings.Testing.CACHE_KEY_PREFIX_TEST = f"{prefix}:"
 
 
 @pytest.fixture
@@ -73,6 +75,22 @@ def proconnect(app, rmock, monkeypatch):
     monkeypatch.setattr(proconnect_auth, "oauth", OAuth())
     proconnect_auth.init_app(app)
     return fake
+
+
+@pytest.fixture
+def quota_cache(app):
+    """The assistant quotas in a Redis cache under a key prefix of their own."""
+    from udata.app import cache
+
+    cache.init_app(
+        app,
+        config={
+            "CACHE_TYPE": "RedisCache",
+            "CACHE_KEY_PREFIX": app.config["CACHE_KEY_PREFIX_TEST"],
+        },
+    )
+    # Cleared before rather than after, so an interrupted run leaves nothing to the next test.
+    cache.clear()
 
 
 @pytest.fixture
