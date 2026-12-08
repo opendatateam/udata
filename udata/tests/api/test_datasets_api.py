@@ -3006,7 +3006,7 @@ class DatasetResourceAPITest(APITestCase):
         assert list(storages.resources.list_files()) == []
 
     def test_create_with_file_and_metadata_not_a_json_object(self):
-        for metadata in ("not json", json.dumps(["title"])):
+        for metadata in ("not json", json.dumps(["title"]), "[" * 100_000):
             response = self.post(
                 url_for("api.upload_new_dataset_resource", dataset=self.dataset),
                 {"file": (BytesIO(b"aaa"), "comptes.csv"), "metadata": metadata},

@@ -663,7 +663,7 @@ class UploadMixin:
             return None
         try:
             metadata = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             metadata = None
         if not isinstance(metadata, dict):
             api.abort(400, errors={"metadata": "expecting a JSON object"})
