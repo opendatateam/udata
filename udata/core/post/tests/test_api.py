@@ -957,9 +957,13 @@ class PostsAPITest(APITestCase):
         assert Post.objects.count() == 0
 
     def test_post_api_create_with_visualization_blocs(self):
-        """A visualization bloc is returned with what draws it, a chart as a key figure"""
+        """A visualization bloc is returned with what draws it, a chart and a key figure alike"""
         chart = VisualizationFactory()
-        indicator = VisualizationFactory(content=IndicatorFactory(column="montant"))
+        indicator = VisualizationFactory(
+            title="Montant total",
+            description="En euros",
+            content=IndicatorFactory(column="montant"),
+        )
         self.login(AdminFactory())
         data = {
             "name": "Dashboard",
@@ -989,6 +993,7 @@ class PostsAPITest(APITestCase):
         assert200(response)
         figure, drawn = (bloc["visualization"] for bloc in response.json["blocs"][0]["blocs"])
         assert (figure["id"], figure["content"]["class"]) == (str(indicator.id), "Indicator")
+        assert (figure["title"], figure["description"]) == ("Montant total", "En euros")
         assert figure["content"]["column"] == "montant"
         assert (drawn["id"], drawn["content"]["class"]) == (str(chart.id), "Chart")
         assert drawn["content"]["x_axis"]["column_x"] == chart.content.x_axis.column_x
