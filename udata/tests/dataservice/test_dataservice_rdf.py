@@ -16,6 +16,7 @@ from udata.rdf import (
     DCAT,
     DCATAP,
     DCT,
+    FOAF,
     HVD_LEGISLATION,
     SKOS,
     TAG_TO_EU_HVD_CATEGORIES,
@@ -49,6 +50,11 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
         assert d.value(DCT.created) == Literal(dataservice.harvest.created_at)
         assert d.value(DCT.issued) == Literal(dataservice.harvest.issued_at)
         assert d.value(DCT.modified) == Literal(dataservice.metadata_modified_at)
+
+    def test_harvest_without_remote_id_falls_back_to_internal_id(self):
+        dataservice = DataserviceFactory(harvest=HarvestMetadataFactory(remote_id=None))
+        d = dataservice_to_rdf(dataservice)
+        assert d.value(DCT.identifier) == Literal(dataservice.id)
 
     def test_served_datasets(self):
         dataset = DatasetFactory()
@@ -119,6 +125,43 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
         rights = list(d.objects(DCT.rights))
         assert len(rights) == 1
         assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
+
+    def test_documentation_urls(self):
+        dataservice = DataserviceFactory.build(
+            technical_documentation_url="https://api.example.com/docs",
+            business_documentation_url="https://example.com/about",
+        )
+
+        d = dataservice_to_rdf(dataservice)
+
+        assert {page.identifier for page in d.objects(FOAF.page)} == {
+            URIRef("https://api.example.com/docs"),
+            URIRef("https://example.com/about"),
+        }
+
+    def test_documented_urls_deduped(self):
+        dataservice = DataserviceFactory.build(
+            technical_documentation_url="https://api.example.com/docs",
+            business_documentation_url="https://api.example.com/docs",
+        )
+
+        d = dataservice_to_rdf(dataservice)
+
+        assert [page.identifier for page in d.objects(FOAF.page)] == [
+            URIRef("https://api.example.com/docs")
+        ]
+
+    def test_machine_documentation_is_endpoint_description(self):
+        dataservice = DataserviceFactory.build(
+            machine_documentation_url="https://api.example.com/openapi.json"
+        )
+
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCAT.endpointDescription).identifier == URIRef(
+            "https://api.example.com/openapi.json"
+        )
+        assert list(d.objects(FOAF.page)) == []
 
     def test_hvd_dataservice(self):
         """Test that a dataservice tagged hvd has appropriate DCAT-AP HVD properties"""
