@@ -14,7 +14,7 @@ from udata.core.assistant.tabular import TabularPage
 from udata.core.visualizations.models import (
     INDICATOR_COLUMN_REQUIRED,
     Filter,
-    IndicatorContent,
+    Indicator,
     Visualization,
 )
 from udata.tests.api import PytestOnlyAPITestCase
@@ -115,7 +115,7 @@ class IndicatorOutputMatchesTheIndicatorModelTest(PytestOnlyAPITestCase):
 
         assert response.status_code == 201, response.json
         content = Visualization.objects.get(id=response.json["id"]).content
-        assert isinstance(content, IndicatorContent)
+        assert isinstance(content, Indicator)
         assert (content.aggregate, content.column) == ("sum", "n_cum_dose1")
         assert isinstance(content.filters, Filter)
         assert (content.filters.column, content.filters.condition) == ("dep", "differs")

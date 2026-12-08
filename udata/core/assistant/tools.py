@@ -195,7 +195,7 @@ class ChartToolOutput(BaseModel):
 
 class UpdateToolOutput(BaseModel):
     status: Literal["ok"] = "ok"
-    visualization: ChartChanges
+    patch: ChartChanges
 
 
 class IndicatorToolOutput(BaseModel):
@@ -541,4 +541,4 @@ def register_tools(agent: Agent) -> None:
             return _refused(NO_CHART_TO_UPDATE)
         if not (changes := to_update_output(patch)):
             return _refused("At least one change is required.")
-        return UpdateToolOutput(visualization=changes)
+        return UpdateToolOutput(patch=changes)

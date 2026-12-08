@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 from flask import url_for
 
-from udata.api_fields import api_class_name
 from udata.core import storages
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
@@ -13,16 +12,16 @@ from udata.core.user.factories import UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import (
     FilterFactory,
-    IndicatorContentFactory,
+    IndicatorFactory,
     VisualizationFactory,
 )
 from udata.core.visualizations.models import (
     INDICATOR_COLUMN_REQUIRED,
     VISUALIZATION_TYPES,
     AndFilters,
-    ChartContent,
+    Chart,
     Filter,
-    IndicatorContent,
+    Indicator,
     OrFilters,
     Visualization,
 )
@@ -32,11 +31,8 @@ from . import PytestOnlyAPITestCase
 
 
 def payload(visualization):
-    """The API payload of a visualization: its content names its type by its `api_name`
-    under `class`, where MongoDB stores the class name under `_cls`."""
     data = visualization.to_dict()
-    del data["content"]["_cls"]
-    data["content"]["class"] = api_class_name(type(visualization.content))
+    data["content"]["class"] = data["content"].pop("_cls")
     return data
 
 
@@ -435,22 +431,6 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         visualization.reload()
         assert visualization.deleted_at is not None
 
-    def test_visualization_api_delete_emits_on_delete_only(self):
-        user = self.login()
-        visualization = VisualizationFactory(owner=user)
-        deleted = []
-        updated = []
-
-        with (
-            Visualization.on_delete.connected_to(lambda sender, **kw: deleted.append(sender)),
-            Visualization.on_update.connected_to(lambda sender, **kw: updated.append(sender)),
-        ):
-            response = self.delete(url_for("api.visualization", visualization=visualization))
-
-        assert response.status_code == 204
-        assert deleted == [visualization]
-        assert updated == []
-
     def test_visualization_api_delete_requires_permission(self):
         """It should require permission to delete"""
         self.login()
@@ -482,7 +462,7 @@ class ChartAPITest(PytestOnlyAPITestCase):
 class VisualizationTypeAPITest(PytestOnlyAPITestCase):
     def test_list_filter_on_type(self):
         chart = VisualizationFactory()
-        indicator = VisualizationFactory(content=IndicatorContentFactory())
+        indicator = VisualizationFactory(content=IndicatorFactory())
 
         for type_, expected in (("Chart", chart), ("Indicator", indicator)):
             response = self.get(url_for("api.visualizations", type=type_))
@@ -494,7 +474,7 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         response = self.get(url_for("api.visualizations", type="Map"))
         assert response.status_code == 400
 
-    @pytest.mark.parametrize("content_class", [None, "Unknown", "Filter", "ChartContent"])
+    @pytest.mark.parametrize("content_class", [None, "Unknown", "Filter", "VisualizationContent"])
     def test_create_rejects_a_content_without_a_valid_class(self, content_class):
         self.login()
         data = payload(VisualizationFactory.build())
@@ -502,6 +482,17 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         response = self.post(url_for("api.visualizations"), data)
         assert response.status_code == 400
         assert Visualization.objects.count() == 0
+
+    def test_patch_rejects_an_empty_content(self):
+        user = self.login()
+        visualization = VisualizationFactory(owner=user)
+
+        response = self.patch(
+            url_for("api.visualization", visualization=visualization), {"content": {}}
+        )
+
+        assert response.status_code == 400
+        assert isinstance(visualization.reload().content, Chart)
 
     @pytest.mark.usefixtures("instance_path")
     def test_patch_changes_the_type(self):
@@ -511,21 +502,11 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         visualization.image.save(create_test_image(), filename="chart.png")
         visualization.save()
         filenames = [visualization.image.filename, visualization.image.original]
-        updated = []
 
-        with Visualization.on_update.connected_to(
-            lambda sender, **kw: updated.append(kw["changed_fields"])
-        ):
-            response = self.patch(
-                url_for("api.visualization", visualization=visualization),
-                {
-                    "content": {
-                        "class": "Indicator",
-                        "resource_id": str(uuid4()),
-                        "aggregate": "count",
-                    }
-                },
-            )
+        response = self.patch(
+            url_for("api.visualization", visualization=visualization),
+            {"content": {"class": "Indicator", "resource_id": str(uuid4()), "aggregate": "count"}},
+        )
 
         assert response.status_code == 200, response.json
         assert response.json["content"]["class"] == "Indicator"
@@ -534,10 +515,8 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
             str(visualization.id),
             visualization.slug,
         )
-        assert isinstance(visualization.reload().content, IndicatorContent)
+        assert isinstance(visualization.reload().content, Indicator)
         assert not any(filename in storages.images for filename in filenames)
-        assert len(updated) == 1
-        assert "content" in {field.split(".")[0] for field in updated[0]}
 
 
 class IndicatorAPITest(PytestOnlyAPITestCase):
@@ -689,7 +668,7 @@ class VisualizationSwaggerTest(PytestOnlyAPITestCase):
 
     def test_chart_series_document_their_cap(self):
         definitions = self.specs()["definitions"]
-        for model in ChartContent.__read_fields__, ChartContent.__write_fields__:
+        for model in Chart.__read_fields__, Chart.__write_fields__:
             series = definitions[model.name]["properties"]["series"]
             assert series["maxItems"] == MAX_CHART_SERIES
 

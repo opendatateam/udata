@@ -1,4 +1,3 @@
-from blinker import Signal
 from flask.helpers import url_for
 from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument, Q, ValidationError
@@ -17,7 +16,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
-from udata.api_fields import api_class_name, field, generate_fields
+from udata.api_fields import field, generate_fields
 from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
@@ -160,18 +159,13 @@ class YAxis(EmbeddedDocument):
 
 @generate_fields()
 class VisualizationContent(EmbeddedDocument):
-    """What a visualization shows: each subclass is a type of visualization.
-
-    Stored in the `content` of a `Visualization`. The type is the `api_name` under `class` in
-    the API (`Chart`), the class name under `_cls` in MongoDB (`ChartContent`). The inheritance
-    declares `_cls`, so `content._cls` can be indexed.
-    """
+    """Each subclass is a type of visualization; inheriting stores `_cls`, so it can be indexed."""
 
     meta = {"allow_inheritance": True}
 
 
-@generate_fields(api_name="Chart")
-class ChartContent(VisualizationContent):
+@generate_fields()
+class Chart(VisualizationContent):
     x_axis = field(EmbeddedDocumentField(XAxis, required=True))
     y_axis = field(EmbeddedDocumentField(YAxis))
     series = field(
@@ -188,8 +182,8 @@ def indicator_column_error(aggregate: str | None, column: str | None) -> str | N
     return None
 
 
-@generate_fields(api_name="Indicator")
-class IndicatorContent(VisualizationContent):
+@generate_fields()
+class Indicator(VisualizationContent):
     """One aggregated value over a whole resource, after filters."""
 
     resource_id = field(UUIDField(required=True, binary=False))
@@ -207,7 +201,7 @@ class IndicatorContent(VisualizationContent):
             raise ValidationError(error)
 
 
-VISUALIZATION_TYPES = {api_class_name(cls): cls for cls in (ChartContent, IndicatorContent)}
+VISUALIZATION_TYPES = {cls.__name__: cls for cls in (Chart, Indicator)}
 
 CONTENT_DESCRIPTION = "What the visualization shows, given by its `class`: " + ", ".join(
     f"`{cls.__read_fields__.name}` / `{cls.__write_fields__.name}` for `{name}`"
@@ -216,7 +210,7 @@ CONTENT_DESCRIPTION = "What the visualization shows, given by its `class`: " + "
 
 
 def filter_by_type(base_query: VisualizationQuerySet, name: str) -> VisualizationQuerySet:
-    return base_query(__raw__={"content._cls": VISUALIZATION_TYPES[name]._class_name})
+    return base_query(__raw__={"content._cls": name})
 
 
 @generate_fields(
@@ -317,11 +311,6 @@ class Visualization(
         "auto_create_index_on_save": True,
     }
 
-    after_save = Signal()
-    on_create = Signal()
-    on_update = Signal()
-    on_delete = Signal()
-
     verbose_name = _("visualization")
 
     def clean(self, **kwargs):
@@ -359,6 +348,5 @@ def delete_stored_files(filenames: set[str]) -> None:
             images.delete(filename)
 
 
-post_save.connect(Visualization.post_save, sender=Visualization)
 post_save.connect(Visualization.delete_dropped_image, sender=Visualization)
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

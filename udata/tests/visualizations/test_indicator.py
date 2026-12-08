@@ -2,7 +2,7 @@ import pytest
 from mongoengine import ValidationError
 from mongoengine.connection import get_db
 
-from udata.core.visualizations.factories import IndicatorContentFactory, VisualizationFactory
+from udata.core.visualizations.factories import IndicatorFactory, VisualizationFactory
 from udata.core.visualizations.models import (
     INDICATOR_COLUMN_REQUIRED,
     Visualization,
@@ -25,7 +25,7 @@ def test_a_count_or_an_aggregate_with_a_column_is_no_error(aggregate, column):
 
 
 def indicator(**content):
-    return VisualizationFactory(content=IndicatorContentFactory.build(**content))
+    return VisualizationFactory(content=IndicatorFactory.build(**content))
 
 
 def stored_content(visualization):

@@ -458,7 +458,7 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         assert created["more_groups"] is False
         assert updated == {
             "status": "ok",
-            "visualization": {"content": {"class": "Chart", "y_axis": {"unit": "doses"}}},
+            "patch": {"content": {"class": "Chart", "y_axis": {"unit": "doses"}}},
         }
 
     def _chat_calling(self, mocker, tool, args, **extra):

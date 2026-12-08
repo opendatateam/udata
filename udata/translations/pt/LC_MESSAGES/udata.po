@@ -14,15 +14,15 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: udata/api_fields.py:1191
+#: udata/api_fields.py:1063
 msgid "Expected an object"
 msgstr ""
 
-#: udata/api_fields.py:1200
+#: udata/api_fields.py:1072
 msgid "Expected a list"
 msgstr ""
 
-#: udata/api_fields.py:1245
+#: udata/api_fields.py:1117
 msgid "Expected a string"
 msgstr ""
 
@@ -2005,7 +2005,7 @@ msgstr "Editor do site"
 msgid "Site moderator"
 msgstr "Moderador do site"
 
-#: udata/core/visualizations/models.py:325
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr ""
 

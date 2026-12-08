@@ -1707,17 +1707,17 @@
         },
         "UpdateToolOutput": {
           "properties": {
+            "patch": {
+              "$ref": "#/$defs/ChartChanges"
+            },
             "status": {
               "const": "ok",
               "default": "ok",
               "type": "string"
-            },
-            "visualization": {
-              "$ref": "#/$defs/ChartChanges"
             }
           },
           "required": [
-            "visualization"
+            "patch"
           ],
           "title": "UpdateToolOutput",
           "type": "object"

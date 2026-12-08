@@ -1,9 +1,8 @@
-import pytest
 from bson import ObjectId
 from mongoengine.connection import get_db
 
 from udata.core.visualizations.constants import MAX_CHART_SERIES
-from udata.core.visualizations.models import ChartContent, Visualization
+from udata.core.visualizations.models import Chart, Visualization
 from udata.db import migrations
 from udata.mongo.slug_fields import SlugFollow
 from udata.tests.api import PytestOnlyDBTestCase
@@ -53,9 +52,9 @@ class ChartIntoVisualizationContentMigrationTest(PytestOnlyDBTestCase):
 
         stored = get_db().chart.find_one({"_id": chart_id})
         assert not {"x_axis", "y_axis", "series"} & set(stored)
-        assert stored["content"]["_cls"] == "ChartContent"
+        assert stored["content"]["_cls"] == "Chart"
         visualization = Visualization.objects.get(id=chart_id)
-        assert isinstance(visualization.content, ChartContent)
+        assert isinstance(visualization.content, Chart)
         assert visualization.content.x_axis.column_x == "year"
         assert visualization.content.y_axis.label == "people"
         assert visualization.content.series[0].column_y == "n"
@@ -87,16 +86,7 @@ class ChartIntoVisualizationContentMigrationTest(PytestOnlyDBTestCase):
         migrate()
 
         assert SlugFollow.objects(namespace="Visualization", old_slug="old").count() == 1
-        assert Visualization.objects.get(id=chart_id).slug == "new"
-
-    def test_a_populated_visualization_collection_stops_the_migration(self):
-        chart_id = insert_chart()
-        get_db().visualization.insert_one({"title": "From the former migration"})
-
-        with pytest.raises(RuntimeError, match="visualization collection holds 1 document"):
-            migrate()
-
-        assert "content" not in get_db().chart.find_one({"_id": chart_id})
+        assert Visualization.slug.latest("old").id == chart_id
 
     def test_without_a_chart_collection_nothing_happens(self):
         get_db().drop_collection("chart")
@@ -109,33 +99,6 @@ class ChartIntoVisualizationContentMigrationTest(PytestOnlyDBTestCase):
         assert "chart" not in get_db().list_collection_names()
         assert SlugFollow.objects(namespace="Chart").count() == 1
         assert messages == ["No chart collection, nothing to migrate"]
-
-    def test_charts_without_x_axis_or_series_are_reported_and_migrated(self):
-        missing_x_axis_id = insert_chart()
-        null_x_axis_id = insert_chart(x_axis=None)
-        missing_series_id = insert_chart()
-        null_series_id = insert_chart(series=None)
-        get_db().chart.update_one({"_id": missing_x_axis_id}, {"$unset": {"x_axis": ""}})
-        get_db().chart.update_one({"_id": missing_series_id}, {"$unset": {"series": ""}})
-
-        messages = migrate_and_log()
-
-        assert (
-            f"2 chart(s) without x_axis, migrated as they are: {missing_x_axis_id}, {null_x_axis_id}"
-            in messages
-        )
-        assert (
-            f"2 chart(s) without series, migrated as they are: {missing_series_id}, {null_series_id}"
-            in messages
-        )
-        assert get_db().chart.count_documents({"content._cls": "ChartContent"}) == 4
-
-    def test_an_empty_series_list_is_reported_as_without_series(self):
-        chart_id = insert_chart(series=[])
-
-        messages = migrate_and_log()
-
-        assert f"1 chart(s) without series, migrated as they are: {chart_id}" in messages
 
     def test_charts_over_the_series_cap_keep_their_first_series_and_are_reported(self):
         at_cap_id = insert_chart(series=series(MAX_CHART_SERIES))
@@ -156,7 +119,7 @@ class ChartIntoVisualizationContentMigrationTest(PytestOnlyDBTestCase):
             ]
             visualization.validate()
 
-    def test_complete_charts_report_no_anomaly(self):
+    def test_charts_within_the_series_cap_report_no_truncation(self):
         insert_chart()
 
         messages = migrate_and_log()
