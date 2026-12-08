@@ -2759,6 +2759,21 @@ class DatasetResourceAPITest(APITestCase):
         self.assertEqual(updated.mime, "application/pdf")
         self.assertEqual(updated.format, "pdf")
 
+    def test_update_remote_empty_checksum_removes_it(self):
+        resource = ResourceFactory(filetype="remote")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"checksum": {}},
+        )
+
+        self.assert200(response)
+        assert response.json["checksum"] is None
+        self.dataset.reload()
+        assert self.dataset.resources[0].checksum is None
+
     def test_update_remote_can_remove_checksum(self):
         """Sending a null checksum should remove the checksum of a remote resource"""
         resource = ResourceFactory(filetype="remote")
@@ -2936,8 +2951,9 @@ class DatasetResourceAPITest(APITestCase):
         )
 
         self.assert200(response)
+        assert response.json["schema"] is None
         self.dataset.reload()
-        assert not self.dataset.resources[0].schema
+        assert self.dataset.resources[0].schema is None
 
     def test_update_as_admin_writes_reserved_extra(self):
         self.login(AdminFactory())

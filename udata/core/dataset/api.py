@@ -584,6 +584,12 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
         data = {
             key: value for key, value in data.items() if key not in HOSTED_RESOURCE_PROTECTED_FIELDS
         }
+    # The resource forms read an empty object as `null`, for the schema and the checksum:
+    # clients remove them with `{}` as well, which `patch()` would validate instead.
+    # Whether to keep accepting it: https://github.com/datagouv/data.gouv.fr/issues/2162
+    for key in ("schema", "checksum"):
+        if data.get(key) == {}:
+            data = {**data, key: None}
     # A null `extras` clears the extras the client may write, not the reserved ones.
     if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
         extras = type(resource).extras.merge_input(
