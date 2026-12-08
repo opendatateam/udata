@@ -16,6 +16,7 @@ The `@generate_fields` decorator parameters:
 - page_mask: explicit mask string applied to `__page_fields__` (e.g. "*,datasets{id,title}").
 - read_mask_exclude: list of field names to exclude from `__read_fields__` default response.
 - page_mask_exclude: list of field names to exclude from `__page_fields__` (paginated list) default response.
+- api_name: the name a client reads and sends for this class under the key of a generic field (`class` by default), instead of the class name. MongoDB still stores the class name.
 
 Generated attributes on decorated classes:
 - ref_fields: Minimal fields for embedded/referenced documents
@@ -99,6 +100,11 @@ DEFAULT_GENERIC_KEY = "class"
 classes_by_parents = {}
 
 
+def api_class_name(cls: type) -> str:
+    """The name of `cls` under the key of a generic field: its `api_name`, else its class name."""
+    return cls.__dict__.get("__api_class_name__", cls.__name__)
+
+
 class GenericField(restx_fields.Raw):
     def __init__(self, fields_by_type, generic_key=DEFAULT_GENERIC_KEY, **kwargs):
         super().__init__(**kwargs)
@@ -122,8 +128,9 @@ class GenericField(restx_fields.Raw):
 
     def format(self, value):
         # Value is one of the generic object
-        data = marshal(value, self.fields_by_type[value.__class__.__name__])
-        data[self.generic_key] = value.__class__.__name__
+        name = api_class_name(value.__class__)
+        data = marshal(value, self.fields_by_type[name])
+        data[self.generic_key] = name
         return data
 
 
@@ -206,7 +213,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         # lazily, on first marshalling. Each choice is converted as its own plain field,
         # e.g. `ReferenceField(Organization)` instead of the generic one.
         return {
-            cls.__name__: convert_db_to_field(f"{key}.{cls.__name__}", wrapper(cls), info)
+            api_class_name(cls): convert_db_to_field(f"{key}.{cls.__name__}", wrapper(cls), info)
             for cls in (
                 db.resolve_model(choice) if isinstance(choice, str) else choice
                 for choice in field.choices
@@ -317,7 +324,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
 
             def generic_fields():
                 return {
-                    cls.__name__: convert_db_to_field(
+                    api_class_name(cls): convert_db_to_field(
                         f"{key}.{cls.__name__}",
                         # Instead of having EmbeddedDocumentField(Bloc) we'll create fields for each
                         # of the subclasses with EmbeddedDocumentField(DatasetBloc), EmbeddedDocumentField(DataserviceBloc)…
@@ -562,6 +569,9 @@ def generate_fields(**kwargs) -> Callable:
     """
 
     def wrapper(cls) -> Callable:
+        # Not a restx model option: taken out before `kwargs` reaches `api.model`.
+        if (api_name := kwargs.pop("api_name", None)) is not None:
+            cls.__api_class_name__ = api_name
         read_fields: dict = {}
         write_fields: dict = {}
         ref_fields: dict = {}
@@ -1271,7 +1281,7 @@ def resolve_generic_class(value, generic_key: str, allowed_classes: Iterable, fi
     from udata.mongo.engine import db
 
     allowed = {
-        cls.__name__: cls
+        api_class_name(cls): cls
         for cls in (db.resolve_model(c) if isinstance(c, str) else c for c in allowed_classes)
     }
     name = value.get(generic_key)
