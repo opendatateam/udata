@@ -1,7 +1,7 @@
 from blinker import Signal
 from flask.helpers import url_for
 from flask_storage.mongo import ImageField
-from mongoengine import EmbeddedDocument, Q
+from mongoengine import EmbeddedDocument, Q, ValidationError
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
@@ -17,7 +17,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_delete
 
 from udata.api import api, fields
-from udata.api_fields import field, generate_fields
+from udata.api_fields import api_class_name, field, generate_fields
 from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
@@ -25,7 +25,6 @@ from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.storages import default_image_basename, images
-from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument
 from udata.mongo.extras_fields import ExtrasField
@@ -43,7 +42,7 @@ visualization_permissions_fields = api.model(
 )
 
 
-class ChartQuerySet(OwnedQuerySet):
+class VisualizationQuerySet(OwnedQuerySet):
     def visible(self):
         return self(deleted_at=None, private=False)
 
@@ -94,21 +93,38 @@ class AndFilters(EmbeddedDocument):
 OrFilters._fields["filters"].field.choices = [Filter, AndFilters]
 
 
+COLUMN_AGGREGATES = ("sum", "avg", "min", "max")
+AGGREGATES = ("count", *COLUMN_AGGREGATES)
+UNIT_POSITIONS = ("prefix", "suffix")
+
+
+def filters_field():
+    return field(
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
+        generic=True,
+        generic_key="_cls",
+    )
+
+
+def unit_fields():
+    """The unit of a value and the side it is written on."""
+    return (
+        field(StringField()),
+        field(StringField(choices=UNIT_POSITIONS, default="suffix")),
+    )
+
+
 @generate_fields()
 class DataSeries(EmbeddedDocument):
     type = field(StringField(choices=["line", "histogram"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
-    aggregate_y = field(StringField(choices=["avg", "sum", "count", "min", "max"], required=False))
+    aggregate_y = field(StringField(choices=AGGREGATES, required=False))
     resource_id = field(UUIDField(required=True, binary=False))
     # if the column x name in this resource does not match the one from XAxis
     column_x_name_override = field(StringField())
 
-    filters = field(
-        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
-        generic=True,
-        generic_key="_cls",
-    )
+    filters = filters_field()
 
     @property
     def resource(self):
@@ -136,12 +152,71 @@ class YAxis(EmbeddedDocument):
     min = field(FloatField())
     max = field(FloatField())
     label = field(StringField())
-    unit = field(StringField())
-    unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
+    unit, unit_position = unit_fields()
 
 
 @generate_fields()
-class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[ChartQuerySet]):
+class VisualizationContent(EmbeddedDocument):
+    """What a visualization shows: each subclass is a type of visualization.
+
+    Stored in the `content` of a `Visualization`. The type is the `api_name` under `class` in
+    the API (`Chart`), the class name under `_cls` in MongoDB (`ChartContent`). The inheritance
+    declares `_cls`, so `content._cls` can be indexed.
+    """
+
+    meta = {"allow_inheritance": True}
+
+
+@generate_fields(api_name="Chart")
+class ChartContent(VisualizationContent):
+    x_axis = field(EmbeddedDocumentField(XAxis, required=True))
+    y_axis = field(EmbeddedDocumentField(YAxis))
+    series = field(EmbeddedDocumentListField(DataSeries, required=True))
+
+
+INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
+
+
+@generate_fields(api_name="Indicator")
+class IndicatorContent(VisualizationContent):
+    """One aggregated value over a whole resource, after filters."""
+
+    resource_id = field(UUIDField(required=True, binary=False))
+    # `count` needs no column: the viewer counts the rows.
+    column = field(StringField())
+    aggregate = field(StringField(choices=AGGREGATES, required=True))
+    filters = filters_field()
+    unit, unit_position = unit_fields()
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.column, str):
+            self.column = self.column.strip() or None
+        if self.aggregate in COLUMN_AGGREGATES and not self.column:
+            raise ValidationError(INDICATOR_COLUMN_REQUIRED)
+
+
+VISUALIZATION_TYPES = {api_class_name(cls): cls for cls in (ChartContent, IndicatorContent)}
+
+
+def filter_by_type(base_query: VisualizationQuerySet, name: str) -> VisualizationQuerySet:
+    return base_query(__raw__={"content._cls": VISUALIZATION_TYPES[name]._class_name})
+
+
+@generate_fields(
+    standalone_filters=[
+        {
+            "key": "type",
+            "type": str,
+            "choices": list(VISUALIZATION_TYPES),
+            "query": filter_by_type,
+            "help": "Filter visualizations by type.",
+        }
+    ],
+)
+class Visualization(
+    Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[VisualizationQuerySet]
+):
     title = field(
         StringField(required=True),
         sortable=True,
@@ -167,9 +242,11 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
         auditable=False,
     )
 
-    x_axis = field(EmbeddedDocumentField(XAxis, required=True))
-    y_axis = field(EmbeddedDocumentField(YAxis))
-    series = field(EmbeddedDocumentListField(DataSeries, required=True))
+    content = field(
+        GenericEmbeddedDocumentField(choices=list(VISUALIZATION_TYPES.values()), required=True),
+        generic=True,
+        description="What the visualization shows, given by its `class`",
+    )
 
     image = field(
         ImageField(
@@ -215,9 +292,12 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
             "created_at",
             "last_modified",
         ]
-        + Owned.meta["indexes"],
+        + Owned.meta["indexes"]
+        + ["content._cls", {"fields": ["content.resource_id"], "sparse": True}],
+        # The collection of the charts, the only type before `content`
+        "collection": "chart",
         "ordering": ["-created_at"],
-        "queryset_class": ChartQuerySet,
+        "queryset_class": VisualizationQuerySet,
         "auto_create_index_on_save": True,
     }
 
@@ -225,19 +305,14 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
     on_create = Signal()
     on_update = Signal()
 
-    verbose_name = _("chart")
-
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
-        """Clean up image files when a Chart is deleted"""
-        from udata.core.storages import images
-
-        if sender == Chart and document.image.filename is not None:
-            storage = images
-            storage.delete(document.image.filename)
-            storage.delete(document.image.original)
+        """Clean up image files when a visualization is deleted"""
+        if document.image.filename is not None:
+            images.delete(document.image.filename)
+            images.delete(document.image.original)
             for value in document.image.thumbnails.values():
-                storage.delete(value)
+                images.delete(value)
 
 
-post_delete.connect(Chart.clean_image_on_delete, sender=Chart)
+post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

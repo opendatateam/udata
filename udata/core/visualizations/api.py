@@ -13,7 +13,7 @@ from udata.core.storages.api import (
     uploaded_image_fields,
 )
 
-from .models import Chart
+from .models import Visualization
 
 ns = api.namespace("visualizations", "Visualizations related operations")
 
@@ -25,23 +25,23 @@ class VisualizationsAPI(API):
     """Visualizations collection endpoint"""
 
     @api.doc("list_visualizations")
-    @api.expect(Chart.__index_parser__)
-    @api.marshal_with(Chart.__page_fields__)
+    @api.expect(Visualization.__index_parser__)
+    @api.marshal_with(Visualization.__page_fields__)
     def get(self):
         """List or search all visualizations"""
-        query = Chart.objects.visible_by_current_user(
+        query = Visualization.objects.visible_by_current_user(
             mongoengine.Q(private__ne=True, deleted_at=None)
         )
 
-        return Chart.apply_pagination(Chart.apply_sort_filters(query))
+        return Visualization.apply_pagination(Visualization.apply_sort_filters(query))
 
     @api.secure
     @api.doc("create_visualization", responses={400: "Validation error"})
-    @api.expect(Chart.__write_fields__)
-    @api.marshal_with(Chart.__read_fields__, code=201)
+    @api.expect(Visualization.__write_fields__)
+    @api.marshal_with(Visualization.__read_fields__, code=201)
     def post(self):
-        """Create a new visualization"""
-        visualization = patch(Chart(), request)
+        """Create a new visualization, of the type named by `content.class`"""
+        visualization = patch(Visualization(), request)
         if not visualization.owner and not visualization.organization:
             visualization.owner = current_user._get_current_object()
         visualization.save()
@@ -51,7 +51,7 @@ class VisualizationsAPI(API):
 @ns.route("/<visualization:visualization>/", endpoint="visualization", doc=common_doc)
 class VisualizationAPI(API):
     @api.doc("get_visualization")
-    @api.marshal_with(Chart.__read_fields__)
+    @api.marshal_with(Visualization.__read_fields__)
     def get(self, visualization):
         """Get a visualization given its identifier"""
         if not visualization.permissions["read"].can():
@@ -62,8 +62,8 @@ class VisualizationAPI(API):
 
     @api.secure
     @api.doc("update_visualization", responses={400: "Validation error"})
-    @api.expect(Chart.__write_fields__)
-    @api.marshal_with(Chart.__read_fields__)
+    @api.expect(Visualization.__write_fields__)
+    @api.marshal_with(Visualization.__read_fields__)
     def patch(self, visualization):
         """Update a visualization given its identifier"""
         if visualization.deleted_at:
