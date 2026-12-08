@@ -77,6 +77,7 @@ from .exceptions import (
     SchemasCatalogNotFoundException,
 )
 from .forms import (
+    HOSTED_RESOURCE_PROTECTED_FIELDS,
     BaseResourceForm,
     CommunityResourceForm,
     DatasetForm,
@@ -634,7 +635,8 @@ resource_upload_parser.add_argument(
     help="The resource fields as a JSON object, as the resource update takes them, saved "
     "with the file in the same request. A chunked upload sends them with the request "
     "assembling the parts. The fields describing the file (url, checksum, filesize, mime, "
-    "format) are computed from it and cannot be set.",
+    "format) are computed from it: values sent for them are ignored. A new resource "
+    "without a title takes the file name.",
 )
 
 
@@ -676,6 +678,10 @@ class UploadMixin:
                     "filetype": "An upload always makes a hosted file: filetype can only be 'file'"
                 },
             )
+        # Computed from the file: validating values that would not be kept anyway could
+        # only refuse the upload for nothing.
+        for field in HOSTED_RESOURCE_PROTECTED_FIELDS:
+            metadata.pop(field, None)
         return metadata
 
     def validate_metadata(self, form_cls, obj, metadata: dict) -> BaseResourceForm:

@@ -2966,6 +2966,35 @@ class DatasetResourceAPITest(APITestCase):
         assert self.dataset.resources == []
         assert list(storages.resources.list_files()) == []
 
+    def test_upload_ignores_the_file_fields_of_its_metadata(self):
+        """The fields computed from the file are ignored, even invalid"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "url": "",
+                        "filesize": "abc",
+                        "checksum": {"type": "sha1"},
+                        "mime": "text/html",
+                        "format": "pdf",
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.url.endswith("comptes.csv")
+        assert resource.filesize == 3
+        assert resource.checksum.value == "7e240de74fb1ed08fa08d38063f6a6a91462a815"
+        assert resource.mime == "text/csv"
+        assert resource.format == "csv"
+
     def test_upload_with_metadata_of_a_remote_resource(self):
         """An upload says it makes a hosted file, before storing anything"""
         remote = ResourceFactory(filetype="remote")
