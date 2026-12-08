@@ -31,10 +31,10 @@ dataservice_card_fields = api.model(
     "Dataservice (card)", dict(Dataservice.__read_fields__), mask=DATASERVICE_CARD_MASK
 )
 
-# What draws the visualization, not only its card: the bloc shows it in the page
-VISUALIZATION_CARD_MASK = "{id,title,slug,description,content,page,uri,private,deleted_at}"
-visualization_card_fields = api.model(
-    "Visualization (card)", dict(Visualization.__read_fields__), mask=VISUALIZATION_CARD_MASK
+# Not a card: what draws the visualization in the page, and its status for the badge
+VISUALIZATION_BLOC_MASK = "{id,title,description,content,private,deleted_at}"
+visualization_bloc_fields = api.model(
+    "Visualization (bloc)", dict(Visualization.__read_fields__), mask=VISUALIZATION_BLOC_MASK
 )
 
 
@@ -68,7 +68,7 @@ class VisualizationBloc(SizedMixin, Bloc):
 
     visualization = field(
         ReferenceField("Visualization", required=True),
-        nested_fields=visualization_card_fields,
+        nested_fields=visualization_bloc_fields,
     )
 
 
