@@ -432,6 +432,22 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         visualization.reload()
         assert visualization.deleted_at is not None
 
+    def test_visualization_api_delete_emits_on_delete_only(self):
+        user = self.login()
+        visualization = VisualizationFactory(owner=user)
+        deleted = []
+        updated = []
+
+        with (
+            Visualization.on_delete.connected_to(lambda sender, **kw: deleted.append(sender)),
+            Visualization.on_update.connected_to(lambda sender, **kw: updated.append(sender)),
+        ):
+            response = self.delete(url_for("api.visualization", visualization=visualization))
+
+        assert response.status_code == 204
+        assert deleted == [visualization]
+        assert updated == []
+
     def test_visualization_api_delete_requires_permission(self):
         """It should require permission to delete"""
         self.login()
@@ -495,6 +511,23 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 200, response.json
         assert response.json["content"]["class"] == "Indicator"
         assert isinstance(visualization.reload().content, IndicatorContent)
+
+    @pytest.mark.usefixtures("instance_path")
+    def test_patch_changing_the_type_deletes_the_image(self):
+        user = self.login()
+        visualization = VisualizationFactory(owner=user)
+        visualization.image.save(create_test_image(), filename="chart.png")
+        visualization.save()
+        filenames = [visualization.image.filename, visualization.image.original]
+
+        response = self.patch(
+            url_for("api.visualization", visualization=visualization),
+            {"content": {"class": "Indicator", "resource_id": str(uuid4()), "aggregate": "count"}},
+        )
+
+        assert response.status_code == 200, response.json
+        assert response.json["image"] is None
+        assert not any(filename in storages.images for filename in filenames)
 
 
 class IndicatorAPITest(PytestOnlyAPITestCase):
