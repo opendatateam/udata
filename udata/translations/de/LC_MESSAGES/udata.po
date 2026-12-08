@@ -1977,7 +1977,7 @@ msgstr "Seiten-Redakteur"
 msgid "Site moderator"
 msgstr "Seiten-Moderator"
 
-#: udata/core/visualizations/models.py:325
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr ""
 

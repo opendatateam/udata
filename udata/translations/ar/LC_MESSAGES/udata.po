@@ -1987,7 +1987,7 @@ msgstr "رئيس تحرير الموقع"
 msgid "Site moderator"
 msgstr "مشرف الموقع"
 
-#: udata/core/visualizations/models.py:325
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr ""
 

@@ -2111,7 +2111,7 @@ msgstr "Editorialiste"
 msgid "Site moderator"
 msgstr "Moderateur"
 
-#: udata/core/visualizations/models.py:325
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr "visualisation"
 

@@ -1976,7 +1976,7 @@ msgstr "Editor del sitio"
 msgid "Site moderator"
 msgstr "Moderador del sitio"
 
-#: udata/core/visualizations/models.py:325
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr ""
 

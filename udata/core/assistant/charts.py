@@ -5,7 +5,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_serializer
 
-from udata.api_fields import api_class_name
 from udata.core.assistant.data_query import (
     Aggregate,
     APIModel,
@@ -28,7 +27,7 @@ SortBy = model_choices(chart_models.XAxis.sort_x_by)
 SortDirection = model_choices(chart_models.XAxis.sort_x_direction)
 UnitPosition = model_choices(chart_models.YAxis.unit_position)
 X_AXIS_LIMIT = chart_models.XAxis.limit
-CHART_CLASS = api_class_name(chart_models.ChartContent)
+CHART_CLASS = chart_models.Chart.__name__
 
 
 class WithUnit(APIModel):
@@ -243,7 +242,7 @@ class ChartChanges(_Changes):
 
 
 def to_update_output(patch: UpdateChartInput) -> ChartChanges | None:
-    """The changed fields as a visualization, None without any change.
+    """The changed fields as a patch of the visualization, None without any change.
 
     A null outside the Y axis, or for its unit position, means "leave unchanged": the field
     is left out.

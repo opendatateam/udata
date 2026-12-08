@@ -4,7 +4,7 @@ import mongoengine
 from flask import request
 from flask_login import current_user
 
-from udata.api import API, api
+from udata.api import API, api, fields
 from udata.api_fields import patch
 from udata.core.storages import images
 from udata.core.storages.api import (
@@ -18,6 +18,11 @@ from .models import VISUALIZATION_TYPES, Visualization
 ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
+
+# Swagger only: `content` marshals its `class` itself, and `patch()` must not take it for a field.
+for name, cls in VISUALIZATION_TYPES.items():
+    for model in (cls.__read_fields__, cls.__write_fields__):
+        api.clone(model.name, model, {"class": fields.String(required=True, enum=[name])})
 
 # Swagger registers each model, the body is the last; validating would check the body against all
 expected_models = [

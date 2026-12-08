@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from pytz import UTC
 
 from udata.core.user.factories import UserFactory
-from udata.core.visualizations.factories import IndicatorContentFactory, VisualizationFactory
+from udata.core.visualizations.factories import IndicatorFactory, VisualizationFactory
 from udata.core.visualizations.models import Visualization
 from udata.core.visualizations.tasks import purge_visualizations
 from udata.tests.api import PytestOnlyDBTestCase
@@ -14,7 +14,7 @@ class VisualizationTasksTest(PytestOnlyDBTestCase):
     def test_purge_deleted_visualizations_of_every_type(self):
         user = UserFactory()
         kept = VisualizationFactory(owner=user)
-        for content in (None, IndicatorContentFactory()):
+        for content in (None, IndicatorFactory()):
             extra = {"content": content} if content else {}
             VisualizationFactory(owner=user, deleted_at=datetime.now(UTC), **extra)
 

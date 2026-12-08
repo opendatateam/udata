@@ -580,13 +580,13 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
 
     # update_chart.
 
-    def test_update_chart_returns_the_changes_as_a_visualization(self):
+    def test_update_chart_returns_the_changes_as_a_patch(self):
         patch = UpdateChartInput(title="Neuf", content={"type": "histogram"})
         deps = self.make_deps(visualization_class="Chart")
         result = self.call("update_chart", deps, patch=patch)
         assert result.model_dump() == {
             "status": "ok",
-            "visualization": {
+            "patch": {
                 "title": "Neuf",
                 "content": {"class": "Chart", "type": "histogram"},
             },
