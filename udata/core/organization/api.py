@@ -632,7 +632,8 @@ class OrganizationSuggestAPI(API):
         """Organizations autocomplete: accent-insensitive, ranked by match quality then followers."""
         args = suggest_parser.parse_args()
         orgs = mongo_suggest(
-            Organization.objects(deleted=None),
+            # The whole candidate pool is loaded on each keystroke: leave the members out.
+            Organization.objects(deleted=None).only("name", "acronym", "slug", "logo"),
             args["q"],
             match_fields=["name", "acronym"],
             slug_field="slug",

@@ -1,6 +1,7 @@
 import factory
 from faker.providers import BaseProvider
 from geojson.utils import generate_random
+from slugify import slugify
 
 from udata.factories import ModelFactory
 from udata.utils import faker_provider
@@ -99,7 +100,7 @@ class GeoZoneFactory(ModelFactory):
 
     id = factory.LazyAttribute(geoids.from_zone)
     name = factory.Faker("city")
-    slug = factory.Faker("slug")
+    slug = factory.LazyAttribute(lambda o: slugify(o.name, separator="-"))
     code = factory.Faker("zipcode")
     uri = factory.Faker("url")
     level = factory.LazyAttribute(lambda o: GeoLevelFactory().id)

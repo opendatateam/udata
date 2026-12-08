@@ -106,7 +106,8 @@ class SuggestZonesAPI(API):
             # Candidates are a superset restricted to suggestable levels: match
             # the name (accent-sensitive) and the accent-folded slug (so
             # "orleans" finds "Orléans"), plus raw code/id. Match quality is then
-            # refined in Python on the name.
+            # refined in Python on the name and the code, so "75" ranks the
+            # department first rather than communes whose code contains it.
             candidates = GeoZone.objects(
                 Q(name__icontains=query)
                 | Q(slug__icontains=norm)
@@ -117,7 +118,7 @@ class SuggestZonesAPI(API):
             zones = sorted_suggestions(
                 candidates,
                 query,
-                get_texts=lambda zone: zone.name,
+                get_texts=lambda zone: (zone.name, zone.code),
                 secondary=lambda zone: (
                     LEVEL_PRIORITY.get(zone.level, DEFAULT_LEVEL_PRIORITY),
                     zone.name,

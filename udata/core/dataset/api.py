@@ -946,7 +946,10 @@ class DatasetSuggestAPI(API):
         """Datasets autocomplete: accent-insensitive, ranked by match quality then followers."""
         args = suggest_parser.parse_args()
         datasets = mongo_suggest(
-            Dataset.objects(archived=None, deleted=None, private=False),
+            # The whole candidate pool is loaded on each keystroke: leave the resources out.
+            Dataset.objects(archived=None, deleted=None, private=False).only(
+                "title", "acronym", "slug", "organization", "owner"
+            ),
             args["q"],
             match_fields=["title", "acronym"],
             slug_field="slug",

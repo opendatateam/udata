@@ -158,6 +158,18 @@ class SpatialApiTest(APITestCase):
         for suggestion in response.json:
             self.assertIn("code-test", suggestion["code"])
 
+    def test_suggest_zones_ranked_by_code(self):
+        """A zone whose code is the query outranks communes whose code merely contains it."""
+        department = GeoZoneFactory(name="Paris", code="75", level="fr:departement")
+        for code in ("64075", "62075", "57075"):
+            GeoZoneFactory(code=code, level="fr:commune")
+
+        response = self.get(url_for("api.suggest_zones", q="75", size=5))
+        self.assert200(response)
+
+        self.assertEqual(len(response.json), 4)
+        self.assertEqual(response.json[0]["id"], department.id)
+
     def test_suggest_zones_no_match(self):
         """It should not provide zones suggestions if no match"""
         for i in range(3):
@@ -175,7 +187,7 @@ class SpatialApiTest(APITestCase):
 
     def test_suggest_zones_accent_insensitive(self):
         """Typing without accents still matches accented names (via the slug)."""
-        GeoZoneFactory(name="Orléans", slug="orleans", level="fr:commune")
+        GeoZoneFactory(name="Orléans", level="fr:commune")
 
         response = self.get(url_for("api.suggest_zones", q="orleans", size=5))
         self.assert200(response)
@@ -184,16 +196,17 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(response.json[0]["name"], "Orléans")
 
     def test_suggest_zones_match_quality(self):
-        """Exact/prefix/word matches rank above a buried substring ("Val Parisis")."""
-        commune = GeoZoneFactory(name="Paris", level="fr:commune")
-        word = GeoZoneFactory(name="Le Grand Paris", level="fr:epci")
-        substring = GeoZoneFactory(name="Val Parisis", level="fr:epci")
+        """Match quality (exact > prefix > word > substring) outweighs level and name order."""
+        exact = GeoZoneFactory(name="Paris", level="fr:departement")
+        prefix = GeoZoneFactory(name="Parisot", level="fr:commune")
+        word = GeoZoneFactory(name="Le Grand Paris", level="fr:commune")
+        substring = GeoZoneFactory(name="Cormeilles-en-Parisis", level="fr:commune")
 
         response = self.get(url_for("api.suggest_zones", q="Paris", size=5))
         self.assert200(response)
 
         ids = [suggestion["id"] for suggestion in response.json]
-        self.assertEqual(ids, [commune.id, word.id, substring.id])
+        self.assertEqual(ids, [exact.id, prefix.id, word.id, substring.id])
 
     def test_suggest_zones_ranked_by_level(self):
         """Equal-quality matches are ordered by level relevance, not admin_level."""

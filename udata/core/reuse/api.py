@@ -323,7 +323,10 @@ class ReusesSuggestAPI(API):
         """Reuses autocomplete: accent-insensitive, ranked by match quality then followers."""
         args = suggest_parser.parse_args()
         reuses = mongo_suggest(
-            Reuse.objects(archived=None, deleted=None, private__ne=True),
+            # The whole candidate pool is loaded on each keystroke: only what is returned.
+            Reuse.objects(archived=None, deleted=None, private__ne=True).only(
+                "title", "slug", "image"
+            ),
             args["q"],
             match_fields=["title"],
             slug_field="slug",
