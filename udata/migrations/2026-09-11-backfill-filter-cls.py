@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 
 def migrate(db):
-    # Raw collection: the charts have the shape of that date, before `spec`.
+    # Raw collection: the charts have the shape of that date, before `content`.
     collection = db.chart
     query = {"series.filters.filters": {"$elemMatch": {"_cls": {"$exists": False}}}}
     fixed = 0
