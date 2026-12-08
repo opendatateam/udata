@@ -14,7 +14,7 @@ from mongoengine.fields import (
     StringField,
     UUIDField,
 )
-from mongoengine.signals import post_delete
+from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
 from udata.api_fields import api_class_name, field, generate_fields
@@ -31,7 +31,9 @@ from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.slug_fields import SlugField
 from udata.uris import cdata_url
 
-from .constants import IMAGE_MAX_SIZE
+from .constants import IMAGE_MAX_SIZE, MAX_CHART_SERIES
+
+__all__ = ("Visualization",)
 
 visualization_permissions_fields = api.model(
     "VisualizationPermissions",
@@ -171,10 +173,18 @@ class VisualizationContent(EmbeddedDocument):
 class ChartContent(VisualizationContent):
     x_axis = field(EmbeddedDocumentField(XAxis, required=True))
     y_axis = field(EmbeddedDocumentField(YAxis))
-    series = field(EmbeddedDocumentListField(DataSeries, required=True))
+    series = field(
+        EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
+    )
 
 
 INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
+
+
+def indicator_column_error(aggregate: str | None, column: str | None) -> str | None:
+    if aggregate in COLUMN_AGGREGATES and not column:
+        return INDICATOR_COLUMN_REQUIRED
+    return None
 
 
 @generate_fields(api_name="Indicator")
@@ -192,8 +202,8 @@ class IndicatorContent(VisualizationContent):
         super().clean()
         if isinstance(self.column, str):
             self.column = self.column.strip() or None
-        if self.aggregate in COLUMN_AGGREGATES and not self.column:
-            raise ValidationError(INDICATOR_COLUMN_REQUIRED)
+        if error := indicator_column_error(self.aggregate, self.column):
+            raise ValidationError(error)
 
 
 VISUALIZATION_TYPES = {api_class_name(cls): cls for cls in (ChartContent, IndicatorContent)}
@@ -304,15 +314,43 @@ class Visualization(
     after_save = Signal()
     on_create = Signal()
     on_update = Signal()
+    on_delete = Signal()
+
+    def clean(self, **kwargs):
+        super().clean(**kwargs)
+        previous = getattr(self, "_previous_changed_fields", {})
+        if (
+            self.image
+            and "content" in previous
+            and type(previous["content"]) is not type(self.content)
+        ):
+            # The image is a picture of the previous type: deleted once the save succeeds
+            self._dropped_image_files = stored_image_files(self.image)
+            self.image = None
+
+    @classmethod
+    def delete_dropped_image(cls, sender, document, **kwargs):
+        delete_stored_files(getattr(document, "_dropped_image_files", set()))
+        document._dropped_image_files = set()
 
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
         """Clean up image files when a visualization is deleted"""
         if document.image.filename is not None:
-            images.delete(document.image.filename)
-            images.delete(document.image.original)
-            for value in document.image.thumbnails.values():
-                images.delete(value)
+            delete_stored_files(stored_image_files(document.image))
 
 
+def stored_image_files(image) -> set[str]:
+    # A set: `original` falls back to `filename` when the image was not resized
+    return {image.filename, image.original, *image.thumbnails.values()}
+
+
+def delete_stored_files(filenames: set[str]) -> None:
+    for filename in filenames:
+        if filename in images:
+            images.delete(filename)
+
+
+post_save.connect(Visualization.post_save, sender=Visualization)
+post_save.connect(Visualization.delete_dropped_image, sender=Visualization)
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)
