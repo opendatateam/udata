@@ -12,22 +12,12 @@ from udata.core.assistant.charts import (
     unknown_column_errors,
     validate_create,
 )
-from udata.core.visualizations.models import Chart
+from udata.core.visualizations.constants import MAX_CHART_SERIES
+from udata.core.visualizations.models import Visualization
 from udata.tests.api import PytestOnlyAPITestCase
+from udata.tests.assistant import make_chart_input as make
 
 COLUMNS = {"dep": "string", "n_cum_dose1": "int", "jour": "date"}
-
-
-def make(**overrides):
-    data = {
-        "title": "Doses",
-        "description": "Doses par département",
-        "type": "line",
-        "x_axis": {"column_x": "dep", "type": "discrete"},
-        "series": [{"column_y": "n_cum_dose1", "aggregate_y": "max"}],
-    }
-    data.update(overrides)
-    return CreateChartInput(**data)
 
 
 def test_valid_create_has_no_errors():
@@ -90,26 +80,27 @@ def test_no_aggregate_on_numeric_column_is_allowed():
     assert validate_create(config, COLUMNS) == []
 
 
-def test_output_applies_the_type_and_filters_to_every_series():
-    filters = {"_cls": "Filter", "column": "dep", "condition": "exact", "value": "01"}
+def test_every_output_series_has_the_type_and_filters_of_the_chart():
     config = make(
         type="histogram",
-        filters=filters,
+        filters={"column": "dep", "condition": "exact", "value": "01"},
         series=[
             {"column_y": "n_cum_dose1", "aggregate_y": "max"},
             {"column_y": "dep", "aggregate_y": "count"},
         ],
     )
     out = to_chart_output(config, "rid").model_dump()
-    assert [s["type"] for s in out["series"]] == ["histogram", "histogram"]
+    assert out["content"]["class"] == "Chart"
+    assert [s["type"] for s in out["content"]["series"]] == ["histogram", "histogram"]
     expected = {"_cls": "Filter", "column": "dep", "condition": "exact", "value": "01"}
-    assert [s["filters"] for s in out["series"]] == [expected, expected]
-    assert all(s["column_x_name_override"] is None for s in out["series"])
-    assert out["x_axis"]["limit"] is None
-    assert out["y_axis"] == {
+    assert [s["filters"] for s in out["content"]["series"]] == [expected, expected]
+    assert all(s["resource_id"] == "rid" for s in out["content"]["series"])
+    assert all(s["column_x_name_override"] is None for s in out["content"]["series"])
+    assert out["content"]["x_axis"]["limit"] is None
+    assert out["content"]["y_axis"] == {
         "label": None,
         "unit": None,
-        "unit_position": None,
+        "unit_position": "suffix",
         "min": None,
         "max": None,
     }
@@ -125,7 +116,7 @@ def test_output_count_series_targets_the_x_column():
         ]
     )
     out = to_chart_output(config, "rid").model_dump()
-    assert [(s["column_y"], s["aggregate_y"]) for s in out["series"]] == [
+    assert [(s["column_y"], s["aggregate_y"]) for s in out["content"]["series"]] == [
         ("dep", "count"),
         ("n_cum_dose1", "max"),
         ("n_cum_dose1", None),
@@ -143,11 +134,40 @@ def test_output_keeps_one_count_series_in_order():
         ]
     )
     out = to_chart_output(config, "rid").model_dump()
-    assert [(s["column_y"], s["aggregate_y"]) for s in out["series"]] == [
+    assert [(s["column_y"], s["aggregate_y"]) for s in out["content"]["series"]] == [
         ("n_cum_dose1", "max"),
         ("dep", "count"),
         ("n_cum_dose1", None),
     ]
+
+
+def test_a_chart_needs_a_type():
+    with pytest.raises(ValidationError):
+        CreateChartInput(
+            title="t",
+            description="d",
+            content={
+                "x_axis": {"column_x": "dep", "type": "discrete"},
+                "series": [{"column_y": "n_cum_dose1"}],
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    "own",
+    [{"type": "histogram"}, {"filters": {"column": "dep", "condition": "is_null"}}],
+    ids=["type", "filters"],
+)
+def test_a_series_cannot_have_its_own_type_or_filters(own):
+    with pytest.raises(ValidationError):
+        make(series=[{"column_y": "n_cum_dose1"}, {"column_y": "n_cum_dose1", **own}])
+
+
+def test_a_chart_has_up_to_max_chart_series():
+    series = [{"column_y": "n_cum_dose1"}] * MAX_CHART_SERIES
+    assert len(make(series=series).content.series) == MAX_CHART_SERIES
+    with pytest.raises(ValidationError):
+        make(series=[*series, {"column_y": "n_cum_dose1"}])
 
 
 def test_unknown_column_errors_are_deduplicated_in_order_and_skip_empty_names():
@@ -158,41 +178,68 @@ def test_unknown_column_errors_are_deduplicated_in_order_and_skip_empty_names():
 
 
 def test_output_without_filters_has_none():
-    assert to_chart_output(make(), "rid").model_dump()["series"][0]["filters"] is None
+    assert to_chart_output(make(), "rid").model_dump()["content"]["series"][0]["filters"] is None
 
 
-def test_update_output_of_no_change_is_empty():
-    assert to_update_output(UpdateChartInput()) == {}
-    assert to_update_output(UpdateChartInput(y_axis={})) == {}
+def changes(patch: UpdateChartInput) -> dict:
+    return to_update_output(patch).model_dump(mode="json")
+
+
+def test_update_output_of_no_change_is_none():
+    assert to_update_output(UpdateChartInput()) is None
+    assert to_update_output(UpdateChartInput(content={})) is None
+    assert to_update_output(UpdateChartInput(content={"y_axis": {}})) is None
 
 
 def test_update_output_only_has_provided_fields():
-    patch = UpdateChartInput(y_axis={"unit": "doses"})
-    assert to_update_output(patch) == {"y_axis": {"unit": "doses"}}
+    patch = UpdateChartInput(content={"y_axis": {"unit": "doses"}})
+    assert changes(patch) == {"content": {"class": "Chart", "y_axis": {"unit": "doses"}}}
+
+
+def test_update_output_of_a_title_still_names_the_class_of_the_content():
+    assert changes(UpdateChartInput(title="Neuf")) == {
+        "title": "Neuf",
+        "content": {"class": "Chart"},
+    }
 
 
 def test_unit_is_not_bounded_beyond_the_chart_model():
     # Like YAxis.unit and the chart form: a long unit is accepted.
-    patch = UpdateChartInput(y_axis={"unit": "tonnes équivalent CO2"})
-    assert to_update_output(patch) == {"y_axis": {"unit": "tonnes équivalent CO2"}}
+    patch = UpdateChartInput(content={"y_axis": {"unit": "tonnes équivalent CO2"}})
+    assert changes(patch) == {
+        "content": {"class": "Chart", "y_axis": {"unit": "tonnes équivalent CO2"}}
+    }
 
 
-def test_update_output_drops_top_level_nulls_but_keeps_y_axis_nulls():
-    patch = UpdateChartInput(title="x", type=None, y_axis={"min": None, "unit": "u"})
-    assert to_update_output(patch) == {"title": "x", "y_axis": {"min": None, "unit": "u"}}
+def test_update_output_drops_nulls_but_keeps_y_axis_nulls():
+    patch = UpdateChartInput(
+        title="x", description=None, content={"y_axis": {"min": None, "unit": "u"}}
+    )
+    assert changes(patch) == {
+        "title": "x",
+        "content": {"class": "Chart", "y_axis": {"min": None, "unit": "u"}},
+    }
+
+
+def test_update_output_changes_the_type_of_the_whole_chart():
+    patch = UpdateChartInput(content={"type": "histogram"})
+    assert changes(patch) == {"content": {"class": "Chart", "type": "histogram"}}
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    "patch",
     [
-        ("x_axis", {"column_x": "dep", "type": "discrete"}),
-        ("series", [{"column_y": "n_cum_dose1"}]),
-        ("filters", {"column": "dep", "condition": "exact", "value": "1"}),
+        {"x_axis": {"column_x": "dep", "type": "discrete"}},
+        {"filters": {"column": "dep", "condition": "exact", "value": "1"}},
+        {"content": {"x_axis": {"column_x": "dep", "type": "discrete"}}},
+        {"content": {"series": [{"column_y": "n_cum_dose1"}]}},
+        {"content": {"series": [{"type": "histogram"}]}},
+        {"content": {"filters": {"column": "dep", "condition": "is_null"}}},
     ],
 )
-def test_update_refuses_structural_fields(field, value):
+def test_update_refuses_structural_fields(patch):
     with pytest.raises(ValidationError):
-        UpdateChartInput(**{field: value})
+        UpdateChartInput(**patch)
 
 
 def test_filter_without_value_is_refused():
@@ -225,7 +272,7 @@ def test_the_tool_schema_asks_for_a_non_empty_title():
 
 
 def test_update_output_strips_the_title():
-    assert to_update_output(UpdateChartInput(title=" Neuf ")) == {"title": "Neuf"}
+    assert changes(UpdateChartInput(title=" Neuf "))["title"] == "Neuf"
 
 
 class ChartOutputMatchesTheChartModelTest(PytestOnlyAPITestCase):
@@ -250,6 +297,7 @@ class ChartOutputMatchesTheChartModelTest(PytestOnlyAPITestCase):
                 ],
                 "y_axis": {"label": "Doses", "unit": "%", "unit_position": "prefix", "min": 0},
             },
+            {"series": [{"column_y": "n_cum_dose1", "aggregate_y": "sum"}] * MAX_CHART_SERIES},
             {
                 "filters": {
                     "_cls": "AndFilters",
@@ -274,4 +322,4 @@ class ChartOutputMatchesTheChartModelTest(PytestOnlyAPITestCase):
         response = self.post(url_for("api.visualizations"), chart)
 
         assert response.status_code == 201, response.json
-        assert Chart.objects.count() == 1
+        assert Visualization.objects.count() == 1

@@ -86,7 +86,7 @@ ns = api.namespace("assistant", "Assistant related operations")
 AI_TURN_TIMEOUT = 120
 
 
-# Upper bound on the serialized chart state a client may send.
+# Upper bound on the serialized visualization state a client may send.
 MAX_VISUALIZATION_BYTES = 20_000
 
 # Guards against scripted or tampered clients, far above any real conversation.
@@ -277,6 +277,13 @@ def _extract_context(extra: dict | None) -> ChatContext:
     return context
 
 
+def _content_class(visualization: dict | None) -> str | None:
+    """The `content.class` of the client's visualization, None unless it is a string."""
+    content = (visualization or {}).get("content")
+    cls = content.get("class") if isinstance(content, dict) else None
+    return cls if isinstance(cls, str) else None
+
+
 def _escape_untrusted(text: str) -> str:
     """Neutralize the ``<untrusted`` and ``</untrusted`` of a text, so that
     user-controlled metadata cannot close a context block early.
@@ -290,7 +297,7 @@ def _escape_untrusted(text: str) -> str:
 
 
 def build_context(active: ActiveResource | None, visualization: dict | None) -> str | None:
-    """The per-request context: active resource, its dataset and schema, chart state."""
+    """The per-request context: active resource, its dataset and schema, visualization state."""
     blocks = []
     if active is not None:
         lines = [
@@ -313,7 +320,7 @@ def build_context(active: ActiveResource | None, visualization: dict | None) -> 
     if visualization:
         blocks.append(
             _untrusted_block(
-                "Chart context: the current state of the user's chart.",
+                "Visualization context: the current state of the user's visualization.",
                 "untrusted_visualization_context",
                 [_escape_untrusted(json.dumps(visualization, ensure_ascii=False))],
             )
@@ -642,6 +649,7 @@ class AssistantChatAPI(API):
             resource_id=active.resource.id if active else None,
             columns=active.profile.columns() if active and active.profile else None,
             profile_error=active.profile_error if active else None,
+            visualization_class=_content_class(chat_context.visualization),
         )
         agent = get_agent(model)
         adapter = AssistantAdapter(
