@@ -40,7 +40,7 @@ class SingleReference(NamedTuple):
 
 
 def prefetch_blocs_references(blocs):
-    """Batch-load the datasets/reuses/dataservices referenced by a list of blocs.
+    """Batch-load the objects referenced by a list of blocs.
 
     Declared as the `prefetch` of `Bloc`, so it runs on every bloc list about to be
     marshalled — and only on those: a field the response mask excludes is never read.
