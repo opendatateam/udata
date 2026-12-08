@@ -123,6 +123,19 @@ class ResourcesWithoutStoredFileMigrationTest(PytestOnlyDBTestCase):
 
         job_reindex.assert_called_once()
 
+    @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
+    def test_a_reindexing_failure_is_not_reported_as_an_unchanged_dataset(self, mocker, caplog):
+        job_reindex = mocker.patch.object(reindex, "delay")
+        dataset = DatasetFactory(resources=[ResourceFactory(filetype="file", url=URL)])
+        job_reindex.side_effect = ConnectionError("broker unreachable")
+
+        with pytest.raises(ConnectionError):
+            migrate()
+
+        raw = get_db().dataset.find_one({"_id": dataset.id})
+        assert raw["resources"][0]["filetype"] == "remote"
+        assert "unchanged" not in caplog.text
+
     def test_a_dataset_failing_to_compute_is_left_untouched(self, caplog):
         unreadable = DatasetFactory(
             resources=[
@@ -165,12 +178,11 @@ class ResourcesWithoutStoredFileMigrationTest(PytestOnlyDBTestCase):
         assert community.url == URL
 
     def test_community_resource_with_an_empty_fs_filename_becomes_remote_without_it(self):
-        CommunityResourceFactory(filetype="file", fs_filename="", url=URL)
+        community = CommunityResourceFactory(filetype="file", fs_filename="", url=URL)
 
         migrate()
 
-        # The UUID primary key does not round-trip through a raw query: find it by url.
-        raw = get_db().community_resource.find_one({"url": URL})
+        raw = get_db().community_resource.find_one({"_id": str(community.id)})
         assert raw["filetype"] == "remote"
         assert "fs_filename" not in raw
 

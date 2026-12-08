@@ -11,7 +11,9 @@ to a third-party file, to a page or to a lost file: it becomes a remote
 resource, its url left untouched.
 
 An empty `fs_filename` is not a stored file either, but deleting its resource
-asks the storage to delete an empty key: it is unset on every resource first.
+asks the storage to delete an empty key: it is unset on every resource first,
+which is also what makes the switch below, matching an absent `fs_filename`,
+take these resources.
 
 A remote resource takes its last modification date from the analysis of its url
 when it has one (a harvested modification date still comes first), and its
@@ -53,21 +55,23 @@ def migrate(db):
         switched = [r for r in dataset.resources if r.filetype == "file" and r.fs_filename is None]
         for resource in switched:
             resource.filetype = "remote"
-        # Not save(): it would validate the whole dataset, which legacy data can
-        # fail, and emit post_save (spam detection, activities). This computes
-        # last_update and quality_cached before writing anything, then writes them
-        # with the switch in a single update and reindexes the dataset.
+        # Only the computation is guarded: once the update below is written, a
+        # failure to queue the reindexing must not report the dataset unchanged.
         try:
-            dataset._atomic_resources_update(
-                __raw__={"$set": {"resources.$[link].filetype": "remote"}},
-                array_filters=[
-                    {f"link.{key}": value for key, value in WITHOUT_STORED_FILE.items()}
-                ],
-            )
+            dataset.last_update = dataset.compute_last_update()
+            dataset.compute_quality()
         except Exception:
             log.exception(f"Kept dataset {dataset.id} unchanged")
             failed_count += 1
             continue
+        # Not save(): it would validate the whole dataset, which legacy data can
+        # fail, and emit post_save (spam detection, activities). This writes
+        # last_update and quality_cached with the switch in a single update, then
+        # reindexes the dataset.
+        dataset._atomic_resources_update(
+            __raw__={"$set": {"resources.$[link].filetype": "remote"}},
+            array_filters=[{f"link.{key}": value for key, value in WITHOUT_STORED_FILE.items()}],
+        )
         log.info(f"Turned remote: dataset {dataset.id}, resources {[str(r.id) for r in switched]}")
         switched_count += len(switched)
         dataset_count += 1
