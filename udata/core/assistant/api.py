@@ -11,11 +11,14 @@ import logging
 import queue
 import re
 import threading
-from collections.abc import AsyncIterator, Iterator
+import weakref
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import aclosing
+from datetime import timedelta
 from uuid import UUID
 
 from flask import Response, current_app, request, stream_with_context
+from flask_babel import format_timedelta
 from flask_login import current_user
 from mongoengine.errors import NotUniqueError
 from pydantic import BaseModel, ValidationError, field_validator
@@ -41,7 +44,7 @@ from pydantic_ai.messages import ModelMessage, ThinkingPart, ThinkingPartDelta, 
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.ui import SSE_CONTENT_TYPE
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
-from pydantic_ai.ui.vercel_ai.request_types import TextUIPart, UIMessage
+from pydantic_ai.ui.vercel_ai.request_types import RequestData, TextUIPart, UIMessage
 from pydantic_ai.ui.vercel_ai.response_types import (
     AbortChunk,
     BaseChunk,
@@ -55,6 +58,7 @@ from udata.core.assistant.agent import AIModel, UnknownModel, default_model, fin
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.prompts import language_instructions
+from udata.core.assistant.quotas import GlobalBudget, QuotaExceeded, TurnSlot, admit_turn
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import (
     MODEL_REQUEST_LIMIT,
@@ -64,7 +68,7 @@ from udata.core.assistant.tools import (
     render_profile,
     serialize_dataset_metadata,
 )
-from udata.i18n import get_locale
+from udata.i18n import get_locale, ngettext
 from udata.i18n import gettext as _
 
 log = logging.getLogger(__name__)
@@ -73,6 +77,8 @@ ns = api.namespace("assistant", "Assistant related operations")
 
 # Hard bound on a single streamed turn.
 AI_TURN_TIMEOUT = 120
+# A killed worker's slot frees itself then; the margin covers a tool call the timeout cannot cut.
+TURN_SLOT_TTL = AI_TURN_TIMEOUT + 60
 
 
 # Upper bound on the serialized chart state a client may send.
@@ -129,6 +135,24 @@ def _stored_history(conversation: AssistantConversation) -> list[ModelMessage]:
 
 class ConcurrentFirstTurn(Exception):
     """Another first turn of the same chat saved the conversation first."""
+
+
+def _quota_refusal(refusal: QuotaExceeded) -> tuple[dict, int, dict[str, str]]:
+    if refusal.code == "concurrent_turns":
+        message = ngettext(
+            "A response is already in progress. Wait for it to finish.",
+            "%(num)s responses are already in progress. Wait for one to finish.",
+            refusal.limit,
+        )
+    elif refusal.code == "user_daily_limit":
+        message = _("You have reached the question limit for today.")
+    else:
+        message = _(
+            "The assistant is in high demand. Try again in %(delay)s.",
+            delay=format_timedelta(timedelta(seconds=refusal.retry_after)),
+        )
+    body = {"code": refusal.code, "message": message, "retry_after": refusal.retry_after}
+    return body, 429, {"Retry-After": str(refusal.retry_after)}
 
 
 def _new_conversation_model(requested: str | None) -> AIModel:
@@ -399,6 +423,8 @@ def _stream_in_thread(
     stream: AsyncIterator[str],
     cancellation_token: CancellationToken,
     sdk_version: int,
+    on_start: Callable[[], None],
+    on_end: Callable[[], None],
 ) -> Iterator[str]:
     """Relay the async SSE ``stream`` to this sync WSGI generator, chunk by chunk.
 
@@ -423,6 +449,7 @@ def _stream_in_thread(
             log.exception("Assistant chat stream failed")
             chunks.put(_STREAM_FAILED)
         finally:
+            on_end()
             chunks.put(_STREAM_END)
 
     task = loop.create_task(pump())
@@ -435,7 +462,15 @@ def _stream_in_thread(
             loop.close()
 
     thread = threading.Thread(target=run, daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        # Never started, the task is cancelled so that its loop closes without a pending task.
+        task.cancel()
+        loop.run_until_complete(asyncio.gather(task, return_exceptions=True))
+        loop.close()
+        raise
+    on_start()
     try:
         while (chunk := chunks.get()) is not _STREAM_END:
             if chunk is _STREAM_FAILED:
@@ -508,6 +543,83 @@ chat_fields = api.model(
 )
 
 
+def _stream_turn(
+    run_input: RequestData,
+    chat_context: ChatContext,
+    conversation: AssistantConversation,
+    model: AIModel,
+    message_history: list[ModelMessage],
+    slot: TurnSlot,
+) -> Response:
+    tabular = TabularClient()
+    active = (
+        load_active_resource(str(chat_context.resource_id), tabular)
+        if chat_context.resource_id
+        else None
+    )
+    deps = AssistantDeps(
+        tabular=tabular,
+        resource_id=active.resource.id if active else None,
+        columns=active.profile.columns() if active and active.profile else None,
+        profile_error=active.profile_error if active else None,
+    )
+    agent = get_agent(model)
+    adapter = AssistantAdapter(
+        agent,
+        run_input,
+        accept=SSE_CONTENT_TYPE,
+        allowed_file_url_schemes=frozenset(),
+        manage_message_history="server",
+    )
+    context = build_context(active, chat_context.visualization)
+    cancellation_token = CancellationToken()
+    instructions = language_instructions(get_locale())
+
+    stream = adapter.encode_stream(
+        adapter.run_stream(
+            message_history=message_history,
+            capabilities=[_context_hook(context)] if context else None,
+            # A failed or interrupted run is not kept: the client drops that turn too.
+            on_complete=lambda result: _save_conversation(
+                conversation, compact_history(result.all_messages()), active
+            ),
+            deps=deps,
+            instructions=instructions,
+            cancellation_token=cancellation_token,
+            timeout=AI_TURN_TIMEOUT,
+            usage_limits=UsageLimits(request_limit=MODEL_REQUEST_LIMIT),
+        )
+    )
+
+    started = threading.Event()
+
+    @stream_with_context
+    def generate():
+        yield from _stream_in_thread(
+            agent,
+            stream,
+            cancellation_token,
+            adapter.sdk_version,
+            on_start=started.set,
+            on_end=slot.release,
+        )
+
+    def release_unless_started():
+        if not started.is_set():
+            slot.release()
+
+    response = Response(
+        generate(),
+        content_type=SSE_CONTENT_TYPE,
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )
+    # Closed before its first chunk, the generator never starts the run that releases the slot.
+    response.call_on_close(release_unless_started)
+    # An after_request handler replacing the response leaves it unclosed.
+    weakref.finalize(response, release_unless_started)
+    return response
+
+
 @ns.route("/chat/", endpoint="assistant_chat")
 class AssistantChatAPI(API):
     @api.secure
@@ -521,6 +633,9 @@ class AssistantChatAPI(API):
     )
     @api.response(413, "Body or user message too long")
     @api.response(415, "The body is not JSON")
+    @api.response(
+        429, "Too many turns in progress or today, or the assistant's global budget is spent"
+    )
     @api.response(503, "The assistant is disabled or a setting is missing")
     def post(self):
         """Stream an assistant reply as Vercel AI SSE events"""
@@ -558,52 +673,13 @@ class AssistantChatAPI(API):
             model = _conversation_model(conversation, chat_context.model)
         message_history = _stored_history(conversation)
 
-        tabular = TabularClient()
-        active = (
-            load_active_resource(str(chat_context.resource_id), tabular)
-            if chat_context.resource_id
-            else None
-        )
-        deps = AssistantDeps(
-            tabular=tabular,
-            resource_id=active.resource.id if active else None,
-            columns=active.profile.columns() if active and active.profile else None,
-            profile_error=active.profile_error if active else None,
-        )
-        agent = get_agent(model)
-        adapter = AssistantAdapter(
-            agent,
-            run_input,
-            accept=SSE_CONTENT_TYPE,
-            allowed_file_url_schemes=frozenset(),
-            manage_message_history="server",
-        )
-        context = build_context(active, chat_context.visualization)
-        cancellation_token = CancellationToken()
-        instructions = language_instructions(get_locale())
-
-        stream = adapter.encode_stream(
-            adapter.run_stream(
-                message_history=message_history,
-                capabilities=[_context_hook(context)] if context else None,
-                # A failed or interrupted run is not kept: the client drops that turn too.
-                on_complete=lambda result: _save_conversation(
-                    conversation, compact_history(result.all_messages()), active
-                ),
-                deps=deps,
-                instructions=instructions,
-                cancellation_token=cancellation_token,
-                timeout=AI_TURN_TIMEOUT,
-                usage_limits=UsageLimits(request_limit=MODEL_REQUEST_LIMIT),
-            )
-        )
-
-        @stream_with_context
-        def generate():
-            yield from _stream_in_thread(agent, stream, cancellation_token, adapter.sdk_version)
-
-        return Response(
-            generate(),
-            content_type=SSE_CONTENT_TYPE,
-            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
-        )
+        budget = GlobalBudget.from_config()
+        try:
+            slot = admit_turn(str(user.id), slot_ttl=TURN_SLOT_TTL, budget=budget)
+        except QuotaExceeded as refusal:
+            return _quota_refusal(refusal)
+        try:
+            return _stream_turn(run_input, chat_context, conversation, model, message_history, slot)
+        except BaseException:
+            slot.release()
+            raise

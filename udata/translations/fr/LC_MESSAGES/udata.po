@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-08 14:29+0000\n"
+"POT-Creation-Date: 2026-12-08 09:45+0100\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -357,7 +357,7 @@ msgid "Your udata instance is ready!"
 msgstr "Votre instance udata est prête !"
 
 #: udata/core/checks.py:25 udata/core/dataset/forms.py:110
-#: udata/core/dataset/models.py:496
+#: udata/core/dataset/models.py:497
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr "Impossible de modifier %(field)s après la création"
@@ -514,32 +514,48 @@ msgstr ""
 msgid "You can only set one condition for a given access audience role"
 msgstr "Vous ne pouvez définir qu'une seule condition pour une audience donnée"
 
-#: udata/core/assistant/api.py:99
+#: udata/core/assistant/api.py:105
 msgid "The conversation has no user message."
 msgstr "La conversation ne contient aucun message utilisateur."
 
-#: udata/core/assistant/api.py:106
+#: udata/core/assistant/api.py:112
 msgid "Only text messages are accepted."
 msgstr "Seuls les messages texte sont acceptés."
 
-#: udata/core/assistant/api.py:108
+#: udata/core/assistant/api.py:114
 msgid "A user message cannot be empty."
 msgstr "Un message utilisateur ne peut pas être vide."
 
-#: udata/core/assistant/api.py:114
+#: udata/core/assistant/api.py:120
 #, python-format
 msgid "Your message is too long (%(max)s characters maximum)."
 msgstr "Votre message est trop long (%(max)s caractères maximum)."
 
-#: udata/core/assistant/api.py:127
+#: udata/core/assistant/api.py:133
 msgid "This conversation can no longer be read. Start a new one."
 msgstr "Cette conversation ne peut plus être lue. Démarrez-en une nouvelle."
 
-#: udata/core/assistant/api.py:140 udata/core/assistant/api.py:222
+#: udata/core/assistant/api.py:143
+#, python-format
+msgid "A response is already in progress. Wait for it to finish."
+msgid_plural "%(num)s responses are already in progress. Wait for one to finish."
+msgstr[0] "Une réponse est déjà en cours. Attendez qu'elle se termine."
+msgstr[1] "%(num)s réponses sont déjà en cours. Attendez qu'une se termine."
+
+#: udata/core/assistant/api.py:148
+msgid "You have reached the question limit for today."
+msgstr "Vous avez atteint la limite de questions pour aujourd'hui."
+
+#: udata/core/assistant/api.py:151
+#, python-format
+msgid "The assistant is in high demand. Try again in %(delay)s."
+msgstr "L'assistant est très sollicité. Réessayez dans %(delay)s."
+
+#: udata/core/assistant/api.py:164 udata/core/assistant/api.py:246
 msgid "Unknown assistant model."
 msgstr "Modèle inconnu pour l'assistant."
 
-#: udata/core/assistant/api.py:151
+#: udata/core/assistant/api.py:175
 msgid ""
 "This conversation cannot continue: its model is no longer offered. Start "
 "a new one."
@@ -547,34 +563,34 @@ msgstr ""
 "Cette conversation ne peut pas continuer : son modèle n'est plus proposé."
 " Démarrez-en une nouvelle."
 
-#: udata/core/assistant/api.py:156
+#: udata/core/assistant/api.py:180
 msgid "This conversation uses another model. Start a new one."
 msgstr "Cette conversation utilise un autre modèle. Démarrez-en une nouvelle."
 
-#: udata/core/assistant/api.py:220
+#: udata/core/assistant/api.py:244
 msgid "Invalid resource_id: a resource UUID is expected."
 msgstr "resource_id invalide : un UUID de ressource est attendu."
 
-#: udata/core/assistant/api.py:223
+#: udata/core/assistant/api.py:247
 msgid "Invalid visualization context."
 msgstr "Contexte de visualisation invalide."
 
-#: udata/core/assistant/api.py:290
+#: udata/core/assistant/api.py:314
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr "Le service d'IA reçoit trop de demandes. Réessayez dans quelques instants."
 
-#: udata/core/assistant/api.py:293 udata/core/assistant/api.py:531
-#: udata/core/assistant/api.py:534
+#: udata/core/assistant/api.py:317 udata/core/assistant/api.py:646
+#: udata/core/assistant/api.py:649
 msgid "The assistant is not available."
 msgstr "L'assistant n'est pas disponible."
 
-#: udata/core/assistant/api.py:295
+#: udata/core/assistant/api.py:319
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 "La réponse était trop longue et a été interrompue. Demandez un graphique "
 "plus simple."
 
-#: udata/core/assistant/api.py:298
+#: udata/core/assistant/api.py:322
 msgid ""
 "The request needed too many steps. Rephrase it or split it into simpler "
 "ones."
@@ -582,17 +598,17 @@ msgstr ""
 "Cette demande nécessite trop d’étapes. Reformulez-la ou découpez-la en "
 "demandes plus simples."
 
-#: udata/core/assistant/api.py:302
+#: udata/core/assistant/api.py:326
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr "Le service d'IA est momentanément indisponible. Réessayez plus tard."
 
-#: udata/core/assistant/api.py:304
+#: udata/core/assistant/api.py:328
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 "La conversation est trop longue pour l'assistant. Commencez-en une "
 "nouvelle."
 
-#: udata/core/assistant/api.py:306
+#: udata/core/assistant/api.py:330
 msgid ""
 "This conversation was continued elsewhere in the meantime. Start a new "
 "one."
@@ -600,23 +616,23 @@ msgstr ""
 "Cette conversation a été poursuivie ailleurs entre-temps. Démarrez-en une"
 " nouvelle."
 
-#: udata/core/assistant/api.py:307 udata/core/assistant/api.py:443
+#: udata/core/assistant/api.py:331 udata/core/assistant/api.py:478
 msgid "An error occurred while generating the response."
 msgstr "Une erreur est survenue lors de la génération de la réponse."
 
-#: udata/core/assistant/api.py:357
+#: udata/core/assistant/api.py:381
 msgid "The response took too long and was interrupted."
 msgstr "La réponse a pris trop de temps et a été interrompue."
 
-#: udata/core/assistant/api.py:359
+#: udata/core/assistant/api.py:383
 msgid "The response was interrupted."
 msgstr "La réponse a été interrompue."
 
-#: udata/core/assistant/api.py:546
+#: udata/core/assistant/api.py:661
 msgid "Invalid request body."
 msgstr "Corps de requête invalide."
 
-#: udata/core/assistant/api.py:551
+#: udata/core/assistant/api.py:666
 msgid "Invalid conversation id."
 msgstr "Identifiant de conversation invalide."
 
@@ -716,12 +732,12 @@ msgstr "API servant des jeux de données de haute valeur"
 msgid "dataservice"
 msgstr "API"
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:856
+#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:857
 #: udata/mongo/datetime_fields.py:62
 msgid "Creation date"
 msgstr "Date de création"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:862
+#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:863
 #: udata/mongo/datetime_fields.py:69
 msgid "Last modification date"
 msgstr "Date de dernière modification"
@@ -754,20 +770,20 @@ msgstr "a mis à jour une ressource"
 msgid "removed a resource from a dataset"
 msgstr "a supprimé une ressource d'un jeu de données"
 
-#: udata/core/dataset/api.py:365
+#: udata/core/dataset/api.py:369
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr "Recherche de jeux de données : {q}"
 
-#: udata/core/dataset/api.py:367
+#: udata/core/dataset/api.py:371
 msgid "Filtered datasets"
 msgstr "Jeux de données filtrés"
 
-#: udata/core/dataset/api.py:369
+#: udata/core/dataset/api.py:373
 msgid "Latest datasets"
 msgstr "Derniers jeux de données"
 
-#: udata/core/dataset/api.py:604 udata/core/dataset/forms.py:106
+#: udata/core/dataset/api.py:639 udata/core/dataset/forms.py:106
 msgid "Only remote resources can be created without an upload"
 msgstr "Seules les ressources distantes peuvent être créées sans fichier uploadé"
 
@@ -1118,35 +1134,35 @@ msgstr ""
 msgid "Publish as"
 msgstr "Publier en tant que"
 
-#: udata/core/dataset/models.py:114
+#: udata/core/dataset/models.py:113
 msgid "Pivotal data"
 msgstr "Données pivot"
 
-#: udata/core/dataset/models.py:115
+#: udata/core/dataset/models.py:114
 msgid "Reference data public service"
 msgstr "Service public de la donnée de référence"
 
-#: udata/core/dataset/models.py:116
+#: udata/core/dataset/models.py:115
 msgid "Inspire"
 msgstr "INSPIRE"
 
-#: udata/core/dataset/models.py:117
+#: udata/core/dataset/models.py:116
 msgid "High value datasets"
 msgstr "Données de forte valeur"
 
-#: udata/core/dataset/models.py:118
+#: udata/core/dataset/models.py:117
 msgid "Certified statistic series"
 msgstr "Séries statistiques labellisées"
 
-#: udata/core/dataset/models.py:119
+#: udata/core/dataset/models.py:118
 msgid "Statistical series of general interest"
 msgstr "Séries statistiques reconnues d’intérêt général"
 
-#: udata/core/dataset/models.py:236
+#: udata/core/dataset/models.py:235
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr "Un schéma doit contenir un nom ou une URL lorsqu'une version est fournie."
 
-#: udata/core/dataset/models.py:268 udata/tests/api/test_datasets_api.py:1637
+#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1637
 #: udata/tests/api/test_datasets_api.py:1648
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
@@ -1154,7 +1170,7 @@ msgstr ""
 "Le nom du schéma \"{schema}\" n'est pas une valeur autorisée. Valeurs "
 "autorisées : {values}"
 
-#: udata/core/dataset/models.py:285 udata/tests/api/test_datasets_api.py:1660
+#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1660
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1163,40 +1179,40 @@ msgstr ""
 "La version \"{version}\" n'est pas une valeur autorisée pour le schéma "
 "\"{name}\". Versions autorisées : {values}"
 
-#: udata/core/dataset/models.py:505
+#: udata/core/dataset/models.py:506
 msgid "This field is required"
 msgstr "Ce champ est requis"
 
-#: udata/core/dataset/models.py:688 udata/core/dataset/rdf.py:794
-#: udata/tests/dataset/test_dataset_rdf.py:1109
-#: udata/tests/dataset/test_dataset_rdf.py:1122
+#: udata/core/dataset/models.py:689 udata/core/dataset/rdf.py:802
+#: udata/tests/dataset/test_dataset_rdf.py:1124
+#: udata/tests/dataset/test_dataset_rdf.py:1137
 msgid "Nameless resource"
 msgstr "Ressource sans nom"
 
-#: udata/core/dataset/models.py:807
+#: udata/core/dataset/models.py:808
 msgid "Future date of update"
 msgstr "Future date de mise à jour"
 
-#: udata/core/dataset/models.py:870
+#: udata/core/dataset/models.py:871
 msgid "Last update of the dataset resources"
 msgstr "Dernière mise à jour des ressources de ce jeu de données"
 
-#: udata/core/dataset/models.py:936
+#: udata/core/dataset/models.py:937
 msgid "dataset"
 msgstr "jeu de données"
 
-#: udata/core/dataset/models.py:1000
+#: udata/core/dataset/models.py:1001
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 "Un jeu de données avec un DOI ne peut pas être supprimé, il peut "
 "seulement être archivé"
 
-#: udata/core/dataset/models.py:1005
+#: udata/core/dataset/models.py:1006
 msgid "A dataset with a DOI cannot be made private"
 msgstr "Un jeu de données avec un DOI ne peut pas être rendu privé"
 
-#: udata/core/dataset/rdf.py:792 udata/tests/dataset/test_dataset_rdf.py:1079
-#: udata/tests/dataset/test_dataset_rdf.py:1096
+#: udata/core/dataset/rdf.py:800 udata/tests/dataset/test_dataset_rdf.py:1094
+#: udata/tests/dataset/test_dataset_rdf.py:1111
 #, python-brace-format
 msgid "{format} resource"
 msgstr "Ressource {format}"
