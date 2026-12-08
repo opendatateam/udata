@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from io import BytesIO
 from unittest import mock
 from uuid import uuid4
@@ -25,12 +26,14 @@ from udata.core.edito_blocs.models import (
     ReuseBloc,
     SectionBloc,
     TitleBloc,
+    VisualizationBloc,
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.post.factories import PostFactory
 from udata.core.post.models import Post
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.visualizations.factories import IndicatorFactory, VisualizationFactory
 from udata.features.notifications.settings import NotificationSetting
 from udata.tests.api import APITestCase, PytestOnlyAPITestCase
 from udata.tests.helpers import (
@@ -953,6 +956,43 @@ class PostsAPITest(APITestCase):
             assert400(response)
         assert Post.objects.count() == 0
 
+    def test_post_api_create_with_visualization_blocs(self):
+        """A visualization bloc is returned with what draws it, a chart as a key figure"""
+        chart = VisualizationFactory()
+        indicator = VisualizationFactory(content=IndicatorFactory(column="montant"))
+        self.login(AdminFactory())
+        data = {
+            "name": "Dashboard",
+            "body_type": "blocs",
+            "blocs": [
+                {
+                    "class": "SectionBloc",
+                    "blocs": [
+                        {
+                            "class": "VisualizationBloc",
+                            "width": "1/3",
+                            "visualization": str(indicator.id),
+                        },
+                        {
+                            "class": "VisualizationBloc",
+                            "width": "1/2",
+                            "visualization": str(chart.id),
+                        },
+                    ],
+                }
+            ],
+        }
+        response = self.post(url_for("api.posts"), data)
+        assert201(response)
+
+        response = self.get(url_for("api.post", post=Post.objects.first()))
+        assert200(response)
+        figure, drawn = (bloc["visualization"] for bloc in response.json["blocs"][0]["blocs"])
+        assert (figure["id"], figure["content"]["class"]) == (str(indicator.id), "Indicator")
+        assert figure["content"]["column"] == "montant"
+        assert (drawn["id"], drawn["content"]["class"]) == (str(chart.id), "Chart")
+        assert drawn["content"]["x_axis"]["column_x"] == chart.content.x_axis.column_x
+
     def test_post_api_get_with_blocs(self):
         """It should return blocs directly on the post"""
         dataset = DatasetFactory()
@@ -1004,6 +1044,34 @@ class PostsAPITest(APITestCase):
         assert "id" in dataservice_json
         assert "title" in dataservice_json
         assert "datasets" not in dataservice_json
+
+    def test_post_api_get_visualization_bloc_status(self):
+        """A visualization made private or deleted after it was placed carries its status, and
+        only what draws it"""
+        private = VisualizationFactory(private=True, extras={"source": "studio"})
+        deleted = VisualizationFactory(deleted_at=datetime.now(UTC))
+        post = PostFactory(
+            body_type="blocs",
+            blocs=[
+                SectionBloc(
+                    blocs=[
+                        VisualizationBloc(visualization=private),
+                        VisualizationBloc(visualization=deleted),
+                    ]
+                )
+            ],
+        )
+        response = self.get(url_for("api.post", post=post))
+        assert200(response)
+
+        private_json, deleted_json = (
+            bloc["visualization"] for bloc in response.json["blocs"][0]["blocs"]
+        )
+        assert (private_json["private"], private_json["deleted_at"]) == (True, None)
+        assert deleted_json["deleted_at"] is not None
+        assert private_json["content"]["class"] == "Chart"
+        for hidden in ("extras", "permissions", "metrics", "owner"):
+            assert hidden not in private_json
 
     def test_post_api_filter_by_kind(self):
         """It should filter posts by kind"""

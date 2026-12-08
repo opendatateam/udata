@@ -8,7 +8,7 @@ from flask import url_for
 from udata.core import storages
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
-from udata.core.user.factories import UserFactory
+from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import (
     FilterFactory,
@@ -43,6 +43,25 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         response = self.get(url_for("api.visualizations"))
         assert response.status_code == 200
         assert len(response.json["data"]) == 1
+
+    def test_visualization_api_suggest(self):
+        """It should suggest visualizations as their title is typed"""
+        matching = VisualizationFactory(title="Affaires traitées par les parquets")
+        VisualizationFactory(title="Population carcérale")
+        response = self.get(url_for("api.suggest_visualizations", q="PARQ"))
+        assert response.status_code == 200
+        assert [visualization["id"] for visualization in response.json] == [str(matching.id)]
+        assert response.json[0]["content"]["class"] == "Chart"
+
+    def test_visualization_api_suggest_only_public(self):
+        """A suggestion goes in a public page: never a private or deleted one, even to an admin"""
+        public = VisualizationFactory(title="Budget public")
+        VisualizationFactory(title="Budget privé", private=True)
+        VisualizationFactory(title="Budget supprimé", deleted_at=datetime.now(UTC))
+        self.login(AdminFactory())
+        response = self.get(url_for("api.suggest_visualizations", q="budget"))
+        assert response.status_code == 200
+        assert [visualization["id"] for visualization in response.json] == [str(public.id)]
 
     def test_visualization_api_list_excludes_private(self):
         """It should not list private visualizations"""

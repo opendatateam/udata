@@ -15,6 +15,7 @@ from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import get_dataset_by_resource_id
 from udata.core.edito_blocs.base import Bloc, SizedMixin
 from udata.core.reuse.models import Reuse
+from udata.core.visualizations.models import Visualization
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.uuid_fields import AutoUUIDField
 
@@ -28,6 +29,12 @@ reuse_card_fields = api.model("Reuse (card)", dict(Reuse.__read_fields__), mask=
 DATASERVICE_CARD_MASK = "{id,title,acronym,slug,description,base_api_url,format,self_api_url,self_web_url,organization,owner,quality,metrics,badges,tags,private,archived_at,deleted_at,access_type,created_at,metadata_modified_at}"
 dataservice_card_fields = api.model(
     "Dataservice (card)", dict(Dataservice.__read_fields__), mask=DATASERVICE_CARD_MASK
+)
+
+# What draws the visualization, not only its card: the bloc shows it in the page
+VISUALIZATION_CARD_MASK = "{id,title,slug,description,content,page,uri,private,deleted_at}"
+visualization_card_fields = api.model(
+    "Visualization (card)", dict(Visualization.__read_fields__), mask=VISUALIZATION_CARD_MASK
 )
 
 
@@ -52,6 +59,16 @@ class DataserviceBloc(SizedMixin, Bloc):
     dataservice = field(
         ReferenceField("Dataservice", required=True),
         nested_fields=dataservice_card_fields,
+    )
+
+
+@generate_fields()
+class VisualizationBloc(SizedMixin, Bloc):
+    """A chart or a key figure, drawn in the page: served with what draws it."""
+
+    visualization = field(
+        ReferenceField("Visualization", required=True),
+        nested_fields=visualization_card_fields,
     )
 
 

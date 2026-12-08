@@ -172,6 +172,7 @@ LEAF_BLOCS = {
     "DatasetBloc",
     "ReuseBloc",
     "DataserviceBloc",
+    "VisualizationBloc",
 }
 TOP_LEVEL_BLOCS = {"SectionBloc"}
 SECTION_BLOCS = LEAF_BLOCS | {"AccordionListBloc", "ColumnBloc"}

@@ -63,6 +63,28 @@ class VisualizationsAPI(API):
         return visualization, 201
 
 
+suggest_parser = api.parser()
+suggest_parser.add_argument(
+    "q", help="The string to autocomplete/suggest", location="args", required=True
+)
+suggest_parser.add_argument(
+    "size", type=int, help="The amount of suggestion to fetch", location="args", default=10
+)
+
+
+@ns.route("/suggest/", endpoint="suggest_visualizations")
+class VisualizationsSuggestAPI(API):
+    @api.doc("suggest_visualizations")
+    @api.expect(suggest_parser)
+    @api.marshal_list_with(Visualization.__read_fields__)
+    def get(self):
+        """Public visualizations whose title holds the query, to show them in a page"""
+        args = suggest_parser.parse_args()
+        return list(
+            Visualization.objects.visible().filter(title__icontains=args["q"]).limit(args["size"])
+        )
+
+
 @ns.route("/<visualization:visualization>/", endpoint="visualization", doc=common_doc)
 class VisualizationAPI(API):
     @api.doc("get_visualization")
