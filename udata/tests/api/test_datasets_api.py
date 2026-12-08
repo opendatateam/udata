@@ -3869,6 +3869,7 @@ class CommunityResourceAPITest(APITestCase):
             json=False,
         )
         self.assert400(response)
+        assert "organization" in response.json["errors"]
         assert CommunityResource.objects.count() == 0
         assert list(storages.resources.list_files()) == []
 
@@ -3927,6 +3928,51 @@ class CommunityResourceAPITest(APITestCase):
 
         self.assert404(response)
         assert CommunityResource.objects.count() == 0
+
+    def test_community_resource_reupload_with_invalid_metadata(self):
+        """Invalid metadata leave the community resource and its link untouched"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, filetype="remote", title="Comptes 2025"
+        )
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"title": "", "filetype": "file"}),
+            },
+            json=False,
+        )
+        self.assert400(response)
+        assert "title" in response.json["errors"]
+
+        updated = CommunityResource.objects.get()
+        assert updated.title == "Comptes 2025"
+        assert updated.filetype == "remote"
+        assert updated.url == community_resource.url
+        assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_of_an_organization_reupload_with_metadata(self):
+        """The organization keeps the community resource its editor re-uploads"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), organization=org)
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {"title": "Comptes 2025", "organization": str(org.id), "owner": None}
+                ),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        community_resource.reload()
+        assert community_resource.title == "Comptes 2025"
+        assert community_resource.organization == org
+        assert community_resource.owner is None
 
     def test_community_resource_reupload_with_metadata(self):
         user = self.login()
