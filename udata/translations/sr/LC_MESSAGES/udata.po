@@ -1967,7 +1967,7 @@ msgstr "Колумниста на сајту"
 msgid "Site moderator"
 msgstr "Модератор сајта"
 
-#: udata/core/visualizations/models.py:325
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr ""
 

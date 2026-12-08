@@ -5,7 +5,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from udata.api_fields import api_class_name
 from udata.core.assistant.charts import (
     StrippedText,
     WithUnit,
@@ -20,9 +19,9 @@ from udata.core.assistant.data_query import (
     filter_errors,
 )
 from udata.core.assistant.tabular import TabularPage
-from udata.core.visualizations.models import IndicatorContent, indicator_column_error
+from udata.core.visualizations.models import Indicator, indicator_column_error
 
-INDICATOR_CLASS = api_class_name(IndicatorContent)
+INDICATOR_CLASS = Indicator.__name__
 
 
 # The `content` of an indicator, as the agent writes it: the resource is the active one.

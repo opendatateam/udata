@@ -16,7 +16,6 @@ The `@generate_fields` decorator parameters:
 - page_mask: explicit mask string applied to `__page_fields__` (e.g. "*,datasets{id,title}").
 - read_mask_exclude: list of field names to exclude from `__read_fields__` default response.
 - page_mask_exclude: list of field names to exclude from `__page_fields__` (paginated list) default response.
-- api_name: the name a client reads and sends for this class under the key of a generic field (`class` by default), instead of the class name. MongoDB still stores the class name. Two choices of one generic field cannot end up with the same name, and a field whose generic key is `_cls` refuses choices with an `api_name`: both raise `ValueError` when the last class involved is decorated. Its read and write models document it under `class`, required.
 
 Generated attributes on decorated classes:
 - ref_fields: Minimal fields for embedded/referenced documents
@@ -30,7 +29,7 @@ import functools
 import typing
 from collections.abc import Callable, Iterable
 from datetime import datetime
-from typing import Any, Literal, NamedTuple, TypedDict, TypeVar, Unpack, overload
+from typing import Any, Literal, TypedDict, TypeVar, Unpack, overload
 
 import flask_restx.fields as restx_fields
 import mongoengine
@@ -99,96 +98,10 @@ DEFAULT_GENERIC_KEY = "class"
 classes_by_parents = {}
 
 
-class GenericSlot(NamedTuple):
-    label: str
-    generic_key: str
-    references: bool
-    choices: Callable[[], Iterable[type]]
-
-
-generic_slots: list[GenericSlot] = []
-
-
-def api_class_name(cls: type) -> str:
-    """The name of `cls` under the key of a generic field: its `api_name`, else its class name."""
-    return cls.__dict__.get("__api_class_name__", cls.__name__)
-
-
 def resolve_choices(choices: Iterable) -> list[type]:
     from udata.mongo.engine import db
 
     return [db.resolve_model(c) if isinstance(c, str) else c for c in choices]
-
-
-def classes_by_api_name(
-    classes: Iterable[type], generic_key: str, field: str, references: bool = False
-) -> dict[str, type]:
-    """Map the choices of a generic field by the name the API gives them under `generic_key`.
-
-    :raises ValueError: two choices share a name, or a choice has an `api_name` where the
-        class name is what is read and written (`_cls` key, references).
-    """
-    by_name: dict[str, type] = {}
-    for cls in classes:
-        name = api_class_name(cls)
-        if references and name != cls.__name__:
-            raise ValueError(
-                f"`{field}` is a reference, read and written by class name: "
-                f"`{cls.__name__}` cannot have the api_name `{name}`"
-            )
-        if generic_key == "_cls" and name != cls.__name__:
-            raise ValueError(
-                f"`{field}` discriminates on `_cls`, which MongoDB stores as the class name: "
-                f"`{cls.__name__}` cannot have the api_name `{name}`"
-            )
-        if name in by_name and by_name[name] is not cls:
-            raise ValueError(
-                f"`{field}` has two choices named `{name}`: "
-                f"`{by_name[name].__name__}` and `{cls.__name__}`"
-            )
-        by_name[name] = cls
-    return by_name
-
-
-def generic_slot(label: str, field, info: dict) -> GenericSlot | None:
-    """The current choices of `field` if it is generic, as known at this point of the imports."""
-    from udata.mongo.engine import db
-
-    generic_key = info.get("generic_key", DEFAULT_GENERIC_KEY)
-    inner = field.field if isinstance(field, mongo_fields.ListField) else field
-    if isinstance(
-        inner, mongo_fields.GenericEmbeddedDocumentField | mongo_fields.GenericReferenceField
-    ):
-        if not inner.choices:
-            return None
-
-        def known_choices():
-            for choice in inner.choices:
-                if not isinstance(choice, str):
-                    yield choice
-                    continue
-                try:
-                    yield db.resolve_model(choice)
-                except ValueError:
-                    # Declared further down the imports: checked when it is decorated.
-                    continue
-
-        references = isinstance(inner, mongo_fields.GenericReferenceField)
-        return GenericSlot(label, generic_key, references, known_choices)
-    if info.get("generic") and isinstance(inner, mongo_fields.EmbeddedDocumentField):
-        parent = inner.document_type_obj
-        return GenericSlot(label, generic_key, False, lambda: classes_by_parents.get(parent, set()))
-    return None
-
-
-def check_generic_slots(cls: type, new_slots: list[GenericSlot]) -> None:
-    """Validate the generic fields `cls` declares or is a choice of, now that `cls` is known."""
-    for slot in new_slots:
-        classes_by_api_name(slot.choices(), slot.generic_key, slot.label, slot.references)
-    for slot in generic_slots:
-        classes = list(slot.choices())
-        if cls in classes:
-            classes_by_api_name(classes, slot.generic_key, slot.label, slot.references)
 
 
 class GenericField(restx_fields.Raw):
@@ -214,22 +127,9 @@ class GenericField(restx_fields.Raw):
 
     def format(self, value):
         # Value is one of the generic object
-        name = api_class_name(value.__class__)
-        data = marshal(value, self.fields_by_type[name])
-        data[self.generic_key] = name
+        data = marshal(value, self.fields_by_type[value.__class__.__name__])
+        data[self.generic_key] = value.__class__.__name__
         return data
-
-
-class GenericName(restx_fields.String):
-    """An `api_name` documented under `class`: `patch()` reads the class from it, never sets it."""
-
-    def __init__(self, name: str):
-        super().__init__(
-            attribute=lambda _: name,
-            required=True,
-            enum=[name],
-            description="The type of the object",
-        )
 
 
 class PrefetchingList(restx_fields.List):
@@ -311,13 +211,8 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         # lazily, on first marshalling. Each choice is converted as its own plain field,
         # e.g. `ReferenceField(Organization)` instead of the generic one.
         return {
-            name: convert_db_to_field(f"{key}.{cls.__name__}", wrapper(cls), info)
-            for name, cls in classes_by_api_name(
-                resolve_choices(field.choices),
-                info.get("generic_key", DEFAULT_GENERIC_KEY),
-                key,
-                references=isinstance(field, mongo_fields.GenericReferenceField),
-            ).items()
+            cls.__name__: convert_db_to_field(f"{key}.{cls.__name__}", wrapper(cls), info)
+            for cls in resolve_choices(field.choices)
         }
 
     if info.get("convert_to"):
@@ -425,18 +320,14 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
 
             def generic_fields():
                 return {
-                    name: convert_db_to_field(
+                    cls.__name__: convert_db_to_field(
                         f"{key}.{cls.__name__}",
                         # Instead of having EmbeddedDocumentField(Bloc) we'll create fields for each
                         # of the subclasses with EmbeddedDocumentField(DatasetBloc), EmbeddedDocumentField(DataserviceBloc)…
                         mongoengine.fields.EmbeddedDocumentField(cls),
                         nested_info,
                     )
-                    for name, cls in classes_by_api_name(
-                        classes_by_parents.get(parent, set()),
-                        info.get("generic_key", DEFAULT_GENERIC_KEY),
-                        key,
-                    ).items()
+                    for cls in classes_by_parents.get(parent, set())
                 }
 
             field_read = GenericField(lambda: {k: v[0].model for k, v in generic_fields().items()})
@@ -674,15 +565,8 @@ def generate_fields(**kwargs) -> Callable:
     """
 
     def wrapper(cls) -> Callable:
-        # Not a restx model option: taken out before `kwargs` reaches `api.model`.
-        if (api_name := kwargs.pop("api_name", None)) is not None:
-            cls.__api_class_name__ = api_name
         read_fields: dict = {}
         write_fields: dict = {}
-        if api_name is not None:
-            read_fields[DEFAULT_GENERIC_KEY] = write_fields[DEFAULT_GENERIC_KEY] = GenericName(
-                api_name
-            )
         ref_fields: dict = {}
         api_key_to_attribute: dict[str, str] = {}
         sortables: list = kwargs.get("additional_sorts", [])
@@ -696,11 +580,8 @@ def generate_fields(**kwargs) -> Callable:
             read_fields["id"] = restx_fields.String(required=True, readonly=True)
 
         save_class_by_parents(cls)
-        new_slots: list[GenericSlot] = []
 
         for key, field, info in get_fields(cls):
-            if (slot := generic_slot(f"{cls.__name__}.{key}", field, info)) is not None:
-                new_slots.append(slot)
             sortable_key: bool = info.get("sortable", False)
             if sortable_key:
                 sortables.append(
@@ -777,15 +658,6 @@ def generate_fields(**kwargs) -> Callable:
 
             if read and info.get("show_as_ref", False):
                 ref_fields[api_key] = read
-
-        try:
-            check_generic_slots(cls, new_slots)
-        except ValueError:
-            # Left registered, the refused class would fail every later check of its parent.
-            for parent in cls.__bases__:
-                classes_by_parents.get(parent, set()).discard(cls)
-            raise
-        generic_slots.extend(new_slots)
 
         # The goal of this loop is to fetch all functions (getters) of the class
         # If a function has an `__additional_field_info__` attribute it means
@@ -1201,7 +1073,7 @@ def patch(obj: _T, request) -> _T:
 
     for api_key, value in data.items():
         field = obj.__write_fields__.get(api_key)
-        if field is not None and not field.readonly and not isinstance(field, GenericName):
+        if field is not None and not field.readonly:
             key = api_key_to_attribute.get(api_key, api_key)
             model_attribute = getattr(obj.__class__, key)
             info = getattr(model_attribute, "__additional_field_info__", {})
@@ -1262,7 +1134,7 @@ def patch(obj: _T, request) -> _T:
                     value["id"],
                     document_type=document_type,
                 )
-            elif value and isinstance(
+            elif value is not None and isinstance(
                 model_attribute,
                 mongoengine.fields.GenericEmbeddedDocumentField,
             ):
@@ -1399,7 +1271,7 @@ def resolve_generic_class(value, generic_key: str, allowed_classes: Iterable, fi
     The name comes from the client: it must be one of the classes the field accepts,
     not any class registered with `generate_fields`.
     """
-    allowed = classes_by_api_name(resolve_choices(allowed_classes), generic_key, field)
+    allowed = {cls.__name__: cls for cls in resolve_choices(allowed_classes)}
     name = value.get(generic_key)
     if not isinstance(name, str):
         raise FieldValidationError(

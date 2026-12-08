@@ -19,7 +19,7 @@ from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import AssistantDeps, register_tools
 from udata.core.visualizations import models as chart_models
 from udata.core.visualizations.constants import MAX_CHART_SERIES
-from udata.core.visualizations.factories import ChartContentFactory, VisualizationFactory
+from udata.core.visualizations.factories import ChartFactory, VisualizationFactory
 from udata.core.visualizations.models import VISUALIZATION_TYPES
 from udata.tests import PytestOnlyTestCase
 from udata.tests.api import PytestOnlyAPITestCase
@@ -27,11 +27,11 @@ from udata.tests.assistant import make_chart_input
 
 # The assistant model written for each document a visualization content is made of.
 MODEL_OF_DOCUMENT = {
-    chart_models.ChartContent: charts.ChartContentOutput,
+    chart_models.Chart: charts.ChartContentOutput,
     chart_models.XAxis: charts.XAxis,
     chart_models.YAxis: charts.YAxis,
     chart_models.DataSeries: charts.DataSeries,
-    chart_models.IndicatorContent: indicators.IndicatorContentOutput,
+    chart_models.Indicator: indicators.IndicatorContentOutput,
     chart_models.Filter: data_query.Filter,
     chart_models.AndFilters: data_query.AndFilters,
     chart_models.OrFilters: data_query.OrFilters,
@@ -173,7 +173,7 @@ class ToolOutputsRoundTripThroughTheAPITest(PytestOnlyAPITestCase):
         assert (response.json["title"], response.json["content"]) == ("Neuf", content)
 
     def test_the_api_content_reads_back_into_the_output_model(self):
-        content = ChartContentFactory(
+        content = ChartFactory(
             series__0__filters=chart_models.AndFilters(
                 filters=[chart_models.Filter(column="dep", condition="exact", value="75")]
             )
