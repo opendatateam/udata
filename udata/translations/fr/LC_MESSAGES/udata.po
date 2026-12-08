@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-07 14:35+0000\n"
+"POT-Creation-Date: 2026-12-08 14:29+0000\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -356,13 +356,13 @@ msgstr "Souhaitez-vous générer des données d'exemple ?"
 msgid "Your udata instance is ready!"
 msgstr "Votre instance udata est prête !"
 
-#: udata/core/checks.py:42 udata/core/dataset/forms.py:110
-#: udata/core/dataset/models.py:497
+#: udata/core/checks.py:25 udata/core/dataset/forms.py:110
+#: udata/core/dataset/models.py:496
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr "Impossible de modifier %(field)s après la création"
 
-#: udata/core/checks.py:52
+#: udata/core/checks.py:35
 msgid "Invalid email address"
 msgstr "Adresse e-mail invalide"
 
@@ -716,12 +716,12 @@ msgstr "API servant des jeux de données de haute valeur"
 msgid "dataservice"
 msgstr "API"
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:850
+#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:856
 #: udata/mongo/datetime_fields.py:62
 msgid "Creation date"
 msgstr "Date de création"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:856
+#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:862
 #: udata/mongo/datetime_fields.py:69
 msgid "Last modification date"
 msgstr "Date de dernière modification"
@@ -754,20 +754,20 @@ msgstr "a mis à jour une ressource"
 msgid "removed a resource from a dataset"
 msgstr "a supprimé une ressource d'un jeu de données"
 
-#: udata/core/dataset/api.py:367
+#: udata/core/dataset/api.py:365
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr "Recherche de jeux de données : {q}"
 
-#: udata/core/dataset/api.py:369
+#: udata/core/dataset/api.py:367
 msgid "Filtered datasets"
 msgstr "Jeux de données filtrés"
 
-#: udata/core/dataset/api.py:371
+#: udata/core/dataset/api.py:369
 msgid "Latest datasets"
 msgstr "Derniers jeux de données"
 
-#: udata/core/dataset/api.py:601 udata/core/dataset/forms.py:106
+#: udata/core/dataset/api.py:604 udata/core/dataset/forms.py:106
 msgid "Only remote resources can be created without an upload"
 msgstr "Seules les ressources distantes peuvent être créées sans fichier uploadé"
 
@@ -1163,31 +1163,35 @@ msgstr ""
 "La version \"{version}\" n'est pas une valeur autorisée pour le schéma "
 "\"{name}\". Versions autorisées : {values}"
 
-#: udata/core/dataset/models.py:682 udata/core/dataset/rdf.py:794
+#: udata/core/dataset/models.py:505
+msgid "This field is required"
+msgstr "Ce champ est requis"
+
+#: udata/core/dataset/models.py:688 udata/core/dataset/rdf.py:794
 #: udata/tests/dataset/test_dataset_rdf.py:1109
 #: udata/tests/dataset/test_dataset_rdf.py:1122
 msgid "Nameless resource"
 msgstr "Ressource sans nom"
 
-#: udata/core/dataset/models.py:801
+#: udata/core/dataset/models.py:807
 msgid "Future date of update"
 msgstr "Future date de mise à jour"
 
-#: udata/core/dataset/models.py:864
+#: udata/core/dataset/models.py:870
 msgid "Last update of the dataset resources"
 msgstr "Dernière mise à jour des ressources de ce jeu de données"
 
-#: udata/core/dataset/models.py:930
+#: udata/core/dataset/models.py:936
 msgid "dataset"
 msgstr "jeu de données"
 
-#: udata/core/dataset/models.py:994
+#: udata/core/dataset/models.py:1000
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 "Un jeu de données avec un DOI ne peut pas être supprimé, il peut "
 "seulement être archivé"
 
-#: udata/core/dataset/models.py:999
+#: udata/core/dataset/models.py:1005
 msgid "A dataset with a DOI cannot be made private"
 msgstr "Un jeu de données avec un DOI ne peut pas être rendu privé"
 
