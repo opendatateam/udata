@@ -583,6 +583,51 @@ Provider models offered to the user in the assistant, listed by `GET /api/1/assi
 
 A conversation keeps the model it started with, by its `name`: reordering the list changes the default model of new conversations only. A conversation whose model is renamed or removed can no longer continue: the chat endpoint answers `409` and the user starts a new one.
 
+### Assistant quotas
+
+Before a turn starts, the chat endpoint can refuse it with a `429`: too many responses in progress for the user, too many turns today for the user, or the provider's global budget spent. The response is JSON, `{"code": ..., "message": ..., "retry_after": <seconds>}`, with the same delay in the `Retry-After` header, and comes before any stream. A turn already running is never cut.
+
+The counters are keys of the cache (`CACHE_TYPE`, Redis in production), under `assistant-quotas:` after `CACHE_KEY_PREFIX`, and are shared by every worker; `udata cache flush` resets them. The quotas need a Redis cache: with a `NullCache`, they are inactive. When the cache fails, the turn goes through once the cache's Redis client gives up, and the error is logged. Each call to a dead cache costs the client's connection timeout, which `CACHE_OPTIONS` sets.
+
+### AI_MAX_CONCURRENT_TURNS_PER_USER
+
+**default**: `None`
+
+Responses a user may have in progress at once. A response frees its place when it ends. A worker killed mid-response leaves its place taken until the user's counter expires, three minutes at most. Over the limit, the code is `concurrent_turns` and `Retry-After` is 10 seconds. Production value: `2`.
+
+### AI_MAX_TURNS_PER_USER_PER_DAY
+
+**default**: `None`
+
+Turns a user may start per UTC day. A refused question does not count; a turn that fails at the provider does. Over the limit, the code is `user_daily_limit` and `Retry-After` lasts until midnight UTC. Production value: `50`.
+
+### AI_GLOBAL_REQUESTS_PER_MINUTE
+
+**default**: `None`
+
+### AI_GLOBAL_REQUESTS_PER_DAY
+
+**default**: `None`
+
+### AI_GLOBAL_TOKENS_PER_MINUTE
+
+**default**: `None`
+
+### AI_GLOBAL_TOKENS_PER_DAY
+
+**default**: `None`
+
+The global budget of the site, in the units the provider limits. Every request to the model counts, up to seven per turn, and the input and output tokens of each request are added when it ends. The budget is checked when a turn is admitted only: turns admitted together just under a maximum can go over it, and the provider's own `429` is then handled as without quotas. Once a counter reaches its maximum, the code is `global_budget` and `Retry-After` lasts until the end of the minute or of the UTC day reached.
+
+Set them to about 80% of the provider's tier, a margin for the other uses of the API key and for the requests cut mid-stream, whose tokens are not known. Albert's tiers:
+
+| Albert tier | Requests per minute | Requests per day | Tokens per minute | Tokens per day |
+|---|---|---|---|---|
+| Experimentation | 10 | 1,000 | 128,000 | 1,280,000 |
+| Limited production | 50 | 5,000 | 246,000 | unlimited |
+
+Production values (Limited production): `40`, `4000`, `196000` and `None`.
+
 ### TABULAR_API_URL
 
 **default**: `None`
