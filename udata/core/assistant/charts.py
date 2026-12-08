@@ -88,11 +88,18 @@ class CreateChartInput(BaseModel):
     content: ChartContentInput
 
 
+class YAxisUpdate(YAxis):
+    # A null from the model is no change, rather than a validation error that costs a retry.
+    unit_position: UnitPosition | None = Field(
+        None, description="Whether the unit is written before or after the value"
+    )
+
+
 class ContentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: ChartType | None = Field(None, description="Type of every series of the chart")
-    y_axis: YAxis | None = None
+    y_axis: YAxisUpdate | None = None
 
 
 class UpdateChartInput(BaseModel):
@@ -238,7 +245,8 @@ class ChartChanges(_Changes):
 def to_update_output(patch: UpdateChartInput) -> ChartChanges | None:
     """The changed fields as a visualization, None without any change.
 
-    A null outside the Y axis means "leave unchanged": the field is left out.
+    A null outside the Y axis, or for its unit position, means "leave unchanged": the field
+    is left out.
     """
     changes = {
         name: getattr(patch, name)
@@ -249,8 +257,14 @@ def to_update_output(patch: UpdateChartInput) -> ChartChanges | None:
     content_changes = {}
     if content.type is not None:
         content_changes["type"] = content.type
-    if content.y_axis is not None and content.y_axis.model_fields_set:
-        content_changes["y_axis"] = content.y_axis
+    if content.y_axis is not None:
+        given = content.y_axis.model_fields_set
+        if content.y_axis.unit_position is None:
+            given = given - {"unit_position"}
+        if given:
+            content_changes["y_axis"] = YAxis(
+                **{name: getattr(content.y_axis, name) for name in given}
+            )
     if not changes and not content_changes:
         return None
     return ChartChanges(**changes, content=ChartContentChanges(cls=CHART_CLASS, **content_changes))

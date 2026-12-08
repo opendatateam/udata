@@ -14,6 +14,11 @@ from udata.tests.api import PytestOnlyDBTestCase
 from udata.tests.helpers import create_test_image
 
 
+class VisualizationVerboseNameTest(PytestOnlyDBTestCase):
+    def test_the_verbose_name_of_a_visualization_is_visualization(self):
+        assert str(VisualizationFactory().verbose_name) == "visualization"
+
+
 class VisualizationAuditTest(PytestOnlyDBTestCase):
     def test_creating_a_visualization_emits_on_create(self):
         received = []

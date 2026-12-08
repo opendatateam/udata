@@ -504,7 +504,7 @@ chat_fields = api.model(
             description="The Vercel AI UI messages; only the user's new turn is read",
         ),
         "resource_id": fields.String(description="The UUID of the resource the user explores"),
-        "visualization": fields.Raw(description="The current state of the user's chart"),
+        "visualization": fields.Raw(description="The current state of the user's visualization"),
         "model": fields.String(
             description=(
                 "The `id` of a model listed by `/assistant/models/`. Absent, the conversation's"

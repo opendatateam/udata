@@ -1486,7 +1486,7 @@
             "y_axis": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/YAxis"
+                  "$ref": "#/$defs/YAxisUpdate"
                 },
                 {
                   "type": "null"
@@ -1498,7 +1498,7 @@
           "title": "ContentUpdate",
           "type": "object"
         },
-        "YAxis": {
+        "YAxisUpdate": {
           "properties": {
             "label": {
               "anyOf": [
@@ -1549,16 +1549,23 @@
               "description": "Unit of the values"
             },
             "unit_position": {
-              "default": "suffix",
-              "description": "Whether the unit is written before or after the value",
-              "enum": [
-                "prefix",
-                "suffix"
+              "anyOf": [
+                {
+                  "enum": [
+                    "prefix",
+                    "suffix"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "type": "string"
+              "default": null,
+              "description": "Whether the unit is written before or after the value"
             }
           },
-          "title": "YAxis",
+          "title": "YAxisUpdate",
           "type": "object"
         }
       },

@@ -541,8 +541,20 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
     @pytest.mark.parametrize(
         "visualization", [{"content": "Indicator"}, {"content": {"class": ["Indicator"]}}, {}]
     )
-    def test_chat_reads_no_type_from_a_malformed_visualization_context(self, mocker, visualization):
+    def test_chat_reads_no_chart_from_a_malformed_visualization_context(
+        self, mocker, visualization
+    ):
         self.login()
+
+        outputs = self._chat_calling(
+            mocker, "update_chart", {"patch": {"title": "Neuf"}}, visualization=visualization
+        )
+
+        assert outputs == [{"status": "error", "errors": [NO_CHART_TO_UPDATE]}]
+
+    def test_chat_updates_the_chart_of_the_visualization_context(self, mocker):
+        self.login()
+        visualization = {"exists": True, "content": {"class": "Chart"}}
 
         outputs = self._chat_calling(
             mocker, "update_chart", {"patch": {"title": "Neuf"}}, visualization=visualization

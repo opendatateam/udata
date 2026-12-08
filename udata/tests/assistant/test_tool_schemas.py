@@ -154,7 +154,7 @@ class ToolOutputsRoundTripThroughTheAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 201, response.json
         assert {key: response.json[key] for key in output} == output
 
-    def test_the_api_accepts_a_chart_with_the_changes_of_update_chart(self):
+    def test_the_api_accepts_the_changes_of_update_chart_once_merged_into_the_current_chart(self):
         owner = self.login()
         url = url_for("api.visualization", visualization=VisualizationFactory(owner=owner))
         y_axis = {"min": 1, "max": 2, "label": "Doses", "unit": "%", "unit_position": "prefix"}
