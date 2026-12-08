@@ -667,6 +667,15 @@ class UploadMixin:
             metadata = None
         if not isinstance(metadata, dict):
             api.abort(400, errors={"metadata": "expecting a JSON object"})
+        # The form would refuse it too, as a change of filetype: wrong for a creation,
+        # and for a remote resource the upload is precisely turning into a hosted file.
+        if metadata.get("filetype", "file") != "file":
+            api.abort(
+                400,
+                errors={
+                    "filetype": "An upload always makes a hosted file: filetype can only be 'file'"
+                },
+            )
         return metadata
 
     def validate_metadata(self, form_cls, obj, metadata: dict) -> BaseResourceForm:

@@ -2966,6 +2966,29 @@ class DatasetResourceAPITest(APITestCase):
         assert self.dataset.resources == []
         assert list(storages.resources.list_files()) == []
 
+    def test_upload_with_metadata_of_a_remote_resource(self):
+        """An upload says it makes a hosted file, before storing anything"""
+        remote = ResourceFactory(filetype="remote")
+        self.dataset.add_resource(remote)
+        for url in (
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(remote.id)),
+        ):
+            with patch.object(api_module, "handle_upload") as store_upload:
+                response = self.post(
+                    url,
+                    {
+                        "file": (BytesIO(b"aaa"), "comptes.csv"),
+                        "metadata": json.dumps({"title": "Comptes 2025", "filetype": "remote"}),
+                    },
+                    json=False,
+                )
+            self.assert400(response)
+            assert response.json["errors"] == {
+                "filetype": "An upload always makes a hosted file: filetype can only be 'file'"
+            }
+            store_upload.assert_not_called()
+
     def test_create_with_file_and_metadata_without_title(self):
         """The file name stays the title of a new resource when the metadata give none"""
         response = self.post(
