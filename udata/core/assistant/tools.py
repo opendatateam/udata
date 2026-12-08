@@ -484,7 +484,7 @@ def register_tools(agent: Agent) -> None:
             output.more_groups = has_more_rows(result)
         return output
 
-    @agent.tool(description=CREATE_CHART_DESCRIPTION)
+    @agent.tool(description=CREATE_CHART_DESCRIPTION, sequential=True)
     def create_chart(
         ctx: RunContext[AssistantDeps], config: CreateChartInput
     ) -> ChartToolOutput | ToolError:
@@ -505,7 +505,7 @@ def register_tools(agent: Agent) -> None:
             visualization=to_chart_output(config, str(resource_id)), more_groups=more_groups
         )
 
-    @agent.tool(description=CREATE_INDICATOR_DESCRIPTION)
+    @agent.tool(description=CREATE_INDICATOR_DESCRIPTION, sequential=True)
     def create_indicator(
         ctx: RunContext[AssistantDeps], config: CreateIndicatorInput
     ) -> IndicatorToolOutput | ToolError:
@@ -526,7 +526,7 @@ def register_tools(agent: Agent) -> None:
             visualization=to_indicator_output(config, str(resource_id)), value=value
         )
 
-    @agent.tool
+    @agent.tool(sequential=True)
     def update_chart(
         ctx: RunContext[AssistantDeps], patch: UpdateChartInput
     ) -> UpdateToolOutput | ToolError:
