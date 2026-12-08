@@ -77,11 +77,23 @@ suggest_parser.add_argument(
 )
 
 
+# What the card of the selector shows, and what the bloc built from it draws
+VISUALIZATION_SUGGESTION_MASK = (
+    "{id,title,description,content,image,owner,organization,last_modified,metrics,"
+    "private,deleted_at}"
+)
+visualization_suggestion_fields = api.model(
+    "Visualization (suggestion)",
+    dict(Visualization.__read_fields__),
+    mask=VISUALIZATION_SUGGESTION_MASK,
+)
+
+
 @ns.route("/suggest/", endpoint="suggest_visualizations")
 class VisualizationsSuggestAPI(API):
     @api.doc("suggest_visualizations")
     @api.expect(suggest_parser)
-    @api.marshal_list_with(Visualization.__read_fields__)
+    @api.marshal_list_with(visualization_suggestion_fields)
     def get(self):
         """Public visualizations whose title holds the query, to show them in a page"""
         args = suggest_parser.parse_args()

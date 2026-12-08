@@ -52,6 +52,10 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 200
         assert [visualization["id"] for visualization in response.json] == [str(matching.id)]
         assert response.json[0]["content"]["class"] == "Chart"
+        # What the card of the selector and the bloc read, not the rest of the visualization
+        assert "owner" in response.json[0]
+        for unread in ("extras", "permissions", "created_at", "slug"):
+            assert unread not in response.json[0]
 
     def test_visualization_api_suggest_only_public(self):
         """A suggestion goes in a public page: never a private or deleted one, even to an admin"""
