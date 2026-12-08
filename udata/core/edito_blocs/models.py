@@ -15,7 +15,7 @@ from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import get_dataset_by_resource_id
 from udata.core.edito_blocs.base import Bloc, SizedMixin
 from udata.core.reuse.models import Reuse
-from udata.core.visualizations.models import Visualization
+from udata.core.visualizations.models import Chart, Visualization
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.uuid_fields import AutoUUIDField
 
@@ -31,9 +31,8 @@ dataservice_card_fields = api.model(
     "Dataservice (card)", dict(Dataservice.__read_fields__), mask=DATASERVICE_CARD_MASK
 )
 
-# Not a card: what draws the visualization in the page, its status for the badge, and its
-# owner, named as on the cards since the page shows the content of a third party
-VISUALIZATION_BLOC_MASK = "{id,title,description,content,owner,organization,private,deleted_at}"
+# Not a card: what draws the visualization in the page, and its status for the badge
+VISUALIZATION_BLOC_MASK = "{id,title,description,content,private,deleted_at}"
 visualization_bloc_fields = api.model(
     "Visualization (bloc)", dict(Visualization.__read_fields__), mask=VISUALIZATION_BLOC_MASK
 )
@@ -65,12 +64,26 @@ class DataserviceBloc(SizedMixin, Bloc):
 
 @generate_fields()
 class VisualizationBloc(SizedMixin, Bloc):
-    """A chart or a key figure, drawn in the page: served with what draws it."""
+    """A chart or a key figure, drawn in the page: served with what draws it, and with the
+    dataset its data comes from, which the page names as its source."""
 
     visualization = field(
         ReferenceField("Visualization", required=True),
         nested_fields=visualization_bloc_fields,
     )
+
+    @property
+    @field(nested_fields=dataset_card_fields, readonly=True, allow_null=True)
+    def source_dataset(self):
+        content = self.visualization.content
+        # A chart may draw several resources: the first one is its source
+        if isinstance(content, Chart):
+            resource_id = content.series[0].resource_id if content.series else None
+        else:
+            resource_id = content.resource_id
+        if not resource_id:
+            return None
+        return get_dataset_by_resource_id(resource_id, exclude_resources=True)
 
 
 @generate_fields()
