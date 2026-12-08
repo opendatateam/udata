@@ -10,7 +10,7 @@ import requests
 from blinker import signal
 from flask import current_app, url_for
 from flask_babel import LazyString
-from mongoengine import NULLIFY, PULL, EmbeddedDocument, Q
+from mongoengine import CASCADE, NULLIFY, PULL, EmbeddedDocument, Q
 from mongoengine import ValidationError as MongoEngineValidationError
 from mongoengine.fields import (
     BooleanField,
@@ -1513,13 +1513,6 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     only_creation(value, is_update=is_update, field=field, **kwargs)
 
 
-def check_dataset_given(value, field, **_kwargs):
-    # A check rather than `required=True`: deleting a dataset nullifies the reference
-    # (`NULLIFY`), and those community resources must still be saved, and edited.
-    if value is None:
-        raise FieldValidationError(_("A dataset identifier is required"), field=field)
-
-
 @generate_fields()
 class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
     """
@@ -1544,8 +1537,9 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
     )
 
     dataset = field(
-        ReferenceField(Dataset, reverse_delete_rule=NULLIFY),
-        checks=[check_dataset_given],
+        # `purge_datasets` deletes the community resources of a dataset first, with their
+        # files: the cascade only covers a dataset deleted by another path.
+        ReferenceField(Dataset, reverse_delete_rule=CASCADE, required=True),
         description="The associated dataset",
     )
 

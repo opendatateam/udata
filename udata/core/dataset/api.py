@@ -890,9 +890,6 @@ class CommunityResourcesAPI(API):
         resource = CommunityResource(type="other")
         patch(resource, resource_input(resource, api.json_payload()))
         check_created_without_upload(resource)
-        # `check_dataset_given` only runs on a `dataset` the payload carries.
-        if not resource.dataset:
-            api.abort(400, errors={"dataset": _("A dataset identifier is required")})
         if not resource.organization:
             resource.owner = current_user._get_current_object()
         resource.last_modified_internal = datetime.now(UTC)
