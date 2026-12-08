@@ -1141,12 +1141,10 @@ def patch(obj: _T, request) -> _T:
                     generic_key=info.get("generic_key", DEFAULT_GENERIC_KEY),
                     allowed_classes=model_attribute.choices or [],
                 )
-            elif value is not None and isinstance(
+            elif value and isinstance(
                 model_attribute,
                 mongoengine.fields.EmbeddedDocumentField,
             ):
-                # `{}` too is an embedded document, with only its defaults: the document
-                # validates it, rather than MongoEngine rejecting a raw dict.
                 value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,
