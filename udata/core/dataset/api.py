@@ -677,7 +677,7 @@ class UploadMixin:
             api.abort(400, errors=form.errors)
         return form
 
-    def handle_upload(self, dataset, resource_id, metadata: dict | None):
+    def handle_upload(self, dataset, resource_id):
         # The resource id keeps apart two uploads of the same file name in the same
         # dataset at the same second, which would otherwise share their key.
         prefix = "/".join(
@@ -686,10 +686,7 @@ class UploadMixin:
         infos = handle_upload(storages.resources, prefix)
         if "html" in infos["mime"]:
             api.abort(415, "Incorrect file content type: HTML")
-        # The file name only stands in for a title when no metadata come with the file:
-        # written then restored by them, the title would be recorded as changed.
-        if metadata is None:
-            infos["title"] = os.path.basename(infos["filename"])
+        infos["title"] = os.path.basename(infos["filename"])
         infos["checksum"] = Checksum(type=CHECKSUM_TYPE, value=infos.pop(CHECKSUM_TYPE))
         infos["filesize"] = infos.pop("size")
         # Uploading onto a remote resource is how it becomes a hosted file: the
@@ -714,7 +711,7 @@ class UploadNewDatasetResource(UploadMixin, API):
         dataset.permissions["edit_resources"].test()
         metadata = self.parse_metadata()
         resource_id = uuid4()
-        infos = self.handle_upload(dataset, resource_id, metadata)
+        infos = self.handle_upload(dataset, resource_id)
         resource = Resource(id=resource_id, **infos)
         if metadata is not None:
             form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
@@ -737,7 +734,7 @@ class UploadNewCommunityResources(UploadMixin, API):
         """Upload a new community resource"""
         metadata = self.parse_metadata()
         community_resource_id = uuid4()
-        infos = self.handle_upload(dataset, community_resource_id, metadata)
+        infos = self.handle_upload(dataset, community_resource_id)
         infos["owner"] = current_user._get_current_object()
         infos["dataset"] = dataset
         community_resource = CommunityResource(id=community_resource_id, **infos)
@@ -778,7 +775,11 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         metadata = self.parse_metadata()
         fs_filename_to_remove = resource.fs_filename
-        infos = self.handle_upload(dataset, resource.id, metadata)
+        infos = self.handle_upload(dataset, resource.id)
+        if metadata is not None:
+            # Re-uploading with metadata keeps the current title unless they change it:
+            # written then restored, it would be recorded as changed in the activity.
+            del infos["title"]
         for k, v in infos.items():
             resource[k] = v
         if metadata is not None:
@@ -810,7 +811,10 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
         community.permissions["edit"].test()
         metadata = self.parse_metadata()
         fs_filename_to_remove = community.fs_filename
-        infos = self.handle_upload(community.dataset, community.id, metadata)
+        infos = self.handle_upload(community.dataset, community.id)
+        if metadata is not None:
+            # Re-uploading with metadata keeps the current title unless they change it.
+            del infos["title"]
         for k, v in infos.items():
             community[k] = v
         if metadata is not None:

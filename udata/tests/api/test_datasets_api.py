@@ -2963,6 +2963,23 @@ class DatasetResourceAPITest(APITestCase):
         assert self.dataset.resources == []
         assert list(storages.resources.list_files()) == []
 
+    def test_create_with_file_and_metadata_without_title(self):
+        """The file name stays the title of a new resource when the metadata give none"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"description": "Les comptes"}),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.title == "comptes.csv"
+        assert resource.description == "Les comptes"
+
     def test_create_with_file_and_metadata_not_a_json_object(self):
         for metadata in ("not json", json.dumps(["title"])):
             response = self.post(
@@ -3794,6 +3811,20 @@ class CommunityResourceAPITest(APITestCase):
         assert community_resource.organization == org
         assert community_resource.owner is None
         assert community_resource.url.endswith("comptes.csv")
+
+    def test_community_resource_upload_with_metadata_without_title(self):
+        self.login()
+        dataset = DatasetFactory()
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"description": "Les comptes"}),
+            },
+            json=False,
+        )
+        self.assert201(response)
+        assert CommunityResource.objects.get().title == "comptes.csv"
 
     def test_community_resource_upload_with_metadata_for_a_foreign_organization(self):
         self.login()
