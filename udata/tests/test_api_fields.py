@@ -23,7 +23,14 @@ from mongoengine.fields import (
 from werkzeug.exceptions import BadRequest
 
 from udata.api import api
-from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
+from udata.api_fields import (
+    convert_db_to_field,
+    field,
+    generate_fields,
+    patch,
+    patch_and_save,
+    required_if,
+)
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import License
 from udata.core.organization import constants as org_constants
@@ -1001,6 +1008,17 @@ class ListAttributeFieldTest(PytestOnlyDBTestCase):
         with app.test_request_context("/"):
             things = marshal(obj, FakeWithUntypedList.__read_fields__)["things"]
         assert things == ["a string", 42, {"a-key": "a-value"}]
+
+
+class ListMaxItemsTest:
+    def test_a_capped_list_documents_its_cap_as_max_items(self) -> None:
+        read, write = convert_db_to_field("tags", ListField(StringField(), max_length=3), {})
+        assert read.__schema__["maxItems"] == write.__schema__["maxItems"] == 3
+
+    def test_an_uncapped_list_documents_no_max_items(self) -> None:
+        read, write = convert_db_to_field("tags", ListField(StringField()), {})
+        assert "maxItems" not in read.__schema__
+        assert "maxItems" not in write.__schema__
 
 
 class GenericApiNameTest(PytestOnlyDBTestCase):
