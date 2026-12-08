@@ -31,8 +31,9 @@ dataservice_card_fields = api.model(
     "Dataservice (card)", dict(Dataservice.__read_fields__), mask=DATASERVICE_CARD_MASK
 )
 
-# Not a card: what draws the visualization in the page, and its status for the badge
-VISUALIZATION_BLOC_MASK = "{id,title,description,content,private,deleted_at}"
+# Not a card: what draws the visualization in the page, its status for the badge, and its
+# owner, named as on the cards since the page shows the content of a third party
+VISUALIZATION_BLOC_MASK = "{id,title,description,content,owner,organization,private,deleted_at}"
 visualization_bloc_fields = api.model(
     "Visualization (bloc)", dict(Visualization.__read_fields__), mask=VISUALIZATION_BLOC_MASK
 )

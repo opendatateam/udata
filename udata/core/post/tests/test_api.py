@@ -1051,9 +1051,12 @@ class PostsAPITest(APITestCase):
         assert "datasets" not in dataservice_json
 
     def test_post_api_get_visualization_bloc_status(self):
-        """A visualization made private or deleted after it was placed carries its status, and
-        only what draws it"""
-        private = VisualizationFactory(private=True, extras={"source": "studio"})
+        """A visualization made private or deleted after it was placed carries its status, its
+        owner, and only what draws it"""
+        organization = OrganizationFactory()
+        private = VisualizationFactory(
+            private=True, organization=organization, extras={"source": "studio"}
+        )
         deleted = VisualizationFactory(deleted_at=datetime.now(UTC))
         post = PostFactory(
             body_type="blocs",
@@ -1075,7 +1078,9 @@ class PostsAPITest(APITestCase):
         assert (private_json["private"], private_json["deleted_at"]) == (True, None)
         assert deleted_json["deleted_at"] is not None
         assert private_json["content"]["class"] == "Chart"
-        for hidden in ("extras", "permissions", "metrics", "owner"):
+        # Content of a third party: the page names who owns it, as the cards do
+        assert private_json["organization"]["id"] == str(organization.id)
+        for hidden in ("extras", "permissions", "metrics"):
             assert hidden not in private_json
 
     def test_post_api_filter_by_kind(self):
