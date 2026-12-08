@@ -25,6 +25,7 @@ from udata.core.access_type.constants import (
     InspireLimitationCategory,
 )
 from udata.core.badges.factories import badge_factory
+from udata.core.dataset import api as api_module
 from udata.core.dataset.activities import UserAddedResourceToDataset, UserUpdatedResource
 from udata.core.dataset.constants import (
     DEFAULT_LICENSE,
@@ -3884,6 +3885,25 @@ class CommunityResourceAPITest(APITestCase):
         self.assert200(response)
         community_resource.reload()
         assert community_resource.schema is None
+
+    def test_community_resource_deleted_during_its_reupload_stays_deleted(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
+        store_upload = api_module.handle_upload
+
+        def delete_while_uploading(*args, **kwargs):
+            CommunityResource.objects(id=community_resource.id).delete()
+            return store_upload(*args, **kwargs)
+
+        with patch.object(api_module, "handle_upload", delete_while_uploading):
+            response = self.post(
+                url_for("api.upload_community_resource", community=community_resource),
+                {"file": (BytesIO(b"aaa"), "comptes.csv")},
+                json=False,
+            )
+
+        self.assert404(response)
+        assert CommunityResource.objects.count() == 0
 
     def test_community_resource_reupload_with_metadata(self):
         user = self.login()

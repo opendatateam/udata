@@ -825,7 +825,13 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
             if not community.organization and not community.owner:
                 community.owner = current_user._get_current_object()
         community.last_modified_internal = datetime.now(UTC)
-        community.save()
+        try:
+            # Without a condition, save() upserts: a community resource deleted during
+            # its upload would come back as a document holding only the new file.
+            community.save(save_condition={"id": community.id})
+        except mongoengine.errors.SaveConditionError:
+            storages.resources.delete(community.fs_filename)
+            api.abort(404, "Community resource does not exist")
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
         return community
