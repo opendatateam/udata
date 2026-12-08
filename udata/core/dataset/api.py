@@ -17,6 +17,7 @@ These changes might lead to backward compatibility breakage meaning:
 - admin changes
 """
 
+import json
 import logging
 import os
 from datetime import UTC, datetime
@@ -75,6 +76,7 @@ from .exceptions import (
     SchemasCatalogNotFoundException,
 )
 from .forms import (
+    BaseResourceForm,
     CommunityResourceForm,
     DatasetForm,
     ResourceFormWithoutId,
@@ -623,8 +625,59 @@ class ResourcesAPI(API):
         return dataset.resources, 200
 
 
+resource_upload_parser = upload_parser.copy()
+resource_upload_parser.add_argument(
+    "metadata",
+    type=str,
+    location="form",
+    help="The resource fields as a JSON object, as the resource update takes them, saved "
+    "with the file in the same request. A chunked upload sends them with the request "
+    "assembling the parts. The fields describing the file (url, checksum, filesize, mime, "
+    "format) are computed from it and cannot be set.",
+)
+
+
+def populate_resource(form: BaseResourceForm, resource: Resource, body: dict) -> None:
+    form.populate_obj(resource)
+    # populate_obj is bugged when sending a None value we want to remove the existing
+    # value. We don't want to remove the existing value if no "schema" is sent.
+    # Will be fixed when we switch to the new API Fields.
+    if "schema" in body and form._fields.get("schema").data is None:
+        resource.schema = None
+    if (
+        resource.filetype != "file"
+        and "checksum" in body
+        and form._fields.get("checksum").data is None
+    ):
+        resource.checksum = None
+
+
 class UploadMixin:
-    def handle_upload(self, dataset, resource_id):
+    def parse_metadata(self) -> dict | None:
+        """The resource fields sent with the file, parsed before the file is stored"""
+        raw = resource_upload_parser.parse_args()["metadata"]
+        if raw is None:
+            return None
+        try:
+            metadata = json.loads(raw)
+        except ValueError:
+            metadata = None
+        if not isinstance(metadata, dict):
+            api.abort(400, errors={"metadata": "expecting a JSON object"})
+        return metadata
+
+    def validate_metadata(self, form_cls, obj, metadata: dict) -> BaseResourceForm:
+        """Validate the metadata against `obj`, which already describes the stored file.
+
+        Invalid metadata drop that file: nothing references it, `obj` is not saved.
+        """
+        form = form_cls.from_json(metadata, obj=obj, instance=obj, meta={"csrf": False})
+        if not form.validate():
+            storages.resources.delete(obj.fs_filename)
+            api.abort(400, errors=form.errors)
+        return form
+
+    def handle_upload(self, dataset, resource_id, metadata: dict | None):
         # The resource id keeps apart two uploads of the same file name in the same
         # dataset at the same second, which would otherwise share their key.
         prefix = "/".join(
@@ -633,7 +686,10 @@ class UploadMixin:
         infos = handle_upload(storages.resources, prefix)
         if "html" in infos["mime"]:
             api.abort(415, "Incorrect file content type: HTML")
-        infos["title"] = os.path.basename(infos["filename"])
+        # The file name only stands in for a title when no metadata come with the file:
+        # written then restored by them, the title would be recorded as changed.
+        if metadata is None:
+            infos["title"] = os.path.basename(infos["filename"])
         infos["checksum"] = Checksum(type=CHECKSUM_TYPE, value=infos.pop(CHECKSUM_TYPE))
         infos["filesize"] = infos.pop("size")
         # Uploading onto a remote resource is how it becomes a hosted file: the
@@ -651,14 +707,18 @@ class UploadNewDatasetResource(UploadMixin, API):
         "upload_new_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_fields, code=201)
     def post(self, dataset):
         """Upload a file for a new dataset resource"""
         dataset.permissions["edit_resources"].test()
+        metadata = self.parse_metadata()
         resource_id = uuid4()
-        infos = self.handle_upload(dataset, resource_id)
+        infos = self.handle_upload(dataset, resource_id, metadata)
         resource = Resource(id=resource_id, **infos)
+        if metadata is not None:
+            form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
+            populate_resource(form, resource, metadata)
         dataset.add_resource(resource)
         return resource, 201
 
@@ -671,15 +731,22 @@ class UploadNewCommunityResources(UploadMixin, API):
         "upload_new_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_community_fields, code=201)
     def post(self, dataset):
         """Upload a new community resource"""
+        metadata = self.parse_metadata()
         community_resource_id = uuid4()
-        infos = self.handle_upload(dataset, community_resource_id)
+        infos = self.handle_upload(dataset, community_resource_id, metadata)
         infos["owner"] = current_user._get_current_object()
         infos["dataset"] = dataset
-        community_resource = CommunityResource.objects.create(id=community_resource_id, **infos)
+        community_resource = CommunityResource(id=community_resource_id, **infos)
+        if metadata is not None:
+            form = self.validate_metadata(CommunityResourceForm, community_resource, metadata)
+            form.populate_obj(community_resource)
+            if not community_resource.organization:
+                community_resource.owner = current_user._get_current_object()
+        community_resource.save()
         return community_resource, 201
 
 
@@ -703,16 +770,21 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_fields)
     def post(self, dataset, rid):
         """Upload a file related to a given resource on a given dataset"""
         dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
+        metadata = self.parse_metadata()
         fs_filename_to_remove = resource.fs_filename
-        infos = self.handle_upload(dataset, resource.id)
+        infos = self.handle_upload(dataset, resource.id, metadata)
         for k, v in infos.items():
             resource[k] = v
+        if metadata is not None:
+            form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
+            populate_resource(form, resource, metadata)
+        resource.last_modified_internal = datetime.now(UTC)
         dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
@@ -731,15 +803,23 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
         "upload_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_community_fields)
     def post(self, community):
         """Update the file related to a given community resource"""
         community.permissions["edit"].test()
+        metadata = self.parse_metadata()
         fs_filename_to_remove = community.fs_filename
-        infos = self.handle_upload(community.dataset, community.id)
-        community.update(**infos)
-        community.reload()
+        infos = self.handle_upload(community.dataset, community.id, metadata)
+        for k, v in infos.items():
+            community[k] = v
+        if metadata is not None:
+            form = self.validate_metadata(CommunityResourceForm, community, metadata)
+            form.populate_obj(community)
+            if not community.organization and not community.owner:
+                community.owner = current_user._get_current_object()
+        community.last_modified_internal = datetime.now(UTC)
+        community.save()
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
         return community
@@ -768,27 +848,10 @@ class ResourceAPI(ResourceMixin, API):
         dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
         form = api.validate(ResourceFormWithoutId, resource)
-
-        # populate_obj populates existing resource object with the content of the form.
         # Server-computed fields (url, checksum, filesize…) of hosted resources are
         # protected from client override in BaseResourceForm.populate_obj.
-        # update_resource saves the updated resource dict to the database
-        form.populate_obj(resource)
+        populate_resource(form, resource, request.get_json())
         resource.last_modified_internal = datetime.now(UTC)
-
-        # populate_obj is bugged when sending a None value we want to remove the existing
-        # value. We don't want to remove the existing value if no "schema" is sent.
-        # Will be fixed when we switch to the new API Fields.
-        body = request.get_json()
-        if "schema" in body and form._fields.get("schema").data is None:
-            resource.schema = None
-        if (
-            resource.filetype != "file"
-            and "checksum" in body
-            and form._fields.get("checksum").data is None
-        ):
-            resource.checksum = None
-
         dataset.update_resource(resource)
         return resource
 
