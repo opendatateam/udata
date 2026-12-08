@@ -45,6 +45,7 @@ from udata.core.dataset.models import (
     HarvestResourceMetadata,
     Resource,
     ResourceMixin,
+    Schema,
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
@@ -3846,6 +3847,43 @@ class CommunityResourceAPITest(APITestCase):
         self.assert400(response)
         assert CommunityResource.objects.count() == 0
         assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_remove_schema(self):
+        """Sending a None schema removes it, by the update as by a re-upload"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, schema={"url": "https://example.org/schema.json"}
+        )
+
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"title": "Comptes 2025", "url": community_resource.url},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.schema is not None
+
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"title": "Comptes 2025", "url": community_resource.url, "schema": None},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.schema is None
+
+        community_resource.schema = Schema(url="https://example.org/schema.json")
+        community_resource.save()
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"title": "Comptes 2025", "schema": None}),
+            },
+            json=False,
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.schema is None
 
     def test_community_resource_reupload_with_metadata(self):
         user = self.login()

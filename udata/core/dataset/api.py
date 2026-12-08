@@ -637,7 +637,9 @@ resource_upload_parser.add_argument(
 )
 
 
-def populate_resource(form: BaseResourceForm, resource: Resource, body: dict) -> None:
+def populate_resource(
+    form: BaseResourceForm, resource: Resource | CommunityResource, body: dict
+) -> None:
     form.populate_obj(resource)
     # populate_obj is bugged when sending a None value we want to remove the existing
     # value. We don't want to remove the existing value if no "schema" is sent.
@@ -740,7 +742,7 @@ class UploadNewCommunityResources(UploadMixin, API):
         community_resource = CommunityResource(id=community_resource_id, **infos)
         if metadata is not None:
             form = self.validate_metadata(CommunityResourceForm, community_resource, metadata)
-            form.populate_obj(community_resource)
+            populate_resource(form, community_resource, metadata)
             if not community_resource.organization:
                 community_resource.owner = current_user._get_current_object()
         community_resource.save()
@@ -819,7 +821,7 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
             community[k] = v
         if metadata is not None:
             form = self.validate_metadata(CommunityResourceForm, community, metadata)
-            form.populate_obj(community)
+            populate_resource(form, community, metadata)
             if not community.organization and not community.owner:
                 community.owner = current_user._get_current_object()
         community.last_modified_internal = datetime.now(UTC)
@@ -966,7 +968,7 @@ class CommunityResourceAPI(API):
         form = api.validate(CommunityResourceForm, community)
         # Server-computed fields (url, checksum, filesize…) of hosted resources are
         # protected from client override in BaseResourceForm.populate_obj.
-        form.populate_obj(community)
+        populate_resource(form, community, request.get_json())
         if not community.organization and not community.owner:
             community.owner = current_user._get_current_object()
         community.last_modified_internal = datetime.now(UTC)
