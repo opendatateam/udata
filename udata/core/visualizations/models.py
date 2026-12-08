@@ -208,6 +208,11 @@ class IndicatorContent(VisualizationContent):
 
 VISUALIZATION_TYPES = {api_class_name(cls): cls for cls in (ChartContent, IndicatorContent)}
 
+CONTENT_DESCRIPTION = "What the visualization shows, given by its `class`: " + ", ".join(
+    f"`{cls.__read_fields__.name}` / `{cls.__write_fields__.name}` for `{name}`"
+    for name, cls in VISUALIZATION_TYPES.items()
+)
+
 
 def filter_by_type(base_query: VisualizationQuerySet, name: str) -> VisualizationQuerySet:
     return base_query(__raw__={"content._cls": VISUALIZATION_TYPES[name]._class_name})
@@ -255,7 +260,7 @@ class Visualization(
     content = field(
         GenericEmbeddedDocumentField(choices=list(VISUALIZATION_TYPES.values()), required=True),
         generic=True,
-        description="What the visualization shows, given by its `class`",
+        description=CONTENT_DESCRIPTION,
     )
 
     image = field(
