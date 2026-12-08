@@ -10,6 +10,7 @@ from udata.core import storages
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member
 from udata.core.user.factories import UserFactory
+from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import (
     FilterFactory,
     IndicatorContentFactory,
@@ -17,7 +18,9 @@ from udata.core.visualizations.factories import (
 )
 from udata.core.visualizations.models import (
     INDICATOR_COLUMN_REQUIRED,
+    VISUALIZATION_TYPES,
     AndFilters,
+    ChartContent,
     Filter,
     IndicatorContent,
     OrFilters,
@@ -500,34 +503,41 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 400
         assert Visualization.objects.count() == 0
 
-    def test_patch_changes_the_type(self):
-        """A visualization can become another type: its content is replaced whole."""
-        user = self.login()
-        visualization = VisualizationFactory(owner=user)
-        response = self.patch(
-            url_for("api.visualization", visualization=visualization),
-            {"content": {"class": "Indicator", "resource_id": str(uuid4()), "aggregate": "count"}},
-        )
-        assert response.status_code == 200, response.json
-        assert response.json["content"]["class"] == "Indicator"
-        assert isinstance(visualization.reload().content, IndicatorContent)
-
     @pytest.mark.usefixtures("instance_path")
-    def test_patch_changing_the_type_deletes_the_image(self):
+    def test_patch_changes_the_type(self):
+        """The content is replaced whole; the image of the previous type goes."""
         user = self.login()
         visualization = VisualizationFactory(owner=user)
         visualization.image.save(create_test_image(), filename="chart.png")
         visualization.save()
         filenames = [visualization.image.filename, visualization.image.original]
+        updated = []
 
-        response = self.patch(
-            url_for("api.visualization", visualization=visualization),
-            {"content": {"class": "Indicator", "resource_id": str(uuid4()), "aggregate": "count"}},
-        )
+        with Visualization.on_update.connected_to(
+            lambda sender, **kw: updated.append(kw["changed_fields"])
+        ):
+            response = self.patch(
+                url_for("api.visualization", visualization=visualization),
+                {
+                    "content": {
+                        "class": "Indicator",
+                        "resource_id": str(uuid4()),
+                        "aggregate": "count",
+                    }
+                },
+            )
 
         assert response.status_code == 200, response.json
+        assert response.json["content"]["class"] == "Indicator"
         assert response.json["image"] is None
+        assert (response.json["id"], response.json["slug"]) == (
+            str(visualization.id),
+            visualization.slug,
+        )
+        assert isinstance(visualization.reload().content, IndicatorContent)
         assert not any(filename in storages.images for filename in filenames)
+        assert len(updated) == 1
+        assert "content" in {field.split(".")[0] for field in updated[0]}
 
 
 class IndicatorAPITest(PytestOnlyAPITestCase):
@@ -654,3 +664,44 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
             json=False,
         )
         assert response.status_code == 400
+
+
+class VisualizationSwaggerTest(PytestOnlyAPITestCase):
+    def specs(self):
+        return self.get(url_for("api.specs")).json
+
+    def test_content_models_are_registered_and_named_by_the_content_description(self):
+        definitions = self.specs()["definitions"]
+        description = definitions["Visualization (read)"]["properties"]["content"]["description"]
+        for name, cls in VISUALIZATION_TYPES.items():
+            for model in cls.__read_fields__, cls.__write_fields__:
+                assert model.name in definitions
+                assert f"`{model.name}`" in description
+            assert f"`{name}`" in description
+
+    def test_chart_series_document_their_cap(self):
+        definitions = self.specs()["definitions"]
+        for model in ChartContent.__read_fields__, ChartContent.__write_fields__:
+            series = definitions[model.name]["properties"]["series"]
+            assert series["maxItems"] == MAX_CHART_SERIES
+
+    def test_type_filter_documents_its_enum(self):
+        operation = self.specs()["paths"]["/visualizations/"]["get"]
+        params = {param["name"]: param for param in operation["parameters"]}
+        assert params["type"]["enum"] == list(VISUALIZATION_TYPES)
+
+    def test_detail_documents_the_fields_mask(self):
+        detail = self.specs()["paths"]["/visualizations/{visualization}/"]
+        for method in "get", "patch":
+            assert "X-Fields" in {param["name"] for param in detail[method]["parameters"]}
+
+    def test_get_honours_the_fields_mask(self):
+        visualization = VisualizationFactory()
+
+        response = self.get(
+            url_for("api.visualization", visualization=visualization),
+            headers={"X-Fields": "id,title"},
+        )
+
+        assert response.status_code == 200
+        assert response.json == {"id": str(visualization.id), "title": visualization.title}
