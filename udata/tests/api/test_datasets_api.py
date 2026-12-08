@@ -2562,6 +2562,20 @@ class DatasetResourceAPITest(APITestCase):
         )
         self.assertStatus(response, 400)
 
+    def test_invalid_reorder_reports_the_failing_resource(self):
+        self.dataset.resources = ResourceFactory.build_batch(2, filetype="remote")
+        self.dataset.save()
+        first, second = self.dataset.resources
+
+        response = self.put(
+            url_for("api.resources", dataset=self.dataset),
+            [{"id": str(first.id)}, {"id": str(second.id), "url": "not an url"}],
+        )
+
+        self.assert400(response)
+        assert list(response.json["errors"]["resources"]) == ["1"]
+        assert "url" in response.json["errors"]["resources"]["1"]
+
     def test_update_local(self):
         resource = ResourceFactory()
         self.dataset.resources.append(resource)
@@ -2882,6 +2896,49 @@ class DatasetResourceAPITest(APITestCase):
         # The forged reserved key is dropped, the stored one is kept although omitted.
         assert self.dataset.resources[0].extras == {"check:status": 200}
 
+    def test_update_null_extras_keeps_reserved_extra(self):
+        resource = ResourceFactory(
+            filetype="remote", extras={"check:status": 200, "my:extra": "value"}
+        )
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"extras": None},
+        )
+
+        self.assert200(response)
+        self.dataset.reload()
+        assert self.dataset.resources[0].extras == {"check:status": 200}
+
+    def test_update_with_a_non_string_title(self):
+        resource = ResourceFactory(filetype="remote")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"title": 12345},
+        )
+
+        self.assert400(response)
+        assert "title" in response.json["errors"]
+
+    def test_update_empty_schema_clears_it(self):
+        resource = ResourceFactory(filetype="remote", schema={"url": "https://example.org/s"})
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"schema": {}},
+        )
+
+        self.assert200(response)
+        self.dataset.reload()
+        assert not self.dataset.resources[0].schema
+
     def test_update_as_admin_writes_reserved_extra(self):
         self.login(AdminFactory())
         resource = ResourceFactory(filetype="remote", extras={"check:status": 200})
@@ -2914,7 +2971,7 @@ class DatasetResourceAPITest(APITestCase):
         ]
         response = self.put(url_for("api.resources", dataset=dataset), data)
         self.assert400(response)
-        assert "filetype" in response.json["errors"]
+        assert "filetype" in response.json["errors"]["resources"]["0"]
         dataset.reload()
         self.assertEqual(dataset.resources[0].filetype, "remote")
         self.assertEqual(dataset.resources[0].format, "url")
@@ -3631,6 +3688,18 @@ class CommunityResourceAPITest(APITestCase):
         )
         self.assert400(response)
         self.assertEqual(CommunityResource.objects.first().organization, org)
+
+    def test_community_resource_api_update_cannot_remove_dataset(self):
+        user = self.login()
+        dataset = DatasetFactory()
+        community_resource = CommunityResourceFactory(owner=user, dataset=dataset)
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"dataset": None},
+        )
+        self.assert400(response)
+        assert "dataset" in response.json["errors"]
+        self.assertEqual(CommunityResource.objects.first().dataset, dataset)
 
     def test_community_resource_api_update(self):
         """It should update a community resource from the API"""

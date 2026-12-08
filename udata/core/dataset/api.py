@@ -67,7 +67,7 @@ from .api_fields import (
     upload_community_fields,
     upload_fields,
 )
-from .constants import DEFAULT_CHECKSUM_TYPE, RESOURCE_TYPES, UpdateFrequency
+from .constants import RESOURCE_TYPES, UpdateFrequency
 from .doi import create_doi
 from .events import analyser_enabled, analyser_headers
 from .exceptions import (
@@ -584,13 +584,12 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
         data = {
             key: value for key, value in data.items() if key not in HOSTED_RESOURCE_PROTECTED_FIELDS
         }
-    if isinstance(data.get("extras"), dict):
+    # A null `extras` clears the extras the client may write, not the reserved ones.
+    if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
         extras = type(resource).extras.merge_input(
-            resource.extras or {}, data["extras"], admin_permission.can
+            resource.extras or {}, data["extras"] or {}, admin_permission.can
         )
         data = {**data, "extras": extras}
-    if isinstance(data.get("checksum"), dict):
-        data = {**data, "checksum": {"type": DEFAULT_CHECKSUM_TYPE, **data["checksum"]}}
     return data
 
 
@@ -641,11 +640,18 @@ class ResourcesAPI(API):
         if {r["id"] if isinstance(r, dict) else r for r in resources} != existing.keys():
             api.abort(400, f"Resource ids must match existing ones in dataset, ie: {set(existing)}")
         reordered = []
-        for item in resources:
+        for index, item in enumerate(resources):
             if isinstance(item, dict):
                 resource = existing[item["id"]]
-                patch(resource, resource_input(resource, item))
-                resource.validate()
+                try:
+                    patch(resource, resource_input(resource, item))
+                    resource.validate()
+                except mongoengine.errors.ValidationError as error:
+                    # Says which resource of the payload is invalid.
+                    raise mongoengine.errors.ValidationError(
+                        f"Invalid resource at index {index}: {error}",
+                        errors={"resources": {str(index): error.errors}},
+                    )
             else:
                 resource = existing[item]
             reordered.append(resource)
@@ -884,8 +890,9 @@ class CommunityResourcesAPI(API):
         resource = CommunityResource(type="other")
         patch(resource, resource_input(resource, api.json_payload()))
         check_created_without_upload(resource)
+        # `check_dataset_given` only runs on a `dataset` the payload carries.
         if not resource.dataset:
-            api.abort(400, errors={"dataset": "A dataset identifier is required"})
+            api.abort(400, errors={"dataset": _("A dataset identifier is required")})
         if not resource.organization:
             resource.owner = current_user._get_current_object()
         resource.last_modified_internal = datetime.now(UTC)
@@ -912,7 +919,8 @@ class CommunityResourceAPI(API):
         patch(community, resource_input(community, api.json_payload()))
         if community.organization:
             # The client echoes back the uploading user it read when it moves the resource
-            # to an organization (see `only_creation_or_first_organization`).
+            # to an organization (see `only_creation_or_first_organization`). `Owned.clean`
+            # only clears the field the payload leaves unwritten, and this one writes both.
             community.owner = None
         elif not community.owner:
             community.owner = current_user._get_current_object()

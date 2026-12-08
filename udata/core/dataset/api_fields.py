@@ -133,7 +133,7 @@ dataset_ref_fields = api.inherit(
 
 
 community_resource_permissions_fields = api.model(
-    "DatasetPermissions",
+    "CommunityResourcePermissions",
     {
         "delete": fields.Permission(),
         "edit": fields.Permission(),

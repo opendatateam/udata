@@ -431,8 +431,7 @@ class DatasetQuerySet(OwnedQuerySet):
 @generate_fields()
 class Checksum(EmbeddedDocument):
     type = field(
-        StringField(choices=CHECKSUM_TYPES, required=True),
-        default=DEFAULT_CHECKSUM_TYPE,
+        StringField(choices=CHECKSUM_TYPES, default=DEFAULT_CHECKSUM_TYPE, required=True),
         description="The hashing algorithm used to compute the checksum",
     )
     value = field(StringField(required=True), description="The resulting checksum/hash")
@@ -1516,6 +1515,13 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     only_creation(value, is_update=is_update, field=field, **kwargs)
 
 
+def check_dataset_given(value, field, **_kwargs):
+    # A check rather than `required=True`: deleting a dataset nullifies the reference
+    # (`NULLIFY`), and those community resources must still be saved, and edited.
+    if value is None:
+        raise FieldValidationError(_("A dataset identifier is required"), field=field)
+
+
 @generate_fields()
 class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
     """
@@ -1541,6 +1547,7 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
 
     dataset = field(
         ReferenceField(Dataset, reverse_delete_rule=NULLIFY),
+        checks=[check_dataset_given],
         description="The associated dataset",
     )
 

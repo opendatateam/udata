@@ -21,7 +21,9 @@ def max_length(limit: int):
     """
 
     def check(value, field, **_kwargs):
-        if value and len(value) > limit:
+        # Checks run before the model validates the type: a value that is not a string is
+        # left to that validation, which rejects it.
+        if isinstance(value, str) and len(value) > limit:
             raise FieldValidationError(
                 _("Field cannot be longer than {limit} characters").format(limit=limit),
                 field=field,
