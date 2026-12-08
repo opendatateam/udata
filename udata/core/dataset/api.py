@@ -797,7 +797,6 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
             if metadata is not None:
                 form = self.validate_metadata(ResourceFormWithoutId, resource, metadata)
                 populate_resource(form, resource, metadata)
-            resource.last_modified_internal = datetime.now(UTC)
             dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
@@ -835,7 +834,6 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
                 populate_resource(form, community, metadata)
                 if not community.organization and not community.owner:
                     community.owner = current_user._get_current_object()
-            community.last_modified_internal = datetime.now(UTC)
             try:
                 # Without a condition, save() upserts: a community resource deleted during
                 # its upload would come back as a document holding only the new file.
