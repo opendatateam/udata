@@ -36,7 +36,7 @@ from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
-from udata.core.checks import max_length, only_creation
+from udata.core.checks import only_creation
 from udata.core.constants import HVD
 from udata.core.contact_point.models import (
     ContactPoint,  # noqa: F401 — must be registered before Dataset
@@ -500,14 +500,12 @@ def check_filetype_unchanged(_value, is_update, field, **_kwargs):
 class ResourceMixin:
     id = field(AutoUUIDField(primary_key=True), readonly=True, description="The resource unique ID")
     title = field(
-        StringField(verbose_name="Title", required=True),
-        checks=[max_length(TITLE_SIZE_LIMIT)],
+        StringField(verbose_name="Title", required=True, max_length=TITLE_SIZE_LIMIT),
         description="The resource title",
     )
     description = field(
-        StringField(),
+        StringField(max_length=DESCRIPTION_SIZE_LIMIT),
         markdown=True,
-        checks=[max_length(DESCRIPTION_SIZE_LIMIT)],
         description="The resource markdown description",
     )
     filetype = field(

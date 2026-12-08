@@ -356,11 +356,6 @@ msgstr "Souhaitez-vous générer des données d'exemple ?"
 msgid "Your udata instance is ready!"
 msgstr "Votre instance udata est prête !"
 
-#: udata/core/checks.py:26
-#, python-brace-format
-msgid "Field cannot be longer than {limit} characters"
-msgstr "Le champ ne peut pas dépasser {limit} caractères"
-
 #: udata/core/checks.py:42 udata/core/dataset/forms.py:110
 #: udata/core/dataset/models.py:497
 #, python-format
