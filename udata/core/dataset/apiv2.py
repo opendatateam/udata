@@ -85,10 +85,16 @@ DEFAULT_MASK_APIV2 = ",".join(
     )
 )
 
+HIERARCHY_MASK_APIV2 = f"{DEFAULT_MASK_APIV2},parent,children"
+
+VISIBLE_Q = mongoengine.Q(private=False, archived=None, deleted=None)
+
 log = logging.getLogger(__name__)
 
 ns = apiv2.namespace("datasets", "Dataset related operations")
+
 search_parser = DatasetSearch.as_request_parser(store_missing=False)
+
 resources_parser = apiv2.parser()
 add_pagination_arguments(resources_parser, page_size=DEFAULT_PAGE_SIZE)
 resources_parser.add_argument(
@@ -98,7 +104,47 @@ resources_parser.add_argument(
     "q", type=str, location="args", help="query string to search through resources titles"
 )
 
+children_parser = apiv2.parser()
+add_pagination_arguments(children_parser, page_size=DEFAULT_PAGE_SIZE)
+
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
+
+
+def _parent_link(dataset):
+    return (
+        {
+            "rel": "up",
+            "href": url_for("apiv2.dataset", dataset=parent.id, _external=True),
+            "type": "GET",
+        }
+        if dataset.parent
+        and (
+            parent := Dataset.objects(id=dataset.parent.id)
+            .visible_by_current_user(VISIBLE_Q)
+            .only("id")
+            .first()
+        )
+        else None
+    )
+
+
+def _children_link(dataset):
+    return (
+        {
+            "rel": "subsection",
+            "href": url_for(
+                "apiv2.dataset_children",
+                dataset=dataset.id,
+                page=1,
+                page_size=DEFAULT_PAGE_SIZE,
+                _external=True,
+            ),
+            "type": "GET",
+            "total": count,
+        }
+        if (count := dataset.children.visible_by_current_user(VISIBLE_Q).count())
+        else None
+    )
 
 
 dataset_fields = apiv2.model(
@@ -249,10 +295,19 @@ dataset_fields = apiv2.model(
             description="The dataset contact points",
         ),
         "permissions": fields.Nested(dataset_permissions_fields),
+        "parent": fields.Raw(
+            attribute=_parent_link,
+            readonly=True,
+            description="Link to the parent dataset",
+        ),
+        "children": fields.Raw(
+            attribute=_children_link,
+            readonly=True,
+            description="Link to the children datasets",
+        ),
     },
     mask=DEFAULT_MASK_APIV2,
 )
-
 
 resource_page_fields = apiv2.model(
     "ResourcePage",
@@ -338,9 +393,7 @@ class DatasetListAPI(API):
     def get(self):
         """List or search all datasets"""
         args = dataset_parser.parse()
-        datasets = Dataset.objects.exclude("resources").visible_by_current_user(
-            mongoengine.Q(private=False, archived=None, deleted=None)
-        )
+        datasets = Dataset.objects.exclude("resources").visible_by_current_user(VISIBLE_Q)
         datasets = dataset_parser.parse_filters(datasets, args)
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return datasets.order_by(sort).paginate(args["page"], args["page_size"])
@@ -351,7 +404,7 @@ class DatasetListAPI(API):
 @apiv2.response(410, "Dataset has been deleted")
 class DatasetAPI(API):
     @apiv2.doc("get_dataset")
-    @apiv2.marshal_with(dataset_fields)
+    @apiv2.marshal_with(dataset_fields, mask=HIERARCHY_MASK_APIV2)
     def get(self, dataset):
         """Get a dataset given its identifier"""
         if not dataset.permissions["read"].can():
@@ -627,3 +680,24 @@ class ResourceExtrasAPI(ResourceMixin, API):
             apiv2.abort(404, "Key not found in existing extras")
         dataset.update_resource_extras(resource)
         return resource.extras, 204
+
+
+@ns.route(
+    "/<dataset_without_resources:dataset>/children/", endpoint="dataset_children", doc=common_doc
+)
+@apiv2.response(404, "Dataset not found")
+@apiv2.response(410, "Dataset has been deleted")
+class DatasetChildrenAPI(API):
+    @apiv2.doc("list_dataset_children")
+    @apiv2.expect(children_parser)
+    @apiv2.marshal_with(dataset_page_fields)
+    def get(self, dataset):
+        """Get the given dataset children, paginated."""
+        if not dataset.permissions["read"].can():
+            if not dataset.private and dataset.deleted:
+                apiv2.abort(410, "Dataset has been deleted")
+            apiv2.abort(404)
+        args = children_parser.parse_args()
+        return dataset.children.visible_by_current_user(VISIBLE_Q).paginate(
+            args["page"], args["page_size"]
+        )

@@ -10,6 +10,8 @@ from flask import current_app
 from flask_login import login_user
 from mongoengine import ValidationError as MongoEngineValidationError
 from mongoengine import post_save
+from mongoengine.base import LazyReference
+from mongoengine.context_managers import query_counter
 from mongoengine.errors import ValidationError
 
 from udata.app import cache
@@ -667,6 +669,85 @@ class DatasetModelTest(PytestOnlyDBTestCase):
         dataset.reload()
         assert dataset.get_metrics()["reuses"] == 0
         assert dataset.get_metrics()["dataservices"] == 0
+
+
+class DatasetModelParentTest(PytestOnlyDBTestCase):
+    def test_parent_store_load(self):
+        """`parent` round-trips through mongo as a reference, set by the factory or by hand."""
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
+
+        data = Dataset._get_collection().find_one({"_id": child.id})
+
+        assert data["parent"] == parent.id
+        assert Dataset.objects.get(id=child.id).parent == parent
+
+        dataset = DatasetFactory()
+        dataset.parent = parent
+        dataset.save()
+        assert Dataset.objects.get(id=dataset.id).parent == parent
+
+        dataset.parent = None
+        dataset.save()
+        assert Dataset.objects.get(id=dataset.id).parent is None
+
+    def test_parent_self(self):
+        """A dataset can't be its own parent."""
+        dataset = DatasetFactory()
+        dataset.parent = dataset
+
+        with pytest.raises(ValidationError, match="own parent"):
+            dataset.save()
+
+    def test_parent_delete(self):
+        """Deleting a dataset detaches its children."""
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
+        other = DatasetFactory(parent=DatasetFactory())
+
+        parent.delete()
+
+        assert Dataset.objects.get(id=child.id).parent is None
+        assert "parent" not in Dataset._get_collection().find_one({"_id": child.id})
+        assert Dataset.objects.get(id=other.id).parent is not None
+
+    def test_children_empty(self):
+        assert list(DatasetFactory().children) == []
+
+    def test_children_visibility(self):
+        """All children are returned regardless of visibility."""
+        parent = DatasetFactory()
+        children = [DatasetFactory(parent=parent) for _ in range(2)]
+        children.append(DatasetFactory(parent=parent, private=True))
+        children.append(DatasetFactory(parent=parent, archived=datetime.now(UTC)))
+        children.append(DatasetFactory(parent=parent, deleted=datetime.now(UTC)))
+        DatasetFactory(parent=DatasetFactory())  # not related, ignore
+
+        assert set(parent.children) == set(children)
+
+    def test_children_parent_dereference(self):
+        """Children's parents aren't automatically dereferenced."""
+        parent = DatasetFactory()
+        DatasetFactory(parent=parent)
+        DatasetFactory(parent=parent)
+
+        with query_counter() as counter:
+            children = list(parent.children)
+            assert int(counter) == 1
+
+            for child in children:
+                assert isinstance(child.parent, LazyReference)
+                assert child.parent.id == parent.id
+            assert int(counter) == 1
+
+            for child in children:
+                _ = child.parent.title
+            assert int(counter) == 3
+
+    def test_composite_index(self):
+        indexes = [spec["fields"] for spec in Dataset._meta["index_specs"]]
+        index = [("parent", 1), ("private", 1), ("archived", 1), ("deleted", 1)]
+        assert index in indexes
 
 
 class ResourceModelTest(PytestOnlyDBTestCase):

@@ -12,11 +12,9 @@ from udata.core.access_type.constants import AccessType, InspireLimitationCatego
 from udata.core.dataservices.activities import UserCreatedDataservice
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.constants import DCAT_EXTRAS_KEY, UpdateFrequency
+from udata.core.dataset.constants import UpdateFrequency
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceSchemaMockData
-from udata.core.dataset.rdf import get_dcat_extra
 from udata.core.organization.factories import OrganizationFactory
-from udata.harvest.backends import dcat as dcat_module
 from udata.harvest.backends import get_backend
 from udata.harvest.models import HarvestItem, HarvestJob
 from udata.http import USER_AGENT
@@ -28,7 +26,6 @@ from udata.tests.helpers import argvalues, assert200
 
 from .. import actions
 from ..backends.dcat import (
-    DCAT_EXTRAS_PARENT_KEY,
     URIS_TO_REPLACE,
     CswDcatBackend,
     DcatBackend,
@@ -1130,9 +1127,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
     def test_resolve_parents_failure_is_recorded(self, mocker):
         """A failure in `resolve_parents` is recorded and swallowed."""
         backend = DcatBackend(HarvestJob(source=HarvestSourceFactory(backend="dcat")))
-        mocker.patch.object(
-            DcatBackend, "format", new_callable=mocker.PropertyMock, return_value="xml"
-        )
+        mocker.patch.object(DcatBackend, "format", "xml")
         mocker.patch.object(backend, "walk_paginated_graph", return_value=iter([]))
         mocker.patch.object(backend, "resolve_parents", side_effect=RuntimeError("boom"))
 
@@ -1145,9 +1140,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
     def test_store_graphs_failure_is_recorded(self, mocker):
         """A failure in `store_graphs` is recorded and swallowed."""
         backend = DcatBackend(HarvestJob(source=HarvestSourceFactory(backend="dcat")))
-        mocker.patch.object(
-            DcatBackend, "format", new_callable=mocker.PropertyMock, return_value="xml"
-        )
+        mocker.patch.object(DcatBackend, "format", "xml")
         mocker.patch.object(backend, "walk_paginated_graph", return_value=iter([]))
         mocker.patch.object(backend, "store_graphs", side_effect=RuntimeError("boom"))
 
@@ -1157,56 +1150,36 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert "boom" in backend.job.errors[0].message
         assert backend.job.errors[0].details is not None
 
-    def test_resolve_parents_base(self):
-        """A child dataset records its parent `dataset.id` in `extras["dcat"]["parent"]`, and the
-        update is persisted in mongo.
+    @pytest.mark.parametrize("parent_first", [False, True], ids=["children-first", "parent-first"])
+    def test_resolve_parents_order_independent(self, parent_first):
+        """A child dataset records its parent `dataset.id` in `parent`, whatever the
+        items order, and the update is persisted in mongo.
         """
         parent = DatasetFactory(record_id="parent-record")
         child = DatasetFactory()
 
-        backend = _backend_with_items(
-            HarvestItem(remote_id="parent", status="done", dataset=parent),
-            HarvestItem(
-                remote_id="child",
-                status="done",
-                dataset=child,
-                kwargs={"parent_record_id": parent.record_id},
-            ),
+        child_item = HarvestItem(
+            remote_id="child",
+            status="done",
+            dataset=child,
+            kwargs={"parent_record_id": parent.record_id},
         )
+        parent_item = HarvestItem(remote_id="parent", status="done", dataset=parent)
+        items = [parent_item, child_item] if parent_first else [child_item, parent_item]
+
+        backend = _backend_with_items(*items)
         backend.resolve_parents()
 
         for hi in backend.job.items:
             assert hi.status == "done"
             assert len(hi.errors) == 0
 
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
-        assert get_dcat_extra(_get_dataset(id=child.id), DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
-
-    def test_resolve_parents_order_independent(self):
-        """A parent is resolved even when it is harvested after its children."""
-        parent = DatasetFactory(record_id="parent-record")
-        child = DatasetFactory()
-
-        backend = _backend_with_items(
-            HarvestItem(
-                remote_id="child",
-                status="done",
-                dataset=child,
-                kwargs={"parent_record_id": parent.record_id},
-            ),
-            HarvestItem(remote_id="parent", status="done", dataset=parent),
-        )
-        backend.resolve_parents()
-
-        for hi in backend.job.items:
-            assert hi.status == "done"
-            assert len(hi.errors) == 0
-
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
+        assert child.parent.id == parent.id
+        assert _get_dataset(id=child.id).parent.id == parent.id
 
     def test_resolve_parents_unresolved(self):
-        """A child whose parent doesn't exist removes its extra, records a warning, but stays `done`."""
-        child = DatasetFactory(extras={DCAT_EXTRAS_KEY: {DCAT_EXTRAS_PARENT_KEY: "some-parent"}})
+        """A child whose parent doesn't exist loses its parent, records a warning, but stays `done`."""
+        child = DatasetFactory(parent=DatasetFactory())
         hi = HarvestItem(
             remote_id="child",
             status="done",
@@ -1214,7 +1187,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             errors=[],
             kwargs={"parent_record_id": "missing-parent"},
         )
-        assert get_dcat_extra(hi.dataset, DCAT_EXTRAS_PARENT_KEY) == "some-parent"
+        assert hi.dataset.parent is not None
 
         _backend_with_items(hi).resolve_parents()
 
@@ -1222,12 +1195,12 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert len(hi.errors) == 1
         assert "missing-parent" in hi.errors[0].message
 
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) is None
-        assert get_dcat_extra(_get_dataset(id=child.id), DCAT_EXTRAS_PARENT_KEY) is None
+        assert child.parent is None
+        assert _get_dataset(id=child.id).parent is None
 
     def test_resolve_parents_no_parent(self):
         """A dataset with no `parent_record_id` is left untouched."""
-        child = DatasetFactory(record_id="child-record", extras={"some": "value"})
+        child = DatasetFactory()
         hi = HarvestItem(remote_id="child", status="done", dataset=child, errors=[])
 
         _backend_with_items(hi).resolve_parents()
@@ -1235,43 +1208,38 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert hi.status == "done"
         assert len(hi.errors) == 0
 
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) is None
+        assert child.parent is None
 
-    @pytest.mark.parametrize("status", ["skipped", "failed"])
-    def test_resolve_parents_failed_child(self, status):
-        """A non-`done` child doesn't resolve its parent."""
+    @pytest.mark.parametrize(
+        "item, status",
+        argvalues(
+            ("child", "skipped"),
+            ("child", "failed"),
+            ("parent", "skipped"),
+            ("parent", "failed"),
+            ids=lambda v: "-".join(v),
+        ),
+    )
+    def test_resolve_parents_item_status(self, item, status):
+        """Only a `done` child resolves its parent; the parent is resolvable whatever its status."""
         parent = DatasetFactory(record_id="parent-record")
         child = DatasetFactory()
 
         _backend_with_items(
-            HarvestItem(remote_id="parent", status="done", dataset=parent),
+            HarvestItem(
+                remote_id="parent",
+                status=status if item == "parent" else "done",
+                dataset=parent,
+            ),
             HarvestItem(
                 remote_id="child",
-                status=status,
+                status=status if item == "child" else "done",
                 dataset=child,
                 kwargs={"parent_record_id": parent.record_id},
             ),
         ).resolve_parents()
 
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) is None
-
-    @pytest.mark.parametrize("status", ["skipped", "failed"])
-    def test_resolve_parents_failed_parent(self, status):
-        """A non-`done` parent is still a resolvable parent."""
-        parent = DatasetFactory(record_id="parent-record")
-        child = DatasetFactory()
-
-        _backend_with_items(
-            HarvestItem(remote_id="parent", status=status, dataset=parent),
-            HarvestItem(
-                remote_id="child",
-                status="done",
-                dataset=child,
-                kwargs={"parent_record_id": parent.record_id},
-            ),
-        ).resolve_parents()
-
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
+        assert child.parent == (parent if item == "parent" else None)
 
     @pytest.mark.parametrize("visible", [True, False])
     def test_resolve_parents_same_source(self, visible):
@@ -1298,8 +1266,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
 
         backend.resolve_parents()
 
-        expected_id = str(parent.id) if visible else None
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == expected_id
+        assert child.parent == (parent if visible else None)
 
     def test_resolve_parents_other_source(self):
         """A parent from another source is not resolvable."""
@@ -1320,14 +1287,12 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             ),
         ).resolve_parents()
 
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) is None
+        assert child.parent is None
 
     def test_resolve_parents_partial_harvest(self, mocker):
         """Parents are resolved even when the harvest loop is interrupted."""
         backend = DcatBackend(HarvestJob(source=HarvestSourceFactory(backend="dcat")))
-        mocker.patch.object(
-            DcatBackend, "format", new_callable=mocker.PropertyMock, return_value="xml"
-        )
+        mocker.patch.object(DcatBackend, "format", "xml")
         mocker.patch.object(backend, "walk_paginated_graph")
         mocker.patch.object(backend, "store_graphs")
 
@@ -1337,43 +1302,30 @@ class DcatBackendTest(PytestOnlyDBTestCase):
 
         resolve_parents_mock.assert_called_once()
 
-    def test_resolve_parents_targeted_update(self):
-        """The targeted extras update preserves unrelated `extras["dcat"]` keys."""
-        parent = DatasetFactory(record_id="parent-record")
-        child = DatasetFactory(
-            extras={"dcat": {"license": "odc-odbl", DCAT_EXTRAS_PARENT_KEY: "old"}}
+    @pytest.mark.parametrize("dangling", [False, True], ids=["detached", "dangling"])
+    def test_resolve_parents_stale_parent(self, dangling):
+        """A child which has no parent anymore is cleaned up."""
+        old_parent = DatasetFactory()
+        child = DatasetFactory(record_id="child-record", parent=old_parent)
+        if dangling:
+            # bypass mongoengine NULLIFY so the reference is left dangling
+            Dataset._get_collection().delete_one({"_id": old_parent.id})
+            child = _get_dataset(id=child.id)
+        hi = HarvestItem(
+            remote_id="child",
+            status="done",
+            dataset=child,
+            errors=[],
+            # no kwargs["parent_record_id"] => no more parent
         )
-
-        _backend_with_items(
-            HarvestItem(remote_id="parent", status="done", dataset=parent),
-            HarvestItem(
-                remote_id="child",
-                status="done",
-                dataset=child,
-                kwargs={"parent_record_id": parent.record_id},
-            ),
-        ).resolve_parents()
-
-        persisted = _get_dataset(id=child.id)
-        assert get_dcat_extra(persisted, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
-        assert get_dcat_extra(persisted, "license") == "odc-odbl"
-
-    def test_resolve_parents_targeted_update_stale(self):
-        """Stale `extras["dcat"]["parent"]` is cleaned up on child with no parent"""
-        child = DatasetFactory(
-            record_id="child-record",
-            extras={DCAT_EXTRAS_KEY: {DCAT_EXTRAS_PARENT_KEY: "old"}},
-        )
-        hi = HarvestItem(remote_id="child", status="done", dataset=child, errors=[])
 
         _backend_with_items(hi).resolve_parents()
 
         assert hi.status == "done"
         assert len(hi.errors) == 0
 
-        # Recursive empty dict removal up to and including `extras["dcat"]`.
-        assert DCAT_EXTRAS_KEY not in child.extras
-        assert DCAT_EXTRAS_KEY not in _get_dataset(id=child.id).extras
+        assert child.parent is None
+        assert _get_dataset(id=child.id).parent is None
 
     def test_resolve_parents_isolate_item_error(self, mocker):
         """An error while updating one item is logged and does not prevent others from resolving."""
@@ -1395,14 +1347,14 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             kwargs={"parent_record_id": parent.record_id},
         )
 
-        original = dcat_module.set_dcat_extra
+        set_attr = Dataset.__setattr__
 
-        def flaky_set(obj, key, value):
-            if obj.id == child1.id:
+        def flaky_setattr(instance, name, value):
+            if name == "parent" and instance.id == child1.id:
                 raise RuntimeError("boom")
-            return original(obj, key, value)
+            return set_attr(instance, name, value)
 
-        mocker.patch.object(dcat_module, "set_dcat_extra", side_effect=flaky_set)
+        mocker.patch.object(Dataset, "__setattr__", flaky_setattr)
 
         _backend_with_items(
             HarvestItem(remote_id="parent", status="done", dataset=parent),
@@ -1415,7 +1367,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert hi1.errors[0].details is not None
 
         assert hi2.errors == []
-        assert get_dcat_extra(child2, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
+        assert child2.parent.id == parent.id
 
     def test_resolve_parents_dryrun(self):
         """In preview mode the parent link is resolved but not persisted."""
@@ -1438,11 +1390,11 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             assert hi.status == "done"
             assert len(hi.errors) == 0
 
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
-        assert get_dcat_extra(_get_dataset(id=child.id), DCAT_EXTRAS_PARENT_KEY) is None
+        assert child.parent.id == parent.id
+        assert _get_dataset(id=child.id).parent is None
 
     def test_parent_id_dcat(self, rmock):
-        """A child DCAT dataset records its parent `dataset.id` in `extras["dcat"]["parent"]`."""
+        """A child DCAT dataset records its parent `dataset.id` in `parent`."""
         turtle = """\
             @prefix dcat: <http://www.w3.org/ns/dcat#> .
             @prefix dct: <http://purl.org/dc/terms/> .
@@ -1476,8 +1428,8 @@ class DcatBackendTest(PytestOnlyDBTestCase):
 
         parent = _get_dataset(harvest__remote_id="parent-id")
         child = _get_dataset(harvest__remote_id="child-id")
-        assert get_dcat_extra(parent, DCAT_EXTRAS_PARENT_KEY) is None
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
+        assert parent.parent is None
+        assert child.parent.id == parent.id
 
     def test_parent_id_self_reference(self, rmock):
         """A dataset whose `dcat:inSeries` points at its own record id is not linked to itself."""
@@ -1506,10 +1458,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert len(job.items) == 1
 
         # A record cannot be its own parent
-        assert (
-            get_dcat_extra(_get_dataset(harvest__remote_id="self-id"), DCAT_EXTRAS_PARENT_KEY)
-            is None
-        )
+        assert _get_dataset(harvest__remote_id="self-id").parent is None
 
     def test_custom_iso19139_parent_record_id_from_rdf_bare_uriref(self):
         """A `dcat:inSeries` with `urn:iso19139:parent:<id>` URIRef returns the prefix-stripped
@@ -2202,7 +2151,7 @@ class CswIso19139DcatBackendTest(PytestOnlyDBTestCase):
         assert dataset.harvest.remote_url == "http://catalog.example.com/id-1"
 
     def test_parent_id_csw_iso19139(self, rmock):
-        """A child ISO-19139 dataset records its parent `dataset.id` in `extras["dcat"]["parent"]`."""
+        """A child ISO-19139 dataset records its parent `dataset.id` in `parent`."""
         xml = """<?xml version="1.0" encoding="UTF-8"?>
         <csw:GetRecordsResponse xmlns:csw="http://www.opengis.net/cat/csw/2.0.2"
                                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -2289,8 +2238,8 @@ class CswIso19139DcatBackendTest(PytestOnlyDBTestCase):
 
         parent = _get_dataset(harvest__remote_id="parent-id")
         child = _get_dataset(harvest__remote_id="child-id")
-        assert get_dcat_extra(parent, DCAT_EXTRAS_PARENT_KEY) is None
-        assert get_dcat_extra(child, DCAT_EXTRAS_PARENT_KEY) == str(parent.id)
+        assert parent.parent is None
+        assert child.parent.id == parent.id
 
 
 @pytest.mark.options(HARVESTER_BACKENDS=["csw-dcat"])
