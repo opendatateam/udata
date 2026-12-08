@@ -63,6 +63,16 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 200
         assert [visualization["id"] for visualization in response.json] == [str(public.id)]
 
+    def test_visualization_api_suggest_size(self):
+        """The suggestions are a few: `size` is bounded, 0 would lift Mongo's limit"""
+        VisualizationFactory.create_batch(3, title="Budget")
+        response = self.get(url_for("api.suggest_visualizations", q="budget", size=2))
+        assert response.status_code == 200
+        assert len(response.json) == 2
+        for size in (0, 21):
+            response = self.get(url_for("api.suggest_visualizations", q="budget", size=size))
+            assert response.status_code == 400
+
     def test_visualization_api_list_excludes_private(self):
         """It should not list private visualizations"""
         VisualizationFactory()

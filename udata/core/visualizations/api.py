@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import mongoengine
 from flask import request
 from flask_login import current_user
+from flask_restx.inputs import int_range
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
@@ -68,7 +69,11 @@ suggest_parser.add_argument(
     "q", help="The string to autocomplete/suggest", location="args", required=True
 )
 suggest_parser.add_argument(
-    "size", type=int, help="The amount of suggestion to fetch", location="args", default=10
+    "size",
+    type=int_range(1, 20),
+    help="The amount of suggestion to fetch",
+    location="args",
+    default=10,
 )
 
 
