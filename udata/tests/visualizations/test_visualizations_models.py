@@ -15,6 +15,7 @@ from udata.tests.helpers import create_test_image
 
 
 class VisualizationVerboseNameTest(PytestOnlyDBTestCase):
+    @pytest.mark.options(DEFAULT_LANGUAGE="en")
     def test_the_verbose_name_of_a_visualization_is_visualization(self):
         assert str(VisualizationFactory().verbose_name) == "visualization"
 
