@@ -2792,6 +2792,27 @@ class DatasetResourceAPITest(APITestCase):
         self.dataset.reload()
         self.assertIsNone(self.dataset.resources[0].checksum)
 
+    def test_update_null_type_is_refused(self):
+        """A null type is refused, as it was before resources were written through `patch()`.
+
+        Kept for compatibility with the resource forms, which answered 400 here: without
+        a check, MongoEngine replaces the `None` with the field default (`main`) before
+        `required` is checked, and the resource would silently change type.
+        """
+        resource = ResourceFactory(filetype="remote", type="documentation")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+
+        response = self.put(
+            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+            {"type": None},
+        )
+
+        self.assert400(response)
+        assert "type" in response.json["errors"]
+        self.dataset.reload()
+        assert self.dataset.resources[0].type == "documentation"
+
     def test_cannot_update_resource_filetype(self):
         user = self.login()
         resource = ResourceFactory(filetype="file")

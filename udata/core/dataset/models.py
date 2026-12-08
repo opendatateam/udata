@@ -497,6 +497,14 @@ def check_filetype_unchanged(_value, is_update, field, **_kwargs):
         )
 
 
+def check_type_given(value, field, **_kwargs):
+    # Compatibility with the resource forms, which refused a null type. Without this
+    # check, MongoEngine turns the `None` into the field default (`main`) before
+    # `required` is checked, and a client sending `null` changes the type of its resource.
+    if value is None:
+        raise FieldValidationError(_("This field is required"), field=field)
+
+
 class ResourceMixin:
     id = field(AutoUUIDField(primary_key=True), readonly=True, description="The resource unique ID")
     title = field(
@@ -515,6 +523,7 @@ class ResourceMixin:
     )
     type = field(
         StringField(choices=list(RESOURCE_TYPES), default="main", required=True),
+        checks=[check_type_given],
         description="Resource type (documentation, API...)",
     )
     url = field(URLField(required=True), description="The resource URL")
