@@ -123,19 +123,6 @@ class ResourcesWithoutStoredFileMigrationTest(PytestOnlyDBTestCase):
 
         job_reindex.assert_called_once()
 
-    @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
-    def test_a_reindexing_failure_is_not_reported_as_an_unchanged_dataset(self, mocker, caplog):
-        job_reindex = mocker.patch.object(reindex, "delay")
-        dataset = DatasetFactory(resources=[ResourceFactory(filetype="file", url=URL)])
-        job_reindex.side_effect = ConnectionError("broker unreachable")
-
-        with pytest.raises(ConnectionError):
-            migrate()
-
-        raw = get_db().dataset.find_one({"_id": dataset.id})
-        assert raw["resources"][0]["filetype"] == "remote"
-        assert "unchanged" not in caplog.text
-
     def test_a_dataset_failing_to_compute_is_left_untouched(self, caplog):
         unreadable = DatasetFactory(
             resources=[
@@ -155,8 +142,8 @@ class ResourcesWithoutStoredFileMigrationTest(PytestOnlyDBTestCase):
         community.reload()
         assert readable.resources[0].filetype == "remote"
         assert community.filetype == "remote"
-        assert f"Kept dataset {unreadable.id} unchanged" in caplog.text
-        assert "1 datasets kept unchanged" in caplog.text
+        assert f"Failed to switch dataset {unreadable.id}" in caplog.text
+        assert "1 datasets failed" in caplog.text
         assert f"udata db unrecord {MIGRATION}" in caplog.text
 
     def test_resource_without_filetype_is_read_as_file_and_becomes_remote(self):

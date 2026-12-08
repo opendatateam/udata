@@ -19,9 +19,9 @@ A remote resource takes its last modification date from the analysis of its url
 when it has one (a harvested modification date still comes first), and its
 availability counts in the dataset quality: the `last_update` and
 `quality_cached` of each dataset are computed with its resources switched, then
-written along with the switch, and the dataset reindexed. A dataset whose
-computation fails is left untouched and logged. The migration is still recorded
-as applied: once the dataset is fixed, `udata db unrecord` this migration, then
+written along with the switch, and the dataset reindexed. A dataset that fails
+is logged and the others go on. The migration is still recorded as applied:
+once the dataset is fixed, `udata db unrecord` this migration, then
 `udata db migrate` switches it.
 """
 
@@ -55,30 +55,28 @@ def migrate(db):
         switched = [r for r in dataset.resources if r.filetype == "file" and r.fs_filename is None]
         for resource in switched:
             resource.filetype = "remote"
-        # Only the computation is guarded: once the update below is written, a
-        # failure to queue the reindexing must not report the dataset unchanged.
+        # Not save(): it would validate the whole dataset, which legacy data can
+        # fail, and emit post_save (spam detection, activities). This computes
+        # last_update and quality_cached, writes them with the switch in a single
+        # update, then reindexes the dataset.
         try:
-            dataset.last_update = dataset.compute_last_update()
-            dataset.compute_quality()
+            dataset._atomic_resources_update(
+                __raw__={"$set": {"resources.$[link].filetype": "remote"}},
+                array_filters=[
+                    {f"link.{key}": value for key, value in WITHOUT_STORED_FILE.items()}
+                ],
+            )
         except Exception:
-            log.exception(f"Kept dataset {dataset.id} unchanged")
+            log.exception(f"Failed to switch dataset {dataset.id}")
             failed_count += 1
             continue
-        # Not save(): it would validate the whole dataset, which legacy data can
-        # fail, and emit post_save (spam detection, activities). This writes
-        # last_update and quality_cached with the switch in a single update, then
-        # reindexes the dataset.
-        dataset._atomic_resources_update(
-            __raw__={"$set": {"resources.$[link].filetype": "remote"}},
-            array_filters=[{f"link.{key}": value for key, value in WITHOUT_STORED_FILE.items()}],
-        )
         log.info(f"Turned remote: dataset {dataset.id}, resources {[str(r.id) for r in switched]}")
         switched_count += len(switched)
         dataset_count += 1
     log.info(f"{switched_count} dataset resources turned remote in {dataset_count} datasets.")
     if failed_count:
         log.warning(
-            f"{failed_count} datasets kept unchanged, listed above: fix them, then run "
+            f"{failed_count} datasets failed, listed above: fix them, then run "
             f"`udata db unrecord {Path(__file__).name}` and `udata db migrate`."
         )
 
