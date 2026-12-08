@@ -25,6 +25,7 @@ from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.storages import default_image_basename, images
+from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument
 from udata.mongo.extras_fields import ExtrasField
@@ -308,7 +309,7 @@ class Visualization(
             "last_modified",
         ]
         + Owned.meta["indexes"]
-        + ["content._cls", {"fields": ["content.resource_id"], "sparse": True}],
+        + ["content._cls"],
         # The collection of the charts, the only type before `content`
         "collection": "chart",
         "ordering": ["-created_at"],
@@ -320,6 +321,8 @@ class Visualization(
     on_create = Signal()
     on_update = Signal()
     on_delete = Signal()
+
+    verbose_name = _("visualization")
 
     def clean(self, **kwargs):
         super().clean(**kwargs)

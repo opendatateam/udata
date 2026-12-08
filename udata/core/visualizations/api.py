@@ -19,7 +19,7 @@ ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
 
-# Registers the content models Swagger skips; validate=False: restx would check the body on each
+# Swagger registers each model, the body is the last; validating would check the body against all
 expected_models = [
     *(
         model

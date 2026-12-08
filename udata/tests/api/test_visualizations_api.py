@@ -679,6 +679,14 @@ class VisualizationSwaggerTest(PytestOnlyAPITestCase):
                 assert f"`{model.name}`" in description
             assert f"`{name}`" in description
 
+    def test_content_models_document_their_class(self):
+        definitions = self.specs()["definitions"]
+        for name, cls in VISUALIZATION_TYPES.items():
+            for model in cls.__read_fields__, cls.__write_fields__:
+                schema = definitions[model.name]
+                assert schema["properties"]["class"]["enum"] == [name]
+                assert "class" in schema["required"]
+
     def test_chart_series_document_their_cap(self):
         definitions = self.specs()["definitions"]
         for model in ChartContent.__read_fields__, ChartContent.__write_fields__:

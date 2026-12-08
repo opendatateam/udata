@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-08 12:21+0100\n"
+"POT-Creation-Date: 2026-12-08 12:22+0100\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: pt\n"
@@ -14,15 +14,15 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: udata/api_fields.py:1175
+#: udata/api_fields.py:1191
 msgid "Expected an object"
 msgstr ""
 
-#: udata/api_fields.py:1184
+#: udata/api_fields.py:1200
 msgid "Expected a list"
 msgstr ""
 
-#: udata/api_fields.py:1229
+#: udata/api_fields.py:1245
 msgid "Expected a string"
 msgstr ""
 
@@ -2004,6 +2004,10 @@ msgstr "Editor do site"
 #: udata/core/user/permissions.py:7
 msgid "Site moderator"
 msgstr "Moderador do site"
+
+#: udata/core/visualizations/models.py:325
+msgid "visualization"
+msgstr ""
 
 #: udata/features/notifications/events.py:325
 #, python-format

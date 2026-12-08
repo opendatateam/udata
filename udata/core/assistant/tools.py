@@ -16,8 +16,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
-from udata.api_fields import api_class_name
 from udata.core.assistant.charts import (
+    CHART_CLASS,
     ChartChanges,
     ChartOutput,
     CreateChartInput,
@@ -41,6 +41,7 @@ from udata.core.assistant.data_query import (
     with_page,
 )
 from udata.core.assistant.indicators import (
+    INDICATOR_CLASS,
     CreateIndicatorInput,
     IndicatorOutput,
     indicator_value,
@@ -58,7 +59,6 @@ from udata.core.assistant.tabular import (
 )
 from udata.core.dataset.models import Dataset, Resource, get_dataset_and_resource_by_id
 from udata.core.visualizations.constants import MAX_CHART_SERIES
-from udata.core.visualizations.models import IndicatorContent
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,8 @@ class AssistantDeps:
     `resource_id` is the active resource, set only when the requesting user can read
     it (see `load_active_resource`), and `columns` its profile columns, None while
     the profile could not be fetched, and `profile_error` a failure that would repeat.
-    `visualization_class` is the `content.class` of the visualization the client has open.
+    `visualization_class` is the `content.class` of the visualization the client has open,
+    then of the last one a tool created in the turn.
     """
 
     tabular: TabularClient
@@ -245,8 +246,8 @@ def _render_result(page: TabularPage) -> QueryOutput | ToolError:
 
 NO_ACTIVE_RESOURCE = "No active resource: open a resource in the data studio."
 NO_CHART_TO_UPDATE = (
-    "There is no chart to update: the current visualization is an indicator. "
-    "Call create_indicator to change it, or create_chart to show the data as a chart."
+    "There is no chart to update: the current visualization is not a chart. "
+    "Call create_chart to create one, or create_indicator to change an indicator."
 )
 TABULAR_UNAVAILABLE = "The tabular service is unavailable."
 TABULAR_UNREADABLE = "The tabular service answered in a form the assistant cannot read."
@@ -499,6 +500,7 @@ def register_tools(agent: Agent) -> None:
             more_groups = _chart_has_more_groups(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
             return _refused(_tabular_error_message(refusal))
+        ctx.deps.visualization_class = CHART_CLASS
         return ChartToolOutput(
             visualization=to_chart_output(config, str(resource_id)), more_groups=more_groups
         )
@@ -519,6 +521,7 @@ def register_tools(agent: Agent) -> None:
             value = _read_indicator_value(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
             return _refused(_tabular_error_message(refusal))
+        ctx.deps.visualization_class = INDICATOR_CLASS
         return IndicatorToolOutput(
             visualization=to_indicator_output(config, str(resource_id)), value=value
         )
@@ -534,7 +537,7 @@ def register_tools(agent: Agent) -> None:
         """
         if refusal := _consume_tool_budget(ctx):
             return _refused(refusal)
-        if ctx.deps.visualization_class == api_class_name(IndicatorContent):
+        if ctx.deps.visualization_class != CHART_CLASS:
             return _refused(NO_CHART_TO_UPDATE)
         if not (changes := to_update_output(patch)):
             return _refused("At least one change is required.")
