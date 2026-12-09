@@ -1,5 +1,5 @@
 import logging
-from functools import wraps
+from functools import cached_property, wraps
 
 import mongoengine
 from babel import Locale, UnknownLocaleError
@@ -15,8 +15,11 @@ from flask import (
     url_for,
 )
 from flask_restx import Api, Resource
+from flask_restx import fields as restx_fields
 from flask_restx.inputs import int_range, positive
+from flask_restx.model import ModelBase
 from flask_restx.reqparse import RequestParser
+from flask_restx.swagger import Swagger
 from flask_storage import UnauthorizedFileType
 
 from udata.app import csrf
@@ -62,6 +65,45 @@ def add_pagination_arguments(
         help="The page size to fetch",
     )
     return parser
+
+
+class UDataSwagger(Swagger):
+    def __init__(self, api):
+        super().__init__(api)
+        self._generic_depth = 0
+
+    def register_model(self, model):
+        if self._generic_depth and isinstance(model, ModelBase):
+            self._adopt(model)
+        return super().register_model(model)
+
+    def register_field(self, field):
+        from udata.api_fields import GenericField
+
+        # Marshalled by hand, a generic field is not a `Nested` flask-restx would walk.
+        if isinstance(field, GenericField):
+            self._generic_depth += 1
+            try:
+                for model in field.documented_fields_by_type.values():
+                    self.register_model(model)
+            finally:
+                self._generic_depth -= 1
+        elif (
+            self._generic_depth
+            and isinstance(field, restx_fields.Nested)
+            and isinstance(field.model, ModelBase)
+        ):
+            # `Nested.nested` is a copy merging the parents' fields: adopt the declared model.
+            self.register_model(field.model)
+            return
+        super().register_field(field)
+
+    def _adopt(self, model):
+        """Add a model reached through generic choices, which cannot be declared up front."""
+        known = self.api.models.setdefault(model.name, model)
+        # A copy made with `api.inherit(name, model)` shares the fields of the model it copies.
+        if known != model:
+            raise ValueError(f"Two different models are named {model.name!r}")
 
 
 class UDataApi(Api):
@@ -224,18 +266,27 @@ class UDataApi(Api):
     def page_parser(self) -> RequestParser:
         return add_pagination_arguments(self.parser())
 
-    @property
+    @cached_property
     def __schema__(self) -> dict:
-        """Add the `schemes` flask-restx never emits to the generated specifications.
+        """flask-restx's `__schema__` with `UDataSwagger`, plus the `schemes` it never emits.
 
         Swagger 2.0 falls back to the scheme the specifications were served with when
         `schemes` is missing, but documentation renderers and generated clients default
         to `http` instead. The API only answers in HTTPS: a plain HTTP call is answered
         with a redirection, which turns a documented POST into a bodyless GET.
         """
-        schema = super().__schema__
-        schema["schemes"] = ["https"]
-        return schema
+        if not self._schema:
+            with self._schema_lock:
+                if not self._schema:
+                    try:
+                        schema = UDataSwagger(self).as_dict()
+                    except Exception:
+                        msg = "Unable to render schema"
+                        log.exception(msg)
+                        return {"error": msg}
+                    schema["schemes"] = ["https"]
+                    self._schema = schema
+        return self._schema
 
 
 api = UDataApi(
