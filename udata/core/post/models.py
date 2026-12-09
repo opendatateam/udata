@@ -17,7 +17,12 @@ from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
 from udata.core.dataset.api_fields import dataset_fields
-from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_colored_sections
+from udata.core.edito_blocs.base import (
+    TOP_LEVEL_BLOCS,
+    Bloc,
+    check_blocs_layout,
+    check_no_colored_sections,
+)
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.reuse.models import Reuse
@@ -125,6 +130,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     blocs = field(
         EmbeddedDocumentListField(Bloc),
         generic=True,
+        generic_choices=TOP_LEVEL_BLOCS,
         checks=[check_blocs_layout, check_organization_page_blocs],
     )
     image_url = field(

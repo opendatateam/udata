@@ -15,6 +15,7 @@ from mongoengine.fields import (
     EmbeddedDocumentField,
     EnumField,
     FloatField,
+    GenericEmbeddedDocumentField,
     IntField,
     ListField,
     ReferenceField,
@@ -24,6 +25,7 @@ from werkzeug.exceptions import BadRequest
 
 from udata.api import api
 from udata.api_fields import (
+    GenericField,
     convert_db_to_field,
     field,
     generate_fields,
@@ -47,6 +49,7 @@ from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import DBPaginator, UDataQuerySet
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.taglist_field import TagListField
+from udata.tests import PytestOnlyTestCase
 from udata.tests.api import PytestOnlyDBTestCase
 from udata.utils import faker
 
@@ -426,6 +429,25 @@ class FakeWithFilteredList(Document):
     @property
     def visible_embeddeds(self) -> list[FakeEmbedded]:
         return [embedded for embedded in self.embeddeds if embedded.status == "active"]
+
+
+@generate_fields()
+class FakeCircle(EmbeddedDocument):
+    radius = field(FloatField())
+
+
+@generate_fields()
+class FakeSquare(EmbeddedDocument):
+    side = field(FloatField())
+
+
+@generate_fields()
+class FakeWithGenericEmbedded(EmbeddedDocument):
+    shape = field(
+        GenericEmbeddedDocumentField(choices=[FakeCircle, FakeSquare]),
+        generic=True,
+        generic_key="_cls",
+    )
 
 
 class IndexParserTest(PytestOnlyDBTestCase):
@@ -1116,3 +1138,44 @@ class ListMaxItemsTest:
         read, write = convert_db_to_field("tags", ListField(StringField()), {})
         assert "maxItems" not in read.__schema__
         assert "maxItems" not in write.__schema__
+
+
+class GenericFieldSchemaTest(PytestOnlyTestCase):
+    def test_generic_key_is_required_and_lists_the_choices(self) -> None:
+        schema = FakeWithGenericEmbedded.__read_fields__["shape"].__schema__
+        assert schema["type"] == "object"
+        assert schema["required"] == ["_cls"]
+        assert schema["properties"]["_cls"] == {
+            "type": "string",
+            "enum": ["FakeCircle", "FakeSquare"],
+        }
+        assert schema["additionalProperties"] is True
+
+    def test_read_choices_point_to_their_read_model(self) -> None:
+        schema = FakeWithGenericEmbedded.__read_fields__["shape"].__schema__
+        assert schema["x-oneOf"] == [
+            {"$ref": "#/definitions/FakeCircle (read)"},
+            {"$ref": "#/definitions/FakeSquare (read)"},
+        ]
+
+    def test_write_choices_point_to_their_write_model(self) -> None:
+        schema = FakeWithGenericEmbedded.__write_fields__["shape"].__schema__
+        assert schema["x-oneOf"] == [
+            {"$ref": "#/definitions/FakeCircle (write)"},
+            {"$ref": "#/definitions/FakeSquare (write)"},
+        ]
+
+    def test_accepted_types_narrow_the_documented_choices(self) -> None:
+        shape = GenericField(
+            {"FakeCircle": FakeCircle.__read_fields__, "FakeSquare": FakeSquare.__read_fields__},
+            generic_key="_cls",
+            accepted_types={"FakeSquare"},
+        )
+        schema = shape.__schema__
+        assert schema["properties"]["_cls"]["enum"] == ["FakeSquare"]
+        assert schema["x-oneOf"] == [{"$ref": "#/definitions/FakeSquare (read)"}]
+
+    def test_accepted_types_that_are_not_choices_fail(self) -> None:
+        shape = GenericField({"FakeCircle": FakeCircle.__read_fields__}, accepted_types={"Hexagon"})
+        with pytest.raises(ValueError, match="Hexagon"):
+            shape.schema()
