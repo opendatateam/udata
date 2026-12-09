@@ -13,6 +13,7 @@ from mongoengine.fields import (
     DictField,
     EmbeddedDocumentField,
     FloatField,
+    GenericEmbeddedDocumentField,
     IntField,
     ListField,
     ReferenceField,
@@ -37,6 +38,7 @@ from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import DBPaginator, UDataQuerySet
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.taglist_field import TagListField
+from udata.tests import PytestOnlyTestCase
 from udata.tests.api import PytestOnlyDBTestCase
 from udata.utils import faker
 
@@ -416,6 +418,25 @@ class FakeWithFilteredList(Document):
     @property
     def visible_embeddeds(self) -> list[FakeEmbedded]:
         return [embedded for embedded in self.embeddeds if embedded.status == "active"]
+
+
+@generate_fields()
+class FakeCircle(EmbeddedDocument):
+    radius = field(FloatField())
+
+
+@generate_fields()
+class FakeSquare(EmbeddedDocument):
+    side = field(FloatField())
+
+
+@generate_fields()
+class FakeWithGenericEmbedded(EmbeddedDocument):
+    shape = field(
+        GenericEmbeddedDocumentField(choices=[FakeCircle, FakeSquare]),
+        generic=True,
+        generic_key="_cls",
+    )
 
 
 class IndexParserTest(PytestOnlyDBTestCase):
@@ -974,3 +995,28 @@ class ListAttributeFieldTest(PytestOnlyDBTestCase):
         with app.test_request_context("/"):
             things = marshal(obj, FakeWithUntypedList.__read_fields__)["things"]
         assert things == ["a string", 42, {"a-key": "a-value"}]
+
+
+class GenericFieldSchemaTest(PytestOnlyTestCase):
+    def test_generic_key_is_required_and_lists_the_choices(self) -> None:
+        schema = FakeWithGenericEmbedded.__read_fields__["shape"].__schema__
+        assert schema["type"] == "object"
+        assert schema["required"] == ["_cls"]
+        assert schema["properties"]["_cls"] == {
+            "type": "string",
+            "enum": ["FakeCircle", "FakeSquare"],
+        }
+
+    def test_read_choices_point_to_their_read_model(self) -> None:
+        schema = FakeWithGenericEmbedded.__read_fields__["shape"].__schema__
+        assert schema["x-oneOf"] == [
+            {"$ref": "#/definitions/FakeCircle (read)"},
+            {"$ref": "#/definitions/FakeSquare (read)"},
+        ]
+
+    def test_write_choices_point_to_their_write_model(self) -> None:
+        schema = FakeWithGenericEmbedded.__write_fields__["shape"].__schema__
+        assert schema["x-oneOf"] == [
+            {"$ref": "#/definitions/FakeCircle (write)"},
+            {"$ref": "#/definitions/FakeSquare (write)"},
+        ]

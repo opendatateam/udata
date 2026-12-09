@@ -1,5 +1,5 @@
 import logging
-from functools import wraps
+from functools import cached_property, wraps
 
 import mongoengine
 from babel import Locale, UnknownLocaleError
@@ -16,7 +16,9 @@ from flask import (
 )
 from flask_restx import Api, Resource
 from flask_restx.inputs import int_range, positive
+from flask_restx.model import ModelBase
 from flask_restx.reqparse import RequestParser
+from flask_restx.swagger import Swagger
 from flask_storage import UnauthorizedFileType
 
 from udata.app import csrf
@@ -62,6 +64,23 @@ def add_pagination_arguments(
         help="The page size to fetch",
     )
     return parser
+
+
+class UDataSwagger(Swagger):
+    def register_model(self, model):
+        # apiv2 reaches v1 models through generic choices, discovered at runtime, not declared.
+        if isinstance(model, ModelBase):
+            self.api.models.setdefault(model.name, model)
+        return super().register_model(model)
+
+    def register_field(self, field):
+        from udata.api_fields import GenericField
+
+        # Marshalled by hand, a generic field is not a `Nested` flask-restx would walk.
+        if isinstance(field, GenericField):
+            for model in field.fields_by_type.values():
+                self.register_model(model)
+        super().register_field(field)
 
 
 class UDataApi(Api):
@@ -226,16 +245,17 @@ class UDataApi(Api):
     def page_parser(self) -> RequestParser:
         return add_pagination_arguments(self.parser())
 
-    @property
+    @cached_property
     def __schema__(self) -> dict:
-        """Add the `schemes` flask-restx never emits to the generated specifications.
+        """Build the specifications with `UDataSwagger`, and add the `schemes` flask-restx
+        never emits.
 
         Swagger 2.0 falls back to the scheme the specifications were served with when
         `schemes` is missing, but documentation renderers and generated clients default
         to `http` instead. The API only answers in HTTPS: a plain HTTP call is answered
         with a redirection, which turns a documented POST into a bodyless GET.
         """
-        schema = super().__schema__
+        schema = UDataSwagger(self).as_dict()
         schema["schemes"] = ["https"]
         return schema
 
