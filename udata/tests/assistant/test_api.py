@@ -35,7 +35,11 @@ from udata.core.assistant import api as api_module
 from udata.core.assistant.agent import AIModel, default_model, get_agent
 from udata.core.assistant.api import MAX_REQUEST_BYTES, MAX_USER_MESSAGE_CHARS, usage_metadata
 from udata.core.assistant.models import AssistantConversation
-from udata.core.assistant.tools import MODEL_REQUEST_LIMIT, NO_CHART_TO_UPDATE
+from udata.core.assistant.tools import (
+    MODEL_REQUEST_LIMIT,
+    NO_CHART_TO_UPDATE,
+    NO_VISUALIZATION_TO_UPDATE,
+)
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.user.factories import UserFactory
 from udata.tests.api import PytestOnlyAPITestCase
@@ -556,7 +560,7 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
     @pytest.mark.parametrize(
         "visualization", [{"content": "Indicator"}, {"content": {"class": ["Indicator"]}}, {}]
     )
-    def test_chat_reads_no_chart_from_a_malformed_visualization_context(
+    def test_chat_reads_no_visualization_from_a_malformed_visualization_context(
         self, mocker, visualization
     ):
         self.login()
@@ -565,7 +569,7 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
             mocker, "update_chart", {"patch": {"title": "Neuf"}}, visualization=visualization
         )
 
-        assert outputs == [{"status": "error", "errors": [NO_CHART_TO_UPDATE]}]
+        assert outputs == [{"status": "error", "errors": [NO_VISUALIZATION_TO_UPDATE]}]
 
     def test_chat_updates_the_chart_of_the_visualization_context(self, mocker):
         self.login()

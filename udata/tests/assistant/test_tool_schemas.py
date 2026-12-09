@@ -215,8 +215,12 @@ def test_a_field_with_a_default_keeps_it_and_refuses_null():
     assert (content.x_axis.sort_x_by, content.x_axis.sort_x_direction) == ("axis_x", "asc")
     with pytest.raises(ValidationError):
         make_chart_input(x_axis={"column_x": "dep", "type": "discrete", "sort_x_by": None})
-    with pytest.raises(ValidationError):
-        make_chart_input(y_axis={"unit": "doses", "unit_position": None})
+
+
+def test_a_null_unit_position_of_a_chart_is_the_suffix():
+    config = make_chart_input(y_axis={"unit": "doses", "unit_position": None})
+
+    assert config.content.y_axis.unit_position == "suffix"
 
 
 def test_a_field_without_a_default_stays_nullable():

@@ -742,7 +742,7 @@
     }
   },
   "create_indicator": {
-    "description": "Create an indicator on the active resource, replacing the current visualization: one value,\nthe result of a single aggregate without grouping (count, sum, avg, min, max). Use it for a\nkey number, a total or an average; never for a series or several categories, which\nneed create_chart.\n\nOnly call it after a check with `query_data` using the same aggregate and filters and no\n`groupby`. Omit `content.column` to count the rows; sum, avg and the others need a column.\nReturns the validated indicator as a visualization and its `value`, read once, which you\nmay quote (null: it could not be read), or the list of errors to fix.",
+    "description": "Create an indicator on the active resource, replacing the current visualization: one value,\nthe result of a single aggregate without grouping (count, sum, avg, min, max). Use it for a\nkey number, a total or an average; never for a series or several categories, which\nneed create_chart.\n\nOnly call it after a check with `query_data` using the same aggregate and filters and no\n`groupby`. Omit `content.column` to count the rows; sum, avg and the others need a column.\nReturns the validated indicator as a visualization and its `value`, read once, which you\nmay quote (null: it could not be read or no row matches the filters), or the list of\nerrors to fix.",
     "parameters": {
       "$defs": {
         "AndFilters": {
@@ -1121,7 +1121,7 @@
                   "type": "null"
                 }
               ],
-              "description": "The value of the indicator, null when it could not be read"
+              "description": "The value of the indicator, null when it could not be read or no row matches the filters"
             },
             "visualization": {
               "$ref": "#/$defs/IndicatorOutput"

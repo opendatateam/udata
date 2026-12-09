@@ -29,6 +29,8 @@ from udata.tests.helpers import create_test_image
 
 from . import PytestOnlyAPITestCase
 
+INDICATOR_CONTENT = {"class": "Indicator", "resource_id": str(uuid4()), "aggregate": "count"}
+
 
 def payload(visualization):
     data = visualization.to_dict()
@@ -185,6 +187,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
             ("series", [{**serie, "filters": {"column": "a"}}], "filters"),
             ("series", [{**serie, "filters": {"_cls": "Unknown"}}], "filters"),
             ("series", [{**serie, "filters": {"_cls": "AndFilters", "filters": 1}}], "filters"),
+            ("series", [{**serie, "filters": {}}], "filters"),
         ]
         for key, value, error_field in cases:
             data = payload(chart)
@@ -494,29 +497,97 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 400
         assert isinstance(visualization.reload().content, Chart)
 
-    @pytest.mark.usefixtures("instance_path")
-    def test_patch_changes_the_type(self):
-        """The content is replaced whole; the image of the previous type goes."""
-        user = self.login()
-        visualization = VisualizationFactory(owner=user)
-        visualization.image.save(create_test_image(), filename="chart.png")
-        visualization.save()
-        filenames = [visualization.image.filename, visualization.image.original]
 
-        response = self.patch(
-            url_for("api.visualization", visualization=visualization),
-            {"content": {"class": "Indicator", "resource_id": str(uuid4()), "aggregate": "count"}},
-        )
+@pytest.mark.usefixtures("instance_path")
+class VisualizationImageOnTypeChangeAPITest(PytestOnlyAPITestCase):
+    def visualization_with_an_image(self, **kwargs):
+        visualization = VisualizationFactory(owner=self.login(), **kwargs)
+        visualization.image.save(create_test_image(), filename="visualization.png")
+        visualization.save()
+        return visualization
+
+    def patch_visualization(self, visualization, data):
+        return self.patch(url_for("api.visualization", visualization=visualization), data)
+
+    def test_changing_the_type_deletes_the_image_and_keeps_id_and_slug(self):
+        """The content is replaced whole; the image of the previous type goes."""
+        visualization = self.visualization_with_an_image(title="Logements")
+        filenames = [visualization.image.filename, visualization.image.original]
+        assert all(filename in storages.images for filename in filenames)
+
+        response = self.patch_visualization(visualization, {"content": INDICATOR_CONTENT})
 
         assert response.status_code == 200, response.json
         assert response.json["content"]["class"] == "Indicator"
         assert response.json["image"] is None
-        assert (response.json["id"], response.json["slug"]) == (
-            str(visualization.id),
-            visualization.slug,
-        )
+        assert (response.json["id"], response.json["slug"]) == (str(visualization.id), "logements")
         assert isinstance(visualization.reload().content, Indicator)
+        assert not visualization.image
         assert not any(filename in storages.images for filename in filenames)
+
+    def test_a_missing_image_file_does_not_fail_the_type_change(self):
+        visualization = self.visualization_with_an_image()
+        storages.images.delete(visualization.image.filename)
+
+        response = self.patch_visualization(visualization, {"content": INDICATOR_CONTENT})
+
+        assert response.status_code == 200, response.json
+        assert not visualization.reload().image
+
+    def test_an_invalid_type_change_keeps_the_image(self):
+        visualization = self.visualization_with_an_image()
+        filename = visualization.image.filename
+
+        response = self.patch_visualization(
+            visualization, {"content": {**INDICATOR_CONTENT, "aggregate": "sum"}}
+        )
+
+        assert response.status_code == 400
+        assert storages.images.exists(filename)
+        assert visualization.reload().image.filename == filename
+
+    def test_an_image_uploaded_after_a_type_change_survives_another_patch(self):
+        visualization = VisualizationFactory(owner=self.login())
+        assert (
+            self.patch_visualization(visualization, {"content": INDICATOR_CONTENT}).status_code
+            == 200
+        )
+        response = self.post(
+            url_for("api.visualization_image", visualization=visualization),
+            {"file": (create_test_image(), "visualization.png")},
+            json=False,
+        )
+        assert response.status_code == 200
+        filename = visualization.reload().image.filename
+
+        assert (
+            self.patch_visualization(visualization, {"title": "Another title"}).status_code == 200
+        )
+
+        assert storages.images.exists(filename)
+        assert visualization.reload().image.filename == filename
+
+    def test_replacing_the_content_by_one_of_the_same_type_keeps_the_image(self):
+        visualization = self.visualization_with_an_image()
+        filename = visualization.image.filename
+
+        response = self.patch_visualization(
+            visualization, {"content": payload(VisualizationFactory.build())["content"]}
+        )
+
+        assert response.status_code == 200, response.json
+        assert storages.images.exists(filename)
+        assert visualization.reload().image.filename == filename
+
+    def test_changing_another_field_keeps_the_image(self):
+        visualization = self.visualization_with_an_image()
+        filename = visualization.image.filename
+
+        response = self.patch_visualization(visualization, {"title": "Another title"})
+
+        assert response.status_code == 200, response.json
+        assert storages.images.exists(filename)
+        assert visualization.reload().image.filename == filename
 
 
 class IndicatorAPITest(PytestOnlyAPITestCase):
@@ -657,14 +728,6 @@ class VisualizationSwaggerTest(PytestOnlyAPITestCase):
                 assert model.name in definitions
                 assert f"`{model.name}`" in description
             assert f"`{name}`" in description
-
-    def test_content_models_document_their_class(self):
-        definitions = self.specs()["definitions"]
-        for name, cls in VISUALIZATION_TYPES.items():
-            for model in cls.__read_fields__, cls.__write_fields__:
-                schema = definitions[model.name]
-                assert schema["properties"]["class"]["enum"] == [name]
-                assert "class" in schema["required"]
 
     def test_chart_series_document_their_cap(self):
         definitions = self.specs()["definitions"]

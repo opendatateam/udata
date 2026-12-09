@@ -13,11 +13,10 @@ from mongoengine.fields import (
     StringField,
     UUIDField,
 )
-from mongoengine.signals import post_delete, post_save
+from mongoengine.signals import post_delete
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
 from udata.core.linkable import Linkable
@@ -108,14 +107,6 @@ def filters_field():
     )
 
 
-def unit_fields():
-    """The unit of a value and the side it is written on."""
-    return (
-        field(StringField()),
-        field(StringField(choices=UNIT_POSITIONS, default="suffix")),
-    )
-
-
 @generate_fields()
 class DataSeries(EmbeddedDocument):
     type = field(StringField(choices=["line", "histogram"]))
@@ -154,7 +145,8 @@ class YAxis(EmbeddedDocument):
     min = field(FloatField())
     max = field(FloatField())
     label = field(StringField())
-    unit, unit_position = unit_fields()
+    unit = field(StringField())
+    unit_position = field(StringField(choices=UNIT_POSITIONS, default="suffix"))
 
 
 @generate_fields()
@@ -191,12 +183,13 @@ class Indicator(VisualizationContent):
     column = field(StringField())
     aggregate = field(StringField(choices=AGGREGATES, required=True))
     filters = filters_field()
-    unit, unit_position = unit_fields()
+    unit = field(StringField())
+    unit_position = field(StringField(choices=UNIT_POSITIONS, default="suffix"))
 
     def clean(self):
         super().clean()
-        if isinstance(self.column, str):
-            self.column = self.column.strip() or None
+        if isinstance(self.column, str) and not self.column.strip():
+            self.column = None
         if error := indicator_column_error(self.aggregate, self.column):
             raise ValidationError(error)
 
@@ -224,9 +217,7 @@ def filter_by_type(base_query: VisualizationQuerySet, name: str) -> Visualizatio
         }
     ],
 )
-class Visualization(
-    Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[VisualizationQuerySet]
-):
+class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[VisualizationQuerySet]):
     title = field(
         StringField(required=True),
         sortable=True,
@@ -235,7 +226,6 @@ class Visualization(
     slug = field(
         SlugField(max_length=255, required=True, populate_from="title", update=True, follow=True),
         readonly=True,
-        auditable=False,
     )
     description = field(
         StringField(required=True),
@@ -244,12 +234,11 @@ class Visualization(
 
     private = field(BooleanField(default=False), filterable={})
 
-    extras = field(ExtrasField(), auditable=False)
+    extras = field(ExtrasField())
 
     deleted_at = field(
         DateTimeField(),
         readonly=True,
-        auditable=False,
     )
 
     content = field(
@@ -313,23 +302,6 @@ class Visualization(
 
     verbose_name = _("visualization")
 
-    def clean(self, **kwargs):
-        super().clean(**kwargs)
-        previous = getattr(self, "_previous_changed_fields", {})
-        if (
-            self.image
-            and "content" in previous
-            and type(previous["content"]) is not type(self.content)
-        ):
-            # The image is a picture of the previous type: deleted once the save succeeds
-            self._dropped_image_files = stored_image_files(self.image)
-            self.image = None
-
-    @classmethod
-    def delete_dropped_image(cls, sender, document, **kwargs):
-        delete_stored_files(getattr(document, "_dropped_image_files", set()))
-        document._dropped_image_files = set()
-
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
         """Clean up image files when a visualization is deleted"""
@@ -339,7 +311,7 @@ class Visualization(
 
 def stored_image_files(image) -> set[str]:
     # A set: `original` falls back to `filename` when the image was not resized
-    return {image.filename, image.original, *image.thumbnails.values()}
+    return {image.filename, image.original}
 
 
 def delete_stored_files(filenames: set[str]) -> None:
@@ -348,5 +320,4 @@ def delete_stored_files(filenames: set[str]) -> None:
             images.delete(filename)
 
 
-post_save.connect(Visualization.delete_dropped_image, sender=Visualization)
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

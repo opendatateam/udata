@@ -34,8 +34,10 @@ def stored_content(visualization):
 
 class IndicatorModelTest(PytestOnlyDBTestCase):
     @pytest.mark.parametrize("aggregate", ["count", "sum"])
-    def test_the_column_is_stored_without_surrounding_spaces(self, aggregate):
-        assert stored_content(indicator(aggregate=aggregate, column=" code "))["column"] == "code"
+    def test_the_column_is_stored_as_given(self, aggregate):
+        assert stored_content(indicator(aggregate=aggregate, column="Montant "))["column"] == (
+            "Montant "
+        )
 
     def test_a_count_with_a_blank_column_is_stored_without_column(self):
         visualization = indicator(aggregate="count", column="  ")

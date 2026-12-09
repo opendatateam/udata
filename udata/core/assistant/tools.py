@@ -202,7 +202,8 @@ class IndicatorToolOutput(BaseModel):
     status: Literal["ok"] = "ok"
     visualization: IndicatorOutput
     value: int | float | None = Field(
-        description="The value of the indicator, null when it could not be read"
+        description="The value of the indicator, "
+        "null when it could not be read or no row matches the filters"
     )
 
 
@@ -248,6 +249,9 @@ NO_ACTIVE_RESOURCE = "No active resource: open a resource in the data studio."
 NO_CHART_TO_UPDATE = (
     "There is no chart to update: the current visualization is not a chart. "
     "Call create_chart to create one, or create_indicator to change an indicator."
+)
+NO_VISUALIZATION_TO_UPDATE = (
+    "There is no visualization yet: call create_chart or create_indicator to create one."
 )
 TABULAR_UNAVAILABLE = "The tabular service is unavailable."
 TABULAR_UNREADABLE = "The tabular service answered in a form the assistant cannot read."
@@ -404,7 +408,8 @@ need create_chart.
 Only call it after a check with `query_data` using the same aggregate and filters and no
 `groupby`. Omit `content.column` to count the rows; sum, avg and the others need a column.
 Returns the validated indicator as a visualization and its `value`, read once, which you
-may quote (null: it could not be read), or the list of errors to fix."""
+may quote (null: it could not be read or no row matches the filters), or the list of
+errors to fix."""
 
 
 def register_tools(agent: Agent) -> None:
@@ -537,6 +542,8 @@ def register_tools(agent: Agent) -> None:
         """
         if refusal := _consume_tool_budget(ctx):
             return _refused(refusal)
+        if ctx.deps.visualization_class is None:
+            return _refused(NO_VISUALIZATION_TO_UPDATE)
         if ctx.deps.visualization_class != CHART_CLASS:
             return _refused(NO_CHART_TO_UPDATE)
         if not (changes := to_update_output(patch)):
