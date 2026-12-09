@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import mongoengine
 from flask import request
 from flask_login import current_user
+from flask_restx.inputs import int_range
 
 from udata.api import API, api
 from udata.api_fields import patch
@@ -55,6 +56,44 @@ class VisualizationsAPI(API):
             visualization.owner = current_user._get_current_object()
         visualization.save()
         return visualization, 201
+
+
+suggest_parser = api.parser()
+suggest_parser.add_argument(
+    "q", help="The string to autocomplete/suggest", location="args", required=True
+)
+suggest_parser.add_argument(
+    "size",
+    type=int_range(1, 20),
+    help="The amount of suggestion to fetch",
+    location="args",
+    default=10,
+)
+
+
+# What the card of the selector shows, and what the bloc built from it draws
+VISUALIZATION_SUGGESTION_MASK = (
+    "{id,title,description,content,image,owner,organization,last_modified,metrics,"
+    "private,deleted_at}"
+)
+visualization_suggestion_fields = api.model(
+    "Visualization (suggestion)",
+    dict(Visualization.__read_fields__),
+    mask=VISUALIZATION_SUGGESTION_MASK,
+)
+
+
+@ns.route("/suggest/", endpoint="suggest_visualizations")
+class VisualizationsSuggestAPI(API):
+    @api.doc("suggest_visualizations")
+    @api.expect(suggest_parser)
+    @api.marshal_list_with(visualization_suggestion_fields)
+    def get(self):
+        """Public visualizations whose title holds the query, to show them in a page"""
+        args = suggest_parser.parse_args()
+        return list(
+            Visualization.objects.visible().filter(title__icontains=args["q"]).limit(args["size"])
+        )
 
 
 @ns.route("/<visualization:visualization>/", endpoint="visualization", doc=common_doc)

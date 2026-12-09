@@ -172,7 +172,7 @@ def clean_blocs_for_generate(
             return True
         return any(
             name in bloc and bloc[name]["id"] not in object_ids
-            for name in ("dataset", "reuse", "dataservice")
+            for name in ("dataset", "reuse", "dataservice", "visualization")
         )
 
     return without_blocs(blocs, removed)
