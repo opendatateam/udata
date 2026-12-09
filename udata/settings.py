@@ -693,13 +693,8 @@ class Defaults:
             "reasoning_effort": None,
         },
     ]
-    # Quotas of the assistant, None for no limit: see docs/adapting-settings.md.
-    AI_MAX_CONCURRENT_TURNS_PER_USER = None
-    AI_MAX_TURNS_PER_USER_PER_DAY = None
-    AI_GLOBAL_REQUESTS_PER_MINUTE = None
-    AI_GLOBAL_REQUESTS_PER_DAY = None
-    AI_GLOBAL_TOKENS_PER_MINUTE = None
-    AI_GLOBAL_TOKENS_PER_DAY = None
+    # Tokens a user may spend per UTC day, over all their conversations; None for no limit.
+    AI_MAX_TOKENS_PER_USER_PER_DAY = None
 
     # JSON-LD settings
     ###########################################################################

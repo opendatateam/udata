@@ -8,14 +8,13 @@ import asyncio
 import dataclasses
 import json
 import logging
+import math
 import queue
 import re
 import threading
-import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import aclosing
-from datetime import timedelta
-from typing import TYPE_CHECKING
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
 from flask import Response, current_app, request, stream_with_context
@@ -31,6 +30,7 @@ from pydantic_ai.exceptions import (
     ModelAuthenticationError,
     ModelConnectionError,
     ModelContextWindowExceededError,
+    ModelHTTPError,
     ModelNotFoundError,
     ModelQuotaExceededError,
     ModelRateLimitError,
@@ -51,7 +51,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.ui import SSE_CONTENT_TYPE
 from pydantic_ai.ui.vercel_ai import VercelAIAdapter, VercelAIEventStream
-from pydantic_ai.ui.vercel_ai.request_types import RequestData, TextUIPart, UIMessage
+from pydantic_ai.ui.vercel_ai.request_types import TextUIPart, UIMessage
 from pydantic_ai.ui.vercel_ai.response_types import (
     AbortChunk,
     BaseChunk,
@@ -59,13 +59,13 @@ from pydantic_ai.ui.vercel_ai.response_types import (
     MessageMetadataChunk,
 )
 from pydantic_ai.usage import RunUsage, UsageLimits
+from werkzeug.exceptions import TooManyRequests
 
 from udata.api import API, api, fields
 from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.prompts import language_instructions
-from udata.core.assistant.quotas import GlobalBudget, QuotaExceeded, TurnSlot, admit_turn
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import (
     MODEL_REQUEST_LIMIT,
@@ -75,11 +75,8 @@ from udata.core.assistant.tools import (
     render_profile,
     serialize_dataset_metadata,
 )
-from udata.i18n import get_locale, ngettext
+from udata.i18n import get_locale
 from udata.i18n import gettext as _
-
-if TYPE_CHECKING:
-    import httpx2
 
 log = logging.getLogger(__name__)
 
@@ -87,8 +84,6 @@ ns = api.namespace("assistant", "Assistant related operations")
 
 # Hard bound on a single streamed turn.
 AI_TURN_TIMEOUT = 120
-# A killed worker's slot frees itself then; the margin covers a tool call the timeout cannot cut.
-TURN_SLOT_TTL = AI_TURN_TIMEOUT + 60
 
 
 # Upper bound on the serialized chart state a client may send.
@@ -101,6 +96,10 @@ MAX_CHAT_ID_LENGTH = 64
 
 # The start of an untrusted context tag, opening or closing.
 UNTRUSTED_TAG = re.compile(r"<(?=/?untrusted)", re.IGNORECASE)
+
+# Albert writes its rate limit resets in whole seconds, such as "45s", "1m30s" or "2h5m0s".
+RATE_LIMIT_RESET = re.compile(r"(\d+)([hms])")
+RATE_LIMIT_UNITS = {"h": 3600, "m": 60, "s": 1}
 
 
 def _check_new_turn(messages: list[UIMessage]) -> list[UIMessage]:
@@ -143,28 +142,6 @@ def _stored_history(conversation: AssistantConversation) -> list[ModelMessage]:
         api.abort(409, _("This conversation can no longer be read. Start a new one."))
 
 
-class ConcurrentFirstTurn(Exception):
-    """Another first turn of the same chat saved the conversation first."""
-
-
-def _quota_refusal(refusal: QuotaExceeded) -> tuple[dict, int, dict[str, str]]:
-    if refusal.code == "concurrent_turns":
-        message = ngettext(
-            "A response is already in progress. Wait for it to finish.",
-            "%(num)s responses are already in progress. Wait for one to finish.",
-            refusal.limit,
-        )
-    elif refusal.code == "user_daily_limit":
-        message = _("You have reached the question limit for today.")
-    else:
-        message = _(
-            "The assistant is in high demand. Try again in %(delay)s.",
-            delay=format_timedelta(timedelta(seconds=refusal.retry_after)),
-        )
-    body = {"code": refusal.code, "message": message, "retry_after": refusal.retry_after}
-    return body, 429, {"Retry-After": str(refusal.retry_after)}
-
-
 def _new_conversation_model(requested: str | None) -> AIModel:
     if requested is None:
         return default_model()
@@ -191,6 +168,17 @@ def _conversation_model(conversation: AssistantConversation, requested: str | No
     return model
 
 
+def _create_conversation(conversation: AssistantConversation) -> None:
+    """Store a new conversation before its first turn, for its tokens to be counted."""
+    try:
+        conversation.save()
+    except NotUniqueError:
+        # A first turn of the same chat created it meanwhile.
+        api.abort(
+            409, _("This conversation was continued elsewhere in the meantime. Start a new one.")
+        )
+
+
 def _save_conversation(
     conversation: AssistantConversation,
     messages: list[ModelMessage],
@@ -198,11 +186,26 @@ def _save_conversation(
 ) -> None:
     conversation.messages = AssistantConversation.stored_messages(messages)
     conversation.subject = active.dataset if active else None
-    try:
-        conversation.save()
-    except NotUniqueError as error:
-        # Only an insert clashes: a first turn of the same chat was saved meanwhile.
-        raise ConcurrentFirstTurn(conversation.chat_id) from error
+    conversation.save()
+
+
+def _check_daily_tokens(user) -> None:
+    """Refuse the turn of a user who reached AI_MAX_TOKENS_PER_USER_PER_DAY, until midnight UTC."""
+    limit = current_app.config["AI_MAX_TOKENS_PER_USER_PER_DAY"]
+    if limit is None:
+        return
+    now = datetime.now(UTC)
+    if AssistantConversation.tokens_of_the_day(user, now.date().isoformat()) < limit:
+        return
+    midnight = datetime.combine(now.date() + timedelta(days=1), time(), UTC)
+    delay = math.ceil((midnight - now).total_seconds())
+    raise TooManyRequests(
+        _(
+            "You have reached the assistant's usage limit for today. Try again in %(delay)s.",
+            delay=format_timedelta(timedelta(seconds=delay)),
+        ),
+        retry_after=delay,
+    )
 
 
 def _context_hook(context: str) -> Hooks:
@@ -227,14 +230,17 @@ def _context_hook(context: str) -> Hooks:
     return Hooks(before_model_request=before_model_request)
 
 
-def _budget_hook(budget: GlobalBudget) -> Hooks:
+def _usage_hook(conversation: AssistantConversation) -> Hooks:
+    """Counts the tokens of each model request, even of a turn that does not end."""
+
     def after_model_request(
         ctx: RunContext[AssistantDeps],
         *,
         request_context: ModelRequestContext,
         response: ModelResponse,
     ) -> ModelResponse:
-        budget.add_tokens(response.usage.total_tokens)
+        day = datetime.now(UTC).date().isoformat()
+        conversation.add_tokens(response.usage.input_tokens, response.usage.output_tokens, day)
         return response
 
     return Hooks(after_model_request=after_model_request)
@@ -331,9 +337,27 @@ def _untrusted_block(intro: str, tag: str, lines: list[str]) -> str:
     )
 
 
+def _rate_limit_delay(error: ModelRateLimitError) -> float | None:
+    """Seconds before the provider accepts requests again, if it said."""
+    if error.retry_after is not None:
+        return error.retry_after
+    headers = (error.headers if isinstance(error, ModelHTTPError) else None) or {}
+    resets = [
+        sum(int(value) * RATE_LIMIT_UNITS[unit] for value, unit in RATE_LIMIT_RESET.findall(reset))
+        for name in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens")
+        if (reset := headers.get(name))
+    ]
+    return max(resets, default=None)
+
+
 def _error_message(error: Exception) -> str:
     """What the user is told of a failed run: whether waiting or a new conversation helps."""
     if isinstance(error, ModelRateLimitError):
+        if delay := _rate_limit_delay(error):
+            return _(
+                "The AI service is receiving too many requests. Try again in %(delay)s.",
+                delay=format_timedelta(timedelta(seconds=delay)),
+            )
         return _("The AI service is receiving too many requests. Try again in a few moments.")
     if isinstance(error, ModelQuotaExceededError):
         # Waiting won't help: the provider account has to be topped up.
@@ -349,13 +373,11 @@ def _error_message(error: Exception) -> str:
         return _("The AI service is temporarily unavailable. Try again later.")
     if isinstance(error, ModelContextWindowExceededError):
         return _("The conversation is too long for the assistant. Start a new one.")
-    if isinstance(error, ConcurrentFirstTurn):
-        return _("This conversation was continued elsewhere in the meantime. Start a new one.")
     return _("An error occurred while generating the response.")
 
 
 def usage_metadata(usage: RunUsage) -> dict[str, int] | None:
-    """The tokens of a turn as the AI SDK names them, None unless they are all known."""
+    """The tokens of a run as the AI SDK names them, None unless the turn's are all known."""
     # A response without usage makes the totals lower bounds: better none than a wrong one.
     if usage.unmeasured_requests or not usage.total_tokens:
         return None
@@ -366,7 +388,7 @@ class AssistantEventStream(VercelAIEventStream):
     """Vercel AI event stream whose error and abort events carry localized messages.
 
     Raw failures ("Connection error.", provider error bodies) stay in the server logs.
-    The end-of-turn metadata also carries the turn's token usage.
+    The end-of-turn metadata also carries the token usage of the whole conversation.
     The model's raw reasoning is not streamed: the client shows only what is written for it.
     """
 
@@ -389,7 +411,7 @@ class AssistantEventStream(VercelAIEventStream):
             | ModelQuotaExceededError
             | IncompleteToolCall,
         )
-        operational = isinstance(error, AgentRunError | ConcurrentFirstTurn) and not misconfigured
+        operational = isinstance(error, AgentRunError) and not misconfigured
         level = logging.WARNING if operational else logging.ERROR
         log.log(level, "Assistant agent run failed: %s", error, exc_info=error)
         async for chunk in super().on_error(error):
@@ -446,9 +468,6 @@ def _stream_in_thread(
     stream: AsyncIterator[str],
     cancellation_token: CancellationToken,
     sdk_version: int,
-    on_start: Callable[[], None],
-    on_end: Callable[[], None],
-    http_client: "httpx2.AsyncClient | None" = None,
 ) -> Iterator[str]:
     """Relay the async SSE ``stream`` to this sync WSGI generator, chunk by chunk.
 
@@ -473,11 +492,7 @@ def _stream_in_thread(
             log.exception("Assistant chat stream failed")
             chunks.put(_STREAM_FAILED)
         finally:
-            on_end()
             chunks.put(_STREAM_END)
-            # Last, so that a failure to close it cannot lose the end of the turn.
-            if http_client is not None:
-                await http_client.aclose()
 
     task = loop.create_task(pump())
 
@@ -489,15 +504,7 @@ def _stream_in_thread(
             loop.close()
 
     thread = threading.Thread(target=run, daemon=True)
-    try:
-        thread.start()
-    except BaseException:
-        # Never started, the task is cancelled so that its loop closes without a pending task.
-        task.cancel()
-        loop.run_until_complete(asyncio.gather(task, return_exceptions=True))
-        loop.close()
-        raise
-    on_start()
+    thread.start()
     try:
         while (chunk := chunks.get()) is not _STREAM_END:
             if chunk is _STREAM_FAILED:
@@ -570,95 +577,6 @@ chat_fields = api.model(
 )
 
 
-def _abandon_turn(slot: TurnSlot, http_client: "httpx2.AsyncClient | None") -> None:
-    slot.release()
-    if http_client is not None:
-        asyncio.run(http_client.aclose())
-
-
-def _stream_turn(
-    run_input: RequestData,
-    chat_context: ChatContext,
-    conversation: AssistantConversation,
-    model: AIModel,
-    message_history: list[ModelMessage],
-    budget: GlobalBudget | None,
-    slot: TurnSlot,
-    http_client: "httpx2.AsyncClient | None",
-) -> Response:
-    tabular = TabularClient()
-    active = (
-        load_active_resource(str(chat_context.resource_id), tabular)
-        if chat_context.resource_id
-        else None
-    )
-    deps = AssistantDeps(
-        tabular=tabular,
-        resource_id=active.resource.id if active else None,
-        columns=active.profile.columns() if active and active.profile else None,
-        profile_error=active.profile_error if active else None,
-    )
-    agent = get_agent(model, http_client)
-    adapter = AssistantAdapter(
-        agent,
-        run_input,
-        accept=SSE_CONTENT_TYPE,
-        allowed_file_url_schemes=frozenset(),
-        manage_message_history="server",
-    )
-    context = build_context(active, chat_context.visualization)
-    cancellation_token = CancellationToken()
-    instructions = language_instructions(get_locale())
-
-    capabilities = [_context_hook(context)] if context else []
-    if budget is not None:
-        capabilities.append(_budget_hook(budget))
-    stream = adapter.encode_stream(
-        adapter.run_stream(
-            message_history=message_history,
-            capabilities=capabilities or None,
-            # A failed or interrupted run is not kept: the client drops that turn too.
-            on_complete=lambda result: _save_conversation(
-                conversation, compact_history(result.all_messages()), active
-            ),
-            deps=deps,
-            instructions=instructions,
-            cancellation_token=cancellation_token,
-            timeout=AI_TURN_TIMEOUT,
-            usage_limits=UsageLimits(request_limit=MODEL_REQUEST_LIMIT),
-        )
-    )
-
-    started = threading.Event()
-
-    @stream_with_context
-    def generate():
-        yield from _stream_in_thread(
-            agent,
-            stream,
-            cancellation_token,
-            adapter.sdk_version,
-            on_start=started.set,
-            on_end=slot.release,
-            http_client=http_client,
-        )
-
-    def abandon_unless_started():
-        if not started.is_set():
-            _abandon_turn(slot, http_client)
-
-    response = Response(
-        generate(),
-        content_type=SSE_CONTENT_TYPE,
-        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
-    )
-    # Closed before its first chunk, the generator never starts the run that ends the turn.
-    response.call_on_close(abandon_unless_started)
-    # An after_request handler replacing the response leaves it unclosed.
-    weakref.finalize(response, abandon_unless_started)
-    return response
-
-
 @ns.route("/chat/", endpoint="assistant_chat")
 class AssistantChatAPI(API):
     @api.secure
@@ -668,13 +586,11 @@ class AssistantChatAPI(API):
     @api.response(
         409,
         "The conversation uses another model, its model is no longer offered,"
-        " or it can no longer be read",
+        " it can no longer be read, or another first turn created it meanwhile",
     )
     @api.response(413, "Body or user message too long")
     @api.response(415, "The body is not JSON")
-    @api.response(
-        429, "Too many turns in progress or today, or the assistant's global budget is spent"
-    )
+    @api.response(429, "The user reached AI_MAX_TOKENS_PER_USER_PER_DAY, until midnight UTC")
     @api.response(503, "The assistant is disabled or a setting is missing")
     def post(self):
         """Stream an assistant reply as Vercel AI SSE events"""
@@ -711,25 +627,64 @@ class AssistantChatAPI(API):
         else:
             model = _conversation_model(conversation, chat_context.model)
         message_history = _stored_history(conversation)
+        _check_daily_tokens(user)
+        if conversation.id is None:
+            _create_conversation(conversation)
 
-        budget = GlobalBudget.from_config()
-        try:
-            slot = admit_turn(str(user.id), slot_ttl=TURN_SLOT_TTL, budget=budget)
-        except QuotaExceeded as refusal:
-            return _quota_refusal(refusal)
-        http_client = None
-        try:
-            http_client = budget.http_client() if budget is not None else None
-            return _stream_turn(
-                run_input,
-                chat_context,
-                conversation,
-                model,
-                message_history,
-                budget,
-                slot,
-                http_client,
+        tabular = TabularClient()
+        active = (
+            load_active_resource(str(chat_context.resource_id), tabular)
+            if chat_context.resource_id
+            else None
+        )
+        deps = AssistantDeps(
+            tabular=tabular,
+            resource_id=active.resource.id if active else None,
+            columns=active.profile.columns() if active and active.profile else None,
+            profile_error=active.profile_error if active else None,
+        )
+        agent = get_agent(model)
+        adapter = AssistantAdapter(
+            agent,
+            run_input,
+            accept=SSE_CONTENT_TYPE,
+            allowed_file_url_schemes=frozenset(),
+            manage_message_history="server",
+        )
+        context = build_context(active, chat_context.visualization)
+        cancellation_token = CancellationToken()
+        instructions = language_instructions(get_locale())
+
+        capabilities = [_usage_hook(conversation)]
+        if context:
+            capabilities.append(_context_hook(context))
+        stream = adapter.encode_stream(
+            adapter.run_stream(
+                message_history=message_history,
+                capabilities=capabilities,
+                # A failed or interrupted run is not kept: the client drops that turn too.
+                on_complete=lambda result: _save_conversation(
+                    conversation, compact_history(result.all_messages()), active
+                ),
+                deps=deps,
+                instructions=instructions,
+                cancellation_token=cancellation_token,
+                timeout=AI_TURN_TIMEOUT,
+                usage_limits=UsageLimits(request_limit=MODEL_REQUEST_LIMIT),
+                # Started from the conversation's totals, the usage sent at the end is theirs.
+                usage=RunUsage(
+                    input_tokens=conversation.input_tokens,
+                    output_tokens=conversation.output_tokens,
+                ),
             )
-        except BaseException:
-            _abandon_turn(slot, http_client)
-            raise
+        )
+
+        @stream_with_context
+        def generate():
+            yield from _stream_in_thread(agent, stream, cancellation_token, adapter.sdk_version)
+
+        return Response(
+            generate(),
+            content_type=SSE_CONTENT_TYPE,
+            headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+        )
