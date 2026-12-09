@@ -4,25 +4,19 @@ import mongoengine
 from flask import request
 from flask_login import current_user
 
-from udata.api import API, api, fields
+from udata.api import API, api
 from udata.api_fields import patch
-from udata.core.storages import images
 from udata.core.storages.api import (
     image_parser,
     parse_uploaded_image,
     uploaded_image_fields,
 )
 
-from .models import VISUALIZATION_TYPES, Visualization
+from .models import VISUALIZATION_TYPES, Visualization, delete_stored_files, stored_image_files
 
 ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
-
-# Swagger only: `content` marshals its `class` itself, and `patch()` must not take it for a field.
-for name, cls in VISUALIZATION_TYPES.items():
-    for model in (cls.__read_fields__, cls.__write_fields__):
-        api.clone(model.name, model, {"class": fields.String(required=True, enum=[name])})
 
 # Swagger registers each model, the body is the last; validating would check the body against all
 expected_models = [
@@ -86,8 +80,15 @@ class VisualizationAPI(API):
 
         visualization.permissions["edit"].test()
 
+        previous_type = type(visualization.content)
         patch(visualization, request)
+        dropped = set()
+        if visualization.image and type(visualization.content) is not previous_type:
+            # The image is a picture of the previous type
+            dropped = stored_image_files(visualization.image)
+            visualization.image = None
         visualization.save()
+        delete_stored_files(dropped)
         return visualization
 
     @api.secure
@@ -118,17 +119,9 @@ class VisualizationImageAPI(API):
             api.abort(410, "Visualization has been deleted")
 
         visualization.permissions["edit"].test()
-        # Capture the stored files to delete the superseded ones
-        previous = (
-            {visualization.image.filename, visualization.image.original}
-            if visualization.image
-            else set()
-        )
+        previous = stored_image_files(visualization.image) if visualization.image else set()
         parse_uploaded_image(visualization.image)
         visualization.save()
-        current = {visualization.image.filename, visualization.image.original}
-        for filename in previous - current:
-            if filename in images:
-                images.delete(filename)
+        delete_stored_files(previous - stored_image_files(visualization.image))
 
         return visualization

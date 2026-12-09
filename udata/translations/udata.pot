@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-08 12:22+0100\n"
-"PO-Revision-Date: 2026-12-08 12:22+0100\n"
+"POT-Creation-Date: 2026-12-09 09:40+0100\n"
+"PO-Revision-Date: 2026-12-09 09:40+0100\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: en\n"
 "Language-Team: Open Data Team <i18n@opendata.team>\n"
@@ -1961,7 +1961,7 @@ msgstr ""
 msgid "Site moderator"
 msgstr ""
 
-#: udata/core/visualizations/models.py:314
+#: udata/core/visualizations/models.py:303
 msgid "visualization"
 msgstr ""
 
