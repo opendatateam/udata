@@ -29,6 +29,7 @@ from udata.core.assistant.tools import (
     MAX_STEPS,
     NO_ACTIVE_RESOURCE,
     NO_CHART_TO_UPDATE,
+    NO_VISUALIZATION_TO_UPDATE,
     TABULAR_UNREADABLE,
     AssistantDeps,
     QueryOutput,
@@ -602,7 +603,12 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result.status == "ok"
 
-    @pytest.mark.parametrize("visualization_class", ["Indicator", "Map", None])
+    def test_update_chart_without_any_visualization_says_to_create_one(self):
+        deps = self.make_deps(visualization_class=None)
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result == ToolError(errors=[NO_VISUALIZATION_TO_UPDATE])
+
+    @pytest.mark.parametrize("visualization_class", ["Indicator", "Map"])
     def test_update_chart_refuses_anything_but_a_chart(self, visualization_class):
         deps = self.make_deps(visualization_class=visualization_class)
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))

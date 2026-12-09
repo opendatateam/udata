@@ -33,9 +33,19 @@ def test_an_aggregate_of_a_column_without_column_is_refused(aggregate):
     assert validate_indicator(config, COLUMNS) == [INDICATOR_COLUMN_REQUIRED]
 
 
-def test_a_blank_column_is_refused_by_the_input():
+def test_an_empty_column_is_refused_by_the_input():
     with pytest.raises(ValidationError):
-        make(column="  ")
+        make(column="")
+
+
+def test_a_column_is_kept_as_the_profile_names_it():
+    config = make(column="Montant ")
+    assert validate_indicator(config, {"Montant ": "int"}) == []
+    assert to_indicator_output(config, str(uuid4())).content.column == "Montant "
+
+
+def test_a_null_unit_position_is_the_suffix():
+    assert make(unit_position=None).content.unit_position == "suffix"
 
 
 def test_unknown_columns_are_refused():

@@ -1,9 +1,9 @@
 """Declarative indicator tool input, validation and conversion to the indicator model."""
 
 import math
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from udata.core.assistant.charts import (
     StrippedText,
@@ -26,7 +26,7 @@ INDICATOR_CLASS = Indicator.__name__
 
 # The `content` of an indicator, as the agent writes it: the resource is the active one.
 class IndicatorContentInput(WithUnit):
-    column: StrippedText | None = Field(
+    column: Annotated[str, StringConstraints(min_length=1)] | None = Field(
         None, description="Column of the aggregate; omit it to count the rows"
     )
     aggregate: Aggregate
