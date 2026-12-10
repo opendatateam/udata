@@ -33,14 +33,14 @@ def stored_content(visualization):
 
 
 class IndicatorModelTest(PytestOnlyDBTestCase):
-    @pytest.mark.parametrize("aggregate", ["count", "sum"])
-    def test_the_column_is_stored_as_given(self, aggregate):
-        assert stored_content(indicator(aggregate=aggregate, column="Montant "))["column"] == (
+    def test_the_column_of_a_sum_is_stored_as_given(self):
+        assert stored_content(indicator(aggregate="sum", column="Montant "))["column"] == (
             "Montant "
         )
 
-    def test_a_count_with_a_blank_column_is_stored_without_column(self):
-        visualization = indicator(aggregate="count", column="  ")
+    @pytest.mark.parametrize("column", ["  ", "Montant", 3])
+    def test_a_count_is_stored_without_column(self, column):
+        visualization = indicator(aggregate="count", column=column)
         assert Visualization.objects.get(id=visualization.id).content.column is None
 
     @pytest.mark.parametrize("column", [None, "  "])

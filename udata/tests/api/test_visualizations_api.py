@@ -632,13 +632,26 @@ class IndicatorAPITest(PytestOnlyAPITestCase):
         assert INDICATOR_COLUMN_REQUIRED in str(response.json)
         assert Visualization.objects.count() == 0
 
-    def test_a_blank_column_is_stored_as_null_for_a_count(self):
+    @pytest.mark.parametrize("column", [" ", "amount"])
+    def test_a_count_is_stored_without_its_column(self, column):
         self.login()
         response = self.post(
-            url_for("api.visualizations"), self.indicator_payload(aggregate="count", column=" ")
+            url_for("api.visualizations"), self.indicator_payload(aggregate="count", column=column)
         )
         assert response.status_code == 201
+        assert response.json["content"]["column"] is None
         assert Visualization.objects.get().content.column is None
+
+    def test_a_sum_changed_to_a_count_drops_its_column(self):
+        visualization = VisualizationFactory(
+            owner=self.login(), content=IndicatorFactory(aggregate="sum", column="amount")
+        )
+        content = self.indicator_payload(aggregate="count", column="amount")["content"]
+        response = self.patch(
+            url_for("api.visualization", visualization=visualization), {"content": content}
+        )
+        assert response.status_code == 200, response.json
+        assert visualization.reload().content.column is None
 
     def test_a_non_string_column_is_a_400(self):
         self.login()

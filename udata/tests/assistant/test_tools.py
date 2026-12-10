@@ -668,10 +668,13 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         assert self.call("create_indicator", deps, config=config).value == 3
         assert self.tabular.queries == ["n_cum_dose1__sum&dep__differs=75&page=1&page_size=1"]
 
-    def test_create_indicator_counts_the_rows_without_aggregate(self):
+    @pytest.mark.parametrize("column", [None, "n_cum_dose1"])
+    def test_create_indicator_counts_the_rows_without_aggregate(self, column):
         deps, _ = self.active(rows=MANY_DEPS)
-        config = make_indicator_input(aggregate="count", column=None)
-        assert self.call("create_indicator", deps, config=config).value == len(MANY_DEPS)
+        config = make_indicator_input(aggregate="count", column=column)
+        result = self.call("create_indicator", deps, config=config)
+        assert result.value == len(MANY_DEPS)
+        assert result.visualization.content.column is None
         assert self.tabular.queries == ["page=1&page_size=1"]
 
     def test_create_indicator_replaces_a_saved_chart(self):
