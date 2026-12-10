@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-08 14:29+0000\n"
+"POT-Creation-Date: 2026-12-10 09:03+0000\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -47,7 +47,7 @@ msgstr "Ce jeu de données a été archivé"
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr "URL invalide \"{url}\" : {reason}"
 
-#: udata/tests/api/test_datasets_api.py:1629 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1631 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -357,7 +357,7 @@ msgid "Your udata instance is ready!"
 msgstr "Votre instance udata est prête !"
 
 #: udata/core/checks.py:25 udata/core/dataset/forms.py:110
-#: udata/core/dataset/models.py:496
+#: udata/core/dataset/models.py:497
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr "Impossible de modifier %(field)s après la création"
@@ -687,7 +687,7 @@ msgid "A contact point cannot change owner."
 msgstr "Un point de contact ne peut pas changer de propriétaire."
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1539
+#: udata/tests/api/test_datasets_api.py:1541
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr "Le point de contact {id} n'appartient pas au propriétaire de cet objet"
@@ -716,12 +716,12 @@ msgstr "API servant des jeux de données de haute valeur"
 msgid "dataservice"
 msgstr "API"
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:856
+#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:857
 #: udata/mongo/datetime_fields.py:62
 msgid "Creation date"
 msgstr "Date de création"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:862
+#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:863
 #: udata/mongo/datetime_fields.py:69
 msgid "Last modification date"
 msgstr "Date de dernière modification"
@@ -754,22 +754,38 @@ msgstr "a mis à jour une ressource"
 msgid "removed a resource from a dataset"
 msgstr "a supprimé une ressource d'un jeu de données"
 
-#: udata/core/dataset/api.py:365
+#: udata/core/dataset/api.py:371
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr "Recherche de jeux de données : {q}"
 
-#: udata/core/dataset/api.py:367
+#: udata/core/dataset/api.py:373
 msgid "Filtered datasets"
 msgstr "Jeux de données filtrés"
 
-#: udata/core/dataset/api.py:369
+#: udata/core/dataset/api.py:375
 msgid "Latest datasets"
 msgstr "Derniers jeux de données"
 
-#: udata/core/dataset/api.py:604 udata/core/dataset/forms.py:106
+#: udata/core/dataset/api.py:651 udata/core/dataset/forms.py:106
 msgid "Only remote resources can be created without an upload"
 msgstr "Seules les ressources distantes peuvent être créées sans fichier uploadé"
+
+#: udata/core/dataset/api.py:742
+msgid "Expecting a form field, not a file"
+msgstr "Un champ de formulaire est attendu, pas un fichier"
+
+#: udata/core/dataset/api.py:751
+msgid "Expecting a JSON object"
+msgstr "Un objet JSON est attendu"
+
+#: udata/core/dataset/api.py:761
+msgid "An upload always makes a hosted file: filetype can only be 'file'"
+msgstr "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que 'file'"
+
+#: udata/core/dataset/api.py:849
+msgid "The dataset must be the one of the upload URL"
+msgstr "Le jeu de données doit être celui de l'URL d'upload"
 
 #: udata/core/dataset/constants.py:23
 msgid "Real time"
@@ -1118,43 +1134,43 @@ msgstr ""
 msgid "Publish as"
 msgstr "Publier en tant que"
 
-#: udata/core/dataset/models.py:114
+#: udata/core/dataset/models.py:113
 msgid "Pivotal data"
 msgstr "Données pivot"
 
-#: udata/core/dataset/models.py:115
+#: udata/core/dataset/models.py:114
 msgid "Reference data public service"
 msgstr "Service public de la donnée de référence"
 
-#: udata/core/dataset/models.py:116
+#: udata/core/dataset/models.py:115
 msgid "Inspire"
 msgstr "INSPIRE"
 
-#: udata/core/dataset/models.py:117
+#: udata/core/dataset/models.py:116
 msgid "High value datasets"
 msgstr "Données de forte valeur"
 
-#: udata/core/dataset/models.py:118
+#: udata/core/dataset/models.py:117
 msgid "Certified statistic series"
 msgstr "Séries statistiques labellisées"
 
-#: udata/core/dataset/models.py:119
+#: udata/core/dataset/models.py:118
 msgid "Statistical series of general interest"
 msgstr "Séries statistiques reconnues d’intérêt général"
 
-#: udata/core/dataset/models.py:236
+#: udata/core/dataset/models.py:235
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr "Un schéma doit contenir un nom ou une URL lorsqu'une version est fournie."
 
-#: udata/core/dataset/models.py:268 udata/tests/api/test_datasets_api.py:1637
-#: udata/tests/api/test_datasets_api.py:1648
+#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1639
+#: udata/tests/api/test_datasets_api.py:1650
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 "Le nom du schéma \"{schema}\" n'est pas une valeur autorisée. Valeurs "
 "autorisées : {values}"
 
-#: udata/core/dataset/models.py:285 udata/tests/api/test_datasets_api.py:1660
+#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1662
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1163,40 +1179,40 @@ msgstr ""
 "La version \"{version}\" n'est pas une valeur autorisée pour le schéma "
 "\"{name}\". Versions autorisées : {values}"
 
-#: udata/core/dataset/models.py:505
+#: udata/core/dataset/models.py:506
 msgid "This field is required"
 msgstr "Ce champ est requis"
 
-#: udata/core/dataset/models.py:688 udata/core/dataset/rdf.py:794
-#: udata/tests/dataset/test_dataset_rdf.py:1109
-#: udata/tests/dataset/test_dataset_rdf.py:1122
+#: udata/core/dataset/models.py:689 udata/core/dataset/rdf.py:802
+#: udata/tests/dataset/test_dataset_rdf.py:1124
+#: udata/tests/dataset/test_dataset_rdf.py:1137
 msgid "Nameless resource"
 msgstr "Ressource sans nom"
 
-#: udata/core/dataset/models.py:807
+#: udata/core/dataset/models.py:808
 msgid "Future date of update"
 msgstr "Future date de mise à jour"
 
-#: udata/core/dataset/models.py:870
+#: udata/core/dataset/models.py:871
 msgid "Last update of the dataset resources"
 msgstr "Dernière mise à jour des ressources de ce jeu de données"
 
-#: udata/core/dataset/models.py:936
+#: udata/core/dataset/models.py:937
 msgid "dataset"
 msgstr "jeu de données"
 
-#: udata/core/dataset/models.py:1000
+#: udata/core/dataset/models.py:1001
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 "Un jeu de données avec un DOI ne peut pas être supprimé, il peut "
 "seulement être archivé"
 
-#: udata/core/dataset/models.py:1005
+#: udata/core/dataset/models.py:1006
 msgid "A dataset with a DOI cannot be made private"
 msgstr "Un jeu de données avec un DOI ne peut pas être rendu privé"
 
-#: udata/core/dataset/rdf.py:792 udata/tests/dataset/test_dataset_rdf.py:1079
-#: udata/tests/dataset/test_dataset_rdf.py:1096
+#: udata/core/dataset/rdf.py:800 udata/tests/dataset/test_dataset_rdf.py:1094
+#: udata/tests/dataset/test_dataset_rdf.py:1111
 #, python-brace-format
 msgid "{format} resource"
 msgstr "Ressource {format}"

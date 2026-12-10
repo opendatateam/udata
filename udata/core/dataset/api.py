@@ -739,7 +739,7 @@ class UploadMixin:
         # The parser only reads form fields: metadata sent as a file part (a browser Blob,
         # `curl -F metadata=@…`) would be dropped without a word.
         if "metadata" in request.files:
-            api.abort(400, errors={"metadata": _("expecting a form field, not a file")})
+            api.abort(400, errors={"metadata": _("Expecting a form field, not a file")})
         raw = resource_upload_parser.parse_args()["metadata"]
         if raw is None:
             return None
@@ -748,7 +748,7 @@ class UploadMixin:
         except (ValueError, RecursionError):
             metadata = None
         if not isinstance(metadata, dict):
-            api.abort(400, errors={"metadata": _("expecting a JSON object")})
+            api.abort(400, errors={"metadata": _("Expecting a JSON object")})
         # `check_filetype_unchanged` only runs on an update: on a new resource, this is
         # what keeps a hosted file from being recorded as a link. On a re-upload, it
         # would answer that the filetype cannot change, while turning a link into a
