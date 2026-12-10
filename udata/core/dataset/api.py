@@ -636,9 +636,11 @@ def parse_extras(extras_field: MongoExtrasField, extras: dict) -> dict:
 
 def assign_community_owner(community: CommunityResource) -> None:
     if community.organization:
-        # The client echoes back the uploading user it read when it moves the resource
-        # to an organization (see `only_creation_or_first_organization`). `Owned.clean`
-        # only clears the field the payload leaves unwritten, and this one writes both.
+        # Both fields end up written when an organization is given: an upload first makes
+        # the uploading user the owner, and a client moving the resource to an
+        # organization echoes back the user it read (see
+        # `only_creation_or_first_organization`). `Owned.clean` only clears a field
+        # left unwritten.
         community.owner = None
     elif not community.owner:
         community.owner = current_user._get_current_object()
