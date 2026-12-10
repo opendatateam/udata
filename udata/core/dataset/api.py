@@ -742,7 +742,7 @@ class UploadMixin:
         except (ValueError, RecursionError):
             metadata = None
         if not isinstance(metadata, dict):
-            api.abort(400, errors={"metadata": "expecting a JSON object"})
+            api.abort(400, errors={"metadata": _("expecting a JSON object")})
         # `check_filetype_unchanged` only runs on an update: on a new resource, this is
         # what keeps a hosted file from being recorded as a link. On a re-upload, it
         # would answer that the filetype cannot change, while turning a link into a
@@ -751,7 +751,9 @@ class UploadMixin:
             api.abort(
                 400,
                 errors={
-                    "filetype": "An upload always makes a hosted file: filetype can only be 'file'"
+                    "filetype": _(
+                        "An upload always makes a hosted file: filetype can only be 'file'"
+                    )
                 },
             )
         return metadata
@@ -838,7 +840,7 @@ class UploadNewCommunityResources(UploadMixin, API):
                 patch(community_resource, resource_input(community_resource, metadata))
                 if community_resource.dataset != dataset:
                     api.abort(
-                        400, errors={"dataset": "The dataset must be the one of the upload URL"}
+                        400, errors={"dataset": _("The dataset must be the one of the upload URL")}
                     )
                 assign_community_owner(community_resource)
             community_resource.validate()
