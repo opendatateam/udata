@@ -6,7 +6,7 @@ from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.models import Dataset
 from udata.flask_mongoengine.pagination import Pagination
 from udata.harvest.backends import get_enabled_backends
 from udata.mongo.queryset import DBPaginator
@@ -41,7 +41,7 @@ preview_dataservice_fields = api.clone(
 
 preview_dataset_fields = api.clone(
     "DatasetPreview",
-    dataset_fields,
+    Dataset.__read_fields__,
     {
         "uri": fields.Raw(attribute=lambda _d: None, description="The dataset API URL (fake)"),
         "page": fields.Raw(attribute=lambda _d: None, description="The dataset page URL (fake)"),

@@ -60,11 +60,7 @@ from udata.utils import get_by, get_rss_feed_list
 
 from .api_fields import (
     catalog_schema_fields,
-    dataset_fields,
-    dataset_page_fields,
     dataset_suggestion_fields,
-    frequency_fields,
-    license_fields,
     resource_type_fields,
     upload_community_fields,
     upload_fields,
@@ -85,7 +81,9 @@ from .models import (
     License,
     Resource,
     ResourceSchema,
+    frequency_fields,
     get_resource,
+    license_fields,
 )
 from .rdf import dataset_to_rdf
 
@@ -328,7 +326,7 @@ class DatasetListAPI(API):
 
     @api.doc("list_datasets")
     @api.expect(dataset_parser.parser)
-    @api.marshal_with(dataset_page_fields)
+    @api.marshal_with(Dataset.__page_fields__)
     def get(self):
         """List or search all datasets"""
         args = dataset_parser.parse()
@@ -341,8 +339,8 @@ class DatasetListAPI(API):
 
     @api.secure
     @api.doc("create_dataset", responses={400: "Validation error"})
-    @api.expect(dataset_fields)
-    @api.marshal_with(dataset_fields, code=201)
+    @api.expect(Dataset.__write_fields__)
+    @api.marshal_with(Dataset.__read_fields__, code=201)
     def post(self):
         """Create a new dataset"""
         form = api.validate(DatasetForm)
@@ -422,7 +420,7 @@ dataset_delete_parser = add_send_legal_notice_argument(api.parser())
 @api.response(410, "Dataset has been deleted")
 class DatasetAPI(API):
     @api.doc("get_dataset")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def get(self, dataset: Dataset):
         """Get a dataset given its identifier"""
         if not dataset.permissions["read"].can():
@@ -433,8 +431,8 @@ class DatasetAPI(API):
 
     @api.secure
     @api.doc("update_dataset")
-    @api.expect(dataset_fields)
-    @api.marshal_with(dataset_fields)
+    @api.expect(Dataset.__write_fields__)
+    @api.marshal_with(Dataset.__read_fields__)
     @api.response(400, errors.VALIDATION_ERROR)
     def put(self, dataset: Dataset):
         """Update a dataset given its identifier"""
@@ -474,7 +472,7 @@ class DatasetDoiAPI(API):
     @api.secure(admin_permission)
     @api.doc("mint_dataset_doi")
     @api.response(409, "Dataset already has a DOI")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def post(self, dataset):
         """Mint a DOI for the dataset and attach it"""
         if dataset.doi:
@@ -492,7 +490,7 @@ class DatasetDoiAPI(API):
 class DatasetFeaturedAPI(API):
     @api.secure(admin_permission)
     @api.doc("feature_dataset")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def post(self, dataset):
         """Mark the dataset as featured"""
         dataset.featured = True
@@ -501,7 +499,7 @@ class DatasetFeaturedAPI(API):
 
     @api.secure(admin_permission)
     @api.doc("unfeature_dataset")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def delete(self, dataset):
         """Unmark the dataset as featured"""
         dataset.featured = False

@@ -12,7 +12,7 @@ from mongoengine.fields import (
 )
 
 from udata.api_fields import field, generate_fields
-from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.models import Dataset
 from udata.core.edito_blocs.base import Bloc, check_blocs_layout
 from udata.core.linkable import Linkable
 from udata.core.reuse.models import Reuse
@@ -112,7 +112,7 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
         ListField(
             field(
                 ReferenceField("Dataset", reverse_delete_rule=PULL),
-                nested_fields=dataset_fields,
+                nested_fields=Dataset.__read_fields__,
             )
         ),
         description="The post datasets",

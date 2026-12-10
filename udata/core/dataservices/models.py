@@ -27,7 +27,6 @@ from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.constants import HVD
 from udata.core.contact_point.models import ContactPoint, validate_contact_points_ownership
 from udata.core.dataservices.constants import DATASERVICE_FORMATS
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.models import Discussion
 from udata.core.followers.models import Follow
@@ -332,7 +331,6 @@ class Dataservice(
         ListField(
             field(
                 LazyReferenceField(Dataset, passthrough=True),
-                nested_fields=dataset_ref_fields,
             )
         ),
         filterable={
