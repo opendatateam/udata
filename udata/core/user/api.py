@@ -10,7 +10,7 @@ from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, fresh_session_required
 from udata.core.api_token.api import apitoken_created_fields
 from udata.core.api_token.models import ApiToken, parse_future_datetime
-from udata.core.dataset.api_fields import community_resource_fields, dataset_fields
+from udata.core.dataset.api_fields import dataset_fields
 from udata.core.discussions.actions import discussions_for
 from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
@@ -182,7 +182,7 @@ class MyOrgCommunityResourcesAPI(API):
     @api.secure
     @api.doc("my_org_community_resources")
     @api.expect(filter_parser)
-    @api.marshal_list_with(community_resource_fields)
+    @api.marshal_list_with(CommunityResource.__read_fields__)
     def get(self):
         """List all community resources related to me and my organizations."""
         q = filter_parser.parse_args().get("q")

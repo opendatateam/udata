@@ -10,7 +10,7 @@ import requests
 from blinker import signal
 from flask import current_app, url_for
 from flask_babel import LazyString
-from mongoengine import NULLIFY, PULL, EmbeddedDocument, Q
+from mongoengine import CASCADE, NULLIFY, PULL, EmbeddedDocument, Q
 from mongoengine import ValidationError as MongoEngineValidationError
 from mongoengine.fields import (
     BooleanField,
@@ -28,6 +28,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save, pre_init, pre_save
 from werkzeug.utils import cached_property
 
+from udata.api import api, base_reference, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
 from udata.core import storages
@@ -35,20 +36,27 @@ from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
+from udata.core.checks import only_creation
 from udata.core.constants import HVD
 from udata.core.contact_point.models import (
     ContactPoint,  # noqa: F401 — must be registered before Dataset
     validate_contact_points_ownership,
 )
-from udata.core.dataset.api_fields import temporal_coverage_fields
 from udata.core.dataset.preview import TabularAPIPreview
 from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
-from udata.core.owned import Owned, OwnedQuerySet
+from udata.core.organization.models import Organization
+from udata.core.owned import (
+    Owned,
+    OwnedQuerySet,
+    check_organization_is_valid_for_current_user,
+    check_owner_is_current_user,
+)
 from udata.core.spam.models import SpamMixin
 from udata.core.spatial.models import SpatialCoverage
+from udata.core.user.models import User
 from udata.frontend.markdown import mdstrip
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
 from udata.http import http_session
@@ -73,6 +81,7 @@ from .constants import (
     DCAT_EXTRAS_KEY,
     DEFAULT_LICENSE,
     DESCRIPTION_SHORT_SIZE_LIMIT,
+    DESCRIPTION_SIZE_LIMIT,
     INSPIRE,
     MAX_DISTANCE,
     PIVOTAL_DATA,
@@ -82,6 +91,7 @@ from .constants import (
     SL,
     SPD,
     SR,
+    TITLE_SIZE_LIMIT,
     UpdateFrequency,
 )
 from .exceptions import (
@@ -112,6 +122,26 @@ NON_ASSIGNABLE_SCHEMA_TYPES = ["datapackage"]
 
 log = logging.getLogger(__name__)
 
+temporal_coverage_fields = api.model(
+    "TemporalCoverage",
+    {
+        "start": fields.ISODateTime(description="The temporal coverage start date", required=True),
+        "end": fields.ISODateTime(description="The temporal coverage end date"),
+    },
+)
+
+resource_internal_fields = api.model(
+    "ResourceInternals",
+    {
+        "created_at_internal": fields.ISODateTime(
+            description="The resource's internal creation date on the site", required=True
+        ),
+        "last_modified_internal": fields.ISODateTime(
+            description="The resource's internal last modification date", required=True
+        ),
+    },
+)
+
 
 def get_json_ld_extra(key, value):
     """Serialize an extras key, value pair into JSON-LD"""
@@ -134,11 +164,27 @@ class HarvestDatasetMetadata(HarvestMetadata):
     ckan_source = StringField()
 
 
+@generate_fields()
 class HarvestResourceMetadata(EmbeddedDocument):
-    uri = StringField()
-    issued_at = DateTimeField()
-    modified_at = DateTimeField()
-    last_update = DateTimeField()
+    uri = field(StringField(), allow_null=True, description="The resource harvest uri")
+    issued_at = field(
+        DateTimeField(),
+        readonly=True,
+        allow_null=True,
+        description="The resource harvested release date",
+    )
+    modified_at = field(
+        DateTimeField(),
+        readonly=True,
+        allow_null=True,
+        description="The resource harvest last modification date",
+    )
+    last_update = field(
+        DateTimeField(),
+        readonly=True,
+        allow_null=True,
+        description="The resource last harvest date",
+    )
     dct_identifier = StringField()
 
     # How a backend recognizes an already harvested resource across runs, for the backends
@@ -156,9 +202,9 @@ class Schema(EmbeddedDocument):
     - Unknown schema: url is set, name and version are maybe set
     """
 
-    url = URLField()
-    name = StringField()
-    version = StringField()
+    url = field(URLField())
+    name = field(StringField())
+    version = field(StringField())
 
     def __bool__(self):
         """
@@ -381,9 +427,13 @@ class DatasetQuerySet(OwnedQuerySet):
         return self(badges__kind=kind)
 
 
+@generate_fields()
 class Checksum(EmbeddedDocument):
-    type = StringField(choices=CHECKSUM_TYPES, required=True)
-    value = StringField(required=True)
+    type = field(
+        StringField(choices=CHECKSUM_TYPES, required=True),
+        description="The hashing algorithm used to compute the checksum",
+    )
+    value = field(StringField(required=True), description="The resulting checksum/hash")
 
     def to_mongo(self, *args, **kwargs):
         if bool(self.value):
@@ -397,55 +447,163 @@ class Checksum(EmbeddedDocument):
 # `EmbeddedDocument` such as `Resource` does not carry.
 RESOURCE_NON_AUDITABLE_FIELDS = ("last_modified_internal", "urlhash", "fs_filename")
 
+# Fields computed by the server at upload time for resources hosted on our
+# file storage (see `handle_upload`). They must not be overridden by API
+# clients: a client sending stale metadata (e.g. fetched before a new file
+# upload) would otherwise overwrite the values describing the currently hosted
+# file. None of these fields are editable from the admin front for a hosted
+# file: they are only sent for `remote` resources.
+# Same reasoning as the `url` protection from
+# https://github.com/opendatateam/udata/issues/2544
+HOSTED_RESOURCE_PROTECTED_FIELDS = (
+    "url",
+    "checksum",
+    "filesize",
+    "mime",
+    "format",
+)
+
+
+def normalize_format(value: str | None) -> str | None:
+    if value:
+        return value.strip().lower()
+    return None
+
+
+class FormatField(StringField):
+    def from_input(self, value):
+        if value is not None and not isinstance(value, str):
+            raise FieldValidationError("Expected a string", field=self.name)
+        return normalize_format(value)
+
+
+def check_schema_in_catalog(value, field, **_kwargs):
+    # The catalog is only enforced on what a client writes: harvested resources keep
+    # whatever schema their source declares.
+    if value:
+        try:
+            value.clean(check_schema_in_catalog=True)
+        except FieldValidationError as err:
+            raise FieldValidationError(err.raw_message, field=field)
+
+
+def check_filetype_unchanged(_value, is_update, field, **_kwargs):
+    # Only an upload turns a link into a hosted file, and uploads never go through
+    # `patch`: they set the filetype themselves. Checks only run on a value that differs
+    # from the stored one, so a client echoing back the filetype it read is accepted.
+    # Creations are checked by the API, as an absent filetype must be rejected too.
+    if is_update:
+        raise FieldValidationError(
+            _("Cannot modify %(field)s after creation", field=field), field=field
+        )
+
+
+def check_type_given(value, field, **_kwargs):
+    # Compatibility with the resource forms, which refused a null type. Without this
+    # check, MongoEngine turns the `None` into the field default (`main`) before
+    # `required` is checked, and a client sending `null` changes the type of its resource.
+    if value is None:
+        raise FieldValidationError(_("This field is required"), field=field)
+
 
 class ResourceMixin:
-    id = AutoUUIDField(primary_key=True)
-    title = StringField(verbose_name="Title", required=True)
-    description = StringField()
-    filetype = StringField(choices=list(RESOURCE_FILETYPES), default="file", required=True)
-    type = StringField(choices=list(RESOURCE_TYPES), default="main", required=True)
-    url = URLField(required=True)
-    urlhash = StringField()
-    checksum = EmbeddedDocumentField(Checksum)
-    format = StringField()
-    mime = StringField()
-    filesize = IntField()  # `size` is a reserved keyword for mongoengine.
-    fs_filename = StringField()
-    extras = ExtrasField(
-        {
-            "check:available": BooleanField,
-            "check:status": IntField,
-            "check:date": DateTimeField,
-            # These extras hold URLs the frontend renders as download links or
-            # embeds them (analysis:parsing:*_url as native anchors, apidocUrl /
-            # datafairOrigin as previews). Typing them rejects the dangerous
-            # schemes (javascript:, data:) at the model level, on every write
-            # path, guarding against stored XSS.
-            "analysis:parsing:parquet_url": URLField,
-            "analysis:parsing:geojson_url": URLField,
-            "analysis:parsing:pmtiles_url": URLField,
-            "apidocUrl": URLField,
-            "datafairOrigin": URLField,
-        },
-        # Written by the platform services on resources (hydra analysis and
-        # availability checks, validata, DCAT harvesting, CSV exports), and trusted
-        # as-is by the frontend: letting users write them enables stored XSS (e.g. a
-        # `javascript:` value in `analysis:parsing:*_url`, rendered as a download
-        # link) and forged "platform-generated" metadata. `csv-export:model` is not
-        # rendered but resolves which resource the export job overwrites, so a forged
-        # one redirects that write. `apidocUrl` and `datafairOrigin` stay user
-        # writable, hence their URL type above.
-        reserved=("analysis:*", "check:*", "csv-export:*", "validation-report:*", DCAT_EXTRAS_KEY),
+    id = field(AutoUUIDField(primary_key=True), readonly=True, description="The resource unique ID")
+    title = field(
+        StringField(verbose_name="Title", required=True, max_length=TITLE_SIZE_LIMIT),
+        description="The resource title",
     )
-    harvest = EmbeddedDocumentField(HarvestResourceMetadata)
-    geopf = EmbeddedDocumentField(GeopfResourceMetadata)
-    schema = EmbeddedDocumentField(Schema)
+    description = field(
+        StringField(max_length=DESCRIPTION_SIZE_LIMIT),
+        markdown=True,
+        description="The resource markdown description",
+    )
+    filetype = field(
+        StringField(choices=list(RESOURCE_FILETYPES), default="file", required=True),
+        checks=[check_filetype_unchanged],
+        description="Whether the resource is an uploaded file, a remote file or an API",
+    )
+    type = field(
+        StringField(choices=list(RESOURCE_TYPES), default="main", required=True),
+        checks=[check_type_given],
+        description="Resource type (documentation, API...)",
+    )
+    url = field(URLField(required=True), description="The resource URL")
+    urlhash = StringField()
+    checksum = field(
+        EmbeddedDocumentField(Checksum),
+        allow_null=True,
+        description="A checksum to validate file validity",
+    )
+    format = field(FormatField(), description="The resource format")
+    mime = field(StringField(), description="The resource mime type")
+    # `size` is a reserved keyword for mongoengine.
+    filesize = field(IntField(), description="The resource file size in bytes")
+    fs_filename = StringField()
+    extras = field(
+        ExtrasField(
+            {
+                "check:available": BooleanField,
+                "check:status": IntField,
+                "check:date": DateTimeField,
+                # These extras hold URLs the frontend renders as download links or
+                # embeds them (analysis:parsing:*_url as native anchors, apidocUrl /
+                # datafairOrigin as previews). Typing them rejects the dangerous
+                # schemes (javascript:, data:) at the model level, on every write
+                # path, guarding against stored XSS.
+                "analysis:parsing:parquet_url": URLField,
+                "analysis:parsing:geojson_url": URLField,
+                "analysis:parsing:pmtiles_url": URLField,
+                "apidocUrl": URLField,
+                "datafairOrigin": URLField,
+            },
+            # Written by the platform services on resources (hydra analysis and
+            # availability checks, validata, DCAT harvesting, CSV exports), and trusted
+            # as-is by the frontend: letting users write them enables stored XSS (e.g. a
+            # `javascript:` value in `analysis:parsing:*_url`, rendered as a download
+            # link) and forged "platform-generated" metadata. `csv-export:model` is not
+            # rendered but resolves which resource the export job overwrites, so a forged
+            # one redirects that write. `apidocUrl` and `datafairOrigin` stay user
+            # writable, hence their URL type above.
+            reserved=(
+                "analysis:*",
+                "check:*",
+                "csv-export:*",
+                "validation-report:*",
+                DCAT_EXTRAS_KEY,
+            ),
+        ),
+        description="Extra attributes as key-value pairs",
+    )
+    harvest = field(
+        EmbeddedDocumentField(HarvestResourceMetadata),
+        readonly=True,
+        allow_null=True,
+        skip_none=True,
+        description="Harvest attributes metadata information",
+    )
+    geopf = field(
+        EmbeddedDocumentField(GeopfResourceMetadata),
+        readonly=True,
+        allow_null=True,
+        skip_none=True,
+        description="Géoplateforme sync status metadata",
+    )
+    schema = field(
+        EmbeddedDocumentField(Schema),
+        allow_null=True,
+        checks=[check_schema_in_catalog],
+        description="Reference to the associated schema",
+    )
 
     created_at_internal = DateTimeField(default=lambda: datetime.now(UTC), required=True)
     last_modified_internal = DateTimeField(default=lambda: datetime.now(UTC), required=True)
     deleted = DateTimeField()
 
     @property
+    @field(
+        nested_fields=resource_internal_fields,
+        description="Site internal and specific object's data",
+    )
     def internal(self):
         return {
             "created_at_internal": self.created_at_internal,
@@ -453,13 +611,15 @@ class ResourceMixin:
         }
 
     @property
-    def created_at(self):
+    @field(description="The resource creation date")
+    def created_at(self) -> datetime:
         if self.harvest:
             return self.harvest.issued_at or self.created_at_internal
         return self.created_at_internal
 
     @property
-    def last_modified(self):
+    @field(description="The resource last modification date")
+    def last_modified(self) -> datetime:
         if (
             self.harvest
             and self.harvest.modified_at
@@ -470,13 +630,24 @@ class ResourceMixin:
             return to_naive_datetime(self.extras.get("analysis:last-modified-at"))
         return to_naive_datetime(self.last_modified_internal)
 
+    @property
+    def has_hosted_file(self) -> bool:
+        """Whether the file is hosted on our storage, see `HOSTED_RESOURCE_PROTECTED_FIELDS`.
+
+        A brand new resource has no url yet: there is no hosted file to protect.
+        """
+        return self.filetype == "file" and bool(self.url)
+
     def clean(self):
         super().clean()
         if not self.urlhash or "url" in self._get_changed_fields():
             self.urlhash = hash_url(self.url)
 
     @property
-    def preview_url(self):
+    @field(
+        description="An optional preview URL to be loaded as a standalone page (ie. iframe or new page)"
+    )
+    def preview_url(self) -> str | None:
         return TabularAPIPreview().preview_url(self)
 
     @property
@@ -497,7 +668,11 @@ class ResourceMixin:
         return self.extras.get("check:available", "unknown")
 
     @property
-    def latest(self):
+    @field(
+        description="The permanent URL redirecting to the latest version of the resource. "
+        "When the resource data is updated, the URL will change, the latest URL won't."
+    )
+    def latest(self) -> str:
         """
         Permanent link to the latest version of this resource.
 
@@ -1327,13 +1502,85 @@ post_save.connect(Dataset.post_save, sender=Dataset)
 post_save.connect(SpamMixin.post_save, sender=Dataset)
 
 
+def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
+    """`only_creation`, except for giving an organization to a community resource that has none.
+
+    A community resource owned by a user can be published by one of their organizations
+    at any time, as the resource forms allowed: once it has an organization, it keeps it.
+
+    The two-request creation of a hosted file relies on it: the upload endpoint only takes
+    the file, so it creates the resource owned by the uploading user, and the client sets
+    the metadata, including the publishing organization, with a PUT right after.
+    """
+    moves_to_organization = obj.organization and (field != "owner" or value is None)
+    if is_update and moves_to_organization:
+        stored = type(obj).objects.only("organization").get(pk=obj.pk)
+        if stored.organization is None:
+            return
+    only_creation(value, is_update=is_update, field=field, **kwargs)
+
+
+# Here rather than in `api_fields.py`, which imports this module, because
+# `CommunityResource` renders its dataset with it. To be replaced by
+# `Dataset.__ref_fields__` once `Dataset` marks these fields `show_as_ref`.
+dataset_ref_fields = api.inherit(
+    "DatasetReference",
+    base_reference,
+    {
+        "title": fields.String(description="The dataset title", readonly=True),
+        "acronym": fields.String(description="An optional dataset acronym", readonly=True),
+        "uri": fields.String(
+            attribute=lambda d: d.self_api_url(),
+            description="The API URI for this dataset",
+            readonly=True,
+        ),
+        "page": fields.String(
+            attribute=lambda d: d.self_web_url(),
+            description="The dataset web page URL",
+            readonly=True,
+        ),
+    },
+)
+
+community_resource_permissions_fields = api.model(
+    "CommunityResourcePermissions",
+    {
+        "delete": fields.Permission(),
+        "edit": fields.Permission(),
+    },
+)
+
+
+@generate_fields()
 class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
     """
     Local file, remote file or API added by the community of the users to the
     original dataset
     """
 
-    dataset = ReferenceField(Dataset, reverse_delete_rule=NULLIFY)
+    # Same as `Owned`, except for `only_creation_or_first_organization`.
+    owner = field(
+        ReferenceField(User, reverse_delete_rule=NULLIFY),
+        description="Only present if organization is not set. Can only be set to the current authenticated user.",
+        checks=[check_owner_is_current_user, only_creation_or_first_organization],
+        allow_null=True,
+        filterable={},
+    )
+    organization = field(
+        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
+        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
+        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
+        allow_null=True,
+        filterable={},
+    )
+
+    dataset = field(
+        # `purge_datasets` deletes the community resources of a dataset first, with their
+        # files: the cascade only covers a dataset deleted by another path.
+        ReferenceField(Dataset, reverse_delete_rule=CASCADE, required=True),
+        nested_fields=dataset_ref_fields,
+        description="The associated dataset",
+    )
 
     __metrics_keys__ = [
         "views",
@@ -1349,6 +1596,7 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
         return True
 
     @property
+    @field(nested_fields=community_resource_permissions_fields)
     def permissions(self):
         from .permissions import ResourceEditPermission
 

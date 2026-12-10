@@ -30,9 +30,11 @@ from flask import abort, current_app, make_response, redirect, request, url_for
 from flask_restx.inputs import boolean
 from flask_security import current_user
 from mongoengine.queryset.visitor import Q
+from wtforms import validators
 
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
+from udata.api_fields import patch
 from udata.auth import admin_permission
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
@@ -47,40 +49,36 @@ from udata.core.reuse.models import Reuse
 from udata.core.storages.api import handle_upload, upload_parser
 from udata.core.storages.utils import CHECKSUM_TYPE
 from udata.core.topic.models import Topic
+from udata.forms.fields import ExtrasField as FormExtrasField
+from udata.forms.fields import field_parse
 from udata.frontend.markdown import md
 from udata.http import http_session
 from udata.i18n import gettext as _
+from udata.mongo.extras_fields import ExtrasField as MongoExtrasField
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 from udata.utils import get_by, get_rss_feed_list
 
 from .api_fields import (
     catalog_schema_fields,
-    community_resource_fields,
-    community_resource_page_fields,
     dataset_fields,
     dataset_page_fields,
     dataset_suggestion_fields,
     frequency_fields,
     license_fields,
-    resource_fields,
     resource_type_fields,
     upload_community_fields,
     upload_fields,
 )
-from .constants import RESOURCE_TYPES, UpdateFrequency
+from .constants import DEFAULT_CHECKSUM_TYPE, RESOURCE_TYPES, UpdateFrequency
 from .doi import create_doi
 from .events import analyser_enabled, analyser_headers
 from .exceptions import (
     SchemasCacheUnavailableException,
     SchemasCatalogNotFoundException,
 )
-from .forms import (
-    CommunityResourceForm,
-    DatasetForm,
-    ResourceFormWithoutId,
-    ResourcesListForm,
-)
+from .forms import DatasetForm
 from .models import (
+    HOSTED_RESOURCE_PROTECTED_FIELDS,
     Checksum,
     CommunityResource,
     Dataset,
@@ -578,25 +576,92 @@ class ResourceRedirectAPI(API):
         return redirect(resource.url.strip()) if resource else abort(404, "Resource not found")
 
 
+def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
+    """The part of a client payload that may be written on `resource`.
+
+    Clients send back the resource they read: the upload-computed fields of a hosted
+    file and the platform-reserved extras they cannot write stay as stored.
+    """
+    if resource.has_hosted_file:
+        data = {
+            key: value for key, value in data.items() if key not in HOSTED_RESOURCE_PROTECTED_FIELDS
+        }
+    # The resource forms read an empty object as `null`, for the schema and the checksum:
+    # clients remove them with `{}` as well, which `patch()` would validate instead.
+    # Whether to keep accepting it: https://github.com/datagouv/data.gouv.fr/issues/2162
+    for key in ("schema", "checksum"):
+        if data.get(key) == {}:
+            data = {**data, key: None}
+    # Like the resource forms, a checksum sent without its type keeps the stored one, or
+    # is a sha1. A `null` type stays refused.
+    if isinstance(data.get("checksum"), dict) and "type" not in data["checksum"]:
+        stored_type = resource.checksum.type if resource.checksum else None
+        checksum_type = stored_type or DEFAULT_CHECKSUM_TYPE
+        data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
+    # A null `extras` clears the extras the client may write, not the reserved ones.
+    if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
+        payload = data["extras"] or {}
+        merged = type(resource).extras.merge_input(
+            resource.extras or {}, payload, admin_permission.can
+        )
+        # Only the values the caller sent are parsed: the stored ones are already typed.
+        sent = {key: value for key, value in merged.items() if value is payload.get(key)}
+        data = {**data, "extras": merged | parse_extras(type(resource).extras, sent)}
+    return data
+
+
+def parse_extras(extras_field: MongoExtrasField, extras: dict) -> dict:
+    """Read the registered extras of a JSON payload as the resource forms did.
+
+    A string is parsed as the registered type, as WTForms reads a form value: `"false"`
+    is `False`, `"200"` is `200`, a date string is a datetime.
+    """
+    parsed = {}
+    errors = {}
+    for key, value in extras.items():
+        form_field = FormExtrasField.KNOWN_TYPES.get(extras_field.registered.get(key))
+        if form_field is None:
+            parsed[key] = value
+            continue
+        try:
+            parsed[key] = field_parse(form_field, value)
+        except (validators.ValidationError, ValueError) as e:
+            errors[key] = f'{getattr(e, "message", str(e))} ("{value}")'
+    if errors:
+        raise mongoengine.errors.ValidationError("Invalid extras", errors={"extras": errors})
+    return parsed
+
+
+def check_created_without_upload(resource: Resource | CommunityResource) -> None:
+    # Only an upload makes a hosted file: a resource created from a payload is a link.
+    if resource.filetype != "remote":
+        api.abort(
+            400, errors={"filetype": _("Only remote resources can be created without an upload")}
+        )
+
+
 @ns.route("/<dataset:dataset>/resources/", endpoint="resources")
 class ResourcesAPI(API):
     @api.secure
     @api.doc("create_resource", **common_doc, responses={400: "Validation error"})
-    @api.expect(resource_fields)
-    @api.marshal_with(resource_fields, code=201)
+    @api.expect(Resource.__write_fields__)
+    @api.marshal_with(Resource.__read_fields__, code=201)
     def post(self, dataset):
         """Create a new resource for a given dataset"""
         dataset.permissions["edit_resources"].test()
-        form = api.validate(ResourceFormWithoutId)
-        resource = Resource()
-        form.populate_obj(resource)
+        # Resources created through the API are of type "other" unless told otherwise,
+        # unlike the "main" default of the model that harvesters rely on.
+        resource = Resource(type="other")
+        patch(resource, resource_input(resource, api.json_payload()))
+        check_created_without_upload(resource)
         dataset.add_resource(resource)
         return resource, 201
 
     @api.secure
     @api.doc("update_resources", **common_doc, responses={400: "Validation error"})
-    @api.expect([resource_fields])
-    @api.marshal_list_with(resource_fields)
+    # The read model documents the `id` each resource must carry to be reordered.
+    @api.expect([Resource.__read_fields__])
+    @api.marshal_list_with(Resource.__read_fields__)
     def put(self, dataset):
         """Reorder resources"""
         dataset.permissions["edit_resources"].test()
@@ -609,17 +674,27 @@ class ResourcesAPI(API):
             )
         if any(isinstance(r, dict) and "id" not in r for r in resources):
             api.abort(400, "Each resource must have an 'id' field")
-        existing_ids = {str(r.id) for r in dataset.resources}
-        if {r["id"] if isinstance(r, dict) else r for r in resources} != existing_ids:
-            api.abort(400, f"Resource ids must match existing ones in dataset, ie: {existing_ids}")
-        data = {"resources": resources}
-        form = ResourcesListForm.from_json(
-            data, obj=dataset, instance=dataset, meta={"csrf": False}
-        )
-        if not form.validate():
-            api.abort(400, errors=form.errors["resources"])
-
-        dataset = form.save()
+        existing = {str(resource.id): resource for resource in dataset.resources}
+        if {r["id"] if isinstance(r, dict) else r for r in resources} != existing.keys():
+            api.abort(400, f"Resource ids must match existing ones in dataset, ie: {set(existing)}")
+        reordered = []
+        for index, item in enumerate(resources):
+            if isinstance(item, dict):
+                resource = existing[item["id"]]
+                try:
+                    patch(resource, resource_input(resource, item))
+                    resource.validate()
+                except mongoengine.errors.ValidationError as error:
+                    # Says which resource of the payload is invalid.
+                    raise mongoengine.errors.ValidationError(
+                        f"Invalid resource at index {index}",
+                        errors={"resources": {str(index): error.errors}},
+                    )
+            else:
+                resource = existing[item]
+            reordered.append(resource)
+        dataset.resources = reordered
+        dataset.save()
         return dataset.resources, 200
 
 
@@ -749,7 +824,7 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
 @api.param("rid", "The resource unique identifier")
 class ResourceAPI(ResourceMixin, API):
     @api.doc("get_resource")
-    @api.marshal_with(resource_fields)
+    @api.marshal_with(Resource.__read_fields__)
     def get(self, dataset, rid):
         """Get a resource given its identifier"""
         if not dataset.permissions["read"].can():
@@ -761,34 +836,15 @@ class ResourceAPI(ResourceMixin, API):
 
     @api.secure
     @api.doc("update_resource", responses={400: "Validation error"})
-    @api.expect(resource_fields)
-    @api.marshal_with(resource_fields)
+    @api.expect(Resource.__write_fields__)
+    @api.marshal_with(Resource.__read_fields__)
     def put(self, dataset, rid):
         """Update a given resource on a given dataset"""
         dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
-        form = api.validate(ResourceFormWithoutId, resource)
-
-        # populate_obj populates existing resource object with the content of the form.
-        # Server-computed fields (url, checksum, filesize…) of hosted resources are
-        # protected from client override in BaseResourceForm.populate_obj.
-        # update_resource saves the updated resource dict to the database
-        form.populate_obj(resource)
+        patch(resource, resource_input(resource, api.json_payload()))
         resource.last_modified_internal = datetime.now(UTC)
-
-        # populate_obj is bugged when sending a None value we want to remove the existing
-        # value. We don't want to remove the existing value if no "schema" is sent.
-        # Will be fixed when we switch to the new API Fields.
-        body = request.get_json()
-        if "schema" in body and form._fields.get("schema").data is None:
-            resource.schema = None
-        if (
-            resource.filetype != "file"
-            and "checksum" in body
-            and form._fields.get("checksum").data is None
-        ):
-            resource.checksum = None
-
+        resource.validate()
         dataset.update_resource(resource)
         return resource
 
@@ -847,7 +903,7 @@ class ResourceAnalysisAPI(ResourceMixin, API):
 class CommunityResourcesAPI(API):
     @api.doc("list_community_resources")
     @api.expect(community_parser)
-    @api.marshal_with(community_resource_page_fields)
+    @api.marshal_with(CommunityResource.__page_fields__)
     def get(self):
         """List all community resources"""
         args = community_parser.parse_args()
@@ -864,15 +920,14 @@ class CommunityResourcesAPI(API):
 
     @api.secure
     @api.doc("create_community_resource", responses={400: "Validation error"})
-    @api.expect(community_resource_fields)
-    @api.marshal_with(community_resource_fields, code=201)
+    @api.expect(CommunityResource.__write_fields__)
+    @api.marshal_with(CommunityResource.__read_fields__, code=201)
     def post(self):
         """Create a new community resource"""
-        form = api.validate(CommunityResourceForm)
-        resource = CommunityResource()
-        form.populate_obj(resource)
-        if not resource.dataset:
-            api.abort(400, errors={"dataset": "A dataset identifier is required"})
+        # Same "other" default as the resources of a dataset created through the API.
+        resource = CommunityResource(type="other")
+        patch(resource, resource_input(resource, api.json_payload()))
+        check_created_without_upload(resource)
         if not resource.organization:
             resource.owner = current_user._get_current_object()
         resource.last_modified_internal = datetime.now(UTC)
@@ -884,23 +939,25 @@ class CommunityResourcesAPI(API):
 @api.param("community", "The community resource unique identifier")
 class CommunityResourceAPI(API):
     @api.doc("retrieve_community_resource")
-    @api.marshal_with(community_resource_fields)
+    @api.marshal_with(CommunityResource.__read_fields__)
     def get(self, community):
         """Retrieve a community resource given its identifier"""
         return community
 
     @api.secure
     @api.doc("update_community_resource", responses={400: "Validation error"})
-    @api.expect(community_resource_fields)
-    @api.marshal_with(community_resource_fields)
+    @api.expect(CommunityResource.__write_fields__)
+    @api.marshal_with(CommunityResource.__read_fields__)
     def put(self, community):
         """Update a given community resource"""
         community.permissions["edit"].test()
-        form = api.validate(CommunityResourceForm, community)
-        # Server-computed fields (url, checksum, filesize…) of hosted resources are
-        # protected from client override in BaseResourceForm.populate_obj.
-        form.populate_obj(community)
-        if not community.organization and not community.owner:
+        patch(community, resource_input(community, api.json_payload()))
+        if community.organization:
+            # The client echoes back the uploading user it read when it moves the resource
+            # to an organization (see `only_creation_or_first_organization`). `Owned.clean`
+            # only clears the field the payload leaves unwritten, and this one writes both.
+            community.owner = None
+        elif not community.owner:
             community.owner = current_user._get_current_object()
         community.last_modified_internal = datetime.now(UTC)
         community.save()
