@@ -723,6 +723,14 @@ resource_upload_parser.add_argument(
 )
 
 
+def delete_stored_file(fs_filename: str) -> None:
+    """Delete a file no resource references, without hiding the error being answered"""
+    try:
+        storages.resources.delete(fs_filename)
+    except Exception:
+        log.exception(f"Could not delete the unreferenced stored file {fs_filename}")
+
+
 class UploadMixin:
     def parse_metadata(self) -> dict | None:
         """The resource fields sent with the file, parsed before the file is stored"""
@@ -750,11 +758,16 @@ class UploadMixin:
 
     @contextmanager
     def dropping_file_on_error(self, fs_filename: str):
-        """Delete the file just stored when saving what references it fails"""
+        """Delete the file just stored when building what will reference it fails.
+
+        Only wraps what runs before the resource is written: once written, it references
+        the file, and a later failure (a signal receiver, the task broker) must not leave
+        it pointing at a deleted one.
+        """
         try:
             yield
         except Exception:
-            storages.resources.delete(fs_filename)
+            delete_stored_file(fs_filename)
             raise
 
     def handle_upload(self, dataset, resource_id):
@@ -765,7 +778,7 @@ class UploadMixin:
         )
         infos = handle_upload(storages.resources, prefix)
         if "html" in infos["mime"]:
-            storages.resources.delete(infos["fs_filename"])
+            delete_stored_file(infos["fs_filename"])
             api.abort(415, "Incorrect file content type: HTML")
         infos["title"] = os.path.basename(infos["filename"])
         infos["checksum"] = Checksum(type=CHECKSUM_TYPE, value=infos.pop(CHECKSUM_TYPE))
@@ -797,8 +810,8 @@ class UploadNewDatasetResource(UploadMixin, API):
             resource = Resource(id=resource_id, **infos)
             if metadata is not None:
                 patch(resource, resource_input(resource, metadata))
-                resource.validate()
-            dataset.add_resource(resource)
+            resource.validate()
+        dataset.add_resource(resource)
         return resource, 201
 
 
@@ -828,7 +841,8 @@ class UploadNewCommunityResources(UploadMixin, API):
                         400, errors={"dataset": "The dataset must be the one of the upload URL"}
                     )
                 assign_community_owner(community_resource)
-            community_resource.save()
+            community_resource.validate()
+        community_resource.save()
         return community_resource, 201
 
 
@@ -870,8 +884,8 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
                 resource[k] = v
             if metadata is not None:
                 patch(resource, resource_input(resource, metadata))
-                resource.validate()
-            dataset.update_resource(resource)
+            resource.validate()
+        dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
         return resource
@@ -906,12 +920,14 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
             if metadata is not None:
                 patch(community, resource_input(community, metadata))
                 assign_community_owner(community)
-            try:
-                # Without a condition, save() upserts: a community resource deleted during
-                # its upload would come back as a document holding only the new file.
-                community.save(save_condition={"id": community.id})
-            except mongoengine.errors.SaveConditionError:
-                api.abort(404, "Community resource does not exist")
+            community.validate()
+        try:
+            # Without a condition, save() upserts: a community resource deleted during
+            # its upload would come back as a document holding only the new file.
+            community.save(save_condition={"id": community.id})
+        except mongoengine.errors.SaveConditionError:
+            delete_stored_file(infos["fs_filename"])
+            api.abort(404, "Community resource does not exist")
         if fs_filename_to_remove is not None:
             storages.resources.delete(fs_filename_to_remove)
         return community

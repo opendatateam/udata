@@ -10,7 +10,6 @@ import pytest
 import requests
 import requests_mock
 from flask import url_for
-from mongoengine.errors import ValidationError as MongoEngineValidationError
 from mongoengine.fields import BooleanField
 from werkzeug.test import TestResponse
 
@@ -3372,17 +3371,24 @@ class DatasetResourceAPITest(APITestCase):
         self.assertStatus(response, 415)
         assert list(storages.resources.list_files()) == []
 
-    def test_upload_leaves_no_file_when_the_resource_cannot_be_saved(self):
-        with patch.object(
-            Dataset, "add_resource", side_effect=MongoEngineValidationError("invalid")
-        ):
+    def test_upload_keeps_the_file_of_a_saved_resource_when_a_later_step_fails(self):
+        """A failure after the resource is saved (a signal receiver, the task broker)
+        must not delete the file it now references"""
+
+        def failing_receiver(*args, **kwargs):
+            raise RuntimeError("broker unavailable")
+
+        with Dataset.on_resource_added.connected_to(failing_receiver):
             response = self.post(
                 url_for("api.upload_new_dataset_resource", dataset=self.dataset),
                 {"file": (BytesIO(b"aaa"), "comptes.csv")},
                 json=False,
             )
-        self.assert400(response)
-        assert list(storages.resources.list_files()) == []
+        self.assertStatus(response, 500)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert storages.resources.read(resource.fs_filename) == b"aaa"
 
     def test_create_with_file_and_metadata_not_a_json_object(self):
         for metadata in ("not json", json.dumps(["title"]), "[" * 100_000):
