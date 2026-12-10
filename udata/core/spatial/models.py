@@ -18,6 +18,7 @@ from udata.app import cache
 from udata.core.metrics.models import WithMetrics
 from udata.i18n import _, get_locale, language
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import UDataQuerySet
 
 from . import geoids
@@ -165,6 +166,45 @@ def get_zone_bboxes():
     }
 
 
+class GeoZonesField(ListField):
+    """Zones written by their GeoID, legacy forms included (`@validity`, `/`, upper case)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(ReferenceField(GeoZone), **kwargs)
+
+    def from_input(self, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            value = [geoid for geoid in value.split(",") if geoid]
+        if not isinstance(value, list):
+            raise FieldValidationError(_("Expected a list"), field=self.name)
+        zones = []
+        unknown = []
+        for geoid in value:
+            if isinstance(geoid, dict):
+                geoid = geoid.get("id")
+            try:
+                zone = GeoZone.objects.resolve(geoid) if isinstance(geoid, str) else None
+            except geoids.GeoIDError:
+                zone = None
+            if zone is None:
+                unknown.append(str(geoid))
+            else:
+                zones.append(zone)
+        if unknown:
+            raise FieldValidationError(
+                _("Unknown geoid(s): {identifiers}").format(identifiers=", ".join(unknown)),
+                field=self.name,
+            )
+        return zones
+
+
+def check_granularity(value, field, **_kwargs):
+    if value is not None and value not in dict(spatial_granularities):
+        raise FieldValidationError(_("Unknown granularity: %(value)s", value=value), field=field)
+
+
 @generate_fields()
 class SpatialCoverage(EmbeddedDocument):
     """Represent a spatial coverage as a list of territories and/or a geometry."""
@@ -175,13 +215,14 @@ class SpatialCoverage(EmbeddedDocument):
         description="A multipolygon for the whole coverage",
     )
     zones = field(
-        ListField(ReferenceField(GeoZone)),
+        GeoZonesField(),
         full_object=True,
         description="The covered zones identifiers (full GeoZone objects if `X-Get-Datasets-Full-Objects` is set, IDs of the zones otherwise)",
     )
     granularity = field(
         StringField(default="other"),
         default="other",
+        checks=[check_granularity],
         full_object=fields.Nested(
             granularity_fields,
             attribute=lambda s: {"id": s.granularity or "other", "name": s.granularity_label},

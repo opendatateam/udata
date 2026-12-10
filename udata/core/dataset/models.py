@@ -557,10 +557,11 @@ def check_filetype_unchanged(_value, is_update, field, **_kwargs):
         )
 
 
-def check_type_given(value, field, **_kwargs):
-    # Compatibility with the resource forms, which refused a null type. Without this
-    # check, MongoEngine turns the `None` into the field default (`main`) before
-    # `required` is checked, and a client sending `null` changes the type of its resource.
+def check_given(value, field, **_kwargs):
+    # For a required field with a default, which the forms refused empty: MongoEngine turns
+    # the `None` into the default before `required` is checked, so a client sending `null`
+    # (or a blank string, read as `null`) would write the default, e.g. the `main` type of a
+    # resource or the empty description of a dataset.
     if value is None:
         raise FieldValidationError(_("This field is required"), field=field)
 
@@ -583,7 +584,7 @@ class ResourceMixin:
     )
     type = field(
         StringField(choices=list(RESOURCE_TYPES), default="main", required=True),
-        checks=[check_type_given],
+        checks=[check_given],
         description="Resource type (documentation, API...)",
     )
     url = field(URLField(required=True), description="The resource URL")
@@ -827,6 +828,51 @@ class DatasetBadge(Badge):
     kind = StringField(required=True, validation=validate_badge)
 
 
+def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
+    """`only_creation`, except for giving an organization to an object that has none.
+
+    An object owned by a user can be published by one of their organizations at any time,
+    as the dataset and resource forms allowed: once it has an organization, it keeps it.
+
+    The two-request creation of a hosted community resource relies on it: the upload
+    endpoint only takes the file, so it creates the resource owned by the uploading user,
+    and the client sets the metadata, including the publishing organization, with a PUT
+    right after.
+    """
+    moves_to_organization = obj.organization and (field != "owner" or value is None)
+    if is_update and moves_to_organization:
+        stored = type(obj).objects.only("organization").get(pk=obj.pk)
+        if stored.organization is None:
+            return
+    only_creation(value, is_update=is_update, field=field, **kwargs)
+
+
+class OwnedUntilFirstOrganization(Owned):
+    """`Owned`, except for `only_creation_or_first_organization`."""
+
+    owner = field(
+        ReferenceField(User, reverse_delete_rule=NULLIFY),
+        description="Only present if organization is not set. Can only be set to the current authenticated user.",
+        checks=[check_owner_is_current_user, only_creation_or_first_organization],
+        allow_null=True,
+        filterable={},
+    )
+    organization = field(
+        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
+        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
+        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
+        allow_null=True,
+        filterable={},
+    )
+
+
+def check_temporal_coverage_start(value, field, **_kwargs):
+    # Compatibility with the dataset form, which read a coverage without start as invalid.
+    # Harvesters may still store one, the model does not require it.
+    if value is not None and value.start is None:
+        raise FieldValidationError(_("A temporal coverage needs a start date"), field=field)
+
+
 class DatasetBadgeMixin(BadgeMixin):
     badges = field(BadgesList(DatasetBadge), **BadgeMixin.default_badges_list_params)
     __badges__ = BADGES
@@ -845,11 +891,15 @@ class Dataset(
     WithMetrics,
     WithAccessType,
     DatasetBadgeMixin,
-    Owned,
+    OwnedUntilFirstOrganization,
     Linkable,
     Document[DatasetQuerySet],
 ):
-    title = field(StringField(required=True), description="The dataset title", show_as_ref=True)
+    title = field(
+        StringField(required=True, max_length=TITLE_SIZE_LIMIT),
+        description="The dataset title",
+        show_as_ref=True,
+    )
     acronym = field(
         StringField(max_length=128), description="An optional dataset acronym", show_as_ref=True
     )
@@ -862,8 +912,9 @@ class Dataset(
         description="The dataset permalink string",
     )
     description = field(
-        StringField(required=True, default=""),
+        StringField(required=True, default="", max_length=DESCRIPTION_SIZE_LIMIT),
         markdown=True,
+        checks=[check_given],
         description="The dataset description in markdown",
     )
     description_short = field(
@@ -909,6 +960,7 @@ class Dataset(
         EmbeddedDocumentField(DateRange),
         nested_fields=temporal_coverage_fields,
         allow_null=True,
+        checks=[check_temporal_coverage_start],
         description="The temporal coverage",
     )
     spatial = field(
@@ -1647,24 +1699,6 @@ post_save.connect(Dataset.post_save, sender=Dataset)
 post_save.connect(SpamMixin.post_save, sender=Dataset)
 
 
-def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
-    """`only_creation`, except for giving an organization to a community resource that has none.
-
-    A community resource owned by a user can be published by one of their organizations
-    at any time, as the resource forms allowed: once it has an organization, it keeps it.
-
-    The two-request creation of a hosted file relies on it: the upload endpoint only takes
-    the file, so it creates the resource owned by the uploading user, and the client sets
-    the metadata, including the publishing organization, with a PUT right after.
-    """
-    moves_to_organization = obj.organization and (field != "owner" or value is None)
-    if is_update and moves_to_organization:
-        stored = type(obj).objects.only("organization").get(pk=obj.pk)
-        if stored.organization is None:
-            return
-    only_creation(value, is_update=is_update, field=field, **kwargs)
-
-
 community_resource_permissions_fields = api.model(
     "CommunityResourcePermissions",
     {
@@ -1675,27 +1709,13 @@ community_resource_permissions_fields = api.model(
 
 
 @generate_fields()
-class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
+class CommunityResource(
+    ResourceMixin, WithMetrics, OwnedUntilFirstOrganization, Document[OwnedQuerySet]
+):
     """
     Local file, remote file or API added by the community of the users to the
     original dataset
     """
-
-    # Same as `Owned`, except for `only_creation_or_first_organization`.
-    owner = field(
-        ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
-    organization = field(
-        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
 
     dataset = field(
         # `purge_datasets` deletes the community resources of a dataset first, with their

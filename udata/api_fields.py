@@ -1087,16 +1087,33 @@ def patch(obj: _T, request) -> _T:
 
             if hasattr(model_attribute, "from_input"):
                 value = model_attribute.from_input(value)
+            elif isinstance(model_attribute, mongo_fields.EnumField):
+                # An invalid value would only fail at save(), as a 500: MongoEngine casts it
+                # while validating. A blank one unsets the field, as for a string.
+                if isinstance(value, str) and not value.strip():
+                    value = None
+                elif value is not None:
+                    try:
+                        value = model_attribute._enum_cls(value)
+                    except ValueError as e:
+                        raise FieldValidationError(message=str(e), field=key)
             elif isinstance(model_attribute, mongoengine.fields.ListField) and isinstance(
                 model_attribute.field,
                 mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
             ):
                 # TODO `wrap_primary_key` do Mongo request, do a first pass to fetch all documents before calling it (to avoid multiple queries).
-                value = [wrap_primary_key(key, model_attribute.field, id) for id in value]
+                value = [
+                    wrap_primary_key(key, model_attribute.field, id)
+                    for id in _expect_list(value or [], key)
+                ]
             elif isinstance(
                 model_attribute, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
             ):
-                value = wrap_primary_key(key, model_attribute, value)
+                # A blank identifier unsets the reference, as for a string.
+                if isinstance(value, str) and not value.strip():
+                    value = None
+                else:
+                    value = wrap_primary_key(key, model_attribute, value)
             elif value and isinstance(
                 model_attribute,
                 (
