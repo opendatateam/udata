@@ -1598,6 +1598,16 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         assert dataset.spatial is None
 
+    def test_update_private_from_a_string(self):
+        """The dataset form read a string as WTForms does: only `"false"` and `""` are false."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for value, expected in (("true", True), ("false", False), ("1", True), ("", False)):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.private is expected
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

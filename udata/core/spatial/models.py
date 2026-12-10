@@ -200,9 +200,11 @@ class GeoZonesField(ListField):
         return zones
 
 
-def check_granularity(value, field, **_kwargs):
-    if value is not None and value not in dict(spatial_granularities):
-        raise FieldValidationError(_("Unknown granularity: %(value)s", value=value), field=field)
+def check_granularity(coverage, field, **_kwargs):
+    if coverage and coverage.granularity not in dict(spatial_granularities):
+        raise FieldValidationError(
+            _("Unknown granularity: %(value)s", value=coverage.granularity), field=field
+        )
 
 
 @generate_fields()
@@ -222,7 +224,6 @@ class SpatialCoverage(EmbeddedDocument):
     granularity = field(
         StringField(default="other"),
         default="other",
-        checks=[check_granularity],
         full_object=fields.Nested(
             granularity_fields,
             attribute=lambda s: {"id": s.granularity or "other", "name": s.granularity_label},

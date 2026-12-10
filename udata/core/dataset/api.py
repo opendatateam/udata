@@ -624,6 +624,9 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # schema and the checksum (see `resource_input`).
     if data.get("temporal_coverage") == {}:
         data = {**data, "temporal_coverage": None}
+    # The dataset form read a string as WTForms does: only `"false"` and `""` are false.
+    if isinstance(data.get("private"), str):
+        data = {**data, "private": data["private"] not in ("false", "")}
     if "resources" not in data:
         return data
     items = data["resources"]

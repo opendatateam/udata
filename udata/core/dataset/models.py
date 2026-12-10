@@ -52,7 +52,7 @@ from udata.core.owned import (
     check_owner_is_current_user,
 )
 from udata.core.spam.models import SpamMixin
-from udata.core.spatial.models import SpatialCoverage
+from udata.core.spatial.models import SpatialCoverage, check_granularity
 from udata.core.user.models import User
 from udata.frontend.markdown import mdstrip
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
@@ -966,6 +966,8 @@ class Dataset(
     spatial = field(
         EmbeddedDocumentField(SpatialCoverage),
         allow_null=True,
+        # On the dataset only, as the dataset form did: topics never checked it.
+        checks=[check_granularity],
         description="The spatial coverage",
     )
     schema = field(
