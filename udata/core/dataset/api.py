@@ -17,8 +17,10 @@ These changes might lead to backward compatibility breakage meaning:
 - admin changes
 """
 
+import json
 import logging
 import os
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -632,6 +634,18 @@ def parse_extras(extras_field: MongoExtrasField, extras: dict) -> dict:
     return parsed
 
 
+def assign_community_owner(community: CommunityResource) -> None:
+    if community.organization:
+        # Both fields end up written when an organization is given: an upload first makes
+        # the uploading user the owner, and a client moving the resource to an
+        # organization echoes back the user it read (see
+        # `only_creation_or_first_organization`). `Owned.clean` only clears a field
+        # left unwritten.
+        community.owner = None
+    elif not community.owner:
+        community.owner = current_user._get_current_object()
+
+
 def check_created_without_upload(resource: Resource | CommunityResource) -> None:
     # Only an upload makes a hosted file: a resource created from a payload is a link.
     if resource.filetype != "remote":
@@ -698,7 +712,74 @@ class ResourcesAPI(API):
         return dataset.resources, 200
 
 
+resource_upload_parser = upload_parser.copy()
+resource_upload_parser.add_argument(
+    "metadata",
+    type=str,
+    location="form",
+    help="The resource fields as a JSON object, as the resource update takes them, saved "
+    "with the file in the same request. A chunked upload sends them with the request "
+    "assembling the parts. The fields describing the file "
+    f"({', '.join(HOSTED_RESOURCE_PROTECTED_FIELDS)}) are computed from it: values sent "
+    "for them are ignored, and the filetype can only be 'file'. Without a title key, a "
+    "new resource takes the file name and a re-uploaded one keeps its title (a re-upload "
+    "without metadata titles it with the file name); an empty title is refused.",
+)
+
+
+def delete_stored_file(fs_filename: str) -> None:
+    """Delete a file no resource references, without changing what the request answers"""
+    try:
+        storages.resources.delete(fs_filename)
+    except Exception:
+        log.exception(f"Could not delete the unreferenced stored file {fs_filename}")
+
+
 class UploadMixin:
+    def parse_metadata(self) -> dict | None:
+        """The resource fields sent with the file, parsed before the file is stored"""
+        # The parser only reads form fields: metadata sent as a file part (a browser Blob,
+        # `curl -F metadata=@…`) would be dropped without a word.
+        if "metadata" in request.files:
+            api.abort(400, errors={"metadata": _("Expecting a form field, not a file")})
+        raw = request.form.get("metadata")
+        if raw is None:
+            return None
+        try:
+            metadata = json.loads(raw)
+        except (ValueError, RecursionError):
+            metadata = None
+        if not isinstance(metadata, dict):
+            api.abort(400, errors={"metadata": _("Expecting a JSON object")})
+        # `check_filetype_unchanged` only runs on an update: on a new resource, this is
+        # what keeps a hosted file from being recorded as a link. On a re-upload, it
+        # would answer that the filetype cannot change, while turning a link into a
+        # hosted file is precisely what the upload does.
+        if metadata.get("filetype", "file") != "file":
+            api.abort(
+                400,
+                errors={
+                    "filetype": _(
+                        "An upload always makes a hosted file: filetype can only be 'file'"
+                    )
+                },
+            )
+        return metadata
+
+    @contextmanager
+    def dropping_file_on_error(self, fs_filename: str):
+        """Delete the file just stored when building what will reference it fails.
+
+        Only wraps what runs before the resource is written: once written, it references
+        the file, and a later failure (a signal receiver, the task broker) must not leave
+        it pointing at a deleted one.
+        """
+        try:
+            yield
+        except Exception:
+            delete_stored_file(fs_filename)
+            raise
+
     def handle_upload(self, dataset, resource_id):
         # The resource id keeps apart two uploads of the same file name in the same
         # dataset at the same second, which would otherwise share their key.
@@ -707,6 +788,7 @@ class UploadMixin:
         )
         infos = handle_upload(storages.resources, prefix)
         if "html" in infos["mime"]:
+            delete_stored_file(infos["fs_filename"])
             api.abort(415, "Incorrect file content type: HTML")
         infos["title"] = os.path.basename(infos["filename"])
         infos["checksum"] = Checksum(type=CHECKSUM_TYPE, value=infos.pop(CHECKSUM_TYPE))
@@ -726,14 +808,19 @@ class UploadNewDatasetResource(UploadMixin, API):
         "upload_new_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_fields, code=201)
     def post(self, dataset):
         """Upload a file for a new dataset resource"""
         dataset.permissions["edit_resources"].test()
+        metadata = self.parse_metadata()
         resource_id = uuid4()
         infos = self.handle_upload(dataset, resource_id)
-        resource = Resource(id=resource_id, **infos)
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            resource = Resource(id=resource_id, **infos)
+            if metadata is not None:
+                patch(resource, resource_input(resource, metadata))
+            resource.validate()
         dataset.add_resource(resource)
         return resource, 201
 
@@ -746,15 +833,26 @@ class UploadNewCommunityResources(UploadMixin, API):
         "upload_new_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_community_fields, code=201)
     def post(self, dataset):
         """Upload a new community resource"""
+        metadata = self.parse_metadata()
         community_resource_id = uuid4()
         infos = self.handle_upload(dataset, community_resource_id)
         infos["owner"] = current_user._get_current_object()
         infos["dataset"] = dataset
-        community_resource = CommunityResource.objects.create(id=community_resource_id, **infos)
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            community_resource = CommunityResource(id=community_resource_id, **infos)
+            if metadata is not None:
+                patch(community_resource, resource_input(community_resource, metadata))
+                if community_resource.dataset != dataset:
+                    api.abort(
+                        400, errors={"dataset": _("The dataset must be the one of the upload URL")}
+                    )
+                assign_community_owner(community_resource)
+            community_resource.validate()
+        community_resource.save(force_insert=True)
         return community_resource, 201
 
 
@@ -778,19 +876,29 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_fields)
     def post(self, dataset, rid):
         """Upload a file related to a given resource on a given dataset"""
         dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
+        metadata = self.parse_metadata()
         fs_filename_to_remove = resource.fs_filename
         infos = self.handle_upload(dataset, resource.id)
-        for k, v in infos.items():
-            resource[k] = v
+        if metadata is not None:
+            # The metadata update the resource as the PUT does, leaving out a title they
+            # do not send. Not writing the file name at all, rather than writing it then
+            # their title, also keeps the activity from recording a title change.
+            del infos["title"]
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            for k, v in infos.items():
+                resource[k] = v
+            if metadata is not None:
+                patch(resource, resource_input(resource, metadata))
+            resource.validate()
         dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
-            storages.resources.delete(fs_filename_to_remove)
+            delete_stored_file(fs_filename_to_remove)
         return resource
 
 
@@ -806,17 +914,33 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
         "upload_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
     )
-    @api.expect(upload_parser)
+    @api.expect(resource_upload_parser)
     @api.marshal_with(upload_community_fields)
     def post(self, community):
         """Update the file related to a given community resource"""
         community.permissions["edit"].test()
+        metadata = self.parse_metadata()
         fs_filename_to_remove = community.fs_filename
         infos = self.handle_upload(community.dataset, community.id)
-        community.update(**infos)
-        community.reload()
+        if metadata is not None:
+            # Same as the re-upload of a dataset resource.
+            del infos["title"]
+        with self.dropping_file_on_error(infos["fs_filename"]):
+            for k, v in infos.items():
+                community[k] = v
+            if metadata is not None:
+                patch(community, resource_input(community, metadata))
+                assign_community_owner(community)
+            community.validate()
+        try:
+            # Without a condition, save() upserts: a community resource deleted during
+            # its upload would come back as a document holding only the new file.
+            community.save(save_condition={"id": community.id})
+        except mongoengine.errors.SaveConditionError:
+            delete_stored_file(infos["fs_filename"])
+            api.abort(404, "Community resource does not exist")
         if fs_filename_to_remove is not None:
-            storages.resources.delete(fs_filename_to_remove)
+            delete_stored_file(fs_filename_to_remove)
         return community
 
 
@@ -952,13 +1076,7 @@ class CommunityResourceAPI(API):
         """Update a given community resource"""
         community.permissions["edit"].test()
         patch(community, resource_input(community, api.json_payload()))
-        if community.organization:
-            # The client echoes back the uploading user it read when it moves the resource
-            # to an organization (see `only_creation_or_first_organization`). `Owned.clean`
-            # only clears the field the payload leaves unwritten, and this one writes both.
-            community.owner = None
-        elif not community.owner:
-            community.owner = current_user._get_current_object()
+        assign_community_owner(community)
         community.last_modified_internal = datetime.now(UTC)
         community.save()
         return community

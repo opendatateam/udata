@@ -25,7 +25,8 @@ from udata.core.access_type.constants import (
     InspireLimitationCategory,
 )
 from udata.core.badges.factories import badge_factory
-from udata.core.dataset.activities import UserUpdatedResource
+from udata.core.dataset import api as api_module
+from udata.core.dataset.activities import UserAddedResourceToDataset, UserUpdatedResource
 from udata.core.dataset.constants import (
     DEFAULT_LICENSE,
     DESCRIPTION_SIZE_LIMIT,
@@ -46,6 +47,7 @@ from udata.core.dataset.models import (
     Checksum,
     HarvestDatasetMetadata,
     HarvestResourceMetadata,
+    Resource,
     ResourceMixin,
     Schema,
 )
@@ -3200,6 +3202,378 @@ class DatasetResourceAPITest(APITestCase):
         self.assertEqual(len(dataset.resources), 1)
         self.assertTrue(dataset.resources[0].url.endswith("test.txt"))
 
+    def test_create_with_file_and_metadata(self):
+        """The metadata sent with the file are saved with it, once"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "description": "Les comptes de l'année",
+                        "type": "main",
+                        "filetype": "file",
+                        "checksum": None,
+                        "schema": None,
+                        # Computed from the file: ignored
+                        "url": "https://example.org/other.csv",
+                        "filesize": 1,
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.title == "Comptes 2025"
+        assert resource.description == "Les comptes de l'année"
+        assert resource.type == "main"
+        assert resource.filetype == "file"
+        assert resource.url.endswith("comptes.csv")
+        assert resource.filesize == 3
+        assert response.json["title"] == "Comptes 2025"
+        activity = UserAddedResourceToDataset.objects.get(related_to=self.dataset)
+        assert activity.extras["resource_title"] == "Comptes 2025"
+        assert UserUpdatedResource.objects(related_to=self.dataset).count() == 0
+
+    def test_create_with_file_chunks_and_metadata(self):
+        """The metadata of a chunked upload are sent with the request assembling it"""
+        uuid = str(uuid4())
+        url = url_for("api.upload_new_dataset_resource", dataset=self.dataset)
+        for i, chunk in enumerate([b"a", b"b"]):
+            response = self.post(
+                url,
+                {
+                    "file": (BytesIO(chunk), "blob"),
+                    "uuid": uuid,
+                    "filename": "comptes.csv",
+                    "partindex": i,
+                    "totalparts": 2,
+                    "chunksize": 1,
+                },
+                json=False,
+            )
+            self.assert200(response)
+
+        response = self.post(
+            url,
+            {
+                "uuid": uuid,
+                "filename": "comptes.csv",
+                "totalparts": 2,
+                "metadata": json.dumps({"title": "Comptes 2025", "filetype": "file"}),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.title == "Comptes 2025"
+        assert resource.filesize == 2
+
+    def test_create_with_file_and_invalid_metadata(self):
+        """Invalid metadata create nothing and leave no file behind"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"title": "", "filetype": "file"}),
+            },
+            json=False,
+        )
+        self.assert400(response)
+        assert "title" in response.json["errors"]
+
+        self.dataset.reload()
+        assert self.dataset.resources == []
+        assert list(storages.resources.list_files()) == []
+
+    def test_upload_ignores_the_file_fields_of_its_metadata(self):
+        """The fields computed from the file are ignored, even invalid"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "url": "",
+                        "filesize": "abc",
+                        "checksum": {"type": "sha1"},
+                        "mime": "text/html",
+                        "format": "pdf",
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.url.endswith("comptes.csv")
+        assert resource.filesize == 3
+        assert resource.checksum.value == "7e240de74fb1ed08fa08d38063f6a6a91462a815"
+        assert resource.mime == "text/csv"
+        assert resource.format == "csv"
+
+    def test_upload_with_metadata_of_a_remote_resource(self):
+        """An upload says it makes a hosted file, before storing anything"""
+        remote = ResourceFactory(filetype="remote")
+        self.dataset.add_resource(remote)
+        community_remote = CommunityResourceFactory(
+            dataset=self.dataset, owner=self.user, filetype="remote"
+        )
+        for url in (
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(remote.id)),
+            url_for("api.upload_new_community_resource", dataset=self.dataset),
+            url_for("api.upload_community_resource", community=community_remote),
+        ):
+            with patch.object(api_module, "handle_upload") as store_upload:
+                response = self.post(
+                    url,
+                    {
+                        "file": (BytesIO(b"aaa"), "comptes.csv"),
+                        "metadata": json.dumps({"title": "Comptes 2025", "filetype": "remote"}),
+                    },
+                    json=False,
+                )
+            self.assert400(response)
+            assert response.json["errors"] == {
+                "filetype": (
+                    "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que 'file'"
+                )
+            }
+            store_upload.assert_not_called()
+
+    def test_create_with_file_and_metadata_without_title(self):
+        """The file name stays the title of a new resource when the metadata give none"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"description": "Les comptes"}),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.title == "comptes.csv"
+        assert resource.description == "Les comptes"
+
+    @pytest.mark.options(ALLOWED_RESOURCES_EXTENSIONS=["html"])
+    def test_upload_of_html_leaves_no_file(self):
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {"file": (BytesIO(b"<!DOCTYPE html><html><body>x</body></html>"), "page.html")},
+            json=False,
+        )
+        self.assertStatus(response, 415)
+        assert list(storages.resources.list_files()) == []
+
+    def test_upload_keeps_the_file_of_a_saved_resource_when_a_later_step_fails(self):
+        """A failure after the resource is saved (a signal receiver, the task broker)
+        must not delete the file it now references"""
+
+        def failing_receiver(*args, **kwargs):
+            raise RuntimeError("broker unavailable")
+
+        with Dataset.on_resource_added.connected_to(failing_receiver):
+            response = self.post(
+                url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+                {"file": (BytesIO(b"aaa"), "comptes.csv")},
+                json=False,
+            )
+        self.assertStatus(response, 500)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert storages.resources.read(resource.fs_filename) == b"aaa"
+
+    def test_reupload_keeps_the_file_of_a_saved_resource_when_a_later_step_fails(self):
+        resource = self._hosted_resource("comptes.csv")
+
+        def failing_receiver(*args, **kwargs):
+            raise RuntimeError("broker unavailable")
+
+        with Dataset.on_resource_updated.connected_to(failing_receiver):
+            response = self.post(
+                url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(resource.id)),
+                {"file": (BytesIO(b"bbb"), "comptes-corriges.csv")},
+                json=False,
+            )
+        self.assertStatus(response, 500)
+
+        self.dataset.reload()
+        [updated] = self.dataset.resources
+        assert updated.fs_filename != resource.fs_filename
+        assert storages.resources.read(updated.fs_filename) == b"bbb"
+
+    def test_reupload_succeeds_when_the_replaced_file_cannot_be_deleted(self):
+        """The resource already references its new file: answering an error would make
+        the client send it again"""
+        resource = self._hosted_resource("comptes.csv")
+
+        with patch.object(storages.resources, "delete", side_effect=OSError("storage down")):
+            response = self.post(
+                url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(resource.id)),
+                {"file": (BytesIO(b"bbb"), "comptes-corriges.csv")},
+                json=False,
+            )
+        self.assert200(response)
+
+        self.dataset.reload()
+        [updated] = self.dataset.resources
+        assert storages.resources.read(updated.fs_filename) == b"bbb"
+
+    def test_reupload_with_metadata_turns_a_remote_resource_into_a_hosted_file(self):
+        """A client sending back the link it read gets the hosted file, with its metadata"""
+        remote = ResourceFactory(filetype="remote", url="https://example.org/old.csv", format="url")
+        self.dataset.add_resource(remote)
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(remote.id)),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "filetype": "file",
+                        "url": "https://example.org/old.csv",
+                        "format": "url",
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.filetype == "file"
+        assert resource.title == "Comptes 2025"
+        assert resource.format == "csv"
+        assert resource.url.endswith("comptes.csv")
+
+    def test_create_with_metadata_sent_as_a_file(self):
+        """A browser Blob or a `curl -F metadata=@…` sends the metadata as a file part"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": (BytesIO(json.dumps({"title": "Comptes 2025"}).encode()), "blob"),
+            },
+            json=False,
+        )
+        self.assert400(response)
+        assert "metadata" in response.json["errors"]
+
+        self.dataset.reload()
+        assert self.dataset.resources == []
+        assert list(storages.resources.list_files()) == []
+
+    def test_create_with_file_and_metadata_not_a_json_object(self):
+        for metadata in ("not json", json.dumps(["title"]), "[" * 100_000):
+            response = self.post(
+                url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+                {"file": (BytesIO(b"aaa"), "comptes.csv"), "metadata": metadata},
+                json=False,
+            )
+            self.assert400(response)
+            assert "metadata" in response.json["errors"]
+
+        self.dataset.reload()
+        assert self.dataset.resources == []
+        assert list(storages.resources.list_files()) == []
+
+    def test_file_update_with_metadata(self):
+        """Re-uploading with metadata keeps them, and records a single change"""
+        resource = ResourceFactory(title="Comptes 2025", format="csv", filesize=1024)
+        dataset = DatasetFactory(owner=self.user, resources=[resource])
+
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=dataset, rid=str(resource.id)),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {"title": "Comptes 2025", "description": "Corrigés", "filetype": "file"}
+                ),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        dataset.reload()
+        [updated] = dataset.resources
+        assert updated.id == resource.id
+        assert updated.title == "Comptes 2025"
+        assert updated.description == "Corrigés"
+        assert updated.url.endswith("comptes.csv")
+        activity = UserUpdatedResource.objects.get(related_to=dataset)
+        assert "title" not in activity.changes
+        assert "description" in activity.changes
+        assert activity.extras["resource_title"] == "Comptes 2025"
+
+    def test_file_update_with_metadata_without_title(self):
+        """Metadata without a title keep the current one, as the update does"""
+        resource = ResourceFactory(title="Comptes 2025")
+        dataset = DatasetFactory(owner=self.user, resources=[resource])
+
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=dataset, rid=str(resource.id)),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"description": "Corrigés"}),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        dataset.reload()
+        [updated] = dataset.resources
+        assert updated.title == "Comptes 2025"
+        assert updated.description == "Corrigés"
+
+    def test_file_update_with_invalid_metadata(self):
+        """Invalid metadata leave the resource and its current file untouched"""
+        upload_url = url_for(
+            "api.upload_dataset_resource",
+            dataset=self.dataset,
+            rid=str(self._hosted_resource("comptes.csv").id),
+        )
+
+        response = self.post(
+            upload_url,
+            {
+                "file": (BytesIO(b"bbb"), "comptes-corriges.csv"),
+                "metadata": json.dumps({"title": "", "filetype": "file"}),
+            },
+            json=False,
+        )
+        self.assert400(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.title == "comptes.csv"
+        assert storages.resources.read(resource.fs_filename) == b"aaa"
+        assert list(storages.resources.list_files()) == [resource.fs_filename]
+
+    def _hosted_resource(self, filename: str) -> Resource:
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {"file": (BytesIO(b"aaa"), filename)},
+            json=False,
+        )
+        self.assert201(response)
+        self.dataset.reload()
+        return self.dataset.resources[0]
+
     def test_file_update_records_the_new_file_metadata_as_changed(self):
         """Re-uploading reports what describes the new file, not its storage key."""
         # Pin filesize: the factory draws a random int, which can equal the 3 bytes uploaded below.
@@ -4025,6 +4399,318 @@ class CommunityResourceAPITest(APITestCase):
         self.assertEqual(updated.title, "new title")
         self.assertIsNotNone(updated.fs_filename)
         self.assertTrue(updated.url.endswith("test.txt"))
+
+    def test_community_resource_upload_with_metadata(self):
+        """The metadata sent with the file are saved with it, publisher included"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        dataset = DatasetFactory()
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "filetype": "file",
+                        "dataset": str(dataset.id),
+                        "organization": str(org.id),
+                        "owner": None,
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        community_resource = CommunityResource.objects.get()
+        assert community_resource.title == "Comptes 2025"
+        assert community_resource.dataset == dataset
+        assert community_resource.organization == org
+        assert community_resource.owner is None
+        assert community_resource.url.endswith("comptes.csv")
+
+    def test_community_resource_upload_with_metadata_echoing_the_uploader(self):
+        """A client sending back the uploading user with an organization publishes as it"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        dataset = DatasetFactory()
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "dataset": str(dataset.id),
+                        "organization": str(org.id),
+                        "owner": str(user.id),
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert201(response)
+
+        community_resource = CommunityResource.objects.get()
+        assert community_resource.organization == org
+        assert community_resource.owner is None
+
+    def test_community_resource_upload_with_metadata_without_owner(self):
+        """Without an organization, the uploading user owns the community resource"""
+        user = self.login()
+        dataset = DatasetFactory()
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {"title": "Comptes 2025", "dataset": str(dataset.id), "owner": None}
+                ),
+            },
+            json=False,
+        )
+        self.assert201(response)
+        assert CommunityResource.objects.get().owner == user
+
+    def test_community_resource_upload_with_metadata_for_another_dataset(self):
+        """The dataset of the metadata cannot contradict the one of the upload URL"""
+        self.login()
+        dataset = DatasetFactory()
+        for other in (None, str(DatasetFactory().id)):
+            response = self.post(
+                url_for("api.upload_new_community_resource", dataset=dataset),
+                {
+                    "file": (BytesIO(b"aaa"), "comptes.csv"),
+                    "metadata": json.dumps({"title": "Comptes 2025", "dataset": other}),
+                },
+                json=False,
+            )
+            self.assert400(response)
+            assert "dataset" in response.json["errors"]
+
+        assert CommunityResource.objects.count() == 0
+        assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_upload_with_metadata_without_title(self):
+        self.login()
+        dataset = DatasetFactory()
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"description": "Les comptes"}),
+            },
+            json=False,
+        )
+        self.assert201(response)
+        assert CommunityResource.objects.get().title == "comptes.csv"
+
+    def test_community_resource_upload_with_metadata_for_a_foreign_organization(self):
+        self.login()
+        dataset = DatasetFactory()
+        response = self.post(
+            url_for("api.upload_new_community_resource", dataset=dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "dataset": str(dataset.id),
+                        "organization": str(OrganizationFactory().id),
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert400(response)
+        assert "organization" in response.json["errors"]
+        assert CommunityResource.objects.count() == 0
+        assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_remove_schema(self):
+        """Sending a None schema removes it, by the update as by a re-upload"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, schema={"url": "https://example.org/schema.json"}
+        )
+
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"title": "Comptes 2025", "url": community_resource.url},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.schema is not None
+
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"title": "Comptes 2025", "url": community_resource.url, "schema": None},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.schema is None
+
+        community_resource.schema = Schema(url="https://example.org/schema.json")
+        community_resource.save()
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"title": "Comptes 2025", "schema": None}),
+            },
+            json=False,
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.schema is None
+
+    def test_community_resource_deleted_during_its_reupload_stays_deleted(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
+        store_upload = api_module.handle_upload
+
+        def delete_while_uploading(*args, **kwargs):
+            CommunityResource.objects(id=community_resource.id).delete()
+            return store_upload(*args, **kwargs)
+
+        with patch.object(api_module, "handle_upload", delete_while_uploading):
+            response = self.post(
+                url_for("api.upload_community_resource", community=community_resource),
+                {"file": (BytesIO(b"aaa"), "comptes.csv")},
+                json=False,
+            )
+
+        self.assert404(response)
+        assert CommunityResource.objects.count() == 0
+        assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_reupload_succeeds_when_the_replaced_file_cannot_be_deleted(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {"file": (BytesIO(b"aaa"), "comptes.csv")},
+            json=False,
+        )
+        self.assert200(response)
+
+        with patch.object(storages.resources, "delete", side_effect=OSError("storage down")):
+            response = self.post(
+                url_for("api.upload_community_resource", community=community_resource),
+                {"file": (BytesIO(b"bbb"), "comptes-corriges.csv")},
+                json=False,
+            )
+        self.assert200(response)
+
+        community_resource.reload()
+        assert storages.resources.read(community_resource.fs_filename) == b"bbb"
+
+    def test_community_resource_reupload_with_invalid_metadata(self):
+        """Invalid metadata leave the community resource and its link untouched"""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, filetype="remote", title="Comptes 2025"
+        )
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"title": "", "filetype": "file"}),
+            },
+            json=False,
+        )
+        self.assert400(response)
+        assert "title" in response.json["errors"]
+
+        updated = CommunityResource.objects.get()
+        assert updated.title == "Comptes 2025"
+        assert updated.filetype == "remote"
+        assert updated.url == community_resource.url
+        assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_reupload_with_metadata_moving_it_to_an_organization(self):
+        """A re-upload can publish the community resource of a user as their organization"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {"title": "Comptes 2025", "organization": str(org.id), "owner": str(user.id)}
+                ),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        updated = CommunityResource.objects.get()
+        assert updated.organization == org
+        assert updated.owner is None
+
+    def test_community_resource_reupload_with_metadata_without_title(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, title="Comptes 2025"
+        )
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"description": "Corrigés"}),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        updated = CommunityResource.objects.get()
+        assert updated.title == "Comptes 2025"
+        assert updated.description == "Corrigés"
+
+    def test_community_resource_of_an_organization_reupload_with_metadata(self):
+        """The organization keeps the community resource its editor re-uploads"""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), organization=org)
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {"title": "Comptes 2025", "organization": str(org.id), "owner": None}
+                ),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        community_resource.reload()
+        assert community_resource.title == "Comptes 2025"
+        assert community_resource.organization == org
+        assert community_resource.owner is None
+
+    def test_community_resource_reupload_with_metadata(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            dataset=DatasetFactory(), owner=user, filetype="remote", format="url"
+        )
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps({"title": "Comptes 2025", "filetype": "file"}),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        community_resource.reload()
+        assert community_resource.title == "Comptes 2025"
+        assert community_resource.filetype == "file"
+        assert community_resource.owner == user
+        assert community_resource.url.endswith("comptes.csv")
 
     def test_community_resource_file_update_old_file_deletion(self):
         """It should update a community resource's file and delete the old one"""

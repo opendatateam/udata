@@ -488,8 +488,8 @@ def check_schema_in_catalog(value, field, **_kwargs):
 
 
 def check_filetype_unchanged(_value, is_update, field, **_kwargs):
-    # Only an upload turns a link into a hosted file, and uploads never go through
-    # `patch`: they set the filetype themselves. Checks only run on a value that differs
+    # Only an upload turns a link into a hosted file: it sets the filetype itself, before
+    # `patch` writes the metadata sent with the file. Checks only run on a value that differs
     # from the stored one, so a client echoing back the filetype it read is accepted.
     # Creations are checked by the API, as an absent filetype must be rejected too.
     if is_update:
@@ -1508,9 +1508,9 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     A community resource owned by a user can be published by one of their organizations
     at any time, as the resource forms allowed: once it has an organization, it keeps it.
 
-    The two-request creation of a hosted file relies on it: the upload endpoint only takes
-    the file, so it creates the resource owned by the uploading user, and the client sets
-    the metadata, including the publishing organization, with a PUT right after.
+    The two-request creation of a hosted file relies on it: an upload without metadata
+    creates the resource owned by the uploading user, and the client sets the metadata,
+    including the publishing organization, with a PUT right after.
     """
     moves_to_organization = obj.organization and (field != "owner" or value is None)
     if is_update and moves_to_organization:
