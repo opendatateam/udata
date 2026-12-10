@@ -2,7 +2,7 @@ from flask import abort
 
 from udata import search
 from udata.api import API, apiv2, fields
-from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.models import Dataset
 from udata.core.organization.models import Organization
 from udata.core.reuse.models import Reuse
 from udata.core.user.models import User
@@ -18,7 +18,7 @@ search_parser = PostSearch.as_request_parser(store_missing=False)
 # Register nested models in apiv2
 apiv2.inherit("UserReference", User.__ref_fields__)
 apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
-apiv2.inherit("DatasetReference", dataset_fields)
+apiv2.inherit("Dataset (read)", Dataset.__read_fields__)
 apiv2.inherit("ReuseReference", Reuse.__ref_fields__)
 apiv2.inherit("PostAncestor", post_ancestor_fields)
 apiv2.inherit("Post (read)", Post.__read_fields__)

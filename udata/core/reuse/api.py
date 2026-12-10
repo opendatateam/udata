@@ -12,7 +12,6 @@ from udata.auth import admin_permission
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
@@ -196,7 +195,7 @@ class ReuseAPI(API):
 class ReuseDatasetsAPI(API):
     @api.secure
     @api.doc("reuse_add_dataset", **common_doc)
-    @api.expect(dataset_ref_fields)
+    @api.expect(Dataset.__ref_fields__)
     @api.response(200, "The dataset is already present", Reuse.__read_fields__)
     @api.response(403, "Not allowed to modify this reuse")
     @api.marshal_with(Reuse.__read_fields__, code=201)

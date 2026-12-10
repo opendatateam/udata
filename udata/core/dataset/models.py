@@ -28,7 +28,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save, pre_init, pre_save
 from werkzeug.utils import cached_property
 
-from udata.api import api, base_reference, fields
+from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
 from udata.core import storages
@@ -38,10 +38,7 @@ from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import only_creation
 from udata.core.constants import HVD
-from udata.core.contact_point.models import (
-    ContactPoint,  # noqa: F401 — must be registered before Dataset
-    validate_contact_points_ownership,
-)
+from udata.core.contact_point.models import ContactPoint, validate_contact_points_ownership
 from udata.core.dataset.preview import TabularAPIPreview
 from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
@@ -55,7 +52,7 @@ from udata.core.owned import (
     check_owner_is_current_user,
 )
 from udata.core.spam.models import SpamMixin
-from udata.core.spatial.models import SpatialCoverage
+from udata.core.spatial.models import SpatialCoverage, check_granularity
 from udata.core.user.models import User
 from udata.frontend.markdown import mdstrip
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
@@ -142,6 +139,62 @@ resource_internal_fields = api.model(
     },
 )
 
+dataset_internal_fields = api.model(
+    "DatasetInternals",
+    {
+        "created_at_internal": fields.ISODateTime(
+            description="The dataset's internal creation date on the site", required=True
+        ),
+        "last_modified_internal": fields.ISODateTime(
+            description="The dataset's internal last modification date", required=True
+        ),
+    },
+)
+
+dataset_permissions_fields = api.model(
+    "DatasetPermissions",
+    {
+        "delete": fields.Permission(),
+        "edit": fields.Permission(),
+        "edit_resources": fields.Permission(),
+    },
+)
+
+license_fields = api.model(
+    "License",
+    {
+        "id": fields.String(description="The license identifier", required=True),
+        "title": fields.String(description="The resource title", required=True),
+        "maintainer": fields.String(description="The license official maintainer"),
+        "url": fields.String(description="The license official URL"),
+        "flags": fields.List(fields.String, description="Some arbitry flags"),
+        "alternate_urls": fields.List(
+            fields.String, description="Same alternative known URLs (improve rematch)"
+        ),
+        "alternate_titles": fields.List(
+            fields.String, description="Same alternative known titles (improve rematch)"
+        ),
+        "skos_exact_match": fields.String(
+            description=("EU Vocabularies Licence NAL concept considered equally permissive"),
+            allow_null=True,
+        ),
+        "skos_narrow_match": fields.String(
+            description=(
+                "EU Vocabularies Licence NAL concept this license is less permissive than"
+            ),
+            allow_null=True,
+        ),
+    },
+)
+
+frequency_fields = api.model(
+    "Frequency",
+    {
+        "id": fields.String(description="The frequency identifier"),
+        "label": fields.String(description="The frequency display name"),
+    },
+)
+
 
 def get_json_ld_extra(key, value):
     """Serialize an extras key, value pair into JSON-LD"""
@@ -155,11 +208,17 @@ def get_json_ld_extra(key, value):
 
 @generate_fields()
 class HarvestDatasetMetadata(HarvestMetadata):
-    uri = StringField()
-    dct_identifier = StringField()
+    uri = field(StringField(), description="The dataset harvested uri")
+    dct_identifier = field(
+        StringField(), description="The dct:identifier property from the harvested dataset"
+    )
     # The DOI the source declares for the dataset. Unlike `Dataset.doi`, it is not ours: the
     # source owns its lifecycle and DataCite metadata.
-    doi = StringField()
+    doi = field(
+        StringField(),
+        description="The DOI the source declares for the dataset (dct:identifier, "
+        "adms:identifier or owl:sameAs)",
+    )
     ckan_name = StringField()
     ckan_source = StringField()
 
@@ -498,10 +557,11 @@ def check_filetype_unchanged(_value, is_update, field, **_kwargs):
         )
 
 
-def check_type_given(value, field, **_kwargs):
-    # Compatibility with the resource forms, which refused a null type. Without this
-    # check, MongoEngine turns the `None` into the field default (`main`) before
-    # `required` is checked, and a client sending `null` changes the type of its resource.
+def check_given(value, field, **_kwargs):
+    # For a required field with a default, which the forms refused empty: MongoEngine turns
+    # the `None` into the default before `required` is checked, so a client sending `null`
+    # (or a blank string, read as `null`) would write the default, e.g. the `main` type of a
+    # resource or the empty description of a dataset.
     if value is None:
         raise FieldValidationError(_("This field is required"), field=field)
 
@@ -524,7 +584,7 @@ class ResourceMixin:
     )
     type = field(
         StringField(choices=list(RESOURCE_TYPES), default="main", required=True),
-        checks=[check_type_given],
+        checks=[check_given],
         description="Resource type (documentation, API...)",
     )
     url = field(URLField(required=True), description="The resource URL")
@@ -768,52 +828,155 @@ class DatasetBadge(Badge):
     kind = StringField(required=True, validation=validate_badge)
 
 
+def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
+    """`only_creation`, except for giving an organization to an object that has none.
+
+    An object owned by a user can be published by one of their organizations at any time,
+    as the dataset and resource forms allowed: once it has an organization, it keeps it.
+
+    The two-request creation of a hosted community resource relies on it: the upload
+    endpoint only takes the file, so it creates the resource owned by the uploading user,
+    and the client sets the metadata, including the publishing organization, with a PUT
+    right after.
+    """
+    moves_to_organization = obj.organization and (field != "owner" or value is None)
+    if is_update and moves_to_organization:
+        stored = type(obj).objects.only("organization").get(pk=obj.pk)
+        if stored.organization is None:
+            return
+    only_creation(value, is_update=is_update, field=field, **kwargs)
+
+
+class OwnedUntilFirstOrganization(Owned):
+    """`Owned`, except for `only_creation_or_first_organization`."""
+
+    owner = field(
+        ReferenceField(User, reverse_delete_rule=NULLIFY),
+        description="Only present if organization is not set. Can only be set to the current authenticated user.",
+        checks=[check_owner_is_current_user, only_creation_or_first_organization],
+        allow_null=True,
+        filterable={},
+    )
+    organization = field(
+        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
+        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
+        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
+        allow_null=True,
+        filterable={},
+    )
+
+
+def check_temporal_coverage_start(value, field, **_kwargs):
+    # Compatibility with the dataset form, which read a coverage without start as invalid.
+    # Harvesters may still store one, the model does not require it.
+    if value is not None and value.start is None:
+        raise FieldValidationError(_("A temporal coverage needs a start date"), field=field)
+
+
 class DatasetBadgeMixin(BadgeMixin):
     badges = field(BadgesList(DatasetBadge), **BadgeMixin.default_badges_list_params)
     __badges__ = BADGES
 
 
-@generate_fields()
+# The community resources are only rendered on demand (`X-Fields`): they are added to the
+# read model after `CommunityResource`, and this mask, computed from the fields known at
+# decoration time, leaves them out.
+@generate_fields(
+    read_mask_exclude=["community_resources"],
+    page_mask_exclude=["community_resources"],
+)
 class Dataset(
     Auditable,
     SpamMixin,
     WithMetrics,
     WithAccessType,
     DatasetBadgeMixin,
-    Owned,
+    OwnedUntilFirstOrganization,
     Linkable,
     Document[DatasetQuerySet],
 ):
-    title = field(StringField(required=True))
-    acronym = field(StringField(max_length=128))
+    title = field(
+        StringField(required=True, max_length=TITLE_SIZE_LIMIT),
+        description="The dataset title",
+        show_as_ref=True,
+    )
+    acronym = field(
+        StringField(max_length=128), description="An optional dataset acronym", show_as_ref=True
+    )
     # /!\ do not set directly the slug when creating or updating a dataset
     # this will break the search indexation
     slug = field(
         SlugField(max_length=255, required=True, populate_from="title", update=True, follow=True),
+        readonly=True,
         auditable=False,
+        description="The dataset permalink string",
     )
     description = field(
-        StringField(required=True, default=""),
+        StringField(required=True, default="", max_length=DESCRIPTION_SIZE_LIMIT),
         markdown=True,
+        checks=[check_given],
+        description="The dataset description in markdown",
     )
-    description_short = field(StringField(max_length=DESCRIPTION_SHORT_SIZE_LIMIT))
-    license = field(ReferenceField("License"))
+    description_short = field(
+        StringField(max_length=DESCRIPTION_SHORT_SIZE_LIMIT),
+        description="The dataset short description",
+    )
+    license = field(
+        ReferenceField("License"),
+        default=DEFAULT_LICENSE["id"],
+        full_object=fields.Nested(license_fields, attribute=lambda d: d.license or DEFAULT_LICENSE),
+        description="The dataset license (full License object if `X-Get-Datasets-Full-Objects` is set, ID of the license otherwise)",
+    )
 
     tags = field(TagListField())
-    resources = field(ListField(EmbeddedDocumentField(Resource)), auditable=False)
+    resources = field(
+        ListField(EmbeddedDocumentField(Resource)),
+        auditable=False,
+        description="The dataset resources",
+    )
 
-    private = field(BooleanField(default=False))
+    private = field(
+        BooleanField(default=False),
+        description="Is the dataset private to the owner or the organization",
+    )
 
-    frequency = field(EnumField(UpdateFrequency))
-    frequency_date = field(DateTimeField(verbose_name=_("Future date of update")))
+    frequency = field(
+        EnumField(UpdateFrequency),
+        default=UpdateFrequency.UNKNOWN,
+        full_object=fields.Nested(
+            frequency_fields,
+            attribute=lambda d: {
+                "id": (d.frequency or UpdateFrequency.UNKNOWN).id,
+                "label": (d.frequency or UpdateFrequency.UNKNOWN).label,
+            },
+        ),
+        description="The update frequency (full Frequency object if `X-Get-Datasets-Full-Objects` is set, ID of the frequency otherwise)",
+    )
+    frequency_date = field(
+        DateTimeField(verbose_name=_("Future date of update")),
+        description="Next expected update date, you will be notified once that date is reached.",
+    )
     temporal_coverage = field(
         EmbeddedDocumentField(DateRange),
         nested_fields=temporal_coverage_fields,
+        allow_null=True,
+        checks=[check_temporal_coverage_start],
+        description="The temporal coverage",
     )
-    spatial = field(EmbeddedDocumentField(SpatialCoverage))
-    schema = field(EmbeddedDocumentField(Schema))
+    spatial = field(
+        EmbeddedDocumentField(SpatialCoverage),
+        allow_null=True,
+        # On the dataset only, as the dataset form did: topics never checked it.
+        checks=[check_granularity],
+        description="The spatial coverage",
+    )
+    schema = field(
+        EmbeddedDocumentField(Schema),
+        allow_null=True,
+        description="Reference to the associated schema",
+    )
 
-    ext = field(MapField(GenericEmbeddedDocumentField()), auditable=False)
+    ext = MapField(GenericEmbeddedDocumentField())
     # datafairOrigin can live on the dataset too (the frontend reads it from the
     # resource or its dataset) and feeds an <iframe> src, so validate it as a URL
     # here as well. transport:url is reserved below, but it is rendered as a plain
@@ -835,36 +998,51 @@ class Dataset(
             ),
         ),
         auditable=False,
+        description="Extras attributes as key-value pairs",
     )
     harvest = field(
         EmbeddedDocumentField(HarvestDatasetMetadata),
         readonly=True,
         auditable=False,
+        allow_null=True,
+        skip_none=True,
+        description="Dataset harvest metadata attributes",
     )
-    geopf = field(EmbeddedDocumentField(GeopfDatasetMetadata), auditable=False)
+    geopf = field(
+        EmbeddedDocumentField(GeopfDatasetMetadata),
+        readonly=True,
+        auditable=False,
+        allow_null=True,
+        skip_none=True,
+        description="Géoplateforme sync status metadata",
+    )
 
-    quality_cached = field(DictField(), auditable=False)
+    quality_cached = DictField()
 
     featured = field(
         BooleanField(required=True, default=False),
+        readonly=True,
         auditable=False,
+        description="Is the dataset featured",
     )
 
-    contact_points = field(ListField(ReferenceField("ContactPoint", reverse_delete_rule=PULL)))
-
-    created_at_internal = field(
-        DateTimeField(
-            verbose_name=_("Creation date"), default=lambda: datetime.now(UTC), required=True
+    contact_points = field(
+        ListField(
+            field(
+                ReferenceField("ContactPoint", reverse_delete_rule=PULL),
+                nested_fields=ContactPoint.__read_fields__,
+            )
         ),
-        auditable=False,
+        description="The dataset contact points",
     )
-    last_modified_internal = field(
-        DateTimeField(
-            verbose_name=_("Last modification date"),
-            default=lambda: datetime.now(UTC),
-            required=True,
-        ),
-        auditable=False,
+
+    created_at_internal = DateTimeField(
+        verbose_name=_("Creation date"), default=lambda: datetime.now(UTC), required=True
+    )
+    last_modified_internal = DateTimeField(
+        verbose_name=_("Last modification date"),
+        default=lambda: datetime.now(UTC),
+        required=True,
     )
     last_update = field(
         DateTimeField(
@@ -872,10 +1050,12 @@ class Dataset(
             default=lambda: datetime.now(UTC),
             required=True,
         ),
+        readonly=True,
         auditable=False,
+        description="The resources last modification date",
     )
-    deleted = field(DateTimeField(), auditable=False)
-    archived = field(DateTimeField())
+    deleted = field(DateTimeField(), auditable=False, description="The deletion date if deleted")
+    archived = field(DateTimeField(), description="The archival date if archived")
     doi = field(
         StringField(),
         readonly=True,
@@ -1044,6 +1224,7 @@ class Dataset(
                 )
 
     @property
+    @field(nested_fields=dataset_permissions_fields)
     def permissions(self):
         from .permissions import (
             DatasetEditPermission,
@@ -1065,6 +1246,14 @@ class Dataset(
         return url_for(
             "api.dataset", dataset=self._link_id(**kwargs), **self._self_api_url_kwargs(**kwargs)
         )
+
+    @field(description="The API URI for this dataset", show_as_ref=True)
+    def uri(self):
+        return self.self_api_url()
+
+    @field(description="The dataset web page URL", show_as_ref=True)
+    def page(self):
+        return self.self_web_url()
 
     @property
     def is_visible(self):
@@ -1105,13 +1294,18 @@ class Dataset(
         return [resource.check_availability() for resource in remote_resources]
 
     @property
-    def created_at(self):
+    @field(
+        description="This date is computed between harvested creation date if any and site's internal creation date",
+        required=True,
+    )
+    def created_at(self) -> datetime:
         if self.harvest:
             return self.harvest.issued_at or self.harvest.created_at or self.created_at_internal
         return self.created_at_internal
 
     @property
-    def last_modified(self):
+    @field(description="The dataset last modification date", required=True)
+    def last_modified(self) -> datetime:
         if self.harvest and self.harvest.modified_at:
             return to_naive_datetime(self.harvest.modified_at)
         return to_naive_datetime(self.last_modified_internal)
@@ -1147,7 +1341,8 @@ class Dataset(
         return self.frequency.next_update(self.last_update) if self.has_frequency else None
 
     @property
-    def quality(self):
+    @field(description="The dataset quality")
+    def quality(self) -> dict:
         # `quality_cached` should always be set, except during the migration
         # creating this property. We could remove `or self.compute_quality()`
         # after the migration but since we need to keep the computed property for
@@ -1452,6 +1647,10 @@ class Dataset(
         return result
 
     @property
+    @field(
+        nested_fields=dataset_internal_fields,
+        description="Site internal and specific object's data",
+    )
     def internal(self):
         return {
             "created_at_internal": self.created_at_internal,
@@ -1502,46 +1701,6 @@ post_save.connect(Dataset.post_save, sender=Dataset)
 post_save.connect(SpamMixin.post_save, sender=Dataset)
 
 
-def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
-    """`only_creation`, except for giving an organization to a community resource that has none.
-
-    A community resource owned by a user can be published by one of their organizations
-    at any time, as the resource forms allowed: once it has an organization, it keeps it.
-
-    The two-request creation of a hosted file relies on it: the upload endpoint only takes
-    the file, so it creates the resource owned by the uploading user, and the client sets
-    the metadata, including the publishing organization, with a PUT right after.
-    """
-    moves_to_organization = obj.organization and (field != "owner" or value is None)
-    if is_update and moves_to_organization:
-        stored = type(obj).objects.only("organization").get(pk=obj.pk)
-        if stored.organization is None:
-            return
-    only_creation(value, is_update=is_update, field=field, **kwargs)
-
-
-# Here rather than in `api_fields.py`, which imports this module, because
-# `CommunityResource` renders its dataset with it. To be replaced by
-# `Dataset.__ref_fields__` once `Dataset` marks these fields `show_as_ref`.
-dataset_ref_fields = api.inherit(
-    "DatasetReference",
-    base_reference,
-    {
-        "title": fields.String(description="The dataset title", readonly=True),
-        "acronym": fields.String(description="An optional dataset acronym", readonly=True),
-        "uri": fields.String(
-            attribute=lambda d: d.self_api_url(),
-            description="The API URI for this dataset",
-            readonly=True,
-        ),
-        "page": fields.String(
-            attribute=lambda d: d.self_web_url(),
-            description="The dataset web page URL",
-            readonly=True,
-        ),
-    },
-)
-
 community_resource_permissions_fields = api.model(
     "CommunityResourcePermissions",
     {
@@ -1552,33 +1711,18 @@ community_resource_permissions_fields = api.model(
 
 
 @generate_fields()
-class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
+class CommunityResource(
+    ResourceMixin, WithMetrics, OwnedUntilFirstOrganization, Document[OwnedQuerySet]
+):
     """
     Local file, remote file or API added by the community of the users to the
     original dataset
     """
 
-    # Same as `Owned`, except for `only_creation_or_first_organization`.
-    owner = field(
-        ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
-    organization = field(
-        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
-
     dataset = field(
         # `purge_datasets` deletes the community resources of a dataset first, with their
         # files: the cascade only covers a dataset deleted by another path.
         ReferenceField(Dataset, reverse_delete_rule=CASCADE, required=True),
-        nested_fields=dataset_ref_fields,
         description="The associated dataset",
     )
 
@@ -1604,6 +1748,15 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
             "delete": ResourceEditPermission(self),
             "edit": ResourceEditPermission(self),
         }
+
+
+# `CommunityResource` renders its dataset with `Dataset.__ref_fields__`, so it can only be
+# declared after `Dataset`, whose read model gets its community resources here.
+Dataset.__read_fields__["community_resources"] = fields.List(
+    fields.Nested(CommunityResource.__read_fields__),
+    description="The dataset community submitted resources",
+    readonly=True,
+)
 
 
 class ResourceSchema:

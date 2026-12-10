@@ -22,8 +22,7 @@ from werkzeug.exceptions import BadRequest
 
 from udata.api import api
 from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
-from udata.core.dataset.api_fields import dataset_fields
-from udata.core.dataset.models import License
+from udata.core.dataset.models import Dataset, License
 from udata.core.organization import constants as org_constants
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
@@ -181,7 +180,7 @@ class Fake(WithMetrics, FakeBadgeMixin, Owned, Document):
         ListField(
             field(
                 ReferenceField("Dataset", reverse_delete_rule=PULL),
-                nested_fields=dataset_fields,
+                nested_fields=Dataset.__read_fields__,
             ),
         ),
         filterable={

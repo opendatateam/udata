@@ -4,7 +4,6 @@ from flask_restx import inputs
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.i18n import _
 from udata.models import Dataset
 
@@ -135,7 +134,7 @@ class ZonesAPI(API):
 class ZoneDatasetsAPI(API):
     @api.doc("spatial_zone_datasets", params={"id": "A zone identifier"})
     @api.expect(dataset_parser)
-    @api.marshal_with(dataset_ref_fields)
+    @api.marshal_with(Dataset.__ref_fields__)
     def get(self, id):
         """Fetch datasets for a given zone"""
         id = legacy_geoid(id)

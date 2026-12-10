@@ -5,7 +5,6 @@ from mongoengine.fields import ReferenceField
 
 from udata.api_fields import field, generate_fields
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.dataset.models import Dataset
 from udata.core.dataset.notifications import DatasetReusedEvent, became_public
 from udata.features.notifications.constants import NotificationType
@@ -27,7 +26,6 @@ class DataserviceCreatedNotificationDetails(EmbeddedDocument):
     dataset = field(
         ReferenceField(Dataset),
         readonly=True,
-        nested_fields=dataset_ref_fields,
         auditable=False,
         allow_null=True,
         filterable={},

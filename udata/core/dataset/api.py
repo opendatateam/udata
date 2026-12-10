@@ -20,7 +20,7 @@ These changes might lead to backward compatibility breakage meaning:
 import logging
 import os
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import mongoengine
 import requests
@@ -54,17 +54,14 @@ from udata.forms.fields import field_parse
 from udata.frontend.markdown import md
 from udata.http import http_session
 from udata.i18n import gettext as _
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.extras_fields import ExtrasField as MongoExtrasField
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 from udata.utils import get_by, get_rss_feed_list
 
 from .api_fields import (
     catalog_schema_fields,
-    dataset_fields,
-    dataset_page_fields,
     dataset_suggestion_fields,
-    frequency_fields,
-    license_fields,
     resource_type_fields,
     upload_community_fields,
     upload_fields,
@@ -76,7 +73,6 @@ from .exceptions import (
     SchemasCacheUnavailableException,
     SchemasCatalogNotFoundException,
 )
-from .forms import DatasetForm
 from .models import (
     HOSTED_RESOURCE_PROTECTED_FIELDS,
     Checksum,
@@ -85,7 +81,9 @@ from .models import (
     License,
     Resource,
     ResourceSchema,
+    frequency_fields,
     get_resource,
+    license_fields,
 )
 from .rdf import dataset_to_rdf
 
@@ -328,7 +326,7 @@ class DatasetListAPI(API):
 
     @api.doc("list_datasets")
     @api.expect(dataset_parser.parser)
-    @api.marshal_with(dataset_page_fields)
+    @api.marshal_with(Dataset.__page_fields__)
     def get(self):
         """List or search all datasets"""
         args = dataset_parser.parse()
@@ -341,12 +339,18 @@ class DatasetListAPI(API):
 
     @api.secure
     @api.doc("create_dataset", responses={400: "Validation error"})
-    @api.expect(dataset_fields)
-    @api.marshal_with(dataset_fields, code=201)
+    @api.expect(Dataset.__write_fields__)
+    @api.marshal_with(Dataset.__read_fields__, code=201)
     def post(self):
         """Create a new dataset"""
-        form = api.validate(DatasetForm)
-        dataset = form.save()
+        dataset = Dataset()
+        patch_dataset(dataset, api.json_payload())
+        if not dataset.organization:
+            dataset.owner = dataset.owner or current_user._get_current_object()
+        # The dataset form defaulted to it, and the search index and the exports tell it
+        # apart from a missing frequency.
+        dataset.frequency = dataset.frequency or UpdateFrequency.UNKNOWN
+        dataset.save()
         return dataset, 201
 
 
@@ -422,7 +426,7 @@ dataset_delete_parser = add_send_legal_notice_argument(api.parser())
 @api.response(410, "Dataset has been deleted")
 class DatasetAPI(API):
     @api.doc("get_dataset")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def get(self, dataset: Dataset):
         """Get a dataset given its identifier"""
         if not dataset.permissions["read"].can():
@@ -433,8 +437,8 @@ class DatasetAPI(API):
 
     @api.secure
     @api.doc("update_dataset")
-    @api.expect(dataset_fields)
-    @api.marshal_with(dataset_fields)
+    @api.expect(Dataset.__write_fields__)
+    @api.marshal_with(Dataset.__read_fields__)
     @api.response(400, errors.VALIDATION_ERROR)
     def put(self, dataset: Dataset):
         """Update a dataset given its identifier"""
@@ -443,9 +447,9 @@ class DatasetAPI(API):
             api.abort(410, "Dataset has been deleted")
         dataset.permissions["edit"].test()
         dataset.last_modified_internal = datetime.now(UTC)
-        form = api.validate(DatasetForm, dataset)
-
-        return form.save()
+        patch_dataset(dataset, api.json_payload())
+        dataset.save()
+        return dataset
 
     @api.secure
     @api.doc("delete_dataset")
@@ -474,7 +478,7 @@ class DatasetDoiAPI(API):
     @api.secure(admin_permission)
     @api.doc("mint_dataset_doi")
     @api.response(409, "Dataset already has a DOI")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def post(self, dataset):
         """Mint a DOI for the dataset and attach it"""
         if dataset.doi:
@@ -492,7 +496,7 @@ class DatasetDoiAPI(API):
 class DatasetFeaturedAPI(API):
     @api.secure(admin_permission)
     @api.doc("feature_dataset")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def post(self, dataset):
         """Mark the dataset as featured"""
         dataset.featured = True
@@ -501,7 +505,7 @@ class DatasetFeaturedAPI(API):
 
     @api.secure(admin_permission)
     @api.doc("unfeature_dataset")
-    @api.marshal_with(dataset_fields)
+    @api.marshal_with(Dataset.__read_fields__)
     def delete(self, dataset):
         """Unmark the dataset as featured"""
         dataset.featured = False
@@ -598,16 +602,100 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
         stored_type = resource.checksum.type if resource.checksum else None
         checksum_type = stored_type or DEFAULT_CHECKSUM_TYPE
         data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
+    return extras_input(resource, data)
+
+
+def patch_dataset(dataset: Dataset, data: dict) -> None:
+    patch(dataset, dataset_input(dataset, data))
+    # Published by its organization when it has one, as the dataset form did: clients
+    # send the owner along with the organization, e.g. when moving their own dataset to it.
+    if dataset.organization:
+        dataset.owner = None
+
+
+def dataset_input(dataset: Dataset, data: dict) -> dict:
+    """The part of a client payload that `patch()` writes on `dataset`.
+
+    The resources it carries are written here, on `dataset.resources`: they are matched to
+    the existing ones by id, and the ones left out are removed.
+    """
+    data = extras_input(dataset, data)
+    # The dataset form read an empty object as `null`, as the resource forms did for the
+    # schema and the checksum (see `resource_input`).
+    if data.get("temporal_coverage") == {}:
+        data = {**data, "temporal_coverage": None}
+    # The dataset form read a string as WTForms does: only `"false"` and `""` are false.
+    if isinstance(data.get("private"), str):
+        data = {**data, "private": data["private"] not in ("false", "")}
+    if "resources" not in data:
+        return data
+    items = data["resources"]
+    if not isinstance(items, list):
+        raise FieldValidationError(_("Expected a list"), field="resources")
+    existing = {resource.id: resource for resource in dataset.resources}
+    resources = []
+    for index, item in enumerate(items):
+        try:
+            resources.append(nested_resource(existing, item))
+        except mongoengine.errors.ValidationError as error:
+            # Says which resource of the payload is invalid.
+            raise mongoengine.errors.ValidationError(
+                f"Invalid resource at index {index}",
+                errors={"resources": {str(index): error.errors}},
+            )
+    dataset.resources = resources
+    return {key: value for key, value in data.items() if key != "resources"}
+
+
+def nested_resource(existing: dict[UUID, Resource], item) -> Resource:
+    """The resource a dataset payload item describes, updated or created from it.
+
+    The submitted id is only read, to find the existing resource: a new resource always
+    gets a server-generated id. Resource ids are resolved globally by `/datasets/r/<id>`,
+    so honouring a client-chosen one would let anyone squat another dataset's permalink.
+    """
+    if not isinstance(item, dict):
+        raise FieldValidationError(_("Expected an object"), field="resources")
+    submitted_id = item.get("id")
+    # A JSON list holding the id is read as its first value.
+    if isinstance(submitted_id, list):
+        submitted_id = submitted_id[0] if submitted_id else None
+    resource = None
+    if submitted_id is not None:
+        try:
+            resource = existing.get(UUID(str(submitted_id)))
+        except ValueError:
+            raise FieldValidationError(_("Invalid resource identifier"), field="id")
+    if resource is None:
+        # Created as by the resources endpoint, which only creates links.
+        resource = Resource(type="other")
+        patch(resource, resource_input(resource, item))
+        if resource.filetype != "remote":
+            raise FieldValidationError(
+                _("Only remote resources can be created without an upload"), field="filetype"
+            )
+    else:
+        patch(resource, resource_input(resource, item))
+    resource.validate()
+    return resource
+
+
+def extras_input(document: Dataset | Resource | CommunityResource, data: dict) -> dict:
+    """The payload with the extras that may be written on `document`.
+
+    Clients send back the extras they read: the platform-reserved ones they cannot write
+    are dropped from their payload, and the stored ones kept.
+    """
+    if "extras" not in data:
+        return data
+    if data["extras"] is not None and not isinstance(data["extras"], dict):
+        raise FieldValidationError(_("Expected an object"), field="extras")
     # A null `extras` clears the extras the client may write, not the reserved ones.
-    if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
-        payload = data["extras"] or {}
-        merged = type(resource).extras.merge_input(
-            resource.extras or {}, payload, admin_permission.can
-        )
-        # Only the values the caller sent are parsed: the stored ones are already typed.
-        sent = {key: value for key, value in merged.items() if value is payload.get(key)}
-        data = {**data, "extras": merged | parse_extras(type(resource).extras, sent)}
-    return data
+    payload = data["extras"] or {}
+    merged = type(document).extras.merge_input(document.extras or {}, payload, admin_permission.can)
+    # Only the values the caller sent are parsed: the stored ones are already typed.
+    sent = {key: value for key, value in merged.items() if value is payload.get(key)}
+    return {**data, "extras": merged | parse_extras(type(document).extras, sent)}
 
 
 def parse_extras(extras_field: MongoExtrasField, extras: dict) -> dict:
