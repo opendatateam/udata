@@ -850,7 +850,7 @@ class UploadNewCommunityResources(UploadMixin, API):
                     )
                 assign_community_owner(community_resource)
             community_resource.validate()
-        community_resource.save()
+        community_resource.save(force_insert=True)
         return community_resource, 201
 
 
