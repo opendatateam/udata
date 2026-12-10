@@ -726,7 +726,7 @@ resource_upload_parser.add_argument(
 
 
 def delete_stored_file(fs_filename: str) -> None:
-    """Delete a file no resource references, without hiding the error being answered"""
+    """Delete a file no resource references, without changing what the request answers"""
     try:
         storages.resources.delete(fs_filename)
     except Exception:
@@ -896,7 +896,7 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
             resource.validate()
         dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
-            storages.resources.delete(fs_filename_to_remove)
+            delete_stored_file(fs_filename_to_remove)
         return resource
 
 
@@ -938,7 +938,7 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
             delete_stored_file(infos["fs_filename"])
             api.abort(404, "Community resource does not exist")
         if fs_filename_to_remove is not None:
-            storages.resources.delete(fs_filename_to_remove)
+            delete_stored_file(fs_filename_to_remove)
         return community
 
 

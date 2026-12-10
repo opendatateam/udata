@@ -3414,6 +3414,23 @@ class DatasetResourceAPITest(APITestCase):
         assert updated.fs_filename != resource.fs_filename
         assert storages.resources.read(updated.fs_filename) == b"bbb"
 
+    def test_reupload_succeeds_when_the_replaced_file_cannot_be_deleted(self):
+        """The resource already references its new file: answering an error would make
+        the client send it again"""
+        resource = self._hosted_resource("comptes.csv")
+
+        with patch.object(storages.resources, "delete", side_effect=OSError("storage down")):
+            response = self.post(
+                url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(resource.id)),
+                {"file": (BytesIO(b"bbb"), "comptes-corriges.csv")},
+                json=False,
+            )
+        self.assert200(response)
+
+        self.dataset.reload()
+        [updated] = self.dataset.resources
+        assert storages.resources.read(updated.fs_filename) == b"bbb"
+
     def test_reupload_with_metadata_turns_a_remote_resource_into_a_hosted_file(self):
         """A client sending back the link it read gets the hosted file, with its metadata"""
         remote = ResourceFactory(filetype="remote", url="https://example.org/old.csv", format="url")
@@ -4565,6 +4582,27 @@ class CommunityResourceAPITest(APITestCase):
         self.assert404(response)
         assert CommunityResource.objects.count() == 0
         assert list(storages.resources.list_files()) == []
+
+    def test_community_resource_reupload_succeeds_when_the_replaced_file_cannot_be_deleted(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
+        response = self.post(
+            url_for("api.upload_community_resource", community=community_resource),
+            {"file": (BytesIO(b"aaa"), "comptes.csv")},
+            json=False,
+        )
+        self.assert200(response)
+
+        with patch.object(storages.resources, "delete", side_effect=OSError("storage down")):
+            response = self.post(
+                url_for("api.upload_community_resource", community=community_resource),
+                {"file": (BytesIO(b"bbb"), "comptes-corriges.csv")},
+                json=False,
+            )
+        self.assert200(response)
+
+        community_resource.reload()
+        assert storages.resources.read(community_resource.fs_filename) == b"bbb"
 
     def test_community_resource_reupload_with_invalid_metadata(self):
         """Invalid metadata leave the community resource and its link untouched"""
