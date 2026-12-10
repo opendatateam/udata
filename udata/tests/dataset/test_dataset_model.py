@@ -37,6 +37,7 @@ from udata.core.dataset.factories import (
     ResourceSchemaMockData,
 )
 from udata.core.dataset.models import (
+    CommunityResource,
     HarvestDatasetMetadata,
     HarvestResourceMetadata,
     get_dataset_and_resource_by_id,
@@ -322,9 +323,8 @@ class DatasetModelTest(PytestOnlyDBTestCase):
     def test_community_resource_deleted_dataset(self):
         dataset = DatasetFactory()
         community_resource = CommunityResourceFactory(dataset=dataset)
-        community_resource.dataset.delete()
-        community_resource.reload()
-        assert community_resource.dataset is None
+        dataset.delete()
+        assert not CommunityResource.objects(id=community_resource.id).count()
 
     def test_next_update_empty(self):
         dataset = DatasetFactory()
