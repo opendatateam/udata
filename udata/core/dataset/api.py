@@ -736,6 +736,10 @@ def delete_stored_file(fs_filename: str) -> None:
 class UploadMixin:
     def parse_metadata(self) -> dict | None:
         """The resource fields sent with the file, parsed before the file is stored"""
+        # The parser only reads form fields: metadata sent as a file part (a browser Blob,
+        # `curl -F metadata=@…`) would be dropped without a word.
+        if "metadata" in request.files:
+            api.abort(400, errors={"metadata": _("expecting a form field, not a file")})
         raw = resource_upload_parser.parse_args()["metadata"]
         if raw is None:
             return None

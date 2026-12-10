@@ -3395,6 +3395,23 @@ class DatasetResourceAPITest(APITestCase):
         [resource] = self.dataset.resources
         assert storages.resources.read(resource.fs_filename) == b"aaa"
 
+    def test_create_with_metadata_sent_as_a_file(self):
+        """A browser Blob or a `curl -F metadata=@…` sends the metadata as a file part"""
+        response = self.post(
+            url_for("api.upload_new_dataset_resource", dataset=self.dataset),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": (BytesIO(json.dumps({"title": "Comptes 2025"}).encode()), "blob"),
+            },
+            json=False,
+        )
+        self.assert400(response)
+        assert "metadata" in response.json["errors"]
+
+        self.dataset.reload()
+        assert self.dataset.resources == []
+        assert list(storages.resources.list_files()) == []
+
     def test_create_with_file_and_metadata_not_a_json_object(self):
         for metadata in ("not json", json.dumps(["title"]), "[" * 100_000):
             response = self.post(
