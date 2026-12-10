@@ -717,9 +717,11 @@ resource_upload_parser.add_argument(
     location="form",
     help="The resource fields as a JSON object, as the resource update takes them, saved "
     "with the file in the same request. A chunked upload sends them with the request "
-    "assembling the parts. The fields describing the file (url, checksum, filesize, mime, "
-    "format) are computed from it: values sent for them are ignored. A new resource "
-    "without a title takes the file name.",
+    "assembling the parts. The fields describing the file "
+    f"({', '.join(HOSTED_RESOURCE_PROTECTED_FIELDS)}) are computed from it: values sent "
+    "for them are ignored, and the filetype can only be 'file'. Without a title, a new "
+    "resource takes the file name and a re-uploaded one keeps its title (a re-upload "
+    "without metadata titles it with the file name).",
 )
 
 
@@ -878,8 +880,9 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
         fs_filename_to_remove = resource.fs_filename
         infos = self.handle_upload(dataset, resource.id)
         if metadata is not None:
-            # Re-uploading with metadata keeps the current title unless they change it:
-            # written then restored, it would be recorded as changed in the activity.
+            # The metadata update the resource as the PUT does, leaving out a title they
+            # do not send. Not writing the file name at all, rather than writing it then
+            # their title, also keeps the activity from recording a title change.
             del infos["title"]
         with self.dropping_file_on_error(infos["fs_filename"]):
             for k, v in infos.items():
@@ -914,7 +917,7 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
         fs_filename_to_remove = community.fs_filename
         infos = self.handle_upload(community.dataset, community.id)
         if metadata is not None:
-            # Re-uploading with metadata keeps the current title unless they change it.
+            # Same as the re-upload of a dataset resource.
             del infos["title"]
         with self.dropping_file_on_error(infos["fs_filename"]):
             for k, v in infos.items():
