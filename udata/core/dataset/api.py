@@ -719,9 +719,9 @@ resource_upload_parser.add_argument(
     "with the file in the same request. A chunked upload sends them with the request "
     "assembling the parts. The fields describing the file "
     f"({', '.join(HOSTED_RESOURCE_PROTECTED_FIELDS)}) are computed from it: values sent "
-    "for them are ignored, and the filetype can only be 'file'. Without a title, a new "
-    "resource takes the file name and a re-uploaded one keeps its title (a re-upload "
-    "without metadata titles it with the file name).",
+    "for them are ignored, and the filetype can only be 'file'. Without a title key, a "
+    "new resource takes the file name and a re-uploaded one keeps its title (a re-upload "
+    "without metadata titles it with the file name); an empty title is refused.",
 )
 
 
