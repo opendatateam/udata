@@ -742,7 +742,7 @@ class UploadMixin:
         # `curl -F metadata=@…`) would be dropped without a word.
         if "metadata" in request.files:
             api.abort(400, errors={"metadata": _("Expecting a form field, not a file")})
-        raw = resource_upload_parser.parse_args()["metadata"]
+        raw = request.form.get("metadata")
         if raw is None:
             return None
         try:
