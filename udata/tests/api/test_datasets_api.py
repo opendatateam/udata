@@ -3345,7 +3345,9 @@ class DatasetResourceAPITest(APITestCase):
                 )
             self.assert400(response)
             assert response.json["errors"] == {
-                "filetype": "An upload always makes a hosted file: filetype can only be 'file'"
+                "filetype": (
+                    "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que 'file'"
+                )
             }
             store_upload.assert_not_called()
 
