@@ -3,7 +3,7 @@
 import math
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from udata.core.assistant.charts import (
     StrippedText,
@@ -19,7 +19,11 @@ from udata.core.assistant.data_query import (
     filter_errors,
 )
 from udata.core.assistant.tabular import TabularPage
-from udata.core.visualizations.models import Indicator, indicator_column_error
+from udata.core.visualizations.models import (
+    Indicator,
+    indicator_column,
+    indicator_column_error,
+)
 
 INDICATOR_CLASS = Indicator.__name__
 
@@ -27,10 +31,15 @@ INDICATOR_CLASS = Indicator.__name__
 # The `content` of an indicator, as the agent writes it: the resource is the active one.
 class IndicatorContentInput(WithUnit):
     column: Annotated[str, StringConstraints(min_length=1)] | None = Field(
-        None, description="Column of the aggregate; omit it to count the rows"
+        None, description="Column of the aggregate; none for count, which counts the rows"
     )
     aggregate: Aggregate
     filters: GenericFilter | None = None
+
+    @model_validator(mode="after")
+    def _count_ignores_the_column(self):
+        self.column = indicator_column(self.aggregate, self.column)
+        return self
 
 
 class CreateIndicatorInput(BaseModel):

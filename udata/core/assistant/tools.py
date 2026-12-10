@@ -406,7 +406,8 @@ key number, a total or an average; never for a series or several categories, whi
 need create_chart.
 
 Only call it after a check with `query_data` using the same aggregate and filters and no
-`groupby`. Omit `content.column` to count the rows; sum, avg and the others need a column.
+`groupby`. count counts the rows and takes no `content.column`; sum, avg and the others
+need a column.
 Returns the validated indicator as a visualization and its `value`, read once, which you
 may quote (null: it could not be read or no row matches the filters), or the list of
 errors to fix."""

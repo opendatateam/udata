@@ -27,6 +27,12 @@ def test_a_row_count_without_column_is_valid():
     assert validate_indicator(make(aggregate="count", column=None), COLUMNS) == []
 
 
+def test_a_row_count_drops_its_column_even_unknown():
+    config = make(aggregate="count", column="foo")
+    assert config.content.column is None
+    assert validate_indicator(config, COLUMNS) == []
+
+
 @pytest.mark.parametrize("aggregate", ["sum", "avg", "min", "max"])
 def test_an_aggregate_of_a_column_without_column_is_refused(aggregate):
     config = make(aggregate=aggregate, column=None)
@@ -104,9 +110,10 @@ def test_the_value_of_an_aggregate_is_read_from_its_column(answer, value):
     assert indicator_value(make().content, answer) == value
 
 
-def test_the_value_of_a_row_count_is_the_total():
-    rows = [{"dep": "01"}, {"dep": "02"}]
-    assert indicator_value(make(aggregate="count", column=None).content, page(rows, 926)) == 926
+@pytest.mark.parametrize("column", [None, "dep"])
+def test_the_value_of_a_row_count_is_the_total(column):
+    rows = [{"dep": "01", "dep__count": 1}, {"dep": "02"}]
+    assert indicator_value(make(aggregate="count", column=column).content, page(rows, 926)) == 926
 
 
 class IndicatorOutputMatchesTheIndicatorModelTest(PytestOnlyAPITestCase):

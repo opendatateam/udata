@@ -168,6 +168,11 @@ class Chart(VisualizationContent):
 INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
 
 
+def indicator_column(aggregate: str | None, column: str | None) -> str | None:
+    """The column an indicator reads: none for count, which counts the rows like a chart count."""
+    return column if aggregate in COLUMN_AGGREGATES else None
+
+
 def indicator_column_error(aggregate: str | None, column: str | None) -> str | None:
     if aggregate in COLUMN_AGGREGATES and not column:
         return INDICATOR_COLUMN_REQUIRED
@@ -179,7 +184,7 @@ class Indicator(VisualizationContent):
     """One aggregated value over a whole resource, after filters."""
 
     resource_id = field(UUIDField(required=True, binary=False))
-    # `count` needs no column: the viewer counts the rows.
+    # Ignored by `count`, which counts the rows.
     column = field(StringField())
     aggregate = field(StringField(choices=AGGREGATES, required=True))
     filters = filters_field()
@@ -190,6 +195,7 @@ class Indicator(VisualizationContent):
         super().clean()
         if isinstance(self.column, str) and not self.column.strip():
             self.column = None
+        self.column = indicator_column(self.aggregate, self.column)
         if error := indicator_column_error(self.aggregate, self.column):
             raise ValidationError(error)
 
