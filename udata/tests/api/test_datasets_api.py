@@ -3395,6 +3395,53 @@ class DatasetResourceAPITest(APITestCase):
         [resource] = self.dataset.resources
         assert storages.resources.read(resource.fs_filename) == b"aaa"
 
+    def test_reupload_keeps_the_file_of_a_saved_resource_when_a_later_step_fails(self):
+        resource = self._hosted_resource("comptes.csv")
+
+        def failing_receiver(*args, **kwargs):
+            raise RuntimeError("broker unavailable")
+
+        with Dataset.on_resource_updated.connected_to(failing_receiver):
+            response = self.post(
+                url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(resource.id)),
+                {"file": (BytesIO(b"bbb"), "comptes-corriges.csv")},
+                json=False,
+            )
+        self.assertStatus(response, 500)
+
+        self.dataset.reload()
+        [updated] = self.dataset.resources
+        assert updated.fs_filename != resource.fs_filename
+        assert storages.resources.read(updated.fs_filename) == b"bbb"
+
+    def test_reupload_with_metadata_turns_a_remote_resource_into_a_hosted_file(self):
+        """A client sending back the link it read gets the hosted file, with its metadata"""
+        remote = ResourceFactory(filetype="remote", url="https://example.org/old.csv", format="url")
+        self.dataset.add_resource(remote)
+        response = self.post(
+            url_for("api.upload_dataset_resource", dataset=self.dataset, rid=str(remote.id)),
+            {
+                "file": (BytesIO(b"aaa"), "comptes.csv"),
+                "metadata": json.dumps(
+                    {
+                        "title": "Comptes 2025",
+                        "filetype": "file",
+                        "url": "https://example.org/old.csv",
+                        "format": "url",
+                    }
+                ),
+            },
+            json=False,
+        )
+        self.assert200(response)
+
+        self.dataset.reload()
+        [resource] = self.dataset.resources
+        assert resource.filetype == "file"
+        assert resource.title == "Comptes 2025"
+        assert resource.format == "csv"
+        assert resource.url.endswith("comptes.csv")
+
     def test_create_with_metadata_sent_as_a_file(self):
         """A browser Blob or a `curl -F metadata=@…` sends the metadata as a file part"""
         response = self.post(
