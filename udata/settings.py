@@ -693,6 +693,8 @@ class Defaults:
             "reasoning_effort": None,
         },
     ]
+    # Tokens a user may spend per UTC day, over all their conversations; None for no limit.
+    AI_MAX_TOKENS_PER_USER_PER_DAY = 1_000_000
 
     # JSON-LD settings
     ###########################################################################
