@@ -1,4 +1,6 @@
 import json
+import re
+from urllib.parse import unquote
 
 from flask import url_for
 from flask_restx import schemas
@@ -23,3 +25,12 @@ class SwaggerBlueprintTest(PytestOnlyAPITestCase):
         except schemas.SchemaValidationError as e:
             print(e.errors)
             raise
+
+    def test_swagger_defines_every_referenced_model(self):
+        response = self.get(url_for("apiv2.specs"))
+        definitions = response.json["definitions"]
+        references = {
+            unquote(name)
+            for name in re.findall(r'"#/definitions/([^"]+)"', json.dumps(response.json))
+        }
+        assert references - definitions.keys() == set()

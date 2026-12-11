@@ -126,6 +126,18 @@ class GenericField(restx_fields.Raw):
         data[self.generic_key] = value.__class__.__name__
         return data
 
+    def schema(self):
+        names = sorted(self.fields_by_type)
+        return {
+            **super().schema(),
+            "required": [self.generic_key],
+            "properties": {self.generic_key: {"type": "string", "enum": names}},
+            # Swagger 2.0 has no `oneOf`, and its discriminator needs values named like definitions.
+            "x-oneOf": [
+                {"$ref": f"#/definitions/{self.fields_by_type[name].name}"} for name in names
+            ],
+        }
+
 
 class PrefetchingList(restx_fields.List):
     """A list that batch-loads what its items reference before marshalling them.
