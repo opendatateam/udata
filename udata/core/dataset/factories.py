@@ -20,6 +20,7 @@ class DatasetFactory(HarvestableFactoryMixin, ModelFactory):
     description = factory.Faker("text")
     frequency = UpdateFrequency.UNKNOWN
     resources = factory.LazyAttribute(lambda o: ResourceFactory.build_batch(o.nb_resources))
+    parent = None
 
     @factory.post_generation
     def timestamps(obj, create, extracted, **kwargs):

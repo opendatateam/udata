@@ -14,13 +14,9 @@ from werkzeug.utils import cached_property
 
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataservices.rdf import dataservice_from_rdf
-from udata.core.dataset.constants import DCAT_EXTRAS_KEY
 from udata.core.dataset.models import Dataset
 from udata.core.dataset.rdf import (
     dataset_from_rdf,
-    get_dcat_extra,
-    set_dcat_extra,
-    unset_dcat_extra,
 )
 from udata.harvest.exceptions import HarvestValidationError
 from udata.harvest.models import HarvestError, HarvestItem
@@ -71,8 +67,6 @@ URIS_TO_REPLACE = {
 
 # Custom record id format `urn:iso19139:parent:<parent record id>` (SEMIC XSLT datagouv patch)
 ISO19139_PARENT_PREFIX = "urn:iso19139:parent:"
-# Custom `extras["dcat"]` key storing parent `dataset.id`
-DCAT_EXTRAS_PARENT_KEY = "parent"
 
 
 def extract_graph(source, target, node, specs):
@@ -280,7 +274,7 @@ class DcatBackend(BaseBackend):
         """Resolve children to their parent dataset once all items have been processed.
 
         Only parents from the same harvest source are resolved.
-        When resolved, the parent's `dataset.id` is stored in `extras["dcat"]["parent"]`.
+        When resolved, the parent is stored in `dataset.parent`.
         Resolution failures record errors but keep `harvest_item.status` as "done" by design.
         """
         log.debug("Resolving parents...")
@@ -293,23 +287,23 @@ class DcatBackend(BaseBackend):
                 continue
 
             parent_record_id = harvest_item.kwargs.get("parent_record_id")
-            existing_parent_id = get_dcat_extra(dataset, DCAT_EXTRAS_PARENT_KEY)
+            existing_parent_id = dataset.parent.id if dataset.parent else None
             if not parent_record_id and not existing_parent_id:
                 continue
 
             try:
                 new_parent_id = None
                 if parent_record_id:
-                    parent = (
+                    if parent := (
                         Dataset.objects(
                             harvest__record_id=parent_record_id,
                             harvest__source_id=str(self.source.id),
                         )
                         .visible()
+                        .only("id")
                         .first()
-                    )
-                    if parent:
-                        new_parent_id = str(parent.id)
+                    ):
+                        new_parent_id = parent.id
                     else:
                         msg = f'Failed resolving parent "{parent_record_id}" for item "{harvest_item.remote_id}"'
                         log.warning(msg)
@@ -318,17 +312,14 @@ class DcatBackend(BaseBackend):
                 if new_parent_id == existing_parent_id:
                     continue
 
-                if new_parent_id:
-                    set_dcat_extra(dataset, DCAT_EXTRAS_PARENT_KEY, new_parent_id)
-                else:
-                    unset_dcat_extra(dataset, DCAT_EXTRAS_PARENT_KEY)
+                dataset.parent = new_parent_id
                 if not self.dryrun:
-                    # Targeted update to avoid triggering another full `save()`:
-                    # sync the `extras["dcat"]` sub-dict, or drop it when empty.
-                    if dcat := dataset.extras.get(DCAT_EXTRAS_KEY):
-                        Dataset.objects(id=dataset.id).update_one(set__extras__dcat=dcat)
+                    # Targeted update to avoid triggering another full `save()`.
+                    qs = Dataset.objects(id=dataset.id)
+                    if new_parent_id:
+                        qs.update_one(set__parent=new_parent_id)
                     else:
-                        Dataset.objects(id=dataset.id).update_one(unset__extras__dcat=1)
+                        qs.update_one(unset__parent=1)
             except Exception as e:
                 msg = f'Failed updating parent "{parent_record_id}" for item "{harvest_item.remote_id}": {safe_unicode(e)}'
                 log.exception(msg)
