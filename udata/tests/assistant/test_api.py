@@ -1424,6 +1424,7 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
         assert response.status_code == 200
 
     def test_without_daily_limit_the_tokens_are_not_summed(self, mocker):
+        self.app.config["AI_MAX_TOKENS_PER_USER_PER_DAY"] = None
         tokens_of_the_day = mocker.spy(AssistantConversation, "tokens_of_the_day")
         self.login()
         response, _ = self._chat(mocker)
