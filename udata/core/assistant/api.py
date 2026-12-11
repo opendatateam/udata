@@ -202,7 +202,7 @@ def _check_daily_tokens(user) -> None:
     raise TooManyRequests(
         _(
             "You have reached the assistant's usage limit for today. Try again in %(delay)s.",
-            delay=format_timedelta(timedelta(seconds=delay)),
+            delay=format_timedelta(timedelta(seconds=delay), threshold=1),
         ),
         retry_after=delay,
     )
@@ -356,7 +356,7 @@ def _error_message(error: Exception) -> str:
         if delay := _rate_limit_delay(error):
             return _(
                 "The AI service is receiving too many requests. Try again in %(delay)s.",
-                delay=format_timedelta(timedelta(seconds=delay)),
+                delay=format_timedelta(timedelta(seconds=delay), threshold=1),
             )
         return _("The AI service is receiving too many requests. Try again in a few moments.")
     if isinstance(error, ModelQuotaExceededError):

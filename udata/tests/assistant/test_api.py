@@ -605,7 +605,9 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
                 {"x-ratelimit-reset-requests": "45s", "x-ratelimit-reset-tokens": "6m0s"},
                 "6 minutes",
             ),
-            ({"x-ratelimit-reset-tokens": "23h59m59s"}, "1\u00a0jour"),
+            ({"x-ratelimit-reset-tokens": "21h0m0s"}, "21\u00a0heures"),
+            ({"x-ratelimit-reset-tokens": "23h59m59s"}, "24\u00a0heures"),
+            ({"x-ratelimit-reset-tokens": "24h0m0s"}, "1\u00a0jour"),
             ({"retry-after": "40"}, "40\u00a0secondes"),
         ],
     )
@@ -1396,6 +1398,21 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
         tabular.assert_not_called()
         assert AssistantConversation.tokens_of_the_day(user, today()) == spent
         assert not AssistantConversation.objects(chat_id=PAYLOAD["id"])
+
+    def test_the_daily_limit_tells_the_hours_left_until_midnight(self, mocker):
+        class ThreeAmUTC(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 9, 3, tzinfo=UTC)
+
+        mocker.patch("udata.core.assistant.api.datetime", ThreeAmUTC)
+        self.app.config["AI_MAX_TOKENS_PER_USER_PER_DAY"] = 100
+        user = self.login()
+        self._spent(user, 100, day="2026-12-09")
+        response, _ = self._chat(mocker)
+        assert response.status_code == 429
+        assert response.json["message"].endswith("Réessayez dans 21\u00a0heures.")
+        assert response.headers["Retry-After"] == "75600"
 
     def test_the_daily_limit_counts_only_the_user_tokens_of_today(self, mocker):
         self.app.config["AI_MAX_TOKENS_PER_USER_PER_DAY"] = 100
