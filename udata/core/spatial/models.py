@@ -64,6 +64,11 @@ class GeoZone(WithMetrics, Document[GeoZoneQuerySet]):
     )
     level = field(StringField(required=True), show_as_ref=True, description="The zone level")
     uri = field(StringField(), show_as_ref=True, description="The zone uri")
+    # Hierarchy rebuilt upstream from INSEE subdivisions (see the geozones DAG).
+    # `parents`: closest containing zones (e.g. department + EPCI of a commune).
+    # `ancestors`: every containing zone, transitively (up to `country:fr`).
+    # Both hold geozone ids; indexed so children/descendants are a reverse lookup.
+    parents = ListField(StringField())
     ancestors = ListField(StringField())
     bbox = ListField(FloatField())
 
@@ -71,6 +76,8 @@ class GeoZone(WithMetrics, Document[GeoZoneQuerySet]):
         "indexes": [
             "name",
             ("level", "code"),
+            "parents",
+            "ancestors",
         ],
         "queryset_class": GeoZoneQuerySet,
     }

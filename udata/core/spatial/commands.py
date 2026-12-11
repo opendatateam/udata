@@ -63,6 +63,8 @@ def load_zones(col, json_geozones):
             "code": geozone["codeINSEE"],
             "name": geozone["nom"],
             "uri": geozone["uri"],
+            # Hierarchy is optional: older exports don't carry it yet.
+            "parents": geozone.get("parents", []),
             "ancestors": geozone.get("ancestors", []),
         }
         # optional, so that files without bboxes keep loading (and keep existing bboxes)
