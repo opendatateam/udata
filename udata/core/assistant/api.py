@@ -231,7 +231,7 @@ def _context_hook(context: str) -> Hooks:
 
 
 def _usage_hook(conversation: AssistantConversation) -> Hooks:
-    """Counts the tokens of each model request, even of a turn that does not end."""
+    """Counts the tokens of each completed model request: one cut mid-stream reports no usage."""
 
     def after_model_request(
         ctx: RunContext[AssistantDeps],

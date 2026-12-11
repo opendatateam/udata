@@ -1342,7 +1342,7 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
             (today(), input_tokens + output_tokens)
         ]
 
-    def test_a_turn_cut_by_the_timeout_counts_the_requests_it_made(self, mocker):
+    def test_a_turn_cut_by_the_timeout_counts_its_completed_requests(self, mocker):
         mocker.patch("udata.core.assistant.api.AI_TURN_TIMEOUT", 0.5)
         requests = []
 
