@@ -3,6 +3,7 @@ from mongoengine.fields import (
     EmbeddedDocumentField,
     IntField,
     ListField,
+    MapField,
     ReferenceField,
     StringField,
 )
@@ -12,7 +13,7 @@ from pydantic_ai.messages import ModelMessage
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument as Document
 
-__all__ = ("AssistantConversation", "AssistantMessage", "DailyTokens")
+__all__ = ("AssistantConversation", "AssistantMessage")
 
 # One message, with the settings of pydantic-ai's ModelMessagesTypeAdapter.
 MESSAGE_ADAPTER = TypeAdapter(
@@ -24,11 +25,6 @@ MESSAGE_ADAPTER = TypeAdapter(
 class AssistantMessage(EmbeddedDocument):
     # JSON text, not a dict: Mongo refuses keys with a dot, as column names may have.
     content = StringField(required=True)
-
-
-class DailyTokens(EmbeddedDocument):
-    day = StringField(required=True)
-    tokens = IntField(required=True)
 
 
 class AssistantConversation(Datetimed, Document):
@@ -44,38 +40,26 @@ class AssistantConversation(Datetimed, Document):
     # Only ever changed by add_tokens, so that save() never writes them back.
     input_tokens = IntField(default=0)
     output_tokens = IntField(default=0)
-    daily_tokens = ListField(EmbeddedDocumentField(DailyTokens))
+    daily_tokens = MapField(IntField())
 
     meta = {
-        "indexes": [{"fields": ["user", "chat_id"], "unique": True}, ("user", "daily_tokens.day")],
+        "indexes": [{"fields": ["user", "chat_id"], "unique": True}],
         "auto_create_index_on_save": True,
     }
 
     def add_tokens(self, input_tokens: int, output_tokens: int, day: str) -> None:
         """Add the tokens of a model request to the totals and to those of `day`, atomically."""
-        tokens = input_tokens + output_tokens
-        totals = {"inc__input_tokens": input_tokens, "inc__output_tokens": output_tokens}
-        in_database = AssistantConversation.objects(id=self.id)
-        if in_database(daily_tokens__day=day).update_one(
-            inc__daily_tokens__S__tokens=tokens, **totals
-        ):
-            return
-        new_day = DailyTokens(day=day, tokens=tokens)
-        if in_database(daily_tokens__day__ne=day).update_one(push__daily_tokens=new_day, **totals):
-            return
-        # Another request pushed the entry of the day in between.
-        in_database(daily_tokens__day=day).update_one(inc__daily_tokens__S__tokens=tokens, **totals)
+        AssistantConversation.objects(id=self.id).update_one(
+            inc__input_tokens=input_tokens,
+            inc__output_tokens=output_tokens,
+            **{f"inc__daily_tokens__{day}": input_tokens + output_tokens},
+        )
 
     @classmethod
     def tokens_of_the_day(cls, user, day: str) -> int:
         """The tokens of all the conversations of `user` on `day`."""
-        conversations = cls.objects(user=user, daily_tokens__day=day).only("daily_tokens")
-        return sum(
-            daily.tokens
-            for conversation in conversations
-            for daily in conversation.daily_tokens
-            if daily.day == day
-        )
+        conversations = cls.objects(user=user, **{f"daily_tokens__{day}__exists": True})
+        return sum(c.daily_tokens.get(day, 0) for c in conversations.only("daily_tokens"))
 
     def model_messages(self) -> list[ModelMessage]:
         return [MESSAGE_ADAPTER.validate_json(stored.content) for stored in self.messages]

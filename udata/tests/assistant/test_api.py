@@ -1338,9 +1338,7 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
             input_tokens,
             output_tokens,
         )
-        assert [(d.day, d.tokens) for d in conversation.daily_tokens] == [
-            (today(), input_tokens + output_tokens)
-        ]
+        assert conversation.daily_tokens == {today(): input_tokens + output_tokens}
 
     def test_a_turn_cut_by_the_timeout_counts_its_completed_requests(self, mocker):
         mocker.patch("udata.core.assistant.api.AI_TURN_TIMEOUT", 0.5)
@@ -1358,9 +1356,9 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
         conversation = AssistantConversation.objects.get(user=user)
         assert conversation.messages == []
         assert conversation.input_tokens > 0
-        assert [(d.day, d.tokens) for d in conversation.daily_tokens] == [
-            (today(), conversation.input_tokens + conversation.output_tokens)
-        ]
+        assert conversation.daily_tokens == {
+            today(): conversation.input_tokens + conversation.output_tokens
+        }
 
     def test_the_usage_sent_is_the_total_of_the_conversation(self, mocker):
         user = self.login()
