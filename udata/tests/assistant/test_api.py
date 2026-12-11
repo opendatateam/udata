@@ -35,7 +35,11 @@ from udata.core.assistant import api as api_module
 from udata.core.assistant.agent import AIModel, default_model, get_agent
 from udata.core.assistant.api import MAX_REQUEST_BYTES, MAX_USER_MESSAGE_CHARS, usage_metadata
 from udata.core.assistant.models import AssistantConversation
-from udata.core.assistant.tools import MODEL_REQUEST_LIMIT
+from udata.core.assistant.tools import (
+    MODEL_REQUEST_LIMIT,
+    NO_CHART_TO_UPDATE,
+    NO_VISUALIZATION_TO_UPDATE,
+)
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.user.factories import UserFactory
 from udata.tests.api import PytestOnlyAPITestCase
@@ -366,9 +370,20 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         return str(model.seen)
 
     def test_visualization_context_is_injected(self, mocker):
-        seen = self._chat_with_visualization(mocker, {"title": "Mon graphique", "type": "line"})
+        visualization = {
+            "exists": True,
+            "title": "Doses",
+            "description": "Doses par département",
+            "content": {
+                "class": "Chart",
+                "x_axis": {"column_x": "dep", "type": "discrete"},
+                "series": [{"type": "line", "column_y": "n_cum_dose1", "aggregate_y": "max"}],
+            },
+        }
+        seen = self._chat_with_visualization(mocker, visualization)
         assert "<untrusted_visualization_context>" in seen
-        assert "Mon graphique" in seen
+        assert '"exists": true' in seen
+        assert '"class": "Chart"' in seen
 
     def test_visualization_context_is_escaped(self, mocker):
         seen = self._chat_with_visualization(
@@ -377,11 +392,13 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         assert "</untrusted_visualization_context> x" not in seen
         # The system prompt also names the opening tag, so balance the closing
         # tags against the injected blocks (one per recorded model call).
-        assert seen.count("</untrusted_visualization_context>") == seen.count("Chart context")
+        assert seen.count("</untrusted_visualization_context>") == seen.count(
+            "Visualization context"
+        )
 
     def test_null_visualization_adds_no_block(self, mocker):
         seen = self._chat_with_visualization(mocker, None)
-        assert "Chart context" not in seen
+        assert "Visualization context" not in seen
         assert "</untrusted_visualization_context>" not in seen
 
     def test_invalid_visualization_context_is_rejected(self, mocker):
@@ -401,12 +418,14 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         config = {
             "title": "Doses",
             "description": "Doses par département",
-            "type": "line",
-            "x_axis": {"column_x": "dep", "type": "discrete"},
-            "series": [{"column_y": "n_cum_dose1", "aggregate_y": "max"}],
-            "filters": {"column": "dep", "condition": "differs", "value": "75"},
+            "content": {
+                "type": "line",
+                "filters": {"column": "dep", "condition": "differs", "value": "75"},
+                "x_axis": {"column_x": "dep", "type": "discrete"},
+                "series": [{"column_y": "n_cum_dose1", "aggregate_y": "max"}],
+            },
         }
-        patch = {"y_axis": {"unit": "doses"}}
+        patch = {"content": {"y_axis": {"unit": "doses"}}}
 
         async def create_then_update(messages, info):
             returns = sum(
@@ -436,12 +455,185 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         assert len(outputs) == 2
         created, updated = outputs
         assert created["status"] == "ok"
-        series = created["chart"]["series"][0]
+        assert created["visualization"]["content"]["class"] == "Chart"
+        series = created["visualization"]["content"]["series"][0]
         assert series["resource_id"] == str(resource.id)
         assert series["filters"]["_cls"] == "Filter"
         assert created["more_groups"] is False
-        assert updated["status"] == "ok"
-        assert updated["patch"] == {"y_axis": {"unit": "doses"}}
+        assert updated == {
+            "status": "ok",
+            "patch": {"content": {"class": "Chart", "y_axis": {"unit": "doses"}}},
+        }
+
+    def _chat_calling(self, mocker, tool, args, **extra):
+        """A turn whose model calls `tool` once, then answers: the tool outputs streamed."""
+        return list(self._chat_calling_together(mocker, [(tool, args)], **extra).values())
+
+    def _chat_calling_together(self, mocker, calls, **extra):
+        """A turn whose model emits every `(tool, args)` of `calls` in one response, then answers.
+
+        Returns the streamed outputs by tool name.
+        """
+
+        async def call_then_answer(messages, info):
+            if any(getattr(p, "part_kind", "") == "tool-return" for m in messages for p in m.parts):
+                yield "Voilà."
+            else:
+                yield {
+                    index: DeltaToolCall(
+                        name=tool, json_args=json.dumps(args), tool_call_id=f"call-{tool}"
+                    )
+                    for index, (tool, args) in enumerate(calls)
+                }
+
+        mocker.patch(
+            "udata.core.assistant.api.get_agent",
+            return_value=agent_with_model(FunctionModel(stream_function=call_then_answer)),
+        )
+        response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, **extra})
+        assert response.status_code == 200
+        return {
+            c["toolCallId"].removeprefix("call-"): c["output"]
+            for c in sse_chunks(response)
+            if c.get("type") == "tool-output-available"
+        }
+
+    def test_chat_streams_a_create_indicator_result_with_its_value(self, mocker, tabular):
+        user = self.login()
+        resource = ResourceFactory(title="Doses")
+        DatasetFactory(title="Vaccins", owner=user, resources=[resource])
+        rows = [{"dep": "01", "n_cum_dose1": 3}, {"dep": "75", "n_cum_dose1": 4}]
+        tabular.add_resource(resource.id, {"dep": "string", "n_cum_dose1": "int"}, rows)
+        config = {
+            "title": "Doses",
+            "description": "Total des doses",
+            "content": {
+                "aggregate": "sum",
+                "column": "n_cum_dose1",
+                "filters": {"column": "dep", "condition": "differs", "value": "75"},
+            },
+        }
+
+        outputs = self._chat_calling(
+            mocker,
+            "create_indicator",
+            {"config": config},
+            resource_id=str(resource.id),
+            visualization={"exists": True, "content": {"class": "Chart"}},
+        )
+
+        assert outputs == [
+            {
+                "status": "ok",
+                "visualization": {
+                    "title": "Doses",
+                    "description": "Total des doses",
+                    "content": {
+                        "class": "Indicator",
+                        "resource_id": str(resource.id),
+                        "column": "n_cum_dose1",
+                        "aggregate": "sum",
+                        "filters": {
+                            "_cls": "Filter",
+                            "column": "dep",
+                            "condition": "differs",
+                            "value": "75",
+                        },
+                        "unit": None,
+                        "unit_position": "suffix",
+                    },
+                },
+                "value": 3,
+            }
+        ]
+
+    def test_chat_refuses_update_chart_on_the_current_indicator(self, mocker):
+        self.login()
+        visualization = {"exists": False, "content": {"class": "Indicator", "aggregate": "count"}}
+
+        outputs = self._chat_calling(
+            mocker, "update_chart", {"patch": {"title": "Neuf"}}, visualization=visualization
+        )
+
+        assert outputs == [{"status": "error", "errors": [NO_CHART_TO_UPDATE]}]
+
+    @pytest.mark.parametrize(
+        "visualization", [{"content": "Indicator"}, {"content": {"class": ["Indicator"]}}, {}]
+    )
+    def test_chat_reads_no_visualization_from_a_malformed_visualization_context(
+        self, mocker, visualization
+    ):
+        self.login()
+
+        outputs = self._chat_calling(
+            mocker, "update_chart", {"patch": {"title": "Neuf"}}, visualization=visualization
+        )
+
+        assert outputs == [{"status": "error", "errors": [NO_VISUALIZATION_TO_UPDATE]}]
+
+    def test_chat_updates_the_chart_of_the_visualization_context(self, mocker):
+        self.login()
+        visualization = {"exists": True, "content": {"class": "Chart"}}
+
+        outputs = self._chat_calling(
+            mocker, "update_chart", {"patch": {"title": "Neuf"}}, visualization=visualization
+        )
+
+        assert outputs[0]["status"] == "ok"
+
+    def _doses_resource(self, tabular):
+        user = self.login()
+        resource = ResourceFactory(title="Doses")
+        DatasetFactory(title="Vaccins", owner=user, resources=[resource])
+        rows = [{"dep": "01", "n": 3}, {"dep": "75", "n": 4}]
+        tabular.add_resource(resource.id, {"dep": "string", "n": "int"}, rows)
+        return resource
+
+    def test_update_chart_after_create_indicator_in_the_same_response_is_refused(
+        self, mocker, tabular
+    ):
+        resource = self._doses_resource(tabular)
+        indicator = {
+            "title": "Doses",
+            "description": "Total des doses",
+            "content": {"aggregate": "sum", "column": "n"},
+        }
+        tabular.answers_slowly(0.3)
+
+        outputs = self._chat_calling_together(
+            mocker,
+            [
+                ("create_indicator", {"config": indicator}),
+                ("update_chart", {"patch": {"title": "Neuf"}}),
+            ],
+            resource_id=str(resource.id),
+            visualization={"exists": True, "content": {"class": "Chart"}},
+        )
+
+        assert outputs["create_indicator"]["status"] == "ok"
+        assert outputs["update_chart"] == {"status": "error", "errors": [NO_CHART_TO_UPDATE]}
+
+    def test_update_chart_after_create_chart_in_the_same_response_updates_it(self, mocker, tabular):
+        resource = self._doses_resource(tabular)
+        chart = {
+            "title": "Doses",
+            "description": "Doses par département",
+            "content": {
+                "type": "line",
+                "x_axis": {"column_x": "dep", "type": "discrete"},
+                "series": [{"column_y": "n", "aggregate_y": "sum"}],
+            },
+        }
+        tabular.answers_slowly(0.3)
+
+        outputs = self._chat_calling_together(
+            mocker,
+            [("create_chart", {"config": chart}), ("update_chart", {"patch": {"title": "Neuf"}})],
+            resource_id=str(resource.id),
+        )
+
+        assert outputs["create_chart"]["status"] == "ok"
+        assert outputs["update_chart"]["status"] == "ok"
 
     def test_the_query_purpose_reaches_the_client_as_the_tool_input(self, mocker, tabular):
         user = self.login()

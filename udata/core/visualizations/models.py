@@ -1,7 +1,6 @@
-from blinker import Signal
 from flask.helpers import url_for
 from flask_storage.mongo import ImageField
-from mongoengine import EmbeddedDocument, Q
+from mongoengine import EmbeddedDocument, Q, ValidationError
 from mongoengine.fields import (
     BooleanField,
     DateTimeField,
@@ -18,7 +17,6 @@ from mongoengine.signals import post_delete
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.core.auditable import Auditable
 from udata.core.dataset.models import get_resource
 from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
 from udata.core.linkable import Linkable
@@ -32,7 +30,9 @@ from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.slug_fields import SlugField
 from udata.uris import cdata_url
 
-from .constants import IMAGE_MAX_SIZE
+from .constants import IMAGE_MAX_SIZE, MAX_CHART_SERIES
+
+__all__ = ("Visualization",)
 
 visualization_permissions_fields = api.model(
     "VisualizationPermissions",
@@ -43,7 +43,7 @@ visualization_permissions_fields = api.model(
 )
 
 
-class ChartQuerySet(OwnedQuerySet):
+class VisualizationQuerySet(OwnedQuerySet):
     def visible(self):
         return self(deleted_at=None, private=False)
 
@@ -94,21 +94,30 @@ class AndFilters(EmbeddedDocument):
 OrFilters._fields["filters"].field.choices = [Filter, AndFilters]
 
 
+COLUMN_AGGREGATES = ("sum", "avg", "min", "max")
+AGGREGATES = ("count", *COLUMN_AGGREGATES)
+UNIT_POSITIONS = ("prefix", "suffix")
+
+
+def filters_field():
+    return field(
+        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
+        generic=True,
+        generic_key="_cls",
+    )
+
+
 @generate_fields()
 class DataSeries(EmbeddedDocument):
     type = field(StringField(choices=["line", "histogram"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
-    aggregate_y = field(StringField(choices=["avg", "sum", "count", "min", "max"], required=False))
+    aggregate_y = field(StringField(choices=AGGREGATES, required=False))
     resource_id = field(UUIDField(required=True, binary=False))
     # if the column x name in this resource does not match the one from XAxis
     column_x_name_override = field(StringField())
 
-    filters = field(
-        GenericEmbeddedDocumentField(choices=[AndFilters, OrFilters, Filter], allow_null=True),
-        generic=True,
-        generic_key="_cls",
-    )
+    filters = filters_field()
 
     @property
     def resource(self):
@@ -137,11 +146,84 @@ class YAxis(EmbeddedDocument):
     max = field(FloatField())
     label = field(StringField())
     unit = field(StringField())
-    unit_position = field(StringField(choices=["prefix", "suffix"], default="suffix"))
+    unit_position = field(StringField(choices=UNIT_POSITIONS, default="suffix"))
 
 
 @generate_fields()
-class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[ChartQuerySet]):
+class VisualizationContent(EmbeddedDocument):
+    """Each subclass is a type of visualization; inheriting stores `_cls`, so it can be indexed."""
+
+    meta = {"allow_inheritance": True}
+
+
+@generate_fields()
+class Chart(VisualizationContent):
+    x_axis = field(EmbeddedDocumentField(XAxis, required=True))
+    y_axis = field(EmbeddedDocumentField(YAxis))
+    series = field(
+        EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
+    )
+
+
+INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
+
+
+def indicator_column(aggregate: str | None, column: str | None) -> str | None:
+    """The column an indicator reads: none for count, which counts the rows like a chart count."""
+    return column if aggregate in COLUMN_AGGREGATES else None
+
+
+def indicator_column_error(aggregate: str | None, column: str | None) -> str | None:
+    if aggregate in COLUMN_AGGREGATES and not column:
+        return INDICATOR_COLUMN_REQUIRED
+    return None
+
+
+@generate_fields()
+class Indicator(VisualizationContent):
+    """One aggregated value over a whole resource, after filters."""
+
+    resource_id = field(UUIDField(required=True, binary=False))
+    # Ignored by `count`, which counts the rows.
+    column = field(StringField())
+    aggregate = field(StringField(choices=AGGREGATES, required=True))
+    filters = filters_field()
+    unit = field(StringField())
+    unit_position = field(StringField(choices=UNIT_POSITIONS, default="suffix"))
+
+    def clean(self):
+        super().clean()
+        if isinstance(self.column, str) and not self.column.strip():
+            self.column = None
+        self.column = indicator_column(self.aggregate, self.column)
+        if error := indicator_column_error(self.aggregate, self.column):
+            raise ValidationError(error)
+
+
+VISUALIZATION_TYPES = {cls.__name__: cls for cls in (Chart, Indicator)}
+
+CONTENT_DESCRIPTION = "What the visualization shows, given by its `class`: " + ", ".join(
+    f"`{cls.__read_fields__.name}` / `{cls.__write_fields__.name}` for `{name}`"
+    for name, cls in VISUALIZATION_TYPES.items()
+)
+
+
+def filter_by_type(base_query: VisualizationQuerySet, name: str) -> VisualizationQuerySet:
+    return base_query(__raw__={"content._cls": name})
+
+
+@generate_fields(
+    standalone_filters=[
+        {
+            "key": "type",
+            "type": str,
+            "choices": list(VISUALIZATION_TYPES),
+            "query": filter_by_type,
+            "help": "Filter visualizations by type.",
+        }
+    ],
+)
+class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[VisualizationQuerySet]):
     title = field(
         StringField(required=True),
         sortable=True,
@@ -150,7 +232,6 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
     slug = field(
         SlugField(max_length=255, required=True, populate_from="title", update=True, follow=True),
         readonly=True,
-        auditable=False,
     )
     description = field(
         StringField(required=True),
@@ -159,17 +240,18 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
 
     private = field(BooleanField(default=False), filterable={})
 
-    extras = field(ExtrasField(), auditable=False)
+    extras = field(ExtrasField())
 
     deleted_at = field(
         DateTimeField(),
         readonly=True,
-        auditable=False,
     )
 
-    x_axis = field(EmbeddedDocumentField(XAxis, required=True))
-    y_axis = field(EmbeddedDocumentField(YAxis))
-    series = field(EmbeddedDocumentListField(DataSeries, required=True))
+    content = field(
+        GenericEmbeddedDocumentField(choices=list(VISUALIZATION_TYPES.values()), required=True),
+        generic=True,
+        description=CONTENT_DESCRIPTION,
+    )
 
     image = field(
         ImageField(
@@ -215,29 +297,33 @@ class Chart(Datetimed, Auditable, WithMetrics, Linkable, Owned, UDataDocument[Ch
             "created_at",
             "last_modified",
         ]
-        + Owned.meta["indexes"],
+        + Owned.meta["indexes"]
+        + ["content._cls"],
+        # The collection of the charts, the only type before `content`
+        "collection": "chart",
         "ordering": ["-created_at"],
-        "queryset_class": ChartQuerySet,
+        "queryset_class": VisualizationQuerySet,
         "auto_create_index_on_save": True,
     }
 
-    after_save = Signal()
-    on_create = Signal()
-    on_update = Signal()
-
-    verbose_name = _("chart")
+    verbose_name = _("visualization")
 
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
-        """Clean up image files when a Chart is deleted"""
-        from udata.core.storages import images
-
-        if sender == Chart and document.image.filename is not None:
-            storage = images
-            storage.delete(document.image.filename)
-            storage.delete(document.image.original)
-            for value in document.image.thumbnails.values():
-                storage.delete(value)
+        """Clean up image files when a visualization is deleted"""
+        if document.image.filename is not None:
+            delete_stored_files(stored_image_files(document.image))
 
 
-post_delete.connect(Chart.clean_image_on_delete, sender=Chart)
+def stored_image_files(image) -> set[str]:
+    # A set: `original` falls back to `filename` when the image was not resized
+    return {image.filename, image.original}
+
+
+def delete_stored_files(filenames: set[str]) -> None:
+    for filename in filenames:
+        if filename in images:
+            images.delete(filename)
+
+
+post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-09 13:50+0100\n"
-"PO-Revision-Date: 2026-12-09 13:50+0100\n"
+"POT-Creation-Date: 2026-12-09 09:40+0100\n"
+"PO-Revision-Date: 2026-12-09 09:40+0100\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: en\n"
 "Language-Team: Open Data Team <i18n@opendata.team>\n"
@@ -522,53 +522,53 @@ msgstr ""
 msgid "Invalid visualization context."
 msgstr ""
 
-#: udata/core/assistant/api.py:358
+#: udata/core/assistant/api.py:365
 #, python-format
 msgid "The AI service is receiving too many requests. Try again in %(delay)s."
 msgstr ""
 
-#: udata/core/assistant/api.py:361
+#: udata/core/assistant/api.py:368
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr ""
 
-#: udata/core/assistant/api.py:364 udata/core/assistant/api.py:601
-#: udata/core/assistant/api.py:604
+#: udata/core/assistant/api.py:371 udata/core/assistant/api.py:608
+#: udata/core/assistant/api.py:611
 msgid "The assistant is not available."
 msgstr ""
 
-#: udata/core/assistant/api.py:366
+#: udata/core/assistant/api.py:373
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 
-#: udata/core/assistant/api.py:369
+#: udata/core/assistant/api.py:376
 msgid "The request needed too many steps. Rephrase it or split it into simpler ones."
 msgstr ""
 
-#: udata/core/assistant/api.py:373
+#: udata/core/assistant/api.py:380
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr ""
 
-#: udata/core/assistant/api.py:375
+#: udata/core/assistant/api.py:382
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:376 udata/core/assistant/api.py:512
+#: udata/core/assistant/api.py:383 udata/core/assistant/api.py:519
 msgid "An error occurred while generating the response."
 msgstr ""
 
-#: udata/core/assistant/api.py:426
+#: udata/core/assistant/api.py:433
 msgid "The response took too long and was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:428
+#: udata/core/assistant/api.py:435
 msgid "The response was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:616
+#: udata/core/assistant/api.py:623
 msgid "Invalid request body."
 msgstr ""
 
-#: udata/core/assistant/api.py:621
+#: udata/core/assistant/api.py:628
 msgid "Invalid conversation id."
 msgstr ""
 
@@ -1961,8 +1961,8 @@ msgstr ""
 msgid "Site moderator"
 msgstr ""
 
-#: udata/core/visualizations/models.py:228
-msgid "chart"
+#: udata/core/visualizations/models.py:303
+msgid "visualization"
 msgstr ""
 
 #: udata/features/notifications/events.py:325

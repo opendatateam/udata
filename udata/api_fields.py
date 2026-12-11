@@ -99,6 +99,12 @@ DEFAULT_GENERIC_KEY = "class"
 classes_by_parents = {}
 
 
+def resolve_choices(choices: Iterable) -> list[type]:
+    from udata.mongo.engine import db
+
+    return [db.resolve_model(c) if isinstance(c, str) else c for c in choices]
+
+
 class GenericField(restx_fields.Raw):
     def __init__(self, fields_by_type, generic_key=DEFAULT_GENERIC_KEY, **kwargs):
         super().__init__(**kwargs)
@@ -207,10 +213,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         # e.g. `ReferenceField(Organization)` instead of the generic one.
         return {
             cls.__name__: convert_db_to_field(f"{key}.{cls.__name__}", wrapper(cls), info)
-            for cls in (
-                db.resolve_model(choice) if isinstance(choice, str) else choice
-                for choice in field.choices
-            )
+            for cls in resolve_choices(field.choices)
         }
 
     if info.get("convert_to"):
@@ -261,6 +264,7 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
             constructor = custom_restx_fields.ImageField
 
     elif isinstance(field, mongo_fields.ListField):
+        params["max_items"] = field.max_length
         # For lists, we can expose them only by showing a link to the API
         # with the results of the list to avoid listing a lot of sub-ressources
         # (for example for a dataservices with thousands of datasets).
@@ -1131,7 +1135,7 @@ def patch(obj: _T, request) -> _T:
                     value["id"],
                     document_type=document_type,
                 )
-            elif value and isinstance(
+            elif value is not None and isinstance(
                 model_attribute,
                 mongoengine.fields.GenericEmbeddedDocumentField,
             ):
@@ -1268,12 +1272,7 @@ def resolve_generic_class(value, generic_key: str, allowed_classes: Iterable, fi
     The name comes from the client: it must be one of the classes the field accepts,
     not any class registered with `generate_fields`.
     """
-    from udata.mongo.engine import db
-
-    allowed = {
-        cls.__name__: cls
-        for cls in (db.resolve_model(c) if isinstance(c, str) else c for c in allowed_classes)
-    }
+    allowed = {cls.__name__: cls for cls in resolve_choices(allowed_classes)}
     name = value.get(generic_key)
     if not isinstance(name, str):
         raise FieldValidationError(
