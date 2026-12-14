@@ -631,6 +631,10 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # The spatial coverage is completed instead (see `patch_dataset`): `{}` changes nothing.
     if data.get("spatial") == {}:
         data = {key: value for key, value in data.items() if key != "spatial"}
+    # The dataset form ignored a null owner: clients send the one they read, `null` on an
+    # organization dataset.
+    if "owner" in data and data["owner"] is None:
+        data = {key: value for key, value in data.items() if key != "owner"}
     # Published by the organization sent, as the dataset form did: clients send the owner
     # along with it, e.g. when moving their own dataset to it. Writing the owner as well
     # would make `Owned.clean` drop the organization when it is sent unchanged.

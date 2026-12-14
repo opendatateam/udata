@@ -1679,6 +1679,15 @@ class DatasetAPITest(APITestCase):
         assert dataset.organization == org
         assert dataset.owner is None
 
+    def test_update_with_a_null_owner_keeps_it(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"owner": None})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.owner == user
+
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()
