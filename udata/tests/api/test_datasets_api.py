@@ -1600,7 +1600,7 @@ class DatasetAPITest(APITestCase):
         assert dataset.organization == org
 
     def test_update_with_an_empty_license_removes_it(self):
-        """cdata sends an empty string for a dataset without license."""
+        """The dataset form read an empty license as none, as clients relied on to remove it."""
         user = self.login()
         dataset = DatasetFactory(owner=user, license=LicenseFactory())
         response = self.put(url_for("api.dataset", dataset=dataset), {"license": ""})

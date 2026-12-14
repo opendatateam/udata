@@ -624,8 +624,8 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
         data = {key: value for key, value in data.items() if key != "owner"}
     if data.get("organization") == "":
         data = {key: value for key, value in data.items() if key != "organization"}
-    # The dataset form read an empty license as none: cdata sends it for a dataset without
-    # license, where `patch()` refuses a blank reference.
+    # The dataset form read an empty license as none, which API clients relied on to remove
+    # it, where `patch()` refuses a blank reference.
     if data.get("license") == "":
         data = {**data, "license": None}
     # The dataset form left the resources as they were for an empty list: cdata publishes a
