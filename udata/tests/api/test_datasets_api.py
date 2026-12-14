@@ -1758,6 +1758,16 @@ class DatasetAPITest(APITestCase):
             self.assert400(response)
             assert key in response.json["errors"]
 
+    def test_update_with_a_non_object_temporal_coverage_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for value in ("", 0, []):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"temporal_coverage": value}
+            )
+            self.assert400(response)
+            assert "temporal_coverage" in response.json["errors"]
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

@@ -1167,10 +1167,12 @@ def patch(obj: _T, request) -> _T:
                     generic_key=info.get("generic_key", DEFAULT_GENERIC_KEY),
                     allowed_classes=model_attribute.choices or [],
                 )
-            elif value and isinstance(
+            elif value is not None and isinstance(
                 model_attribute,
                 mongoengine.fields.EmbeddedDocumentField,
             ):
+                # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
+                # refused here instead of reaching the checks as is.
                 value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,
