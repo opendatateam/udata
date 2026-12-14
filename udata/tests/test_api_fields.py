@@ -732,6 +732,15 @@ class ChecksOnCreationTest(PytestOnlyDBTestCase):
     def test_valid_value_is_accepted_on_creation(self) -> None:
         assert patch(FakeWithDefaultRejectingCheck(), {"kind": "a value"}).kind == "a value"
 
+    def test_absent_field_is_checked_on_creation(self) -> None:
+        """Leaving a field out of a creation writes its default all the same."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithDefaultRejectingCheck(), {})
+
+    def test_absent_field_is_not_checked_on_update(self) -> None:
+        stored = FakeWithRename.objects.create(label=FORBIDDEN_VALUE)
+        assert patch(FakeWithRename.objects.get(pk=stored.pk), {}).label == FORBIDDEN_VALUE
+
     def test_unchanged_value_is_not_rechecked_on_update(self) -> None:
         """A check that rejects the value already stored (uniqueness, immutability)
         must not fire on an update that merely echoes it back."""
@@ -822,6 +831,52 @@ class PatchInputTypesTest(PytestOnlyDBTestCase):
     def test_other_boolean_values_are_left_to_the_validation(self) -> None:
         for value in (2, "1", "", "yes"):
             assert patch(FakeWithTypedFields(), {"flag": value}).flag == value
+
+
+@generate_fields()
+class FakePart(EmbeddedDocument):
+    first = field(StringField())
+    second = field(StringField())
+    status = field(StringField(choices=["valid"]))
+
+
+@generate_fields()
+class FakeWithPartialEmbedded(EmbeddedDocument):
+    partial = field(EmbeddedDocumentField(FakePart), partial=True)
+    whole = field(EmbeddedDocumentField(FakePart))
+
+
+class PatchPartialEmbeddedTest(PytestOnlyDBTestCase):
+    def stored(self) -> FakeWithPartialEmbedded:
+        return FakeWithPartialEmbedded(
+            partial=FakePart(first="a", second="b"), whole=FakePart(first="a", second="b")
+        )
+
+    def test_partial_embedded_keeps_the_keys_left_out(self) -> None:
+        obj = patch(self.stored(), {"partial": {"first": "c"}, "whole": {"first": "c"}})
+        assert (obj.partial.first, obj.partial.second) == ("c", "b")
+        assert (obj.whole.first, obj.whole.second) == ("c", None)
+
+    def test_empty_object_leaves_a_partial_embedded_as_it_is(self) -> None:
+        obj = patch(self.stored(), {"partial": {}})
+        assert (obj.partial.first, obj.partial.second) == ("a", "b")
+
+    def test_null_removes_a_partial_embedded(self) -> None:
+        assert patch(self.stored(), {"partial": None}).partial is None
+
+    def test_empty_object_leaves_a_missing_partial_embedded_missing(self) -> None:
+        assert patch(FakeWithPartialEmbedded(), {"partial": {}}).partial is None
+
+    def test_partial_embedded_without_stored_value_is_created(self) -> None:
+        obj = patch(FakeWithPartialEmbedded(), {"partial": {"first": "c"}})
+        assert (obj.partial.first, obj.partial.second) == ("c", None)
+
+    def test_stored_embedded_is_not_changed_when_the_patch_fails(self) -> None:
+        stored = self.stored()
+        part = stored.partial
+        with pytest.raises(FieldValidationError):
+            patch(stored, {"partial": {"first": "c", "status": "invalid"}})
+        assert (part.first, part.second) == ("a", "b")
 
 
 class PatchBlankStringTest(PytestOnlyDBTestCase):

@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 from dateutil.parser import parse as parse_dt
 from flask import current_app
 from geomet import wkt
-from mongoengine.errors import ValidationError
 from rdflib import BNode, Graph, Literal, Node, URIRef
 from rdflib.namespace import OWL, RDF
 from rdflib.resource import Resource as RdfResource
@@ -614,48 +613,7 @@ def spatial_from_rdf(resource: RdfResource) -> SpatialCoverage | None:
                 f"Exception during `spatial_from_rdf` for term {term}: {e}", stack_info=True
             )
 
-    if not geojsons:
-        return None
-
-    # We first try to build a big MultiPolygon with all the spatial coverages found in RDF.
-    # We deduplicate the coordinates because some backend provides the same coordinates multiple
-    # times in different format. We only support in this first pass Polygons and MultiPolygons. Not sure
-    # if there are other types of spatial coverage worth integrating (points? line strings?). But these other
-    # formats are not compatible to be merged in the unique stored representation in MongoDB, we'll deal with them in a second pass.
-    # The merging lose the properties and other information inside the GeoJSON…
-    # Note that having multiple `Polygon` is not really the DCAT way of doing things, the standard require that you use
-    # a `MultiPolygon` in this case. We support this right now, and wait and see if it raises problems in the future for
-    # people following the standard. (see https://github.com/datagouv/data.gouv.fr/issues/1362#issuecomment-2112774115)
-    polygons = []
-    for geojson in geojsons:
-        if geojson["type"] == "Polygon":
-            if geojson["coordinates"] not in polygons:
-                polygons.append(geojson["coordinates"])
-        elif geojson["type"] == "MultiPolygon":
-            for coordinates in geojson["coordinates"]:
-                if coordinates not in polygons:
-                    polygons.append(coordinates)
-        else:
-            log.warning(f"Unsupported GeoJSON type '{geojson['type']}'")
-            continue
-
-    if not polygons:
-        log.warning("No supported types found in the GeoJSON data.")
-        return None
-
-    spatial_coverage = SpatialCoverage(
-        geom={
-            "type": "MultiPolygon",
-            "coordinates": polygons,
-        }
-    )
-
-    try:
-        spatial_coverage.clean()
-        return spatial_coverage
-    except ValidationError as e:
-        log.warning(f"Cannot save the spatial coverage {polygons} (error was {e})")
-        return None
+    return SpatialCoverage.from_geojsons(geojsons)
 
 
 def spatial_resolution_from_rdf(resource: RdfResource) -> str | None:

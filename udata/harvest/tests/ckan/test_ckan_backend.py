@@ -329,6 +329,61 @@ def invalid_tags(resource_data):
     return data, {"resource_url": resource_data["url"]}
 
 
+def with_spatial_extra(resource_data, value):
+    return {
+        "name": faker.unique_string(),
+        "title": faker.sentence(),
+        "notes": faker.paragraph(),
+        "resources": [resource_data],
+        "extras": [{"key": "spatial", "value": value}],
+    }
+
+
+@pytest.fixture
+def spatial_geom_point(resource_data):
+    return with_spatial_extra(resource_data, json.dumps({"type": "Point", "coordinates": [1, 2]}))
+
+
+@pytest.fixture
+def spatial_geom_without_type(resource_data):
+    return with_spatial_extra(
+        resource_data, json.dumps({"coordinates": [[[0, 0], [1, 0], [0, 0]]]})
+    )
+
+
+@pytest.fixture
+def spatial_geom_unparsable(resource_data):
+    return with_spatial_extra(resource_data, "{not json")
+
+
+@pytest.fixture
+def spatial_geom_invalid_polygon(resource_data):
+    """A ring of three positions is no polygon."""
+    return with_spatial_extra(
+        resource_data, json.dumps({"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [0, 0]]]})
+    )
+
+
+@pytest.fixture
+def spatial_geom_three_dimensional(resource_data):
+    return with_spatial_extra(
+        resource_data,
+        json.dumps(
+            {"type": "Polygon", "coordinates": [[[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 0, 1]]]}
+        ),
+    )
+
+
+@pytest.fixture
+def spatial_geom_without_coordinates(resource_data):
+    return with_spatial_extra(resource_data, json.dumps({"type": "MultiPolygon"}))
+
+
+@pytest.fixture
+def spatial_geom_not_an_object(resource_data):
+    return with_spatial_extra(resource_data, [1, 2])
+
+
 @pytest.fixture
 def skipped_no_resources():
     return {
@@ -501,6 +556,29 @@ class CkanBackendTest(PytestOnlyDBTestCase):
             "type": "MultiPolygon",
             "coordinates": [polygon["coordinates"]],
         }
+
+    @pytest.mark.parametrize(
+        "fixture",
+        [
+            "spatial_geom_point",
+            "spatial_geom_without_type",
+            "spatial_geom_unparsable",
+            "spatial_geom_invalid_polygon",
+            "spatial_geom_three_dimensional",
+            "spatial_geom_without_coordinates",
+            "spatial_geom_not_an_object",
+        ],
+    )
+    def test_geospatial_geom_unusable_is_dropped(self, request, fixture):
+        """As the DCAT harvester does: the dataset is harvested without the geometry."""
+        request.node.add_marker(pytest.mark.ckan_data(fixture))
+        _data, result, _kwargs = request.getfixturevalue("harvest_ckan")
+        source = request.getfixturevalue("source")
+        item = job_item_for(source.get_last_job(), result)
+        assert item.status == "done", item.errors
+        dataset = dataset_for(result)
+        assert dataset is not None
+        assert dataset.spatial is None
 
     @pytest.mark.ckan_data("skipped_no_resources")
     def test_skip_no_resources(self, source, result):

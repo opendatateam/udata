@@ -13,7 +13,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, Organization
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.spatial.factories import SAMPLE_GEOM, SpatialCoverageFactory
-from udata.core.spatial.models import spatial_granularities
+from udata.core.spatial.models import SpatialCoverage, spatial_granularities
 from udata.core.topic import DEFAULT_PAGE_SIZE
 from udata.core.topic.activities import (
     UserCreatedTopicElement,
@@ -584,6 +584,60 @@ class TopicAPITest(APITestCase):
         topic = Topic.objects.first()
         self.assertEqual(topic.description, "new description")
         self.assertGreater(topic.last_modified, topic.created_at)
+
+    def test_topic_api_update_spatial_with_an_invalid_geom_is_rejected(self):
+        """A ring of three positions is no polygon."""
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        response = self.put(
+            url_for("apiv2.topic", topic=topic),
+            {
+                "spatial": {
+                    "geom": {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 1], [0, 0]]]]}
+                }
+            },
+        )
+        self.assert400(response)
+        assert "Invalid geometry" in response.json["errors"]["spatial"]["geom"]
+        topic.reload()
+        assert topic.spatial is None
+
+    def test_topic_api_update_spatial_with_no_geometry_is_rejected(self):
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        for geom in ({"coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 0]]]]}, {"type": "Foo"}):
+            response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"geom": geom}})
+            self.assert400(response)
+            assert "Invalid geometry" in response.json["errors"]["spatial"]["geom"]
+
+    def test_topic_api_update_spatial_keeps_the_keys_it_leaves_out(self):
+        owner = self.login()
+        topic = TopicFactory(owner=owner, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("apiv2.topic", topic=topic), {"spatial": {"granularity": "other"}}
+        )
+        self.assert200(response)
+        topic.reload()
+        assert topic.spatial.geom == SAMPLE_GEOM
+        assert topic.spatial.granularity == "other"
+
+    def test_topic_api_update_spatial_zones_on_a_stored_geometry_is_rejected(self):
+        """The geometry is kept, and a coverage cannot have both: it is removed with `null`."""
+        owner = self.login()
+        create_geozones_fixtures()
+        topic = TopicFactory(owner=owner, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("apiv2.topic", topic=topic), {"spatial": {"zones": ["fr:region:93"]}}
+        )
+        self.assert400(response)
+        response = self.put(
+            url_for("apiv2.topic", topic=topic),
+            {"spatial": {"zones": ["fr:region:93"], "geom": None}},
+        )
+        self.assert200(response)
+        topic.reload()
+        assert topic.spatial.geom is None
+        assert [zone.id for zone in topic.spatial.zones] == ["fr:region:93"]
 
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""
