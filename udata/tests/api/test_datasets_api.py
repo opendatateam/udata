@@ -1479,6 +1479,13 @@ class DatasetAPITest(APITestCase):
             (["FR/Commune/75056@1942-01-01"], [paris]),
             ("fr:commune:75056,fr:commune:2A004", [paris, ajaccio]),
             (["fr:commune:2A004"], [ajaccio]),
+            ({"id": "fr:commune:75056"}, [paris]),
+            ([{"id": "fr:commune:2A004"}], [ajaccio]),
+            ([""], []),
+            (["fr:commune:75056"], [paris]),
+            ("", []),
+            (["fr:commune:75056"], [paris]),
+            (None, []),
         ):
             response = self.put(
                 url_for("api.dataset", dataset=dataset), {"spatial": {"zones": zones}}

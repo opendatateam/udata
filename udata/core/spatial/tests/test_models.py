@@ -36,3 +36,10 @@ class SpatialTemporalResolutionTest(DBTestCase):
 
         self.assertEqual(GeoZone.objects.resolve("fr:commune:2A004"), zone)
         self.assertEqual(GeoZone.objects.resolve("fr:commune:2A004", id_only=True), zone.id)
+
+    def test_resolve_a_legacy_geoid_by_level_and_code(self):
+        zone = GeoZoneFactory(level="fr:commune", code="75056")
+        GeoZoneFactory(level="fr:departement", code="75056")
+
+        assert GeoZone.objects.resolve("FR/Commune/75056@1942-01-01") == zone
+        assert GeoZone.objects.resolve("FR/Commune/75056@1942-01-01", id_only=True) == zone.id

@@ -45,13 +45,11 @@ class GeoZoneQuerySet(UDataQuerySet):
         """
         # The id first: parsing lowers the GeoID, whose code keeps its case in some ids
         # (`fr:commune:2A004`).
-        qs = self(id=geoid)
-        if not qs.count():
+        qs = self.only("id") if id_only else self
+        result = qs(id=geoid).first()
+        if result is None:
             level, code = geoids.parse(geoid)
-            qs = self(level=level, code=code)
-        if id_only:
-            qs = qs.only("id")
-        result = qs.first()
+            result = qs(level=level, code=code).first()
         return result.id if id_only and result else result
 
 
@@ -171,8 +169,9 @@ def get_zone_bboxes():
 
 
 class GeoZonesField(ListField):
-    """Zones written by their GeoID, as the dataset form read them: legacy GeoIDs
-    (`FR/Commune/75056@1942-01-01`), a comma-separated string, `{"id": …}` objects."""
+    """Zones written by their GeoID: current (`fr:commune:75056`) or legacy
+    (`FR/Commune/75056@1942-01-01`) ones, in a list, a comma-separated string, or as
+    `{"id": …}` objects."""
 
     def __init__(self, **kwargs):
         super().__init__(ReferenceField(GeoZone), **kwargs)
@@ -181,20 +180,23 @@ class GeoZonesField(ListField):
         if value is None:
             return []
         if isinstance(value, str):
-            value = [geoid for geoid in value.split(",") if geoid]
+            value = value.split(",")
+        elif isinstance(value, dict):
+            value = [value]
         if not isinstance(value, list):
             raise FieldValidationError(_("Expected a list"), field=self.name)
         zones = []
         unknown = []
-        for geoid in value:
-            if isinstance(geoid, dict):
-                geoid = geoid.get("id")
+        for item in value:
+            geoid = item.get("id") if isinstance(item, dict) else item
+            if geoid == "":
+                continue
             try:
                 zone = GeoZone.objects.resolve(geoid) if isinstance(geoid, str) else None
             except geoids.GeoIDError:
                 zone = None
             if zone is None:
-                unknown.append(str(geoid))
+                unknown.append(str(item))
             else:
                 zones.append(zone)
         if unknown:

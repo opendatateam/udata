@@ -602,6 +602,12 @@ class TopicAPITest(APITestCase):
             (["FR/Commune/75056@1942-01-01"], [paris]),
             ("fr:commune:75056,fr:commune:2A004", [paris, ajaccio]),
             (["fr:commune:2A004"], [ajaccio]),
+            ({"id": "fr:commune:75056"}, [paris]),
+            ([{"id": "fr:commune:2A004"}], [ajaccio]),
+            ([""], []),
+            (["fr:commune:75056"], [paris]),
+            ("", []),
+            (["fr:commune:75056"], [paris]),
             (None, []),
         ):
             response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"zones": zones}})
@@ -616,7 +622,16 @@ class TopicAPITest(APITestCase):
             url_for("apiv2.topic", topic=topic), {"spatial": {"zones": ["fr:commune:00000"]}}
         )
         self.assert400(response)
-        assert "fr:commune:00000" in response.json["message"]
+        assert response.json["message"] == _("Unknown geoid(s): {identifiers}").format(
+            identifiers="fr:commune:00000"
+        )
+
+    def test_topic_api_update_spatial_with_a_malformed_zone_is_rejected(self):
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        for zones in (["fr:commune:75056@1942@2000"], [{"name": "Paris"}], [42]):
+            response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"zones": zones}})
+            self.assert400(response)
 
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""
