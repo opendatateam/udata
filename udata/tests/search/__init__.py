@@ -36,7 +36,6 @@ class FakeFactory(MongoEngineFactory):
         model = FakeSearchable
 
 
-@search.register
 class FakeSearch(search.ModelSearchAdapter):
     model = FakeSearchable
     filters = {
