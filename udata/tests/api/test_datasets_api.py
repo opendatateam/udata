@@ -53,7 +53,13 @@ from udata.core.dataset.models import (
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
-from udata.core.spatial.factories import SAMPLE_GEOM, SpatialCoverageFactory
+from udata.core.spatial.factories import (
+    SAMPLE_GEOM,
+    GeoLevelFactory,
+    GeoZoneFactory,
+    SpatialCoverageFactory,
+)
+from udata.core.spatial.models import SpatialCoverage
 from udata.core.storages.api import META, chunk_filename
 from udata.core.topic.factories import TopicElementDatasetFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -1462,6 +1468,68 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         self.assertEqual("2024-01-01", str(dataset.temporal_coverage.start))
         self.assertIsNone(dataset.temporal_coverage.end)
+
+    def test_update_spatial_keeps_the_geometry_it_leaves_out(self):
+        """cdata sends the zones and the granularity, never the geometry harvesting writes."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"title": "New title", "spatial": {"zones": None, "granularity": "other"}},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial.geom == SAMPLE_GEOM
+
+    def test_update_spatial_keeps_the_keys_it_leaves_out(self):
+        user = self.login()
+        commune = GeoLevelFactory(id="fr:commune")
+        region = GeoLevelFactory(id="fr:region")
+        zone = GeoZoneFactory(id="fr:region:93", level=region.id, code="93")
+        dataset = DatasetFactory(
+            owner=user, spatial=SpatialCoverage(zones=[zone], granularity=commune.id)
+        )
+        for spatial in ({"granularity": region.id}, {}):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"spatial": spatial})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.spatial.zones == [zone]
+            assert dataset.spatial.granularity == region.id
+
+    def test_update_spatial_with_an_empty_object_keeps_no_coverage(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"spatial": {}})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial is None
+
+    def test_update_spatial_zones_on_a_stored_geometry_is_rejected(self):
+        """The geometry left out is kept, and a coverage cannot have both."""
+        user = self.login()
+        region = GeoLevelFactory(id="fr:region")
+        zone = GeoZoneFactory(id="fr:region:93", level=region.id, code="93")
+        dataset = DatasetFactory(owner=user, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": [zone.id]}}
+        )
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.spatial.geom == SAMPLE_GEOM
+
+    def test_update_nested_resource_checksum_without_type_keeps_the_stored_type(self):
+        user = self.login()
+        resource = ResourceFactory(filetype="remote", checksum=Checksum(type="md5", value="0" * 32))
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        item = {"id": str(resource.id), "title": resource.title, "url": resource.url}
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"resources": [{**item, "filetype": "remote", "checksum": {"value": "1" * 32}}]},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.resources[0].checksum.type == "md5"
+        assert dataset.resources[0].checksum.value == "1" * 32
 
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
@@ -4247,6 +4315,49 @@ class CommunityResourceAPITest(APITestCase):
         )
         self.assert400(response)
         self.assertEqual(CommunityResource.objects.first().organization, org)
+
+    def test_community_resource_api_update_checksum_without_type_keeps_the_stored_type(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            owner=user, filetype="remote", checksum=Checksum(type="md5", value="0" * 32)
+        )
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"checksum": {"value": "1" * 32}},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.checksum.type == "md5"
+        assert community_resource.checksum.value == "1" * 32
+
+    def test_community_resource_api_update_checksum_type_alone_is_rejected(self):
+        """The stored value is a hash of the stored type: a new type needs its value."""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            owner=user, filetype="remote", checksum=Checksum(type="sha1", value="0" * 40)
+        )
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"checksum": {"type": "md5"}},
+        )
+        self.assert400(response)
+        community_resource.reload()
+        assert community_resource.checksum.type == "sha1"
+
+    def test_community_resource_api_update_checksum_on_a_stored_one_without_value(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(owner=user, filetype="remote")
+        CommunityResource.objects(id=community_resource.id).update(
+            __raw__={"$set": {"checksum": {"type": "sha1"}}}
+        )
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"checksum": {"value": "1" * 40}},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.checksum.type == "sha1"
+        assert community_resource.checksum.value == "1" * 40
 
     def test_community_resource_api_update_cannot_remove_dataset(self):
         user = self.login()
