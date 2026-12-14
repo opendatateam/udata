@@ -86,11 +86,12 @@ class GeopfStatusAPI(API):
         connected (it gets refreshed here as a side effect); only a token
         that can no longer be refreshed reports as disconnected.
         """
+        user = current_user()
         try:
-            resolve_access_token(user=current_user())
+            resolve_access_token(user=user)
         except GeopfReauthRequired:
             return {"connected": False, "expires_at": None}
-        geopf_token = GeopfToken.objects(user=current_user().id).first()
+        geopf_token = GeopfToken.objects(user=user.id).first()
         return {"connected": True, "expires_at": geopf_token.expires_at}
 
 
