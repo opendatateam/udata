@@ -2,10 +2,10 @@ from datetime import UTC, datetime
 
 import mongoengine
 from flask import request
-from flask_login import current_user
 
 from udata.api import API, api
 from udata.api_fields import patch
+from udata.auth import current_user
 from udata.core.storages import images
 from udata.core.storages.api import (
     image_parser,
@@ -43,7 +43,7 @@ class VisualizationsAPI(API):
         """Create a new visualization"""
         visualization = patch(Chart(), request)
         if not visualization.owner and not visualization.organization:
-            visualization.owner = current_user._get_current_object()
+            visualization.owner = current_user()
         visualization.save()
         return visualization, 201
 

@@ -69,7 +69,7 @@ class GeopfAuthAPI(API):
     def get(self):
         """OAuth callback: exchange the code, persist the token, bounce back to cdata."""
         token = oauth.geopf.authorize_access_token()
-        store_token(current_user._get_current_object(), token)
+        store_token(current_user(), token)
         dataset_id = session.pop(DATASET_SESSION_KEY, None)
         return redirect(_redirect_target(dataset_id))
 
@@ -87,10 +87,10 @@ class GeopfStatusAPI(API):
         that can no longer be refreshed reports as disconnected.
         """
         try:
-            resolve_access_token(user=current_user._get_current_object())
+            resolve_access_token(user=current_user())
         except GeopfReauthRequired:
             return {"connected": False, "expires_at": None}
-        geopf_token = GeopfToken.objects(user=current_user.id).first()
+        geopf_token = GeopfToken.objects(user=current_user().id).first()
         return {"connected": True, "expires_at": geopf_token.expires_at}
 
 
@@ -155,7 +155,7 @@ class GeopfTokenAPI(API):
     @api.response(204, "Disconnected")
     def delete(self):
         """Disconnect the current user from Géoplateforme."""
-        geopf_token = GeopfToken.objects(user=current_user.id).first()
+        geopf_token = GeopfToken.objects(user=current_user().id).first()
         if geopf_token:
             revoke_token(geopf_token)
             geopf_token.delete()
@@ -172,7 +172,7 @@ class GeopfDatastoresAPI(API):
     def get(self):
         """List the entrepôts (datastores) available to the current user's geopf account."""
         try:
-            access_token = resolve_access_token(user=current_user._get_current_object())
+            access_token = resolve_access_token(user=current_user())
         except GeopfReauthRequired:
             api.abort(424, "Not connected to Géoplateforme")
 
@@ -214,7 +214,7 @@ class GeopfPushAPI(ResourceMixin, API):
         if push.stored_data_id:
             api.abort(409, "This resource has already been pushed to Géoplateforme")
 
-        user = current_user._get_current_object()
+        user = current_user()
         try:
             resolve_access_token(user=user)
         except GeopfReauthRequired:
@@ -245,7 +245,7 @@ class GeopfPullOfferingsAPI(API):
         """Pull Géoplateforme offerings into resources for this dataset, as the current user."""
         dataset.permissions["edit_resources"].test()
 
-        user = current_user._get_current_object()
+        user = current_user()
         try:
             resolve_access_token(user=user)
         except GeopfReauthRequired:

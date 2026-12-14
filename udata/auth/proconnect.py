@@ -14,7 +14,13 @@ from flask_security.tf_plugin import tf_check_state, tf_clean_session
 from werkzeug.security import gen_salt
 
 from udata.api import API, api
-from udata.auth import current_user, fresh_session_required, login_user, mails
+from udata.auth import (
+    current_user,
+    current_user_or_none,
+    fresh_session_required,
+    login_user,
+    mails,
+)
 from udata.core.user.models import ProConnectIdentity, User, datastore
 from udata.http import USER_AGENT
 from udata.uris import cdata_url, homepage_url
@@ -227,7 +233,7 @@ class ProconnectReauthAPI(API):
         provider lets ProConnect close it.
         """
         # A browser navigation from the cdata page, whose session may have expired.
-        if not current_user.is_authenticated:
+        if current_user_or_none() is None:
             return redirect(login_page_url())
 
         logout_url = get_logout_url()
@@ -374,7 +380,7 @@ class ProconnectOnlyAPI(API):
     @api.response(401, "The session must be reauthenticated")
     def post(self):
         """Drop the password and the udata 2FA: the account signs in with ProConnect only."""
-        user = current_user._get_current_object()
+        user = current_user()
         if not can_switch_to_proconnect_only(user):
             api.abort(403, "Sign in with ProConnect and its second factor first")
         if user.signs_in_with_proconnect_only:
@@ -442,7 +448,8 @@ def forget_proconnect_login(sender, **kwargs):
 def reauthenticate():
     """Refresh the session of the agent already signed in ("sudo mode"), never sign anyone in."""
     # The agent may have logged out since: logging out leaves this key in the session.
-    if not current_user.is_authenticated:
+    user = current_user_or_none()
+    if user is None:
         return redirect(login_page_url())
 
     try:
@@ -453,11 +460,11 @@ def reauthenticate():
 
     # Compared like the login resolves an account from a ProConnect identity: by the trusted
     # identity when there is one, which another one at the same address isn't.
-    trusted_sub = current_user.trusted_proconnect_sub
+    trusted_sub = user.trusted_proconnect_sub
     if trusted_sub:
         mismatch = authentication.sub != trusted_sub
     else:
-        mismatch = authentication.userinfo["email"] != current_user.email
+        mismatch = authentication.userinfo["email"] != user.email
     if mismatch:
         return redirect(verify_page_url("proconnect_reauth_identity_mismatch"))
 

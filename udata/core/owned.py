@@ -5,7 +5,7 @@ from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
 
 from udata.api_fields import field
-from udata.auth import admin_permission, current_user
+from udata.auth import admin_permission, current_user_or_none
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -26,13 +26,14 @@ class OwnedQuerySet(UDataQuerySet):
     def visible_by_current_user(self, visible_query: Q):
         """Return EVERYTHING visible to the user of the request. What a sysadmin sees depends
         on the credential they came with, not on the user alone."""
-        if current_user.is_anonymous:
+        user = current_user_or_none()
+        if user is None:
             return self(visible_query)
 
         if admin_permission.can():
             return self()
 
-        owners = list(current_user.organizations) + [current_user.id]
+        owners = list(user.organizations) + [user.id]
         # We create a new queryset because we want a pristine self._query_obj.
         owned_qs: OwnedQuerySet = self.__class__(self._document, self._collection_obj).owned_by(
             *owners
@@ -57,12 +58,10 @@ def ownership_filter(owner: Organization | User) -> dict:
 
 
 def check_owner_is_current_user(owner, **_kwargs):
-    if (
-        current_user.is_authenticated
-        and owner
-        and not admin_permission
-        and current_user.id != owner.id
-    ):
+    if not owner or admin_permission:
+        return
+    user = current_user_or_none()
+    if user is None or user.id != owner.id:
         raise FieldValidationError(_("You can only set yourself as owner"), field="owner")
 
 
@@ -78,7 +77,7 @@ def check_organization_is_valid_for_current_user(organization, **_kwargs):
     if org is None:
         raise FieldValidationError(_("Unknown organization"), field="organization")
 
-    if current_user.is_authenticated and not org.permissions["private"].can():
+    if not org.permissions["private"].can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )

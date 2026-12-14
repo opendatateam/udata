@@ -18,7 +18,7 @@ from wtforms.widgets import TextInput
 from wtforms_json import flatten_json
 
 from udata import tags, uris
-from udata.auth import admin_permission, current_user
+from udata.auth import admin_permission, current_user_or_none
 from udata.flask_mongoengine.fields import ModelSelectField as BaseModelSelectField
 from udata.forms import ModelForm
 from udata.i18n import lazy_gettext as _
@@ -45,10 +45,6 @@ class FieldHelper:
     @id.setter
     def id(self, value):
         pass
-
-    @property
-    def hidden(self):
-        return False
 
     def __call__(self, **kwargs):
         placeholder = kwargs.pop("placeholder", self.label.text)
@@ -640,9 +636,7 @@ class DateRangeField(Field):
 
 
 def default_owner():
-    """Default to current_user if authenticated"""
-    if current_user.is_authenticated:
-        return current_user._get_current_object()
+    return current_user_or_none()
 
 
 class CurrentUserField(ModelFieldMixin, Field):
@@ -670,9 +664,10 @@ class CurrentUserField(ModelFieldMixin, Field):
             )
 
         if self.data:
-            if current_user.is_anonymous:
+            user = current_user_or_none()
+            if user is None:
                 raise validators.ValidationError(_("You must be authenticated"))
-            elif not admin_permission and current_user.id != self.data.id:
+            elif not admin_permission and user.id != self.data.id:
                 raise validators.ValidationError(_("You can only set yourself as owner"))
         return True
 
@@ -684,10 +679,6 @@ class PublishAsField(ModelFieldMixin, Field):
     def __init__(self, *args, **kwargs):
         self.owner_field = kwargs.pop("owner_field", self.owner_field)
         super().__init__(*args, **kwargs)
-
-    @property
-    def hidden(self):
-        return len(current_user.organizations) <= 0
 
     def pre_validate(self, form):
         # Some forms (like DiscussionCommentForm) are not model forms.
@@ -705,7 +696,7 @@ class PublishAsField(ModelFieldMixin, Field):
             )
 
         if self.data:
-            if not current_user.is_authenticated:
+            if current_user_or_none() is None:
                 raise validators.ValidationError(_("You must be authenticated"))
             elif not self.data.permissions["private"].can():
                 raise validators.ValidationError(_("Permission denied for this organization"))
