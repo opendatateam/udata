@@ -172,7 +172,8 @@ Ex:
 ELASTICSEARCH_URL = "http://localhost:9200"
 ```
 
-Before running the application, initialize the Elasticsearch indices:
+`udata init` creates the Elasticsearch indices. On an instance initialized before setting
+`ELASTICSEARCH_URL`, create them with:
 ```shell
 udata search init-es
 ```
