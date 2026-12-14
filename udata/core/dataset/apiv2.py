@@ -18,7 +18,7 @@ from udata.core.spatial.models import GeoZone, SpatialCoverage
 from udata.core.user.models import User
 from udata.geopf.models import GeopfResourceMetadata
 from udata.mongo.queryset import paginate_embedded_list
-from udata.mongo.theme_list_field import Theme
+from udata.mongo.theme_list_field import Theme, ThemeScheme
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
 from .api_fields import (
@@ -302,6 +302,8 @@ specific_resource_fields = apiv2.model(
 )
 
 apiv2.inherit("Badge (read)", Badge.__read_fields__)
+apiv2.inherit("Theme (read)", Theme.__read_fields__)
+apiv2.inherit("ThemeScheme (read)", ThemeScheme.__read_fields__)
 apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
 apiv2.inherit("UserReference", User.__ref_fields__)
 apiv2.inherit("MemberUserWithEmail", Member.__read_fields__)
