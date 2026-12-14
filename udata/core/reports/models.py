@@ -161,16 +161,9 @@ class Report(Document[ReportQuerySet]):
         return url_for("api.report", report=self, _external=True)
 
     @classmethod
-    def _deleted_by_user(cls):
-        try:
-            return current_user_or_none()
-        except RuntimeError:
-            return None
-
-    @classmethod
     def _build_deletion_update(cls):
         update = {"subject_deleted_at": datetime.now(UTC)}
-        user = cls._deleted_by_user()
+        user = current_user_or_none()
         if user:
             update["subject_deleted_by"] = user.id
         return update
