@@ -1260,16 +1260,18 @@ def patch(obj: _T, request) -> _T:
 
             setattr(obj, key, value)
 
-    # Run `always_run` checks on fields absent from the request too. Some checks (like
-    # `required_if`) validate a cross-field constraint on the resulting object rather
-    # than on the value being written (e.g. "page_id is required if body_type is
-    # blocs"), so leaving the field out of the payload must not be a way to escape them.
+    # Run the checks of the fields absent from the request too, on their default value, for
+    # a creation and for `always_run` checks. Leaving a field out must not be a way to
+    # escape them: a creation leaves the default, which is as much a value of the new
+    # object as one the caller sent, and some checks (like `required_if`) validate a
+    # cross-field constraint on the resulting object rather than the value being written
+    # (e.g. "page_id is required if body_type is blocs").
     for key, _, info in get_fields(obj.__class__):
         api_key = info.get("rename") or key
         if api_key in data:
             continue
         for check in info.get("checks", []):
-            if getattr(check, "always_run", False):
+            if obj._created or getattr(check, "always_run", False):
                 pending_checks.append((check, getattr(obj, key, None), api_key))
 
     # Checks run once every field of the payload is written, so that a check reading

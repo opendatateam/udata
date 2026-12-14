@@ -561,8 +561,9 @@ def check_given(value, field, **_kwargs):
     # For a required field with a default, which the forms refused empty: MongoEngine turns
     # the `None` into the default before `required` is checked, so a client sending `null`
     # (or a blank string, read as `null`) would write the default, e.g. the `main` type of a
-    # resource or the empty description of a dataset.
-    if value is None:
+    # resource or the empty description of a dataset. An empty default, like the one of a
+    # description left out of a creation, is no value either.
+    if not value:
         raise FieldValidationError(_("This field is required"), field=field)
 
 

@@ -1636,6 +1636,13 @@ class DatasetAPITest(APITestCase):
             assert dataset.spatial.zones == [zone]
             assert dataset.spatial.granularity == region.id
 
+    def test_create_without_description_is_rejected(self):
+        self.login()
+        response = self.post(url_for("api.datasets"), {"title": "Title"})
+        self.assert400(response)
+        assert "description" in response.json["errors"]
+        assert Dataset.objects.count() == 0
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

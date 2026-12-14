@@ -728,6 +728,15 @@ class ChecksOnCreationTest(PytestOnlyDBTestCase):
     def test_valid_value_is_accepted_on_creation(self) -> None:
         assert patch(FakeWithDefaultRejectingCheck(), {"kind": "a value"}).kind == "a value"
 
+    def test_absent_field_is_checked_on_creation(self) -> None:
+        """Leaving a field out of a creation writes its default all the same."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithDefaultRejectingCheck(), {})
+
+    def test_absent_field_is_not_checked_on_update(self) -> None:
+        stored = FakeWithRename.objects.create(label=FORBIDDEN_VALUE)
+        patch(FakeWithRename.objects.get(pk=stored.pk), {})
+
     def test_unchanged_value_is_not_rechecked_on_update(self) -> None:
         """A check that rejects the value already stored (uniqueness, immutability)
         must not fire on an update that merely echoes it back."""
