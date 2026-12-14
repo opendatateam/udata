@@ -12,7 +12,12 @@ from udata.core.discussions.models import Discussion
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, Organization
 from udata.core.reuse.factories import ReuseFactory
-from udata.core.spatial.factories import SAMPLE_GEOM, SpatialCoverageFactory
+from udata.core.spatial.factories import (
+    SAMPLE_GEOM,
+    GeoLevelFactory,
+    GeoZoneFactory,
+    SpatialCoverageFactory,
+)
 from udata.core.spatial.models import spatial_granularities
 from udata.core.topic import DEFAULT_PAGE_SIZE
 from udata.core.topic.activities import (
@@ -584,6 +589,34 @@ class TopicAPITest(APITestCase):
         topic = Topic.objects.first()
         self.assertEqual(topic.description, "new description")
         self.assertGreater(topic.last_modified, topic.created_at)
+
+    def test_topic_api_update_spatial_zones_by_geoid(self):
+        """As the dataset form reads them: legacy GeoIDs, a comma-separated string, ids that
+        keep the case of their code."""
+        owner = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        paris = GeoZoneFactory(id="fr:commune:75056", level=level.id, code="75056")
+        ajaccio = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
+        topic = TopicFactory(owner=owner)
+        for zones, expected in (
+            (["FR/Commune/75056@1942-01-01"], [paris]),
+            ("fr:commune:75056,fr:commune:2A004", [paris, ajaccio]),
+            (["fr:commune:2A004"], [ajaccio]),
+            (None, []),
+        ):
+            response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"zones": zones}})
+            self.assert200(response)
+            topic.reload()
+            assert topic.spatial.zones == expected
+
+    def test_topic_api_update_spatial_with_an_unknown_zone_is_rejected(self):
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        response = self.put(
+            url_for("apiv2.topic", topic=topic), {"spatial": {"zones": ["fr:commune:00000"]}}
+        )
+        self.assert400(response)
+        assert "fr:commune:00000" in response.json["message"]
 
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""

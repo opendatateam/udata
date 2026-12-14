@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-11 11:25+0000\n"
+"POT-Creation-Date: 2026-12-14 09:57+0000\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -47,7 +47,7 @@ msgstr "Ce jeu de données a été archivé"
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr "URL invalide \"{url}\" : {reason}"
 
-#: udata/tests/api/test_datasets_api.py:1631 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1664 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -336,23 +336,23 @@ msgstr "Le mot de passe doit contenir des majuscules"
 msgid "Password must contain symbols"
 msgstr "Le mot de passe doit contenir des caractères spéciaux"
 
-#: udata/commands/init.py:32
+#: udata/commands/init.py:33
 msgid "Do you want to create a superadmin user?"
 msgstr "Souhaitez-vous créer un super utilisateur ?"
 
-#: udata/commands/init.py:37
+#: udata/commands/init.py:38
 msgid "Do you want to import some data-related license?"
 msgstr "Souhaitez-vous importer des licences de données ?"
 
-#: udata/commands/init.py:41
+#: udata/commands/init.py:42
 msgid "Do you want to import some spatial zones (countries)?"
 msgstr "Voulez-vous importer des zones spatiales (pays) ?"
 
-#: udata/commands/init.py:45
+#: udata/commands/init.py:46
 msgid "Do you want to create some sample data?"
 msgstr "Souhaitez-vous générer des données d'exemple ?"
 
-#: udata/commands/init.py:49
+#: udata/commands/init.py:50
 msgid "Your udata instance is ready!"
 msgstr "Votre instance udata est prête !"
 
@@ -701,7 +701,7 @@ msgid "A contact point cannot change owner."
 msgstr "Un point de contact ne peut pas changer de propriétaire."
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1541
+#: udata/tests/api/test_datasets_api.py:1574
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr "Le point de contact {id} n'appartient pas au propriétaire de cet objet"
@@ -795,7 +795,9 @@ msgstr "Un objet JSON est attendu"
 
 #: udata/core/dataset/api.py:763
 msgid "An upload always makes a hosted file: filetype can only be 'file'"
-msgstr "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que 'file'"
+msgstr ""
+"Un upload crée toujours un fichier hébergé : filetype ne peut valoir que "
+"'file'"
 
 #: udata/core/dataset/api.py:851
 msgid "The dataset must be the one of the upload URL"
@@ -1176,15 +1178,15 @@ msgstr "Séries statistiques reconnues d’intérêt général"
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr "Un schéma doit contenir un nom ou une URL lorsqu'une version est fournie."
 
-#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1639
-#: udata/tests/api/test_datasets_api.py:1650
+#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1672
+#: udata/tests/api/test_datasets_api.py:1683
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 "Le nom du schéma \"{schema}\" n'est pas une valeur autorisée. Valeurs "
 "autorisées : {values}"
 
-#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1662
+#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1695
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1906,7 +1908,7 @@ msgstr "Nouvelles réutilisations"
 msgid "POI"
 msgstr "Point d'Intérêt"
 
-#: udata/core/spatial/forms.py:48
+#: udata/core/spatial/forms.py:48 udata/core/spatial/models.py:202
 #, python-brace-format
 msgid "Unknown geoid(s): {identifiers}"
 msgstr "GeoID(s) inconnu(s): {identifiers}"
@@ -1926,6 +1928,10 @@ msgstr "Granularité spatiale"
 #: udata/core/spatial/forms.py:89
 msgid "The size of the data increment"
 msgstr "La taille de l'incrément de donnée"
+
+#: udata/core/spatial/models.py:186
+msgid "Expected a list"
+msgstr "Une liste est attendue"
 
 #: udata/core/spatial/translations.py:7
 msgid "French region"
@@ -2011,8 +2017,8 @@ msgstr "a mis à jour un élément dans une thématique"
 msgid "removed an element from a topic"
 msgstr "a supprimé un élément d'une thématique"
 
-#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1155
-#: udata/tests/apiv2/test_topics.py:1168
+#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1188
+#: udata/tests/apiv2/test_topics.py:1201
 msgid "A topic element must have a title or an element."
 msgstr "Un élément de thématique doit avoir un titre ou un élément."
 

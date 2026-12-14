@@ -29,3 +29,10 @@ class SpatialTemporalResolutionTest(DBTestCase):
         result = GeoZone.objects.resolve(geoid, id_only=True)
 
         self.assertEqual(result, zone.id)
+
+    def test_resolve_by_id_keeps_the_case_of_the_code(self):
+        """Parsing a GeoID lowers it, as legacy ones were upper case (`FR/Commune/75056`)."""
+        zone = GeoZoneFactory(id="fr:commune:2A004", level="fr:commune", code="2A004")
+
+        self.assertEqual(GeoZone.objects.resolve("fr:commune:2A004"), zone)
+        self.assertEqual(GeoZone.objects.resolve("fr:commune:2A004", id_only=True), zone.id)

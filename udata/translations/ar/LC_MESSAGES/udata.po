@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-11 11:25+0000\n"
+"POT-Creation-Date: 2026-12-14 09:57+0000\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: ar\n"
@@ -48,7 +48,7 @@ msgstr ""
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr ""
 
-#: udata/tests/api/test_datasets_api.py:1631 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1664 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -321,23 +321,23 @@ msgstr ""
 msgid "Password must contain symbols"
 msgstr ""
 
-#: udata/commands/init.py:32
+#: udata/commands/init.py:33
 msgid "Do you want to create a superadmin user?"
 msgstr "هل تريد إنشاء مستخدم (superadmin)؟"
 
-#: udata/commands/init.py:37
+#: udata/commands/init.py:38
 msgid "Do you want to import some data-related license?"
 msgstr "هل تريد استيراد بعض التراخيص المتعلقة بالبيانات؟"
 
-#: udata/commands/init.py:41
+#: udata/commands/init.py:42
 msgid "Do you want to import some spatial zones (countries)?"
 msgstr ""
 
-#: udata/commands/init.py:45
+#: udata/commands/init.py:46
 msgid "Do you want to create some sample data?"
 msgstr "هل تريد إنشاء بعض نماذج البيانات؟"
 
-#: udata/commands/init.py:49
+#: udata/commands/init.py:50
 msgid "Your udata instance is ready!"
 msgstr ""
 
@@ -637,7 +637,7 @@ msgid "A contact point cannot change owner."
 msgstr ""
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1541
+#: udata/tests/api/test_datasets_api.py:1574
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr ""
@@ -1106,13 +1106,13 @@ msgstr ""
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr ""
 
-#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1639
-#: udata/tests/api/test_datasets_api.py:1650
+#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1672
+#: udata/tests/api/test_datasets_api.py:1683
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1662
+#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1695
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
@@ -1792,7 +1792,7 @@ msgstr ""
 msgid "POI"
 msgstr "نقطة أهتمام"
 
-#: udata/core/spatial/forms.py:48
+#: udata/core/spatial/forms.py:48 udata/core/spatial/models.py:202
 #, python-brace-format
 msgid "Unknown geoid(s): {identifiers}"
 msgstr ""
@@ -1812,6 +1812,10 @@ msgstr "الدقة المكانية"
 #: udata/core/spatial/forms.py:89
 msgid "The size of the data increment"
 msgstr "حجم زيادة البيانات"
+
+#: udata/core/spatial/models.py:186
+msgid "Expected a list"
+msgstr ""
 
 #: udata/core/spatial/translations.py:7
 msgid "French region"
@@ -1897,8 +1901,8 @@ msgstr ""
 msgid "removed an element from a topic"
 msgstr ""
 
-#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1155
-#: udata/tests/apiv2/test_topics.py:1168
+#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1188
+#: udata/tests/apiv2/test_topics.py:1201
 msgid "A topic element must have a title or an element."
 msgstr ""
 

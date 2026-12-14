@@ -53,7 +53,12 @@ from udata.core.dataset.models import (
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
-from udata.core.spatial.factories import SAMPLE_GEOM, SpatialCoverageFactory
+from udata.core.spatial.factories import (
+    SAMPLE_GEOM,
+    GeoLevelFactory,
+    GeoZoneFactory,
+    SpatialCoverageFactory,
+)
 from udata.core.storages.api import META, chunk_filename
 from udata.core.topic.factories import TopicElementDatasetFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -1462,6 +1467,34 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         self.assertEqual("2024-01-01", str(dataset.temporal_coverage.start))
         self.assertIsNone(dataset.temporal_coverage.end)
+
+    def test_update_spatial_zones_by_geoid(self):
+        """Legacy GeoIDs, a comma-separated string, ids that keep the case of their code."""
+        user = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        paris = GeoZoneFactory(id="fr:commune:75056", level=level.id, code="75056")
+        ajaccio = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
+        dataset = DatasetFactory(owner=user)
+        for zones, expected in (
+            (["FR/Commune/75056@1942-01-01"], [paris]),
+            ("fr:commune:75056,fr:commune:2A004", [paris, ajaccio]),
+            (["fr:commune:2A004"], [ajaccio]),
+        ):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"spatial": {"zones": zones}}
+            )
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.spatial.zones == expected
+
+    def test_update_spatial_with_an_unknown_zone_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": ["fr:commune:00000"]}}
+        )
+        self.assert400(response)
+        assert "fr:commune:00000" in json.dumps(response.json)
 
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
