@@ -1688,6 +1688,16 @@ class DatasetAPITest(APITestCase):
         assert dataset.owner == user
 
 
+    def test_update_private_from_an_integer(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for value, expected in ((1, True), (0, False)):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.private is expected
+
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

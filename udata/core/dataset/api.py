@@ -640,9 +640,10 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # would make `Owned.clean` drop the organization when it is sent unchanged.
     if data.get("organization"):
         data = {key: value for key, value in data.items() if key != "owner"}
-    # The dataset form read a string as WTForms does: only `"false"` and `""` are false.
-    if isinstance(data.get("private"), str):
-        data = {**data, "private": data["private"] not in ("false", "")}
+    # The dataset form read a value as WTForms does: only `false` (thus `0`), `"false"` and
+    # `""` are false.
+    if data.get("private") is not None and not isinstance(data["private"], bool):
+        data = {**data, "private": data["private"] not in (False, "false", "")}
     if "resources" not in data:
         return data
     items = data["resources"]
