@@ -784,6 +784,10 @@ msgstr "Derniers jeux de données"
 msgid "Expected a list"
 msgstr "Une liste est attendue"
 
+#: udata/api_fields.py
+msgid "Expected a string"
+msgstr "Une chaîne de caractères est attendue"
+
 #: udata/core/dataset/api.py:658 udata/core/dataset/api.py:692
 msgid "Expected an object"
 msgstr "Un objet est attendu"

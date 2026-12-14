@@ -1746,6 +1746,18 @@ class DatasetAPITest(APITestCase):
         self.assert400(response)
         assert response.json["errors"] == {"resources": {"0": _("Expected an object")}}
 
+    def test_update_with_a_non_string_value_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for data, key in (
+            ({"title": 123}, "title"),
+            ({"description": 5}, "description"),
+            ({"spatial": {"granularity": ["x"]}}, "granularity"),
+        ):
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
+            self.assert400(response)
+            assert key in response.json["errors"]
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

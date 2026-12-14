@@ -1085,6 +1085,15 @@ def patch(obj: _T, request) -> _T:
                 and not value.strip()
             ):
                 value = None
+            # MongoEngine only checks the type at validation, after `clean()` and the
+            # pre-save signals read the value (e.g. a slug built from a number), as a 500.
+            if (
+                isinstance(model_attribute, mongo_fields.StringField)
+                and not hasattr(model_attribute, "from_input")
+                and value is not None
+                and not isinstance(value, str)
+            ):
+                raise FieldValidationError(message=gettext("Expected a string"), field=key)
 
             if hasattr(model_attribute, "from_input"):
                 value = model_attribute.from_input(value)
