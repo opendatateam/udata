@@ -644,8 +644,10 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # `""` are false.
     if data.get("private") is not None and not isinstance(data["private"], bool):
         data = {**data, "private": data["private"] not in (False, "false", "")}
-    if "resources" not in data:
-        return data
+    # The dataset form left the resources as they were for an empty list: cdata publishes a
+    # new dataset by sending back its creation response, read before its files were uploaded.
+    if "resources" not in data or data["resources"] == []:
+        return {key: value for key, value in data.items() if key != "resources"}
     items = data["resources"]
     if not isinstance(items, list):
         raise FieldValidationError(_("Expected a list"), field="resources")

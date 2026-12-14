@@ -1368,6 +1368,18 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(dataset.description, data["description"])
         self.assertEqual(len(dataset.resources), initial_length)
 
+    def test_dataset_api_update_with_an_empty_resource_list_keeps_the_resources(self):
+        """cdata publishes a new dataset by sending back the creation response, read before
+        its files were uploaded."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, private=True, resources=ResourceFactory.build_batch(2))
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"private": False, "resources": []}
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert len(dataset.resources) == 2
+
     def test_dataset_api_update_with_extras(self):
         """It should update a dataset from the API with extras parameters"""
         user = self.login()
