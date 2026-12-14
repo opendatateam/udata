@@ -55,8 +55,8 @@ resources_parser.add_argument(
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
 
 
-# The API v1 renders the whole lists of resources and community resources, the API v2 links
-# to their paginated endpoints. It has no dataset `schema`.
+# The API v1 renders the whole list of resources, and the community resources on request
+# (`X-Fields`): the API v2 links to their paginated endpoints. It has no dataset `schema`.
 dataset_fields = apiv2.model(
     "Dataset",
     {

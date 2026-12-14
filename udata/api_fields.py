@@ -44,6 +44,7 @@ from flask_storage.mongo import ImageField as FlaskStorageImageField
 import udata.api.fields as custom_restx_fields
 from udata.api import add_pagination_arguments, api, base_reference, geojson
 from udata.core.dataset.constants import FULL_OBJECTS_HEADER
+from udata.i18n import gettext
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import DBPaginator, UDataQuerySet
 
@@ -1045,7 +1046,7 @@ def _patch_embedded(
     one of `allowed_classes`, instead of `document_class`.
     """
     if not isinstance(value, dict):
-        raise FieldValidationError(message="Expected an object", field=field)
+        raise FieldValidationError(message=gettext("Expected an object"), field=field)
     if generic_key is not None:
         document_class = resolve_generic_class(value, generic_key, allowed_classes, field)
     return patch(document_class(), value)
@@ -1053,7 +1054,7 @@ def _patch_embedded(
 
 def _expect_list(value, field: str) -> list:
     if not isinstance(value, list):
-        raise FieldValidationError(message="Expected a list", field=field)
+        raise FieldValidationError(message=gettext("Expected a list"), field=field)
     return value
 
 

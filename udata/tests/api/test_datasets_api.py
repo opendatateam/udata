@@ -1201,8 +1201,8 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_preserves_omitted_reserved_resource_extra(self):
         """A resource whose extras are emptied by a full PUT keeps its reserved keys.
 
-        The resource path differs from the dataset one: NestedModelList rebuilds a
-        subform per resource, so the merge has to happen there too.
+        Each resource of the payload merges its own extras (`resource_input`), apart from
+        the dataset ones.
         """
         user = self.login()
         resource = ResourceFactory(extras={"check:status": 200})
@@ -1687,7 +1687,6 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         assert dataset.owner == user
 
-
     def test_update_private_from_an_integer(self):
         user = self.login()
         dataset = DatasetFactory(owner=user)
@@ -1697,7 +1696,6 @@ class DatasetAPITest(APITestCase):
             dataset.reload()
             assert dataset.private is expected
 
-
     def test_update_with_an_empty_frequency_is_rejected(self):
         user = self.login()
         dataset = DatasetFactory(owner=user, frequency=UpdateFrequency.ANNUAL)
@@ -1705,7 +1703,6 @@ class DatasetAPITest(APITestCase):
         self.assert400(response)
         dataset.reload()
         assert dataset.frequency == UpdateFrequency.ANNUAL
-
 
     def test_update_ignores_the_dataset_schema(self):
         """Only harvesting writes the schema of a dataset: unlike a resource one, it is not
@@ -1718,14 +1715,12 @@ class DatasetAPITest(APITestCase):
             dataset.reload()
             assert dataset.schema.name == "harvested"
 
-
     def test_update_with_a_non_object_resource_is_rejected(self):
         user = self.login()
         dataset = DatasetFactory(owner=user)
         response = self.put(url_for("api.dataset", dataset=dataset), {"resources": ["x"]})
         self.assert400(response)
         assert response.json["errors"] == {"resources": {"0": _("Expected an object")}}
-
 
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""

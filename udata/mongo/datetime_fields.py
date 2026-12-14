@@ -45,12 +45,8 @@ class DateField(BaseField):
             self.error("DateField only accepts date values")
 
     def from_input(self, value):
-        # A datetime keeps its date only, as a JSON payload sends "2024-01-01T00:00:00Z".
-        if not value:
-            return None
-        if isinstance(value, datetime):
-            return value.date()
-        return self.to_python(value)
+        # An empty string is no date, not an invalid one.
+        return self.to_python(value) if value else None
 
 
 @generate_fields()
