@@ -20,6 +20,11 @@ class CurrentUserTest(APITestCase):
 
     def test_outside_a_request(self):
         # Like a task or a command: flask-login gives None there, not an anonymous user. A
-        # thread starts without the request the test runs in.
+        # thread starts without the request the test runs in, and gets the app context a
+        # Celery task runs in.
+        def in_app_context():
+            with self.app.app_context():
+                return current_user_or_none()
+
         with ThreadPoolExecutor(max_workers=1) as executor:
-            assert executor.submit(current_user_or_none).result() is None
+            assert executor.submit(in_app_context).result() is None
