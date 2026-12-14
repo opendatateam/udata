@@ -652,6 +652,11 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     existing = {resource.id: resource for resource in dataset.resources}
     resources = []
     for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise mongoengine.errors.ValidationError(
+                f"Invalid resource at index {index}",
+                errors={"resources": {str(index): _("Expected an object")}},
+            )
         try:
             resources.append(nested_resource(existing, item))
         except mongoengine.errors.ValidationError as error:
@@ -664,15 +669,13 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     return {key: value for key, value in data.items() if key != "resources"}
 
 
-def nested_resource(existing: dict[UUID, Resource], item) -> Resource:
+def nested_resource(existing: dict[UUID, Resource], item: dict) -> Resource:
     """The resource a dataset payload item describes, updated or created from it.
 
     The submitted id is only read, to find the existing resource: a new resource always
     gets a server-generated id. Resource ids are resolved globally by `/datasets/r/<id>`,
     so honouring a client-chosen one would let anyone squat another dataset's permalink.
     """
-    if not isinstance(item, dict):
-        raise FieldValidationError(_("Expected an object"), field="resources")
     submitted_id = item.get("id")
     # A JSON list holding the id is read as its first value.
     if isinstance(submitted_id, list):

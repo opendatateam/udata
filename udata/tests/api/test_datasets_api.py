@@ -1719,6 +1719,14 @@ class DatasetAPITest(APITestCase):
             assert dataset.schema.name == "harvested"
 
 
+    def test_update_with_a_non_object_resource_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"resources": ["x"]})
+        self.assert400(response)
+        assert response.json["errors"] == {"resources": {"0": _("Expected an object")}}
+
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()
