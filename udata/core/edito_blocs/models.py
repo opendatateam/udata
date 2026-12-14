@@ -117,6 +117,9 @@ class MarkdownBloc(SizedMixin, Bloc):
 
 
 def check_resource_exists(resource_id, field, **_kwargs):
+    if resource_id is None:
+        # Reported by `required`, as the field is.
+        return
     try:
         resource_id = uuid.UUID(str(resource_id))
     except ValueError:

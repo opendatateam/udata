@@ -24,6 +24,7 @@ from udata.api import api
 from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import License
+from udata.core.edito_blocs.models import ExploreBloc
 from udata.core.organization import constants as org_constants
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
@@ -728,6 +729,22 @@ class ChecksOnCreationTest(PytestOnlyDBTestCase):
 
     def test_valid_value_is_accepted_on_creation(self) -> None:
         assert patch(FakeWithDefaultRejectingCheck(), {"kind": "a value"}).kind == "a value"
+
+    def test_absent_field_is_checked_on_creation(self) -> None:
+        """Leaving a field out of a creation writes its default all the same."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithDefaultRejectingCheck(), {})
+
+    def test_absent_required_field_is_left_to_the_validation(self) -> None:
+        """A check of a required value does not report its absence, `required` does."""
+        bloc = patch(ExploreBloc(), {})
+        with pytest.raises(mongoengine.ValidationError) as error:
+            bloc.validate()
+        assert "resource_id" in error.value.errors
+
+    def test_absent_field_is_not_checked_on_update(self) -> None:
+        stored = FakeWithRename.objects.create(label=FORBIDDEN_VALUE)
+        patch(FakeWithRename.objects.get(pk=stored.pk), {})
 
     def test_unchanged_value_is_not_rechecked_on_update(self) -> None:
         """A check that rejects the value already stored (uniqueness, immutability)
