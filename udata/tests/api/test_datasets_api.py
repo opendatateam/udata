@@ -1643,6 +1643,20 @@ class DatasetAPITest(APITestCase):
         assert "description" in response.json["errors"]
         assert Dataset.objects.count() == 0
 
+    def test_update_temporal_coverage_with_an_unreadable_date_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for coverage in (
+            {"start": "2024-01-01", "end": "abc"},
+            {"start": "2024-01-01", "end": 5},
+            {"start": "2024-01-01", "end": "2024-13-45"},
+        ):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"temporal_coverage": coverage}
+            )
+            self.assert400(response)
+            assert "temporal_coverage" in response.json["errors"]
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

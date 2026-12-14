@@ -68,7 +68,9 @@ class DateRange(EmbeddedDocument):
         return {"start": self.start, "end": self.end}
 
     def clean(self):
-        if self.start and self.end and self.start > self.end:
+        # `clean()` runs before the fields are validated: an unparsable date is still the
+        # value sent, which validation reports.
+        if isinstance(self.start, date) and isinstance(self.end, date) and self.start > self.end:
             self.start, self.end = self.end, self.start
 
 
