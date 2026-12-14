@@ -974,6 +974,8 @@ class Dataset(
     schema = field(
         EmbeddedDocumentField(Schema),
         allow_null=True,
+        # Written by harvesting only, as the dataset form had no schema field.
+        readonly=True,
         description="Reference to the associated schema",
     )
 

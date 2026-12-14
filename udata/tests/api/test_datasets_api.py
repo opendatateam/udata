@@ -1707,6 +1707,18 @@ class DatasetAPITest(APITestCase):
         assert dataset.frequency == UpdateFrequency.ANNUAL
 
 
+    def test_update_ignores_the_dataset_schema(self):
+        """Only harvesting writes the schema of a dataset: unlike a resource one, it is not
+        checked against the catalog."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, schema=Schema(name="harvested"))
+        for schema in ({"name": "made-up"}, {}, None):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"schema": schema})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.schema.name == "harvested"
+
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()
