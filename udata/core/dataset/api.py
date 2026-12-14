@@ -594,12 +594,14 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
     for key in ("schema", "checksum"):
         if data.get(key) == {}:
             data = {**data, key: None}
-    # Like the resource forms, a checksum sent without its type keeps the stored one, or
-    # is a sha1. A `null` type stays refused.
-    if isinstance(data.get("checksum"), dict) and "type" not in data["checksum"]:
-        stored_type = resource.checksum.type if resource.checksum else None
-        checksum_type = stored_type or DEFAULT_CHECKSUM_TYPE
-        data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
+    # Like the resource forms, a new checksum sent without its type is a sha1 (a stored one
+    # keeps its type, see `Resource.checksum`). A `null` type stays refused.
+    if (
+        isinstance(data.get("checksum"), dict)
+        and "type" not in data["checksum"]
+        and not resource.checksum
+    ):
+        data = {**data, "checksum": {**data["checksum"], "type": DEFAULT_CHECKSUM_TYPE}}
     # A null `extras` clears the extras the client may write, not the reserved ones.
     if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
         payload = data["extras"] or {}

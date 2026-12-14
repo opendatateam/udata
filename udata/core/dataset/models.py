@@ -532,6 +532,8 @@ class ResourceMixin:
     checksum = field(
         EmbeddedDocumentField(Checksum),
         allow_null=True,
+        # A checksum sent without its type keeps the stored one, as the resource forms did.
+        partial=True,
         description="A checksum to validate file validity",
     )
     format = field(FormatField(), description="The resource format")
