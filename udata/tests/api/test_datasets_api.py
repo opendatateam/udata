@@ -1544,18 +1544,31 @@ class DatasetAPITest(APITestCase):
         self.assert400(response)
         assert "temporal_coverage" in response.json["errors"]
 
-    def test_create_as_organization_drops_the_owner(self):
-        """Clients send the owner along with the organization: the organization publishes."""
+    def test_create_as_organization(self):
         user = self.login()
         org = OrganizationFactory(members=[Member(user=user, role="admin")])
         data = DatasetFactory.as_dict()
         data["organization"] = str(org.id)
-        data["owner"] = str(user.id)
         response = self.post(url_for("api.datasets"), data)
         self.assert201(response)
         dataset = Dataset.objects.get(id=response.json["id"])
         assert dataset.organization == org
         assert dataset.owner is None
+
+    def test_owner_and_organization_sent_together_are_rejected(self):
+        """As for the other owned objects: a dataset belongs to one of them."""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        both = {"organization": str(org.id), "owner": str(user.id)}
+        response = self.post(url_for("api.datasets"), {**DatasetFactory.as_dict(), **both})
+        self.assert400(response)
+        assert Dataset.objects.count() == 0
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), both)
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.owner == user
+        assert dataset.organization is None
 
     def test_create_without_frequency_defaults_to_unknown(self):
         self.login()
@@ -1568,10 +1581,7 @@ class DatasetAPITest(APITestCase):
         user = self.login()
         org = OrganizationFactory(members=[Member(user=user, role="admin")])
         dataset = DatasetFactory(owner=user)
-        response = self.put(
-            url_for("api.dataset", dataset=dataset),
-            {"organization": str(org.id), "owner": str(user.id)},
-        )
+        response = self.put(url_for("api.dataset", dataset=dataset), {"organization": str(org.id)})
         self.assert200(response)
         dataset.reload()
         assert dataset.organization == org
@@ -1759,19 +1769,6 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         assert dataset.owner == admin
         assert dataset.organization is None
-
-    def test_update_owner_as_admin_with_its_organization_keeps_the_organization(self):
-        admin = self.login(AdminFactory())
-        org = OrganizationFactory()
-        dataset = DatasetFactory(organization=org)
-        response = self.put(
-            url_for("api.dataset", dataset=dataset),
-            {"organization": str(org.id), "owner": str(admin.id)},
-        )
-        self.assert200(response)
-        dataset.reload()
-        assert dataset.organization == org
-        assert dataset.owner is None
 
     def test_update_with_a_null_owner_keeps_it(self):
         user = self.login()

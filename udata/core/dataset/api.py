@@ -627,11 +627,6 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
         data = {key: value for key, value in data.items() if key != "owner"}
     if data.get("organization") == "":
         data = {key: value for key, value in data.items() if key != "organization"}
-    # Published by the organization sent, as the dataset form did: clients send the owner
-    # along with it, e.g. when moving their own dataset to it. Writing the owner as well
-    # would make `Owned.clean` drop the organization when it is sent unchanged.
-    if data.get("organization"):
-        data = {key: value for key, value in data.items() if key != "owner"}
     # The dataset form left the resources as they were for an empty list: cdata publishes a
     # new dataset by sending back its creation response, read before its files were uploaded.
     if "resources" not in data or data["resources"] == []:
