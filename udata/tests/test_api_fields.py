@@ -808,6 +808,21 @@ class PatchPartialEmbeddedTest(PytestOnlyDBTestCase):
         assert (part.first, part.second) == ("a", "b")
 
 
+@generate_fields()
+class FakeWithBoolean(EmbeddedDocument):
+    flag = field(BooleanField())
+
+
+class PatchBooleanTest(PytestOnlyDBTestCase):
+    def test_zero_and_one_are_read_as_booleans(self) -> None:
+        """Some clients serialize a boolean as an integer."""
+        assert patch(FakeWithBoolean(), {"flag": 1}).flag is True
+        assert patch(FakeWithBoolean(), {"flag": 0}).flag is False
+
+    def test_other_integers_are_left_to_the_validation(self) -> None:
+        assert patch(FakeWithBoolean(), {"flag": 2}).flag == 2
+
+
 class PatchBlankStringTest(PytestOnlyDBTestCase):
     def test_blank_string_is_stored_as_none(self) -> None:
         """A string field only made of whitespace holds no value, so `required=True`

@@ -1095,6 +1095,13 @@ def patch(obj: _T, request) -> _T:
                 and not value.strip()
             ):
                 value = None
+            # Some clients serialize a boolean as an integer.
+            if (
+                isinstance(model_attribute, mongo_fields.BooleanField)
+                and type(value) is int
+                and value in (0, 1)
+            ):
+                value = bool(value)
             # MongoEngine only checks the type at validation, after `clean()` and the
             # pre-save signals read the value (e.g. a slug built from a number), as a 500.
             if (
