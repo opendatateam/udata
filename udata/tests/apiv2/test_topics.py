@@ -585,6 +585,31 @@ class TopicAPITest(APITestCase):
         self.assertEqual(topic.description, "new description")
         self.assertGreater(topic.last_modified, topic.created_at)
 
+    def test_topic_api_update_spatial_with_an_invalid_geom_is_rejected(self):
+        """A ring of three positions is no polygon."""
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        response = self.put(
+            url_for("apiv2.topic", topic=topic),
+            {
+                "spatial": {
+                    "geom": {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 1], [0, 0]]]]}
+                }
+            },
+        )
+        self.assert400(response)
+        assert "Invalid geometry" in response.json["errors"]["spatial"]["geom"]
+        topic.reload()
+        assert topic.spatial is None
+
+    def test_topic_api_update_spatial_with_no_geometry_is_rejected(self):
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        for geom in ({"coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 0]]]]}, {"type": "Foo"}):
+            response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"geom": geom}})
+            self.assert400(response)
+            assert "Invalid geometry" in response.json["errors"]["spatial"]["geom"]
+
     def test_topic_api_update_spatial_keeps_the_keys_it_leaves_out(self):
         owner = self.login()
         topic = TopicFactory(owner=owner, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
