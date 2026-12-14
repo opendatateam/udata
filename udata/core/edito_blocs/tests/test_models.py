@@ -19,6 +19,9 @@ class CheckResourceExistsTest(PytestOnlyDBTestCase):
         with pytest.raises(FieldValidationError, match="Unknown resource"):
             check_resource_exists(str(uuid4()), field="resource_id")
 
+    def test_missing_resource_is_left_to_required(self):
+        check_resource_exists(None, field="resource_id")
+
     def test_invalid_uuid(self):
         with pytest.raises(FieldValidationError, match="not a valid UUID"):
             check_resource_exists("not-a-uuid", field="resource_id")
