@@ -365,6 +365,26 @@ def spatial_geom_invalid_polygon(resource_data):
 
 
 @pytest.fixture
+def spatial_geom_three_dimensional(resource_data):
+    return with_spatial_extra(
+        resource_data,
+        json.dumps(
+            {"type": "Polygon", "coordinates": [[[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 0, 1]]]}
+        ),
+    )
+
+
+@pytest.fixture
+def spatial_geom_without_coordinates(resource_data):
+    return with_spatial_extra(resource_data, json.dumps({"type": "MultiPolygon"}))
+
+
+@pytest.fixture
+def spatial_geom_not_an_object(resource_data):
+    return with_spatial_extra(resource_data, [1, 2])
+
+
+@pytest.fixture
 def skipped_no_resources():
     return {
         "name": faker.unique_string(),
@@ -544,6 +564,9 @@ class CkanBackendTest(PytestOnlyDBTestCase):
             "spatial_geom_without_type",
             "spatial_geom_unparsable",
             "spatial_geom_invalid_polygon",
+            "spatial_geom_three_dimensional",
+            "spatial_geom_without_coordinates",
+            "spatial_geom_not_an_object",
         ],
     )
     def test_geospatial_geom_unusable_is_dropped(self, request, fixture):
@@ -555,7 +578,7 @@ class CkanBackendTest(PytestOnlyDBTestCase):
         assert item.status == "done", item.errors
         dataset = dataset_for(result)
         assert dataset is not None
-        assert dataset.spatial is None or dataset.spatial.geom is None
+        assert dataset.spatial is None
 
     @pytest.mark.ckan_data("skipped_no_resources")
     def test_skip_no_resources(self, source, result):

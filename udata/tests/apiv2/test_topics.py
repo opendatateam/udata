@@ -601,6 +601,14 @@ class TopicAPITest(APITestCase):
         topic.reload()
         assert topic.spatial is None
 
+    def test_topic_api_update_spatial_with_no_geometry_is_rejected(self):
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        for geom in ({"coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 0]]]]}, {"type": "Foo"}):
+            response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"geom": geom}})
+            self.assert400(response)
+            assert "Invalid geometry" in str(response.json["errors"])
+
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""
         owner = UserFactory()

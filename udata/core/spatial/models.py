@@ -212,12 +212,10 @@ class SpatialCoverage(EmbeddedDocument):
             try:
                 geometry = geojson.loads(geojson.dumps(self.geom))
             except (ValueError, TypeError) as err:
-                raise ValidationError(
-                    f"Invalid GeoJSON data `{self.geom}`: {err}.", field_name="geom"
-                )
-            # Well-formed JSON can still be no geometry, e.g. a ring of three positions,
-            # which the map, the bounding box and the zones detection cannot read.
+                raise ValidationError(f"Invalid GeoJSON data: {err}.", field_name="geom")
+            # `geojson` returns the raw object for an unknown or missing `type`.
+            if not isinstance(geometry, geojson.geometry.Geometry):
+                raise ValidationError("Invalid geometry: no GeoJSON geometry type.")
+            # The GeoJSON rules (RFC 7946), e.g. a closed ring of at least four positions.
             if not geometry.is_valid:
-                raise ValidationError(
-                    f"Invalid geometry `{self.geom}`: {geometry.errors()}.", field_name="geom"
-                )
+                raise ValidationError(f"Invalid geometry: {', '.join(geometry.errors())}.")

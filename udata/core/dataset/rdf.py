@@ -651,7 +651,7 @@ def spatial_from_rdf(resource: RdfResource) -> SpatialCoverage | None:
     )
 
     try:
-        spatial_coverage.clean()
+        spatial_coverage.validate()
         return spatial_coverage
     except ValidationError as e:
         log.warning(f"Cannot save the spatial coverage {polygons} (error was {e})")

@@ -1610,11 +1610,19 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
             geom={"type": "MultiPolygon", "coordinates": [[coords]]}
         )
 
-    def test_parse_spatial_geometry_invalid_is_dropped(self):
-        """A ring of three positions is no polygon: the dataset is harvested without it."""
+    @pytest.mark.parametrize(
+        "coords",
+        [
+            # A ring of three positions is no polygon.
+            [[0.0, 0.0], [1.0, 1.0], [0.0, 0.0]],
+            # A stored geometry is two-dimensional.
+            [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
+        ],
+    )
+    def test_parse_spatial_geometry_invalid_is_dropped(self, coords):
+        """The dataset is harvested without its unusable geometry."""
         g = Graph()
         dataset = URIRef("http://example.org/dataset")
-        coords = [[0.0, 0.0], [1.0, 1.0], [0.0, 0.0]]
         spatial = BNode()
         g.add((spatial, RDF.type, DCT.Location))
         g.add(

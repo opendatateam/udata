@@ -63,19 +63,26 @@ def spatial_geometry(value: str | dict) -> dict | None:
     """
     try:
         geometry = value if isinstance(value, dict) else json.loads(value)
-    except ValueError as e:
-        log.warning(f"Invalid JSON in spatial GeoJSON {value} {e}")
+    except (ValueError, TypeError) as e:
+        log.warning(f"Invalid JSON in spatial GeoJSON: {e}")
         return None
     geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
     if geometry_type == "Polygon":
-        return {"type": "MultiPolygon", "coordinates": [geometry.get("coordinates")]}
-    if geometry_type == "MultiPolygon":
-        return {"type": "MultiPolygon", "coordinates": geometry.get("coordinates")}
-    log.warning(
-        f"Unsupported spatial geometry {geometry_type} in {geometry} "
-        "(supported types are `Polygon` and `MultiPolygon`)"
-    )
-    return None
+        multipolygon = {"type": "MultiPolygon", "coordinates": [geometry.get("coordinates")]}
+    elif geometry_type == "MultiPolygon":
+        multipolygon = {"type": "MultiPolygon", "coordinates": geometry.get("coordinates")}
+    else:
+        log.warning(
+            f"Unsupported spatial geometry type {geometry_type} "
+            "(supported types are `Polygon` and `MultiPolygon`)"
+        )
+        return None
+    try:
+        SpatialCoverage(geom=multipolygon).validate()
+    except ValidationError as e:
+        log.warning(f"Unusable spatial geometry: {e}")
+        return None
+    return multipolygon
 
 
 class CkanBackend(BaseBackend):
@@ -222,7 +229,7 @@ class CkanBackend(BaseBackend):
                 # Skip empty extras
                 continue
             elif key == "spatial":
-                # GeoJSON representation (Polygon or Point)
+                # GeoJSON representation (Polygon or MultiPolygon)
                 spatial_geom = spatial_geometry(value)
             elif key == "spatial-text":
                 # Textual representation of the extent / location
@@ -270,12 +277,6 @@ class CkanBackend(BaseBackend):
 
         if spatial_geom:
             dataset.spatial.geom = spatial_geom
-            try:
-                dataset.spatial.clean()
-            except ValidationError as e:
-                # As the DCAT harvester does: the dataset is harvested without the geometry.
-                log.warning(f"Cannot save the spatial geometry {spatial_geom} (error was {e})")
-                dataset.spatial = SpatialCoverage(zones=[spatial_zone]) if spatial_zone else None
 
         if temporal_start and temporal_end:
             dataset.temporal_coverage = DateRange(
