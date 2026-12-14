@@ -389,6 +389,19 @@ class DatasetsSpatialAPITest(APITestCase):
         self.assert400(response)
         self.assertEqual(Dataset.objects.count(), 0)
 
+    def test_cannot_create_an_invalid_geom(self):
+        """A ring of three positions is no polygon."""
+        data = DatasetFactory.as_dict()
+        data["spatial"] = {
+            "geom": {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 1], [0, 0]]]]}
+        }
+        self.login()
+
+        response = self.post(url_for("api.datasets"), data)
+        self.assert400(response)
+        self.assertIn("spatial", response.json["errors"])
+        self.assertEqual(Dataset.objects.count(), 0)
+
 
 SPATIAL_ENDPOINTS = [
     ("api.dataset", "dataset", DatasetFactory),
