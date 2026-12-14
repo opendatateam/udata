@@ -755,6 +755,52 @@ class CrossFieldCheckTest(PytestOnlyDBTestCase):
                 patch(FakeWithCrossFieldCheck(), payload)
 
 
+@generate_fields()
+class FakePart(EmbeddedDocument):
+    first = field(StringField())
+    second = field(StringField())
+    status = field(StringField(choices=["valid"]))
+
+
+@generate_fields()
+class FakeWithPartialEmbedded(EmbeddedDocument):
+    partial = field(EmbeddedDocumentField(FakePart), partial=True)
+    whole = field(EmbeddedDocumentField(FakePart))
+
+
+class PatchPartialEmbeddedTest(PytestOnlyDBTestCase):
+    def stored(self) -> FakeWithPartialEmbedded:
+        return FakeWithPartialEmbedded(
+            partial=FakePart(first="a", second="b"), whole=FakePart(first="a", second="b")
+        )
+
+    def test_partial_embedded_keeps_the_keys_left_out(self) -> None:
+        obj = patch(self.stored(), {"partial": {"first": "c"}, "whole": {"first": "c"}})
+        assert (obj.partial.first, obj.partial.second) == ("c", "b")
+        assert (obj.whole.first, obj.whole.second) == ("c", None)
+
+    def test_empty_object_leaves_a_partial_embedded_as_it_is(self) -> None:
+        obj = patch(self.stored(), {"partial": {}})
+        assert (obj.partial.first, obj.partial.second) == ("a", "b")
+
+    def test_null_removes_a_partial_embedded(self) -> None:
+        assert patch(self.stored(), {"partial": None}).partial is None
+
+    def test_empty_object_leaves_a_missing_partial_embedded_missing(self) -> None:
+        assert patch(FakeWithPartialEmbedded(), {"partial": {}}).partial is None
+
+    def test_partial_embedded_without_stored_value_is_created(self) -> None:
+        obj = patch(FakeWithPartialEmbedded(), {"partial": {"first": "c"}})
+        assert (obj.partial.first, obj.partial.second) == ("c", None)
+
+    def test_stored_embedded_is_not_changed_when_the_patch_fails(self) -> None:
+        stored = self.stored()
+        part = stored.partial
+        with pytest.raises(FieldValidationError):
+            patch(stored, {"partial": {"first": "c", "status": "invalid"}})
+        assert (part.first, part.second) == ("a", "b")
+
+
 class PatchBlankStringTest(PytestOnlyDBTestCase):
     def test_blank_string_is_stored_as_none(self) -> None:
         """A string field only made of whitespace holds no value, so `required=True`
