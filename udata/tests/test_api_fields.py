@@ -819,8 +819,13 @@ class PatchBooleanTest(PytestOnlyDBTestCase):
         assert patch(FakeWithBoolean(), {"flag": 1}).flag is True
         assert patch(FakeWithBoolean(), {"flag": 0}).flag is False
 
-    def test_other_integers_are_left_to_the_validation(self) -> None:
-        assert patch(FakeWithBoolean(), {"flag": 2}).flag == 2
+    def test_true_and_false_strings_are_read_as_booleans(self) -> None:
+        for value, expected in (("true", True), ("false", False), ("True", True), ("FALSE", False)):
+            assert patch(FakeWithBoolean(), {"flag": value}).flag is expected
+
+    def test_other_integers_and_strings_are_left_to_the_validation(self) -> None:
+        for value in (2, "1", "0", "", "yes"):
+            assert patch(FakeWithBoolean(), {"flag": value}).flag == value
 
 
 class PatchBlankStringTest(PytestOnlyDBTestCase):

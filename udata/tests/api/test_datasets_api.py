@@ -1656,14 +1656,17 @@ class DatasetAPITest(APITestCase):
         assert dataset.spatial is None
 
     def test_update_private_from_a_string(self):
-        """The dataset form read a string as WTForms does: only `"false"` and `""` are false."""
         user = self.login()
         dataset = DatasetFactory(owner=user)
-        for value, expected in (("true", True), ("false", False), ("1", True), ("", False)):
+        for value, expected in (("true", True), ("false", False)):
             response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
             self.assert200(response)
             dataset.reload()
             assert dataset.private is expected
+        for value in ("1", ""):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
+            self.assert400(response)
+            assert "private" in response.json["errors"]
 
     def test_update_spatial_keeps_the_geometry_it_leaves_out(self):
         """cdata sends the zones and the granularity, never the geometry harvesting writes."""
