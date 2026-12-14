@@ -1660,6 +1660,41 @@ class DatasetAPITest(APITestCase):
             assert dataset.spatial.zones == [zone]
             assert dataset.spatial.granularity == region.id
 
+    def test_update_spatial_with_an_empty_object_keeps_no_coverage(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"spatial": {}})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial is None
+
+    def test_update_spatial_zones_on_a_stored_geometry_is_rejected(self):
+        """The geometry left out is kept, and a coverage cannot have both."""
+        user = self.login()
+        region = GeoLevelFactory(id="fr:region")
+        zone = GeoZoneFactory(id="fr:region:93", level=region.id, code="93")
+        dataset = DatasetFactory(owner=user, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": [zone.id]}}
+        )
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.spatial.geom == SAMPLE_GEOM
+
+    def test_update_nested_resource_checksum_without_type_keeps_the_stored_type(self):
+        user = self.login()
+        resource = ResourceFactory(filetype="remote", checksum=Checksum(type="md5", value="0" * 32))
+        dataset = DatasetFactory(owner=user, resources=[resource])
+        item = {"id": str(resource.id), "title": resource.title, "url": resource.url}
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"resources": [{**item, "filetype": "remote", "checksum": {"value": "1" * 32}}]},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.resources[0].checksum.type == "md5"
+        assert dataset.resources[0].checksum.value == "1" * 32
+
     def test_create_without_description_is_rejected(self):
         self.login()
         response = self.post(url_for("api.datasets"), {"title": "Title"})

@@ -593,6 +593,8 @@ class ResourceMixin:
     checksum = field(
         EmbeddedDocumentField(Checksum),
         allow_null=True,
+        # A checksum sent without its type keeps the stored one, as the resource forms did.
+        partial=True,
         description="A checksum to validate file validity",
     )
     format = field(FormatField(), description="The resource format")
@@ -968,6 +970,8 @@ class Dataset(
     spatial = field(
         EmbeddedDocumentField(SpatialCoverage),
         allow_null=True,
+        # Clients send the zones and the granularity, never the geometry harvesting writes.
+        partial=True,
         # On the dataset only, as the dataset form did: topics never checked it.
         checks=[check_granularity],
         description="The spatial coverage",

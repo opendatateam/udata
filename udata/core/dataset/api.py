@@ -344,7 +344,7 @@ class DatasetListAPI(API):
     def post(self):
         """Create a new dataset"""
         dataset = Dataset()
-        patch_dataset(dataset, api.json_payload())
+        patch(dataset, dataset_input(dataset, api.json_payload()))
         if not dataset.organization:
             dataset.owner = dataset.owner or current_user._get_current_object()
         # The dataset form defaulted to it, and the search index and the exports tell it
@@ -447,7 +447,7 @@ class DatasetAPI(API):
             api.abort(410, "Dataset has been deleted")
         dataset.permissions["edit"].test()
         dataset.last_modified_internal = datetime.now(UTC)
-        patch_dataset(dataset, api.json_payload())
+        patch(dataset, dataset_input(dataset, api.json_payload()))
         dataset.save()
         return dataset
 
@@ -596,25 +596,15 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
     for key in ("schema", "checksum"):
         if data.get(key) == {}:
             data = {**data, key: None}
-    # Like the resource forms, a checksum sent without its type keeps the stored one, or
-    # is a sha1. A `null` type stays refused.
-    if isinstance(data.get("checksum"), dict) and "type" not in data["checksum"]:
-        stored_type = resource.checksum.type if resource.checksum else None
-        checksum_type = stored_type or DEFAULT_CHECKSUM_TYPE
-        data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
+    # Like the resource forms, a new checksum sent without its type is a sha1 (a stored one
+    # keeps its type, see `Resource.checksum`). A `null` type stays refused.
+    if (
+        isinstance(data.get("checksum"), dict)
+        and "type" not in data["checksum"]
+        and not resource.checksum
+    ):
+        data = {**data, "checksum": {**data["checksum"], "type": DEFAULT_CHECKSUM_TYPE}}
     return extras_input(resource, data)
-
-
-def patch_dataset(dataset: Dataset, data: dict) -> None:
-    stored_spatial = dataset.spatial
-    patch(dataset, dataset_input(dataset, data))
-    # The dataset form completed the stored spatial coverage: the keys a client leaves out
-    # keep their value, like the geometry that cdata never sends.
-    sent_spatial = data.get("spatial")
-    if stored_spatial and dataset.spatial and isinstance(sent_spatial, dict):
-        for key in stored_spatial._fields:
-            if key not in sent_spatial:
-                setattr(dataset.spatial, key, getattr(stored_spatial, key))
 
 
 def dataset_input(dataset: Dataset, data: dict) -> dict:
@@ -628,9 +618,6 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # schema and the checksum (see `resource_input`).
     if data.get("temporal_coverage") == {}:
         data = {**data, "temporal_coverage": None}
-    # The spatial coverage is completed instead (see `patch_dataset`): `{}` changes nothing.
-    if data.get("spatial") == {}:
-        data = {key: value for key, value in data.items() if key != "spatial"}
     # The dataset form ignored a null or empty owner, and an empty organization: clients send
     # the owner they read, `null` on an organization dataset. A null organization still
     # moves the dataset out of its organization.

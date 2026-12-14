@@ -25,6 +25,7 @@ Generated attributes on decorated classes:
 For field-specific metadata, see the `field()` function documentation.
 """
 
+import copy
 import functools
 import typing
 from collections.abc import Callable, Iterable
@@ -878,6 +879,7 @@ class _FieldKwargs(TypedDict, total=False):
     allow_null: bool | None
     full_object: Literal[True] | restx_fields.Raw | None
     visible_if: Callable[[Any], bool] | None
+    partial: bool | None
 
 
 @overload
@@ -935,6 +937,7 @@ def field(
     allow_null: bool | None = None,
     full_object: Literal[True] | restx_fields.Raw | None = None,
     visible_if: Callable[[Any], bool] | None = None,
+    partial: bool | None = None,
     **kwargs: Any,  # Accept any additional parameters, forward to flask rest x constructor.
 ):
     """Universal field decorator/wrapper for API field metadata.
@@ -990,6 +993,11 @@ def field(
         visible_if: Predicate on the serialized object, e.g. "the reader is a sysadmin or
             the owner": the field reads `None` when it does not hold. A getter is not even
             called then. Not supported with `full_object`.
+        partial: On an `EmbeddedDocumentField`, a written value completes the stored
+            document instead of replacing it: the keys it leaves out keep their value, and
+            `{}` changes nothing. For a document whose keys stand alone (a spatial coverage,
+            whose geometry clients never send), not for one whose keys go together (a
+            schema name and its version).
         **kwargs: Any additional parameters not explicitly defined
 
     Returns:
@@ -1037,17 +1045,21 @@ def _patch_embedded(
     document_class=None,
     generic_key: str | None = None,
     allowed_classes: Iterable = (),
+    stored=None,
 ):
-    """Patch a new embedded document from a field value, `field` naming the value in errors.
+    """Patch an embedded document from a field value, `field` naming the value in errors.
 
-    A generic embedded document gets its class from `value[generic_key]`, which must be
-    one of `allowed_classes`, instead of `document_class`.
+    A new document, or a copy of the `stored` one when the value completes it: the keys
+    the value leaves out keep their stored value. A generic embedded document gets its
+    class from `value[generic_key]`, which must be one of `allowed_classes`, instead of
+    `document_class`.
     """
     if not isinstance(value, dict):
         raise FieldValidationError(message=gettext("Expected an object"), field=field)
     if generic_key is not None:
         document_class = resolve_generic_class(value, generic_key, allowed_classes, field)
-    return patch(document_class(), value)
+    # A copy, so that a value refused by its checks leaves the stored document as it was.
+    return patch(copy.deepcopy(stored) if stored is not None else document_class(), value)
 
 
 def _expect_list(value, field: str) -> list:
@@ -1171,7 +1183,14 @@ def patch(obj: _T, request) -> _T:
             ):
                 # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
                 # refused here instead of reaching the checks as is.
-                value = _patch_embedded(value, key, model_attribute.document_type().__class__)
+                stored = getattr(obj, key) if info.get("partial") else None
+                if info.get("partial") and value == {}:
+                    # Completes nothing: a missing document stays missing.
+                    value = stored
+                else:
+                    value = _patch_embedded(
+                        value, key, model_attribute.document_type().__class__, stored=stored
+                    )
             elif value and isinstance(
                 model_attribute,
                 mongoengine.fields.EmbeddedDocumentListField,
