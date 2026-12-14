@@ -1711,6 +1711,20 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         assert dataset.owner == user
 
+    def test_update_with_an_empty_owner_or_organization_keeps_them(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        for owner, organization, data in (
+            (user, None, {"owner": ""}),
+            (None, org, {"organization": ""}),
+        ):
+            dataset = DatasetFactory(owner=owner, organization=organization)
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.owner == owner
+            assert dataset.organization == organization
+
     def test_update_private_from_an_integer(self):
         user = self.login()
         dataset = DatasetFactory(owner=user)
