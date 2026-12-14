@@ -39,12 +39,16 @@ from udata import uris
 from udata.core.contact_point.models import ContactPoint
 from udata.core.organization.models import Organization
 from udata.core.owned import ownership_filter
+from udata.core.themes import INSPIRE_SCHEME_URIS, INSPIRE_THEME_NAMESPACE, is_known_scheme
+from udata.core.themes import scheme_label as vocab_scheme_label
+from udata.core.themes import theme as vocab_theme
 from udata.core.user.models import User
 from udata.frontend.markdown import parse_html
 from udata.harvest.filters import normalize_tag
 from udata.http import ssrf_policy, ssrf_session
 from udata.models import Schema
 from udata.mongo.errors import FieldValidationError
+from udata.mongo.theme_list_field import Theme
 from udata.ssrf import BlockedAddressError
 from udata.tags import slug as slugify_tag
 from udata.utils import uniquify
@@ -190,12 +194,6 @@ EU_HVD_CATEGORIES = {
 }
 HVD_LEGISLATION = "http://data.europa.eu/eli/reg_impl/2023/138/oj"
 TAG_TO_EU_HVD_CATEGORIES = {slugify_tag(EU_HVD_CATEGORIES[uri]): uri for uri in EU_HVD_CATEGORIES}
-
-INSPIRE_GEMET_THEME_NAMESPACE = "http://inspire.ec.europa.eu/theme"
-INSPIRE_GEMET_SCHEME_URIS = [
-    INSPIRE_GEMET_THEME_NAMESPACE,
-    "http://www.eionet.europa.eu/gemet/inspire_themes",
-]
 
 AGENT_ROLE_TO_RDF_PREDICATE = {
     "contact": DCAT.contactPoint,
@@ -396,15 +394,26 @@ def url_from_rdf(rdf, prop):
     return serialize_value(value)
 
 
-def theme_labels_from_rdf(rdf):
+def keywords_from_rdf(rdf):
+    """Extract `dcat:keyword` values and theme-derived tags as normalized tags.
+
+    In addition to `dcat:keyword` literals, DCAT theme labels are kept as tags
+    for continuity with the tag-based HVD/INSPIRE flows (badges, search, export):
+    - the `hvd` tag and the HVD category label when the theme is a known HVD
+      category and HVD support is enabled;
+    - the `inspire` tag for INSPIRE-scheme themes when INSPIRE support is
+      enabled;
+    - the theme `skos:prefLabel` (or the literal value) as a label tag.
+    The structured themes field is populated separately by `themes_from_rdf`.
     """
-    Get theme labels to use as keywords.
-    Map HVD keywords from known URIs resources if HVD support is activated.
-    Map INSPIRE keyword from known themes if INSPIRE support is activated.
-    - An INSPIRE dataset is a dataset with a theme INSPIRE encoded with gmd:descriptiveKeywords/gmd:MD_Keywords.
-      In DCAT, it is shown as a DCAT.theme with a SKOS.inScheme pointing to to the INSPIRE thesaurus.
-      We filter on this thesaurus based on its name (expecting "GEMET - INSPIRE themes, version 1.0") or its uri.
-    """
+    tags = []
+    for tag in rdf.objects(DCAT.keyword):
+        if isinstance(tag, RdfResource):
+            # dcat:keyword should be Literal, not a Resource/URIRef
+            log.warning(f"Ignoring dcat:keyword with URI value: {tag.identifier}")
+            continue
+        if normalized := normalize_tag(tag.toPython()):
+            tags.append(normalized)
     for theme in rdf.objects(DCAT.theme):
         if isinstance(theme, RdfResource):
             label = rdf_value(theme, SKOS.prefLabel)
@@ -412,11 +421,11 @@ def theme_labels_from_rdf(rdf):
             if current_app.config["HVD_SUPPORT"] and uri in EU_HVD_CATEGORIES:
                 # Map label from EU HVD categories
                 label = EU_HVD_CATEGORIES[uri]
-                # Additionnally yield hvd keyword
-                yield "hvd"
+                # Additionally yield hvd keyword
+                tags.append("hvd")
             if current_app.config["INSPIRE_SUPPORT"]:
-                if uri.startswith(INSPIRE_GEMET_THEME_NAMESPACE):
-                    yield "inspire"
+                if uri.startswith(INSPIRE_THEME_NAMESPACE):
+                    tags.append("inspire")
                 else:
                     # Check if the theme belongs to the GEMET INSPIRE scheme
                     if scheme := theme.value(SKOS.inScheme):
@@ -429,24 +438,84 @@ def theme_labels_from_rdf(rdf):
                         if (
                             scheme_title
                             and scheme_title.lower() == "gemet - inspire themes, version 1.0"
-                        ) or scheme_uri in INSPIRE_GEMET_SCHEME_URIS:
-                            yield "inspire"
+                        ) or scheme_uri in INSPIRE_SCHEME_URIS:
+                            tags.append("inspire")
         else:
             label = theme.toPython()
         if label:
-            yield label
-
-
-def themes_from_rdf(rdf):
-    tags = []
-    for tag in rdf.objects(DCAT.keyword):
-        if isinstance(tag, RdfResource):
-            # dcat:keyword should be Literal, not a Resource/URIRef
-            log.warning(f"Ignoring dcat:keyword with URI value: {tag.identifier}")
-            continue
-        tags.append(tag.toPython())
-    tags += theme_labels_from_rdf(rdf)
+            tags.append(label)
     return sorted({normalize_tag(tag) for tag in tags if normalize_tag(tag)})
+
+
+def theme_from_rdf(obj: RdfResource) -> dict | None:
+    """Build a `{uri, label, scheme: {uri, label}}` theme from a `dcat:theme` concept node."""
+    if isinstance(obj.identifier, BNode):
+        return None
+    uri = obj.identifier.toPython()
+    label = rdf_value(obj, SKOS.prefLabel)
+    in_scheme = obj.value(SKOS.inScheme)
+    if isinstance(in_scheme, RdfResource) and not isinstance(in_scheme.identifier, BNode):
+        scheme_uri = in_scheme.identifier.toPython()
+    else:
+        scheme_uri = None
+    scheme_label_value = None
+    if scheme_uri and is_known_scheme(scheme_uri):
+        scheme_label_value = vocab_scheme_label(scheme_uri)
+    elif isinstance(in_scheme, RdfResource):
+        # A scheme may only carry a label (e.g. a blank node written out by
+        # `theme_to_rdf` when no scheme URI is known).
+        scheme_label_value = (
+            rdf_value(in_scheme, DCT.title)
+            or rdf_value(in_scheme, SKOS.prefLabel)
+            or rdf_value(in_scheme, RDFS.label)
+        )
+    if not uri:
+        return None
+    if enriched := vocab_theme(uri):
+        return enriched
+    return {
+        "uri": uri,
+        "label": label,
+        "scheme": (
+            {"uri": scheme_uri, "label": scheme_label_value}
+            if scheme_uri or scheme_label_value
+            else None
+        ),
+    }
+
+
+def themes_from_rdf(rdf) -> list[dict]:
+    """Extract structured themes from `dcat:theme` values."""
+    themes: dict[str, dict] = {}
+    for obj in rdf.objects(DCAT.theme):
+        if not isinstance(obj, RdfResource):
+            continue
+        if theme := theme_from_rdf(obj):
+            themes.setdefault(theme["uri"], theme)
+    return list(themes.values())
+
+
+def theme_to_rdf(theme: Theme, graph) -> RdfResource:
+    """Serialize a theme to a `dcat:theme` `skos:Concept` value."""
+    uri = theme.uri
+    label = theme.label
+    scheme = theme.scheme
+    scheme_uri = scheme.uri if scheme else None
+    scheme_label = scheme.label if scheme else None
+
+    node = graph.resource(uri)
+    node.set(RDF.type, SKOS.Concept)
+    if label:
+        node.set(SKOS.prefLabel, Literal(label))
+    if scheme_uri or scheme_label:
+        # The scheme may only carry a label (e.g. `{"scheme": {"label": ...}}`
+        # from the form API): emit it even when no scheme URI is available.
+        scheme_node = graph.resource(scheme_uri) if scheme_uri else graph.resource(BNode())
+        scheme_node.set(RDF.type, SKOS.ConceptScheme)
+        if scheme_label:
+            scheme_node.set(SKOS.prefLabel, Literal(scheme_label))
+        node.set(SKOS.inScheme, scheme_node)
+    return node
 
 
 def contact_point_name(agent_name: str | None, org_name: str | None) -> str | None:

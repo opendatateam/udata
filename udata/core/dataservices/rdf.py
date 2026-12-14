@@ -9,6 +9,7 @@ from udata.core.dataset.rdf import (
     dataset_to_graph_id,
     sanitize_html,
 )
+from udata.mongo.theme_list_field import Theme
 from udata.rdf import (
     CONTACT_POINT_ENTITY_TO_ROLE,
     DCAT,
@@ -20,11 +21,13 @@ from udata.rdf import (
     contact_points_from_rdf,
     contact_points_to_rdf,
     default_lang_value,
+    keywords_from_rdf,
     namespace_manager,
     rdf_value,
     record_id_from_rdf,
     remote_url_from_rdf,
     set_harvested_date,
+    theme_to_rdf,
     themes_from_rdf,
     url_from_rdf,
 )
@@ -128,7 +131,12 @@ def dataservice_from_rdf(
 
     dataservice.metadata_modified_at = dataservice.harvest.modified_at
 
-    dataservice.tags = themes_from_rdf(d)
+    dataservice.tags = keywords_from_rdf(d)
+
+    themes = [Theme(**theme) for theme in themes_from_rdf(d)]
+    # Keep manually-set themes when the remote record carries none.
+    if themes:
+        dataservice.themes = themes
 
     return dataservice
 
@@ -216,6 +224,9 @@ def dataservice_to_rdf(dataservice: Dataservice, graph=None):
         )
     for tag in hvd_category_tags:
         d.add(DCATAP.hvdCategory, URIRef(TAG_TO_EU_HVD_CATEGORIES[tag]))
+
+    for theme in dataservice.themes:
+        d.add(DCAT.theme, theme_to_rdf(theme, graph))
 
     # `dataset_to_graph_id(dataset)` URIRef may not exist in the current page
     # but should exists in the catalog somewhere. Maybe we should create a Node

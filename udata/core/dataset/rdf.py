@@ -27,6 +27,7 @@ from udata.core.dataset.models import HarvestResourceMetadata
 from udata.core.spatial.models import SpatialCoverage
 from udata.harvest.exceptions import HarvestSkipException
 from udata.mongo.datetime_fields import DateRange
+from udata.mongo.theme_list_field import Theme
 from udata.rdf import (
     ADMS,
     CONTACT_POINT_ENTITY_TO_ROLE,
@@ -54,6 +55,7 @@ from udata.rdf import (
     contact_points_from_rdf,
     contact_points_to_rdf,
     default_lang_value,
+    keywords_from_rdf,
     localname,
     namespace_manager,
     rdf_unique_values,
@@ -63,6 +65,7 @@ from udata.rdf import (
     sanitize_html,
     schema_from_rdf,
     set_harvested_date,
+    theme_to_rdf,
     themes_from_rdf,
     url_from_rdf,
     vocabulary_key,
@@ -458,6 +461,9 @@ def dataset_to_rdf(dataset: Dataset, graph: Graph | None = None) -> RdfResource:
         # Add HVD category if this dataset is tagged HVD
         if is_hvd and tag in TAG_TO_EU_HVD_CATEGORIES:
             d.add(DCATAP.hvdCategory, URIRef(TAG_TO_EU_HVD_CATEGORIES[tag]))
+
+    for theme in dataset.themes:
+        d.add(DCAT.theme, theme_to_rdf(theme, graph))
 
     for resource in dataset.resources:
         d.add(DCAT.distribution, resource_to_rdf(resource, dataset, graph, is_hvd))
@@ -1076,7 +1082,13 @@ def dataset_from_rdf(
     if acronym:
         dataset.acronym = acronym
 
-    dataset.tags = themes_from_rdf(d)
+    dataset.tags = keywords_from_rdf(d)
+
+    themes = [Theme(**theme) for theme in themes_from_rdf(d)]
+    # Keep manually-set themes when the remote record carries none as fallback
+    # while proper theme exposition is missing from harvested catalogs.
+    if themes:
+        dataset.themes = themes
 
     temporal_coverage = temporal_from_rdf(d.value(DCT.temporal))
     if temporal_coverage:
