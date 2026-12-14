@@ -1,3 +1,6 @@
+import pytest
+from flask import g
+from flask_principal import AnonymousIdentity
 from mongoengine import ValidationError, post_save
 from mongoengine.fields import BooleanField, ReferenceField, StringField
 
@@ -7,8 +10,10 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
+from udata.i18n import gettext as _
 from udata.models import Member
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.tests.api import APITestCase, DBTestCase
 
 
@@ -374,6 +379,30 @@ class VisibleByCurrentUserTest(APITestCase):
             name="private_owned_by_other_user"
         )
         self.assertEqual(len(result), 0)
+
+
+class OwnershipChecksTest(APITestCase):
+    """The routes let nobody reach these checks without a user: should one ever come without,
+    they refuse what they can't check rather than let it through."""
+
+    def setUp(self):
+        super().setUp()
+        g.identity = AnonymousIdentity()
+
+    def test_owner_check_refuses_without_user(self):
+        with pytest.raises(FieldValidationError) as error:
+            owned.check_owner_is_current_user(UserFactory())
+        assert error.value.field == "owner"
+
+    def test_owner_check_accepts_oneself(self):
+        user = self.login()
+        owned.check_owner_is_current_user(user)
+
+    def test_organization_check_refuses_without_user(self):
+        with pytest.raises(FieldValidationError) as error:
+            owned.check_organization_is_valid_for_current_user(OrganizationFactory())
+        assert error.value.field == "organization"
+        assert str(error.value) == _("Permission denied for this organization")
 
 
 class OwnableReadPermissionTest(APITestCase):

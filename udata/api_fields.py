@@ -995,9 +995,9 @@ def field(
             called then. Not supported with `full_object`.
         partial: On an `EmbeddedDocumentField`, a written value completes the stored
             document instead of replacing it: the keys it leaves out keep their value, and
-            `{}` changes nothing. For a document whose keys stand alone (a spatial coverage,
-            whose geometry clients never send), not for one whose keys go together (a
-            schema name and its version).
+            `{}` changes nothing. For a document whose keys stand alone (the zones and the
+            granularity of a spatial coverage), not for one whose keys go together (a
+            schema name and its version, a checksum type and its value).
         **kwargs: Any additional parameters not explicitly defined
 
     Returns:
@@ -1109,18 +1109,21 @@ def patch(obj: _T, request) -> _T:
                 and value is not None
                 and not isinstance(value, str)
             ):
-                raise FieldValidationError(message=gettext("Expected a string"), field=key)
+                raise FieldValidationError(message=gettext("Expected a string"), field=api_key)
 
             if hasattr(model_attribute, "from_input"):
                 value = model_attribute.from_input(value)
             elif isinstance(model_attribute, mongo_fields.EnumField):
-                # An invalid value would only fail at save(), as a 500: MongoEngine casts it
-                # while validating.
+                # Cast here, so that `clean()` and the checks read the enum and not the raw
+                # value: MongoEngine only casts it while validating.
                 if value is not None:
                     try:
                         value = model_attribute._enum_cls(value)
-                    except ValueError as e:
-                        raise FieldValidationError(message=str(e), field=key)
+                    except ValueError:
+                        valid_choices = ", ".join(e.value for e in model_attribute._enum_cls)
+                        raise FieldValidationError(
+                            message=f"Value must be one of: {valid_choices}", field=api_key
+                        )
             elif isinstance(model_attribute, mongoengine.fields.ListField) and isinstance(
                 model_attribute.field,
                 mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
@@ -1128,16 +1131,12 @@ def patch(obj: _T, request) -> _T:
                 # TODO `wrap_primary_key` do Mongo request, do a first pass to fetch all documents before calling it (to avoid multiple queries).
                 value = [
                     wrap_primary_key(key, model_attribute.field, id)
-                    for id in _expect_list(value or [], key)
+                    for id in ([] if value is None else _expect_list(value, key))
                 ]
             elif isinstance(
                 model_attribute, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
             ):
-                # A blank identifier unsets the reference, as for a string.
-                if isinstance(value, str) and not value.strip():
-                    value = None
-                else:
-                    value = wrap_primary_key(key, model_attribute, value)
+                value = wrap_primary_key(key, model_attribute, value)
             elif value and isinstance(
                 model_attribute,
                 (
@@ -1183,20 +1182,29 @@ def patch(obj: _T, request) -> _T:
                     generic_key=info.get("generic_key", DEFAULT_GENERIC_KEY),
                     allowed_classes=model_attribute.choices or [],
                 )
-            elif value is not None and isinstance(
-                model_attribute,
-                mongoengine.fields.EmbeddedDocumentField,
+            elif (
+                value is not None
+                and info.get("partial")
+                and isinstance(model_attribute, mongoengine.fields.EmbeddedDocumentField)
             ):
-                # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
-                # refused here instead of reaching the checks as is.
-                stored = getattr(obj, key) if info.get("partial") else None
-                if info.get("partial") and value == {}:
-                    # Completes nothing: a missing document stays missing.
-                    value = stored
-                else:
-                    value = _patch_embedded(
+                stored = getattr(obj, key)
+                # `{}` completes nothing: a missing document stays missing.
+                value = (
+                    stored
+                    if value == {}
+                    else _patch_embedded(
                         value, key, model_attribute.document_type().__class__, stored=stored
                     )
+                )
+            elif (
+                value is not None
+                and value != {}
+                and isinstance(model_attribute, mongoengine.fields.EmbeddedDocumentField)
+            ):
+                # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
+                # refused here instead of reaching the checks as is. `{}` stays refused by the
+                # validation, rather than becoming a document of defaults.
+                value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,
                 mongoengine.fields.EmbeddedDocumentListField,
@@ -1293,12 +1301,10 @@ def patch(obj: _T, request) -> _T:
 
             setattr(obj, key, value)
 
-    # Run the checks of the fields absent from the request too, on their default value, for
-    # a creation and for `always_run` checks. Leaving a field out must not be a way to
-    # escape them: a creation leaves the default, which is as much a value of the new
-    # object as one the caller sent, and some checks (like `required_if`) validate a
-    # cross-field constraint on the resulting object rather than the value being written
-    # (e.g. "page_id is required if body_type is blocs").
+    # Same rule for the fields absent from the request, on the value the object holds: the
+    # default, or what the server set before `patch()`, for a creation; the stored value for
+    # an `always_run` check (e.g. the backend of a stored harvest source, rejected once it is
+    # no longer enabled even when the update leaves it out).
     for key, _, info in get_fields(obj.__class__):
         api_key = info.get("rename") or key
         if api_key in data:

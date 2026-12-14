@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from enum import Enum
 
 import factory
 import mongoengine
@@ -12,6 +13,7 @@ from mongoengine.fields import (
     DateTimeField,
     DictField,
     EmbeddedDocumentField,
+    EnumField,
     FloatField,
     IntField,
     ListField,
@@ -22,6 +24,7 @@ from werkzeug.exceptions import BadRequest
 
 from udata.api import api
 from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
+from udata.core.dataset.factories import LicenseFactory
 from udata.core.dataset.models import Dataset, License
 from udata.core.organization import constants as org_constants
 from udata.core.organization.factories import OrganizationFactory
@@ -735,7 +738,7 @@ class ChecksOnCreationTest(PytestOnlyDBTestCase):
 
     def test_absent_field_is_not_checked_on_update(self) -> None:
         stored = FakeWithRename.objects.create(label=FORBIDDEN_VALUE)
-        patch(FakeWithRename.objects.get(pk=stored.pk), {})
+        assert patch(FakeWithRename.objects.get(pk=stored.pk), {}).label == FORBIDDEN_VALUE
 
     def test_unchanged_value_is_not_rechecked_on_update(self) -> None:
         """A check that rejects the value already stored (uniqueness, immutability)
@@ -763,10 +766,77 @@ class CrossFieldCheckTest(PytestOnlyDBTestCase):
                 patch(FakeWithCrossFieldCheck(), payload)
 
 
+class FakeKind(Enum):
+    FIRST = "first"
+    SECOND = "second"
+
+
+@generate_fields()
+class FakeWithTypedFields(EmbeddedDocument):
+    kind = field(EnumField(FakeKind))
+    name = field(StringField())
+    flag = field(BooleanField())
+    license = field(ReferenceField(License))
+    licenses = field(ListField(ReferenceField(License)))
+    embedded = field(EmbeddedDocumentField(FakeEmbedded))
+
+
+class PatchInputTypesTest(PytestOnlyDBTestCase):
+    """A value of the wrong type is refused by `patch()`, before `clean()` or a pre-save
+    signal reads it and fails as a 500."""
+
+    def test_enum_value_is_cast(self) -> None:
+        assert patch(FakeWithTypedFields(), {"kind": "first"}).kind is FakeKind.FIRST
+
+    def test_invalid_or_empty_enum_value_is_refused(self) -> None:
+        for value in ("unknown", ""):
+            with pytest.raises(FieldValidationError) as error:
+                patch(FakeWithTypedFields(), {"kind": value})
+            assert "first, second" in error.value.message
+
+    def test_non_string_value_for_a_string_field_is_refused(self) -> None:
+        for value in (123, ["x"], {"a": 1}):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"name": value})
+
+    def test_falsy_non_object_value_for_an_embedded_document_is_refused(self) -> None:
+        for value in ("", 0, []):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"embedded": value})
+
+    def test_empty_object_for_an_embedded_document_is_left_to_the_validation(self) -> None:
+        """As before `patch()` read the types: `{}` is not an empty document of defaults."""
+        obj = patch(FakeWithTypedFields(), {"embedded": {}})
+        with pytest.raises(mongoengine.ValidationError, match="Invalid embedded document"):
+            obj.validate()
+
+    def test_non_list_value_for_a_list_of_references_is_refused(self) -> None:
+        for value in ("an-id", "", 0, False, {}):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"licenses": value})
+
+    def test_null_list_of_references_is_empty(self) -> None:
+        assert patch(FakeWithTypedFields(), {"licenses": None}).licenses == []
+
+    def test_blank_reference_is_refused(self) -> None:
+        """`null` removes a reference, `""` names none."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithTypedFields(license=LicenseFactory()), {"license": ""})
+
+    def test_zero_one_true_and_false_are_read_as_booleans(self) -> None:
+        for value, expected in ((1, True), (0, False), ("true", True), ("FALSE", False)):
+            assert patch(FakeWithTypedFields(), {"flag": value}).flag is expected
+
+    def test_other_boolean_values_are_left_to_the_validation(self) -> None:
+        for value in (2, "1", "", "yes"):
+            assert patch(FakeWithTypedFields(), {"flag": value}).flag == value
+
+
 @generate_fields()
 class FakePart(EmbeddedDocument):
     first = field(StringField())
     second = field(StringField())
+    status = field(StringField(choices=["valid"]))
 
 
 @generate_fields()
@@ -804,28 +874,8 @@ class PatchPartialEmbeddedTest(PytestOnlyDBTestCase):
         stored = self.stored()
         part = stored.partial
         with pytest.raises(FieldValidationError):
-            patch(stored, {"partial": {"first": 1}})
+            patch(stored, {"partial": {"first": "c", "status": "invalid"}})
         assert (part.first, part.second) == ("a", "b")
-
-
-@generate_fields()
-class FakeWithBoolean(EmbeddedDocument):
-    flag = field(BooleanField())
-
-
-class PatchBooleanTest(PytestOnlyDBTestCase):
-    def test_zero_and_one_are_read_as_booleans(self) -> None:
-        """Some clients serialize a boolean as an integer."""
-        assert patch(FakeWithBoolean(), {"flag": 1}).flag is True
-        assert patch(FakeWithBoolean(), {"flag": 0}).flag is False
-
-    def test_true_and_false_strings_are_read_as_booleans(self) -> None:
-        for value, expected in (("true", True), ("false", False), ("True", True), ("FALSE", False)):
-            assert patch(FakeWithBoolean(), {"flag": value}).flag is expected
-
-    def test_other_integers_and_strings_are_left_to_the_validation(self) -> None:
-        for value in (2, "1", "0", "", "yes"):
-            assert patch(FakeWithBoolean(), {"flag": value}).flag == value
 
 
 class PatchBlankStringTest(PytestOnlyDBTestCase):

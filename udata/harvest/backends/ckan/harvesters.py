@@ -5,7 +5,7 @@ from urllib.parse import urljoin
 from uuid import UUID
 
 from dateutil.parser import ParserError
-from mongoengine import Q, ValidationError
+from mongoengine import Q
 from typing_extensions import override
 
 from udata import uris
@@ -52,30 +52,6 @@ def find_resource(dataset: Dataset, remote_id: str) -> Resource | None:
     except ValueError:
         return None
     return get_by(dataset.resources, id=adopted_id)
-
-
-def spatial_geometry(value: str | dict) -> dict | None:
-    """The `MultiPolygon` a `spatial` extra describes, or None when it describes none.
-
-    Some portals send the GeoJSON as a string, others as an object (e.g. datasud.fr). As
-    the DCAT harvester does, an unusable geometry is logged and left out, not a reason to
-    lose the whole dataset.
-    """
-    try:
-        geometry = value if isinstance(value, dict) else json.loads(value)
-    except ValueError as e:
-        log.warning(f"Invalid JSON in spatial GeoJSON {value} {e}")
-        return None
-    geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
-    if geometry_type == "Polygon":
-        return {"type": "MultiPolygon", "coordinates": [geometry.get("coordinates")]}
-    if geometry_type == "MultiPolygon":
-        return {"type": "MultiPolygon", "coordinates": geometry.get("coordinates")}
-    log.warning(
-        f"Unsupported spatial geometry {geometry_type} in {geometry} "
-        "(supported types are `Polygon` and `MultiPolygon`)"
-    )
-    return None
 
 
 class CkanBackend(BaseBackend):
@@ -213,7 +189,7 @@ class CkanBackend(BaseBackend):
         dataset.harvest.ckan_name = data["name"]
 
         temporal_start, temporal_end = None, None
-        spatial_geom, spatial_zone = None, None
+        spatial_geom_coverage, spatial_zone = None, None
 
         for extra in data["extras"]:
             key = extra["key"]
@@ -222,8 +198,14 @@ class CkanBackend(BaseBackend):
                 # Skip empty extras
                 continue
             elif key == "spatial":
-                # GeoJSON representation (Polygon or Point)
-                spatial_geom = spatial_geometry(value)
+                # GeoJSON representation (Polygon or MultiPolygon), as a string or, on some
+                # portals (e.g. datasud.fr), as an object.
+                try:
+                    geometry = json.loads(value) if isinstance(value, str) else value
+                except ValueError as e:
+                    log.warning(f"Invalid JSON in spatial GeoJSON: {e}")
+                    continue
+                spatial_geom_coverage = SpatialCoverage.from_geojsons([geometry])
             elif key == "spatial-text":
                 # Textual representation of the extent / location
                 qs = GeoZone.objects(Q(name=value) | Q(slug=value))
@@ -262,20 +244,11 @@ class CkanBackend(BaseBackend):
             else:
                 dataset.extras[extra["key"]] = value
 
-        if spatial_geom or spatial_zone:
-            dataset.spatial = SpatialCoverage()
+        if spatial_geom_coverage or spatial_zone:
+            dataset.spatial = spatial_geom_coverage or SpatialCoverage()
 
         if spatial_zone:
             dataset.spatial.zones = [spatial_zone]
-
-        if spatial_geom:
-            dataset.spatial.geom = spatial_geom
-            try:
-                dataset.spatial.clean()
-            except ValidationError as e:
-                # As the DCAT harvester does: the dataset is harvested without the geometry.
-                log.warning(f"Cannot save the spatial geometry {spatial_geom} (error was {e})")
-                dataset.spatial = SpatialCoverage(zones=[spatial_zone]) if spatial_zone else None
 
         if temporal_start and temporal_end:
             dataset.temporal_coverage = DateRange(

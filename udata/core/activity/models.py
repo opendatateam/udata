@@ -20,7 +20,7 @@ from mongoengine.signals import post_save
 from udata.api import api
 from udata.api.oauth2 import OAuth2Token
 from udata.api_fields import field, generate_fields
-from udata.auth import current_user
+from udata.auth import current_user_or_none
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
 from udata.mongo.document import DomainModel
@@ -267,9 +267,9 @@ class Activity(Document, metaclass=EmitNewActivityMetaClass):
             # An API key or an OAuth2 token acts on behalf of its owner, who stays
             # reachable as its `user`.
             actor = g.api_credential
-        elif current_user and current_user.is_authenticated:
-            actor = current_user._get_current_object()
         else:
+            actor = current_user_or_none()
+        if actor is None:
             # Nobody to attribute it to, e.g. a command or a task changing an object.
             return
         new_activity.send(

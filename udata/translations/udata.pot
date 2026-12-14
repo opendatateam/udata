@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-11 11:25+0000\n"
-"PO-Revision-Date: 2026-12-11 11:25+0000\n"
+"POT-Creation-Date: 2026-12-14 11:13+0000\n"
+"PO-Revision-Date: 2026-12-14 11:13+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: en\n"
 "Language-Team: Open Data Team <i18n@opendata.team>\n"
@@ -18,6 +18,18 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
+
+#: udata/api_fields.py:1048
+msgid "Expected an object"
+msgstr ""
+
+#: udata/api_fields.py:1056
+msgid "Expected a list"
+msgstr ""
+
+#: udata/api_fields.py:1101
+msgid "Expected a string"
+msgstr ""
 
 #: udata/settings.py:145
 msgid "Welcome"
@@ -323,23 +335,23 @@ msgstr ""
 msgid "Password must contain symbols"
 msgstr ""
 
-#: udata/commands/init.py:32
+#: udata/commands/init.py:33
 msgid "Do you want to create a superadmin user?"
 msgstr ""
 
-#: udata/commands/init.py:37
+#: udata/commands/init.py:38
 msgid "Do you want to import some data-related license?"
 msgstr ""
 
-#: udata/commands/init.py:41
+#: udata/commands/init.py:42
 msgid "Do you want to import some spatial zones (countries)?"
 msgstr ""
 
-#: udata/commands/init.py:45
+#: udata/commands/init.py:46
 msgid "Do you want to create some sample data?"
 msgstr ""
 
-#: udata/commands/init.py:49
+#: udata/commands/init.py:50
 msgid "Your udata instance is ready!"
 msgstr ""
 
@@ -354,7 +366,7 @@ msgid "Invalid email address"
 msgstr ""
 
 #: udata/core/owned.py:66 udata/forms/fields.py:676
-#: udata/tests/api/test_dataservices_api.py:613
+#: udata/tests/api/test_dataservices_api.py:643
 msgid "You can only set yourself as owner"
 msgstr ""
 
@@ -363,7 +375,7 @@ msgid "Unknown organization"
 msgstr ""
 
 #: udata/core/discussions/models.py:236 udata/core/owned.py:83
-#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:626
+#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:656
 msgid "Permission denied for this organization"
 msgstr ""
 
@@ -464,7 +476,7 @@ msgid ""
 " rare species."
 msgstr ""
 
-#: udata/core/access_type/models.py:28
+#: udata/core/access_type/models.py:30
 msgid "You can only set one condition for a given access audience role"
 msgstr ""
 
@@ -2081,7 +2093,7 @@ msgstr ""
 msgid "Not a valid URL"
 msgstr ""
 
-#: udata/forms/fields.py:326 udata/mongo/taglist_field.py:38
+#: udata/forms/fields.py:326 udata/mongo/taglist_field.py:39
 #, python-format
 msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
 msgstr ""
@@ -2224,6 +2236,10 @@ msgstr ""
 
 #: udata/harvest/backends/ckan/harvesters.py:62
 msgid "A CKAN tag name"
+msgstr ""
+
+#: udata/mongo/taglist_field.py:20
+msgid "Expected a list of strings"
 msgstr ""
 
 #: udata/templates/404.html:6 udata/tests/frontend/test_error_handlers.py:22
