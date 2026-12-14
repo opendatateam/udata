@@ -583,6 +583,14 @@ Provider models offered to the user in the assistant, listed by `GET /api/1/assi
 
 A conversation keeps the model it started with, by its `name`: reordering the list changes the default model of new conversations only. A conversation whose model is renamed or removed can no longer continue: the chat endpoint answers `409` and the user starts a new one.
 
+### AI_MAX_TOKENS_PER_USER_PER_DAY
+
+**default**: `1_000_000`
+
+Tokens, input and output, a user may spend per UTC day over all their conversations. `None` sets no limit. Each conversation stores its tokens, counted after each completed model request: a request cut by a stop or the turn timeout counts nothing, as the provider only sends its usage at the end of the stream. Once the user's tokens of the day reach the limit, the chat endpoint refuses the next message with a `429` and a `Retry-After` until midnight UTC, before any stream; a turn already running is never cut. Keep it generous, as a guard against abuse rather than a budget: the default is about a hundred ordinary turns.
+
+The provider enforces its own limits too: when Albert answers `429`, the turn ends with an error telling the user when to retry, read from its `Retry-After` or `x-ratelimit-reset-*` headers.
+
 ### TABULAR_API_URL
 
 **default**: `None`

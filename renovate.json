@@ -10,5 +10,13 @@
     "managerFilePatterns": [
       "/pyproject.toml/"
     ]
-  }
+  },
+  "packageRules": [
+    {
+      "description": "Renovate replaces the whole requires-python range with the latest release, dropping every supported version. Supporting a new Python also means updating the CI matrix, classifiers and docs, so it is done by hand.",
+      "matchManagers": ["pep621"],
+      "matchDepTypes": ["requires-python"],
+      "enabled": false
+    }
+  ]
 }
