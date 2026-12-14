@@ -1089,10 +1089,8 @@ def patch(obj: _T, request) -> _T:
                 value = model_attribute.from_input(value)
             elif isinstance(model_attribute, mongo_fields.EnumField):
                 # An invalid value would only fail at save(), as a 500: MongoEngine casts it
-                # while validating. A blank one unsets the field, as for a string.
-                if isinstance(value, str) and not value.strip():
-                    value = None
-                elif value is not None:
+                # while validating.
+                if value is not None:
                     try:
                         value = model_attribute._enum_cls(value)
                     except ValueError as e:

@@ -1698,6 +1698,15 @@ class DatasetAPITest(APITestCase):
             assert dataset.private is expected
 
 
+    def test_update_with_an_empty_frequency_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user, frequency=UpdateFrequency.ANNUAL)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"frequency": ""})
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.frequency == UpdateFrequency.ANNUAL
+
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()
