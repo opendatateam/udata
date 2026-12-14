@@ -311,6 +311,108 @@ class DataserviceAPITest(APITestCase):
         self.assertEqual(dataservice.title, "Undeleted title")
         self.assertIsNone(dataservice.deleted_at)
 
+    def test_dataservice_api_create_themes_known_scheme(self):
+        self.login()
+        response = self.post(
+            url_for("api.dataservices"),
+            {
+                "title": "My API",
+                "themes": [{"uri": "http://inspire.ec.europa.eu/theme/lu"}],
+            },
+        )
+        self.assert201(response)
+        dataservice = Dataservice.objects.first()
+        self.assertEqual(len(dataservice.themes), 1)
+        theme = dataservice.themes[0]
+        self.assertEqual(theme.uri, "http://inspire.ec.europa.eu/theme/lu")
+        self.assertEqual(theme.scheme.uri, "http://inspire.ec.europa.eu/theme")
+        self.assertEqual(theme.label, "Usage des sols")
+
+    def test_dataservice_api_create_themes_unknown_scheme(self):
+        self.login()
+        response = self.post(
+            url_for("api.dataservices"),
+            {
+                "title": "My API",
+                "themes": [
+                    {
+                        "uri": "http://example.org/theme/t1",
+                        "label": "Custom theme",
+                        "scheme": {
+                            "uri": "http://example.org/scheme/custom",
+                            "label": "Custom scheme",
+                        },
+                    }
+                ],
+            },
+        )
+        self.assert201(response)
+        dataservice = Dataservice.objects.first()
+        self.assertEqual(len(dataservice.themes), 1)
+        theme = dataservice.themes[0]
+        self.assertEqual(theme.uri, "http://example.org/theme/t1")
+        self.assertEqual(theme.label, "Custom theme")
+        self.assertEqual(theme.scheme.uri, "http://example.org/scheme/custom")
+        self.assertEqual(theme.scheme.label, "Custom scheme")
+
+    def test_dataservice_api_create_themes_outside_bundle_stored_as_is(self):
+        self.login()
+        response = self.post(
+            url_for("api.dataservices"),
+            {
+                "title": "My API",
+                "themes": [{"uri": "http://inspire.ec.europa.eu/theme/not-a-concept"}],
+            },
+        )
+        self.assert201(response)
+        self.assertEqual(Dataservice.objects.count(), 1)
+        dataservice = Dataservice.objects.first()
+        self.assertEqual(
+            dataservice.themes[0].uri, "http://inspire.ec.europa.eu/theme/not-a-concept"
+        )
+        self.assertIsNone(dataservice.themes[0].scheme)
+
+    def test_dataservice_api_get_exposes_themes(self):
+        dataservice = DataserviceFactory(
+            themes=[
+                {
+                    "uri": "http://inspire.ec.europa.eu/theme/lu",
+                    "label": "Usage des sols",
+                    "scheme": {
+                        "uri": "http://inspire.ec.europa.eu/theme",
+                        "label": "Registre de thème INSPIRE",
+                    },
+                }
+            ]
+        )
+        response = self.get(url_for("api.dataservice", dataservice=dataservice))
+        self.assert200(response)
+        self.assertEqual(
+            response.json["themes"],
+            [
+                {
+                    "uri": "http://inspire.ec.europa.eu/theme/lu",
+                    "label": "Usage des sols",
+                    "scheme": {
+                        "uri": "http://inspire.ec.europa.eu/theme",
+                        "label": "Registre de thème INSPIRE",
+                    },
+                }
+            ],
+        )
+
+    def test_dataservice_api_patch_themes(self):
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        response = self.patch(
+            url_for("api.dataservice", dataservice=dataservice),
+            {"themes": [{"uri": "http://inspire.ec.europa.eu/theme/lu"}]},
+        )
+        self.assert200(response)
+        dataservice.reload()
+        self.assertEqual(len(dataservice.themes), 1)
+        self.assertEqual(dataservice.themes[0].uri, "http://inspire.ec.europa.eu/theme/lu")
+
     def test_dataservice_api_patch_deleted_with_non_object_body(self):
         user = self.login()
         dataservice = DataserviceFactory(owner=user, deleted_at=datetime.now(UTC))

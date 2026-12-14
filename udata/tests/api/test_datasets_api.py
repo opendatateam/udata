@@ -672,6 +672,147 @@ class DatasetAPITest(APITestCase):
         dataset = Dataset.objects.first()
         self.assertEqual(dataset.tags, ["aaa-bbb-u"])
 
+    def test_dataset_api_create_themes_known_scheme(self):
+        data = DatasetFactory.as_dict()
+        data["themes"] = [{"uri": "http://inspire.ec.europa.eu/theme/lu"}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+        dataset = Dataset.objects.first()
+        self.assertEqual(len(dataset.themes), 1)
+        theme = dataset.themes[0]
+        self.assertEqual(theme.uri, "http://inspire.ec.europa.eu/theme/lu")
+        self.assertEqual(theme.scheme.uri, "http://inspire.ec.europa.eu/theme")
+        self.assertEqual(theme.label, "Usage des sols")
+
+    def test_dataset_api_create_themes_unknown_scheme(self):
+        data = DatasetFactory.as_dict()
+        data["themes"] = [
+            {
+                "uri": "http://example.org/theme/t1",
+                "label": "Custom theme",
+                "scheme": {"uri": "http://example.org/scheme/custom", "label": "Custom scheme"},
+            }
+        ]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+        dataset = Dataset.objects.first()
+        self.assertEqual(len(dataset.themes), 1)
+        theme = dataset.themes[0]
+        self.assertEqual(theme.uri, "http://example.org/theme/t1")
+        self.assertEqual(theme.label, "Custom theme")
+        self.assertEqual(theme.scheme.uri, "http://example.org/scheme/custom")
+        self.assertEqual(theme.scheme.label, "Custom scheme")
+
+    def test_dataset_api_create_themes_outside_bundle_stored_as_is(self):
+        data = DatasetFactory.as_dict()
+        data["themes"] = [{"uri": "http://inspire.ec.europa.eu/theme/not-a-concept"}]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+        self.assertEqual(Dataset.objects.count(), 1)
+        dataset = Dataset.objects.first()
+        theme = dataset.themes[0]
+        self.assertEqual(theme.uri, "http://inspire.ec.europa.eu/theme/not-a-concept")
+        self.assertIsNone(theme.scheme)
+
+    def test_dataset_api_create_themes_malformed_payload_is_rejected(self):
+        malformed_entries = [
+            {"uri": 123},
+            {"uri": ""},
+            {"uri": "http://example.org/theme/t1", "scheme": "http://example.org/s"},
+            {"uri": "http://example.org/theme/t1", "scheme": ["x"]},
+            {"uri": "http://example.org/theme/t1", "scheme": {"uri": 123}},
+        ]
+        for entry in malformed_entries:
+            data = DatasetFactory.as_dict()
+            data["themes"] = [entry]
+            with self.subTest(entry=entry):
+                with self.api_user():
+                    response = self.post(url_for("api.datasets"), data)
+                self.assert400(response)
+                self.assertEqual(Dataset.objects.count(), 0)
+
+    def test_dataset_api_create_themes_deduplicated(self):
+        data = DatasetFactory.as_dict()
+        data["themes"] = [
+            {"uri": "http://inspire.ec.europa.eu/theme/lu"},
+            {"uri": "http://inspire.ec.europa.eu/theme/lu"},
+        ]
+        with self.api_user():
+            response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+        dataset = Dataset.objects.first()
+        self.assertEqual(len(dataset.themes), 1)
+
+    def test_dataset_api_update_themes(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        data = dataset.to_dict()
+        data["themes"] = [{"uri": "http://inspire.ec.europa.eu/theme/lu"}]
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        self.assertEqual(len(dataset.themes), 1)
+        self.assertEqual(dataset.themes[0].uri, "http://inspire.ec.europa.eu/theme/lu")
+
+    def test_dataset_api_update_omitting_themes_keeps_them(self):
+        """A v1 PUT without `themes` keeps the existing values."""
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user, themes=[{"uri": "http://inspire.ec.europa.eu/theme/lu"}]
+        )
+        data = dataset.to_dict()
+        data.pop("themes")
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        self.assertEqual(len(dataset.themes), 1)
+        self.assertEqual(dataset.themes[0].uri, "http://inspire.ec.europa.eu/theme/lu")
+
+    def test_dataset_api_update_explicit_empty_themes_clears_them(self):
+        """A v1 PUT with an explicit empty `themes` list clears them."""
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user, themes=[{"uri": "http://inspire.ec.europa.eu/theme/lu"}]
+        )
+        data = dataset.to_dict()
+        data["themes"] = []
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+        dataset.reload()
+        self.assertEqual(dataset.themes, [])
+
+    def test_dataset_api_get_exposes_themes(self):
+        dataset = DatasetFactory(
+            themes=[
+                {
+                    "uri": "http://inspire.ec.europa.eu/theme/lu",
+                    "label": "Usage des sols",
+                    "scheme": {
+                        "uri": "http://inspire.ec.europa.eu/theme",
+                        "label": "Registre de thème INSPIRE",
+                    },
+                }
+            ]
+        )
+        response = self.get(url_for("api.dataset", dataset=dataset))
+        self.assert200(response)
+        self.assertEqual(
+            response.json["themes"],
+            [
+                {
+                    "uri": "http://inspire.ec.europa.eu/theme/lu",
+                    "label": "Usage des sols",
+                    "scheme": {
+                        "uri": "http://inspire.ec.europa.eu/theme",
+                        "label": "Registre de thème INSPIRE",
+                    },
+                }
+            ],
+        )
+
     def test_dataset_api_create_with_extras(self):
         """It should create a dataset with extras from the API"""
         data = DatasetFactory.as_dict()

@@ -50,6 +50,7 @@ from udata.core.dataset.rdf import (
     unset_dcat_extra,
 )
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.themes import theme_label
 from udata.i18n import gettext as _
 from udata.mongo.datetime_fields import DateRange
 from udata.rdf import (
@@ -75,6 +76,7 @@ from udata.rdf import (
     record_id_from_rdf,
     remote_url_from_rdf,
     slugify_tag,
+    themes_from_rdf,
 )
 from udata.tests.api import PytestOnlyAPITestCase, PytestOnlyDBTestCase
 from udata.tests.helpers import argvalues, assert200, assert_redirects
@@ -121,6 +123,33 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         assert d.value(DCT.created) == Literal(dataset.created_at)
         assert d.value(DCT.modified) == Literal(dataset.last_modified)
         assert d.value(DCAT.landingPage) is None
+
+    def test_export_themes_roundtrip(self, app):
+        dataset = DatasetFactory(
+            themes=[
+                {
+                    "uri": "http://inspire.ec.europa.eu/theme/lu",
+                    "scheme": {"uri": "http://inspire.ec.europa.eu/theme"},
+                },
+                {
+                    "uri": "http://www.eionet.europa.eu/gemet/concept/834",
+                    "label": "Environmental management",
+                    "scheme": {"uri": "http://example.org/scheme", "label": "Custom themes"},
+                },
+            ]
+        )
+
+        d = dataset_to_rdf(dataset)
+        themes = themes_from_rdf(d)
+
+        assert [t["uri"] for t in themes] == [
+            "http://inspire.ec.europa.eu/theme/lu",
+            "http://www.eionet.europa.eu/gemet/concept/834",
+        ]
+        assert themes[0]["label"] == theme_label("http://inspire.ec.europa.eu/theme/lu")
+        assert themes[0]["scheme"]["uri"] == "http://inspire.ec.europa.eu/theme"
+        assert themes[1]["label"] == "Environmental management"
+        assert themes[1]["scheme"] == {"uri": "http://example.org/scheme", "label": "Custom themes"}
 
     def test_all_dataset_fields(self, app):
         resources = ResourceFactory.build_batch(3)
@@ -864,6 +893,48 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
 
         assert isinstance(dataset, Dataset)
         assert set(dataset.tags) == {slugify_tag(t) for t in tags + themes}
+        assert dataset.themes == []
+
+    def test_harvest_themes_from_concepts(self):
+        node = BNode()
+        g = Graph()
+        theme_uri = "http://inspire.ec.europa.eu/theme/lu"
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        g.add((node, DCAT.theme, URIRef(theme_uri)))
+
+        dataset = dataset_from_rdf(g)
+        dataset.validate()
+
+        assert isinstance(dataset, Dataset)
+        assert [t.uri for t in dataset.themes] == [theme_uri]
+        assert dataset.themes[0].label is not None
+        assert dataset.themes[0].scheme.uri == "http://inspire.ec.europa.eu/theme"
+        assert dataset.themes[0].scheme.label is not None
+
+    def test_reharvest_preserves_manual_themes_when_rdf_has_none(self):
+        original = DatasetFactory(
+            themes=[
+                {
+                    "uri": "http://example.org/theme/manual",
+                    "label": "Manual",
+                    "scheme": {"uri": "http://example.org/scheme", "label": "Custom"},
+                }
+            ]
+        )
+
+        node = URIRef("https://test.org/dataset")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCT.title, Literal(faker.sentence())))
+        g.add((node, DCAT.keyword, Literal("tag-1")))
+
+        dataset = dataset_from_rdf(g, dataset=original)
+        dataset.validate()
+
+        assert dataset.id == original.id
+        assert [t.uri for t in dataset.themes] == ["http://example.org/theme/manual"]
+        assert dataset.tags == ["tag-1"]
 
     def test_keyword_as_uriref(self):
         """Regression test: keywords can be URIRef instead of Literal in some DCAT feeds."""
@@ -886,7 +957,7 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         """Regression test: a dirty dcat:keyword (punctuation-only, too short or
         too long) must be normalized away instead of aborting the whole document.
 
-        Harvesters set keywords by attribute (`dataset.tags = themes_from_rdf(d)`),
+        Harvesters set keywords by attribute (`dataset.tags = keywords_from_rdf(d)`),
         which bypasses TagListField.clean(). Before the fix, a single bad keyword
         raised at the Mongo-level validator, losing the dataset and its resources.
         """

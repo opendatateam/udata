@@ -2,16 +2,17 @@ from xml.etree.ElementTree import XML
 
 import pytest
 from flask import url_for
-from rdflib import BNode, Literal, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import RDF
 from rdflib.resource import Resource as RdfResource
 
 from udata.core.access_type.constants import AccessType, InspireLimitationCategory
 from udata.core.constants import HVD
 from udata.core.dataservices.factories import DataserviceFactory, HarvestMetadataFactory
-from udata.core.dataservices.rdf import dataservice_to_rdf
+from udata.core.dataservices.rdf import dataservice_from_rdf, dataservice_to_rdf
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory
 from udata.core.dataset.models import HarvestDatasetMetadata
+from udata.core.themes import theme_label
 from udata.rdf import (
     DCAT,
     DCATAP,
@@ -20,6 +21,7 @@ from udata.rdf import (
     HVD_LEGISLATION,
     SKOS,
     TAG_TO_EU_HVD_CATEGORIES,
+    themes_from_rdf,
 )
 from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.helpers import assert200, assert_redirects
@@ -43,6 +45,31 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
         assert d.value(DCT.created) == Literal(dataservice.created_at)
         assert d.value(DCT.issued) == Literal(dataservice.created_at)
         assert d.value(DCT.modified) == Literal(dataservice.metadata_modified_at)
+
+    def test_reharvest_preserves_manual_themes_when_rdf_has_none(self):
+        original = DataserviceFactory(
+            themes=[
+                {
+                    "uri": "http://example.org/theme/manual",
+                    "label": "Manual",
+                    "scheme": {"uri": "http://example.org/scheme", "label": "Custom"},
+                }
+            ]
+        )
+
+        node = URIRef("https://test.org/dataservice")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.DataService))
+        g.add((node, DCT.title, Literal("Service title")))
+        g.add((node, DCT.description, Literal("Service description")))
+        g.add((node, DCAT.keyword, Literal("tag-1")))
+
+        dataservice = dataservice_from_rdf(g, original, node, [])
+        dataservice.validate()
+
+        assert dataservice.id == original.id
+        assert [t.uri for t in dataservice.themes] == ["http://example.org/theme/manual"]
+        assert dataservice.tags == ["tag-1"]
 
     def test_harvested_dates(self):
         dataservice = DataserviceFactory(harvest=HarvestMetadataFactory())
@@ -200,6 +227,16 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
         assert URIRef(TAG_TO_EU_HVD_CATEGORIES["meteorologiques"]) not in hvd_categories
         for distrib in d.objects(DCAT.distribution):
             assert distrib.value(DCATAP.applicableLegislation).identifier == URIRef(HVD_LEGISLATION)
+
+    def test_export_themes_roundtrip(self):
+        dataservice = DataserviceFactory(themes=[{"uri": "http://inspire.ec.europa.eu/theme/lu"}])
+
+        d = dataservice_to_rdf(dataservice)
+        themes = themes_from_rdf(d)
+
+        assert [t["uri"] for t in themes] == ["http://inspire.ec.europa.eu/theme/lu"]
+        assert themes[0]["label"] == theme_label("http://inspire.ec.europa.eu/theme/lu")
+        assert themes[0]["scheme"]["uri"] == "http://inspire.ec.europa.eu/theme"
 
 
 class DataserviceRdfViewsTest(PytestOnlyAPITestCase):
