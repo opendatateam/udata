@@ -800,6 +800,22 @@ msgstr "Identifiant de ressource invalide"
 msgid "Only remote resources can be created without an upload"
 msgstr "Seules les ressources distantes peuvent être créées sans fichier uploadé"
 
+#: udata/core/dataset/api.py:744
+msgid "Expecting a form field, not a file"
+msgstr "Un champ de formulaire est attendu, pas un fichier"
+
+#: udata/core/dataset/api.py:753
+msgid "Expecting a JSON object"
+msgstr "Un objet JSON est attendu"
+
+#: udata/core/dataset/api.py:763
+msgid "An upload always makes a hosted file: filetype can only be 'file'"
+msgstr "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que 'file'"
+
+#: udata/core/dataset/api.py:851
+msgid "The dataset must be the one of the upload URL"
+msgstr "Le jeu de données doit être celui de l'URL d'upload"
+
 #: udata/core/dataset/constants.py:23
 msgid "Real time"
 msgstr "Temps réel"

@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-09 13:50+0100\n"
-"PO-Revision-Date: 2026-12-09 13:50+0100\n"
+"POT-Creation-Date: 2026-12-11 11:25+0000\n"
+"PO-Revision-Date: 2026-12-11 11:25+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: en\n"
 "Language-Team: Open Data Team <i18n@opendata.team>\n"
@@ -52,7 +52,7 @@ msgstr ""
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr ""
 
-#: udata/tests/api/test_datasets_api.py:1629 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1631 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -632,7 +632,7 @@ msgstr ""
 msgid "A contact point cannot change owner."
 msgstr ""
 
-#: udata/core/contact_point/models.py:114 udata/tests/api/test_datasets_api.py:1539
+#: udata/core/contact_point/models.py:114 udata/tests/api/test_datasets_api.py:1541
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr ""
@@ -699,21 +699,37 @@ msgstr ""
 msgid "removed a resource from a dataset"
 msgstr ""
 
-#: udata/core/dataset/api.py:369
+#: udata/core/dataset/api.py:371
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr ""
 
-#: udata/core/dataset/api.py:371
+#: udata/core/dataset/api.py:373
 msgid "Filtered datasets"
 msgstr ""
 
-#: udata/core/dataset/api.py:373
+#: udata/core/dataset/api.py:375
 msgid "Latest datasets"
 msgstr ""
 
-#: udata/core/dataset/api.py:639 udata/core/dataset/forms.py:106
+#: udata/core/dataset/api.py:653 udata/core/dataset/forms.py:106
 msgid "Only remote resources can be created without an upload"
+msgstr ""
+
+#: udata/core/dataset/api.py:744
+msgid "Expecting a form field, not a file"
+msgstr ""
+
+#: udata/core/dataset/api.py:753
+msgid "Expecting a JSON object"
+msgstr ""
+
+#: udata/core/dataset/api.py:763
+msgid "An upload always makes a hosted file: filetype can only be 'file'"
+msgstr ""
+
+#: udata/core/dataset/api.py:851
+msgid "The dataset must be the one of the upload URL"
 msgstr ""
 
 #: udata/core/dataset/constants.py:23
@@ -1085,13 +1101,13 @@ msgstr ""
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr ""
 
-#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1637
-#: udata/tests/api/test_datasets_api.py:1648
+#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1639
+#: udata/tests/api/test_datasets_api.py:1650
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1660
+#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1662
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
