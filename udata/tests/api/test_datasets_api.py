@@ -1880,6 +1880,14 @@ class DatasetAPITest(APITestCase):
 
         self.assert400(response)
 
+    def test_update_with_a_null_license_removes_it(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user, license=LicenseFactory(id="cc-by"))
+        response = self.put(url_for("api.dataset", dataset=dataset), {"license": None})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.license is None
+
     def test_reset_license_on_restricted(self):
         self.login(AdminFactory())
         dataset = DatasetFactory(license=LicenseFactory(id="cc-by"))

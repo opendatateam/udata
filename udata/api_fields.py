@@ -1125,11 +1125,7 @@ def patch(obj: _T, request) -> _T:
             elif isinstance(
                 model_attribute, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
             ):
-                # A blank identifier unsets the reference, as for a string.
-                if isinstance(value, str) and not value.strip():
-                    value = None
-                else:
-                    value = wrap_primary_key(key, model_attribute, value)
+                value = wrap_primary_key(key, model_attribute, value)
             elif value and isinstance(
                 model_attribute,
                 (

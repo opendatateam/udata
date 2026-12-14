@@ -810,9 +810,10 @@ class PatchInputTypesTest(PytestOnlyDBTestCase):
     def test_null_list_of_references_is_empty(self) -> None:
         assert patch(FakeWithTypedFields(), {"licenses": None}).licenses == []
 
-    def test_blank_reference_is_removed(self) -> None:
-        obj = FakeWithTypedFields(license=LicenseFactory())
-        assert patch(obj, {"license": ""}).license is None
+    def test_blank_reference_is_refused(self) -> None:
+        """`null` removes a reference, `""` names none."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithTypedFields(license=LicenseFactory()), {"license": ""})
 
     def test_zero_one_true_and_false_are_read_as_booleans(self) -> None:
         for value, expected in ((1, True), (0, False), ("true", True), ("FALSE", False)):
