@@ -609,7 +609,7 @@ def patch_dataset(dataset: Dataset, data: dict) -> None:
     stored_spatial = dataset.spatial
     patch(dataset, dataset_input(dataset, data))
     # The dataset form completed the stored spatial coverage: the keys a client leaves out
-    # keep their value, like the geometry that only harvesting writes.
+    # keep their value, like the geometry that cdata never sends.
     sent_spatial = data.get("spatial")
     if stored_spatial and dataset.spatial and isinstance(sent_spatial, dict):
         for key in stored_spatial._fields:
@@ -682,7 +682,8 @@ def nested_resource(existing: dict[UUID, Resource], item: dict) -> Resource:
     so honouring a client-chosen one would let anyone squat another dataset's permalink.
     """
     submitted_id = item.get("id")
-    # A JSON list holding the id is read as its first value.
+    # The dataset form read a JSON list holding the id as its first value, as WTForms reads
+    # a multi-valued form field.
     if isinstance(submitted_id, list):
         submitted_id = submitted_id[0] if submitted_id else None
     resource = None

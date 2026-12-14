@@ -943,6 +943,7 @@ class Dataset(
 
     frequency = field(
         EnumField(UpdateFrequency),
+        # Rendered only: harvested datasets keep no frequency, the API sets it on creation.
         default=UpdateFrequency.UNKNOWN,
         full_object=fields.Nested(
             frequency_fields,
@@ -1177,7 +1178,7 @@ class Dataset(
         if self.doi:
             # A DOI is permanent and has to keep resolving to a public page. Archiving is the
             # way out, not deletion nor unpublishing. Enforced here, and not only in the delete
-            # endpoint, because `deleted` is also written by the dataset form and by the
+            # endpoint, because `deleted` is also written by the dataset update and by the
             # harvester.
             if self.deleted:
                 raise FieldValidationError(

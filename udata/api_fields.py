@@ -216,8 +216,6 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
         }
 
     if info.get("convert_to"):
-        # TODO: this is currently never used. We may remove it if the auto-conversion
-        # is always good enough.
         return info.get("convert_to"), info.get("convert_to")
     elif isinstance(field, (mongo_fields.StringField, mongo_fields.EnumField)):
         constructor = (
