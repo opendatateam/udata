@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-11 11:25+0000\n"
+"POT-Creation-Date: 2026-12-14 09:36+0000\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -13,6 +13,18 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
+
+#: udata/api_fields.py:1048
+msgid "Expected an object"
+msgstr "Un objet est attendu"
+
+#: udata/api_fields.py:1056
+msgid "Expected a list"
+msgstr "Une liste est attendue"
+
+#: udata/api_fields.py:1101
+msgid "Expected a string"
+msgstr "Une chaîne de caractères est attendue"
 
 #: udata/settings.py:145
 msgid "Welcome"
@@ -336,23 +348,23 @@ msgstr "Le mot de passe doit contenir des majuscules"
 msgid "Password must contain symbols"
 msgstr "Le mot de passe doit contenir des caractères spéciaux"
 
-#: udata/commands/init.py:32
+#: udata/commands/init.py:33
 msgid "Do you want to create a superadmin user?"
 msgstr "Souhaitez-vous créer un super utilisateur ?"
 
-#: udata/commands/init.py:37
+#: udata/commands/init.py:38
 msgid "Do you want to import some data-related license?"
 msgstr "Souhaitez-vous importer des licences de données ?"
 
-#: udata/commands/init.py:41
+#: udata/commands/init.py:42
 msgid "Do you want to import some spatial zones (countries)?"
 msgstr "Voulez-vous importer des zones spatiales (pays) ?"
 
-#: udata/commands/init.py:45
+#: udata/commands/init.py:46
 msgid "Do you want to create some sample data?"
 msgstr "Souhaitez-vous générer des données d'exemple ?"
 
-#: udata/commands/init.py:49
+#: udata/commands/init.py:50
 msgid "Your udata instance is ready!"
 msgstr "Votre instance udata est prête !"
 
@@ -367,7 +379,7 @@ msgid "Invalid email address"
 msgstr "Adresse e-mail invalide"
 
 #: udata/core/owned.py:66 udata/forms/fields.py:676
-#: udata/tests/api/test_dataservices_api.py:613
+#: udata/tests/api/test_dataservices_api.py:643
 msgid "You can only set yourself as owner"
 msgstr "Vous ne pouvez définir que vous-même en tant que propriétaire"
 
@@ -376,7 +388,7 @@ msgid "Unknown organization"
 msgstr "Organisation inconnue"
 
 #: udata/core/discussions/models.py:236 udata/core/owned.py:83
-#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:626
+#: udata/forms/fields.py:711 udata/tests/api/test_dataservices_api.py:656
 msgid "Permission denied for this organization"
 msgstr "Permission refusée pour cette organisation"
 
@@ -510,7 +522,7 @@ msgstr ""
 "protection de l'environnement auquel ces informations se rapportent, "
 "comme l'emplacement d'espèces rares."
 
-#: udata/core/access_type/models.py:28
+#: udata/core/access_type/models.py:30
 msgid "You can only set one condition for a given access audience role"
 msgstr "Vous ne pouvez définir qu'une seule condition pour une audience donnée"
 
@@ -795,7 +807,9 @@ msgstr "Un objet JSON est attendu"
 
 #: udata/core/dataset/api.py:763
 msgid "An upload always makes a hosted file: filetype can only be 'file'"
-msgstr "Un upload crée toujours un fichier hébergé : filetype ne peut valoir que 'file'"
+msgstr ""
+"Un upload crée toujours un fichier hébergé : filetype ne peut valoir que "
+"'file'"
 
 #: udata/core/dataset/api.py:851
 msgid "The dataset must be the one of the upload URL"

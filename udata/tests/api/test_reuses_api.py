@@ -386,6 +386,14 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert Reuse.objects.count() == 1
         assert Reuse.objects.first().description == "new description"
 
+    def test_reuse_api_update_with_null_datasets_empties_them(self):
+        user = self.login()
+        reuse = ReuseFactory(owner=user)
+        response = self.put(url_for("api.reuse", reuse=reuse), {"datasets": None})
+        assert200(response)
+        reuse.reload()
+        assert reuse.datasets == []
+
     def test_reuse_api_remove_org(self):
         user = self.login()
         reuse = ReuseFactory(owner=user)

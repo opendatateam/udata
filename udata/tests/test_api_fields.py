@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from enum import Enum
 
 import factory
 import mongoengine
@@ -12,6 +13,7 @@ from mongoengine.fields import (
     DateTimeField,
     DictField,
     EmbeddedDocumentField,
+    EnumField,
     FloatField,
     IntField,
     ListField,
@@ -23,6 +25,7 @@ from werkzeug.exceptions import BadRequest
 from udata.api import api
 from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
 from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.factories import LicenseFactory
 from udata.core.dataset.models import License
 from udata.core.organization import constants as org_constants
 from udata.core.organization.factories import OrganizationFactory
@@ -753,6 +756,63 @@ class CrossFieldCheckTest(PytestOnlyDBTestCase):
         for payload in [{"code": "x", "kind": "plain"}, {"kind": "plain", "code": "x"}]:
             with pytest.raises(FieldValidationError):
                 patch(FakeWithCrossFieldCheck(), payload)
+
+
+class FakeKind(Enum):
+    FIRST = "first"
+    SECOND = "second"
+
+
+@generate_fields()
+class FakeWithTypedFields(EmbeddedDocument):
+    kind = field(EnumField(FakeKind))
+    name = field(StringField())
+    flag = field(BooleanField())
+    license = field(ReferenceField(License))
+    licenses = field(ListField(ReferenceField(License)))
+    embedded = field(EmbeddedDocumentField(FakeEmbedded))
+
+
+class PatchInputTypesTest(PytestOnlyDBTestCase):
+    """A value of the wrong type is refused by `patch()`, before `clean()` or a pre-save
+    signal reads it and fails as a 500."""
+
+    def test_enum_value_is_cast(self) -> None:
+        assert patch(FakeWithTypedFields(), {"kind": "first"}).kind is FakeKind.FIRST
+
+    def test_invalid_or_empty_enum_value_is_refused(self) -> None:
+        for value in ("unknown", ""):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"kind": value})
+
+    def test_non_string_value_for_a_string_field_is_refused(self) -> None:
+        for value in (123, ["x"], {"a": 1}):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"name": value})
+
+    def test_falsy_non_object_value_for_an_embedded_document_is_refused(self) -> None:
+        for value in ("", 0, []):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"embedded": value})
+
+    def test_non_list_value_for_a_list_of_references_is_refused(self) -> None:
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithTypedFields(), {"licenses": "an-id"})
+
+    def test_null_list_of_references_is_empty(self) -> None:
+        assert patch(FakeWithTypedFields(), {"licenses": None}).licenses == []
+
+    def test_blank_reference_is_removed(self) -> None:
+        obj = FakeWithTypedFields(license=LicenseFactory())
+        assert patch(obj, {"license": ""}).license is None
+
+    def test_zero_one_true_and_false_are_read_as_booleans(self) -> None:
+        for value, expected in ((1, True), (0, False), ("true", True), ("FALSE", False)):
+            assert patch(FakeWithTypedFields(), {"flag": value}).flag is expected
+
+    def test_other_boolean_values_are_left_to_the_validation(self) -> None:
+        for value in (2, "1", "", "yes"):
+            assert patch(FakeWithTypedFields(), {"flag": value}).flag == value
 
 
 class PatchBlankStringTest(PytestOnlyDBTestCase):

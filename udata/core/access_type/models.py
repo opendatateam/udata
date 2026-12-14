@@ -22,6 +22,8 @@ class AccessAudience(EmbeddedDocument):
 
 
 def check_only_one_condition_per_role(access_audiences, **_kwargs):
+    if not access_audiences:
+        return
     roles = {e["role"] for e in access_audiences}
     if len(roles) != len(access_audiences):
         raise FieldValidationError(
