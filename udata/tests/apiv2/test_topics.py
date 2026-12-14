@@ -598,6 +598,7 @@ class TopicAPITest(APITestCase):
             },
         )
         self.assert400(response)
+        assert "Invalid geometry" in response.json["errors"]["spatial"]["geom"]
         topic.reload()
         assert topic.spatial is None
 
@@ -607,7 +608,7 @@ class TopicAPITest(APITestCase):
         for geom in ({"coordinates": [[[[0, 0], [1, 0], [1, 1], [0, 0]]]]}, {"type": "Foo"}):
             response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"geom": geom}})
             self.assert400(response)
-            assert "Invalid geometry" in str(response.json["errors"])
+            assert "Invalid geometry" in response.json["errors"]["spatial"]["geom"]
 
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""

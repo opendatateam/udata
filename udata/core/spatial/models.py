@@ -165,12 +165,27 @@ def get_zone_bboxes():
     }
 
 
+def validate_geom(value):
+    try:
+        geometry = geojson.loads(geojson.dumps(value))
+    except (ValueError, TypeError) as err:
+        raise ValidationError(f"Invalid GeoJSON data: {err}.")
+    # `geojson` returns the raw object for an unknown or missing `type`.
+    if not isinstance(geometry, geojson.geometry.Geometry):
+        raise ValidationError("Invalid geometry: no GeoJSON geometry type.")
+    # The GeoJSON rules (RFC 7946), e.g. a closed ring of at least four positions.
+    if not geometry.is_valid:
+        raise ValidationError(f"Invalid geometry: {', '.join(geometry.errors())}.")
+
+
 @generate_fields()
 class SpatialCoverage(EmbeddedDocument):
     """Represent a spatial coverage as a list of territories and/or a geometry."""
 
     geom = field(
-        MultiPolygonField(),
+        # Validated on the field rather than in `clean()`, so that its errors are reported
+        # under `geom` instead of `__all__`.
+        MultiPolygonField(validation=validate_geom),
         allow_null=True,
         description="A multipolygon for the whole coverage",
     )
@@ -207,15 +222,3 @@ class SpatialCoverage(EmbeddedDocument):
     def clean(self):
         if self.zones and self.geom:
             raise ValidationError("The spatial coverage cannot contains a Geozone and a Geometry")
-
-        if self.geom:
-            try:
-                geometry = geojson.loads(geojson.dumps(self.geom))
-            except (ValueError, TypeError) as err:
-                raise ValidationError(f"Invalid GeoJSON data: {err}.", field_name="geom")
-            # `geojson` returns the raw object for an unknown or missing `type`.
-            if not isinstance(geometry, geojson.geometry.Geometry):
-                raise ValidationError("Invalid geometry: no GeoJSON geometry type.")
-            # The GeoJSON rules (RFC 7946), e.g. a closed ring of at least four positions.
-            if not geometry.is_valid:
-                raise ValidationError(f"Invalid geometry: {', '.join(geometry.errors())}.")
