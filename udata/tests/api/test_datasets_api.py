@@ -57,6 +57,7 @@ from udata.core.spatial.factories import (
     GeoZoneFactory,
     SpatialCoverageFactory,
 )
+from udata.core.spatial.models import SpatialCoverage
 from udata.core.storages.api import META, chunk_filename
 from udata.core.topic.factories import TopicElementDatasetFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -1607,6 +1608,33 @@ class DatasetAPITest(APITestCase):
             self.assert200(response)
             dataset.reload()
             assert dataset.private is expected
+
+    def test_update_spatial_keeps_the_geometry_it_leaves_out(self):
+        """cdata sends the zones and the granularity, never the geometry harvesting writes."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"title": "New title", "spatial": {"zones": None, "granularity": "other"}},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial.geom == SAMPLE_GEOM
+
+    def test_update_spatial_keeps_the_keys_it_leaves_out(self):
+        user = self.login()
+        commune = GeoLevelFactory(id="fr:commune")
+        region = GeoLevelFactory(id="fr:region")
+        zone = GeoZoneFactory(id="fr:region:93", level=region.id, code="93")
+        dataset = DatasetFactory(
+            owner=user, spatial=SpatialCoverage(zones=[zone], granularity=commune.id)
+        )
+        for spatial in ({"granularity": region.id}, {}):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"spatial": spatial})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.spatial.zones == [zone]
+            assert dataset.spatial.granularity == region.id
 
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""

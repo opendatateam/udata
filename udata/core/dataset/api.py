@@ -606,7 +606,15 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
 
 
 def patch_dataset(dataset: Dataset, data: dict) -> None:
+    stored_spatial = dataset.spatial
     patch(dataset, dataset_input(dataset, data))
+    # The dataset form completed the stored spatial coverage: the keys a client leaves out
+    # keep their value, like the geometry that only harvesting writes.
+    sent_spatial = data.get("spatial")
+    if stored_spatial and dataset.spatial and isinstance(sent_spatial, dict):
+        for key in stored_spatial._fields:
+            if key not in sent_spatial:
+                setattr(dataset.spatial, key, getattr(stored_spatial, key))
     # Published by its organization when it has one, as the dataset form did: clients
     # send the owner along with the organization, e.g. when moving their own dataset to it.
     if dataset.organization:
@@ -624,6 +632,9 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # schema and the checksum (see `resource_input`).
     if data.get("temporal_coverage") == {}:
         data = {**data, "temporal_coverage": None}
+    # The spatial coverage is completed instead (see `patch_dataset`): `{}` changes nothing.
+    if data.get("spatial") == {}:
+        data = {key: value for key, value in data.items() if key != "spatial"}
     # The dataset form read a string as WTForms does: only `"false"` and `""` are false.
     if isinstance(data.get("private"), str):
         data = {**data, "private": data["private"] not in ("false", "")}
