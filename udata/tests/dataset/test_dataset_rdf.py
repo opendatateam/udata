@@ -1637,6 +1637,20 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
         assert spatial_from_rdf(g.resource(dataset)) is None
 
     @pytest.mark.parametrize(
+        "geojson", ["{}", "[1, 2]", '{"type": "Point", "coordinates": [0, 0]}']
+    )
+    def test_parse_spatial_geometry_without_polygon_is_dropped(self, geojson):
+        """The dataset is harvested without a geometry that is no `Polygon` or `MultiPolygon`."""
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+        spatial = BNode()
+        g.add((spatial, RDF.type, DCT.Location))
+        g.add((spatial, LOCN.geometry, Literal(geojson, datatype=GEOSPARQL.geoJSONLiteral)))
+        g.add((dataset, DCT.spatial, spatial))
+
+        assert spatial_from_rdf(g.resource(dataset)) is None
+
+    @pytest.mark.parametrize(
         "value, datatype",
         [
             ("50.0", None),
