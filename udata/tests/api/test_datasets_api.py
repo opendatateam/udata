@@ -1768,6 +1768,14 @@ class DatasetAPITest(APITestCase):
             self.assert400(response)
             assert "temporal_coverage" in response.json["errors"]
 
+    def test_update_with_null_access_audiences_removes_them(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"access_audiences": None})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.access_audiences == []
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()
