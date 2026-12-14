@@ -394,6 +394,15 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         reuse.reload()
         assert reuse.datasets == []
 
+    def test_reuse_api_update_with_a_non_string_tag_is_refused(self):
+        user = self.login()
+        reuse = ReuseFactory(owner=user, tags=["a-tag"])
+        for tags in ([1], 1):
+            response = self.put(url_for("api.reuse", reuse=reuse), {"tags": tags})
+            assert400(response)
+        reuse.reload()
+        assert reuse.tags == ["a-tag"]
+
     def test_reuse_api_remove_org(self):
         user = self.login()
         reuse = ReuseFactory(owner=user)

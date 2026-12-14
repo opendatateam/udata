@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-14 09:36+0000\n"
+"POT-Creation-Date: 2026-12-14 11:13+0000\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: it\n"
@@ -2111,7 +2111,7 @@ msgstr "UUID non valido"
 msgid "Not a valid URL"
 msgstr ""
 
-#: udata/forms/fields.py:326 udata/mongo/taglist_field.py:38
+#: udata/forms/fields.py:326 udata/mongo/taglist_field.py:39
 #, python-format
 msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
 msgstr ""
@@ -2256,6 +2256,10 @@ msgstr ""
 
 #: udata/harvest/backends/ckan/harvesters.py:62
 msgid "A CKAN tag name"
+msgstr ""
+
+#: udata/mongo/taglist_field.py:20
+msgid "Expected a list of strings"
 msgstr ""
 
 #: udata/templates/404.html:6 udata/tests/frontend/test_error_handlers.py:22

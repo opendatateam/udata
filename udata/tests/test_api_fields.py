@@ -782,8 +782,9 @@ class PatchInputTypesTest(PytestOnlyDBTestCase):
 
     def test_invalid_or_empty_enum_value_is_refused(self) -> None:
         for value in ("unknown", ""):
-            with pytest.raises(FieldValidationError):
+            with pytest.raises(FieldValidationError) as error:
                 patch(FakeWithTypedFields(), {"kind": value})
+            assert "first, second" in error.value.message
 
     def test_non_string_value_for_a_string_field_is_refused(self) -> None:
         for value in (123, ["x"], {"a": 1}):
@@ -795,9 +796,16 @@ class PatchInputTypesTest(PytestOnlyDBTestCase):
             with pytest.raises(FieldValidationError):
                 patch(FakeWithTypedFields(), {"embedded": value})
 
+    def test_empty_object_for_an_embedded_document_is_left_to_the_validation(self) -> None:
+        """As before `patch()` read the types: `{}` is not an empty document of defaults."""
+        obj = patch(FakeWithTypedFields(), {"embedded": {}})
+        with pytest.raises(mongoengine.ValidationError, match="Invalid embedded document"):
+            obj.validate()
+
     def test_non_list_value_for_a_list_of_references_is_refused(self) -> None:
-        with pytest.raises(FieldValidationError):
-            patch(FakeWithTypedFields(), {"licenses": "an-id"})
+        for value in ("an-id", "", 0, False, {}):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"licenses": value})
 
     def test_null_list_of_references_is_empty(self) -> None:
         assert patch(FakeWithTypedFields(), {"licenses": None}).licenses == []

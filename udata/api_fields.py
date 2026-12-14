@@ -1098,18 +1098,21 @@ def patch(obj: _T, request) -> _T:
                 and value is not None
                 and not isinstance(value, str)
             ):
-                raise FieldValidationError(message=gettext("Expected a string"), field=key)
+                raise FieldValidationError(message=gettext("Expected a string"), field=api_key)
 
             if hasattr(model_attribute, "from_input"):
                 value = model_attribute.from_input(value)
             elif isinstance(model_attribute, mongo_fields.EnumField):
-                # An invalid value would only fail at save(), as a 500 when `clean()` reads
-                # it first: MongoEngine casts it while validating.
+                # Cast here, so that `clean()` and the checks read the enum and not the raw
+                # value: MongoEngine only casts it while validating.
                 if value is not None:
                     try:
                         value = model_attribute._enum_cls(value)
-                    except ValueError as e:
-                        raise FieldValidationError(message=str(e), field=key)
+                    except ValueError:
+                        valid_choices = ", ".join(e.value for e in model_attribute._enum_cls)
+                        raise FieldValidationError(
+                            message=f"Value must be one of: {valid_choices}", field=api_key
+                        )
             elif isinstance(model_attribute, mongoengine.fields.ListField) and isinstance(
                 model_attribute.field,
                 mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
@@ -1117,7 +1120,7 @@ def patch(obj: _T, request) -> _T:
                 # TODO `wrap_primary_key` do Mongo request, do a first pass to fetch all documents before calling it (to avoid multiple queries).
                 value = [
                     wrap_primary_key(key, model_attribute.field, id)
-                    for id in _expect_list(value or [], key)
+                    for id in ([] if value is None else _expect_list(value, key))
                 ]
             elif isinstance(
                 model_attribute, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
@@ -1172,12 +1175,14 @@ def patch(obj: _T, request) -> _T:
                     generic_key=info.get("generic_key", DEFAULT_GENERIC_KEY),
                     allowed_classes=model_attribute.choices or [],
                 )
-            elif value is not None and isinstance(
-                model_attribute,
-                mongoengine.fields.EmbeddedDocumentField,
+            elif (
+                value is not None
+                and value != {}
+                and isinstance(model_attribute, mongoengine.fields.EmbeddedDocumentField)
             ):
                 # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
-                # refused here instead of reaching the checks as is.
+                # refused here instead of reaching the checks as is. `{}` stays refused by the
+                # validation, rather than becoming a document of defaults.
                 value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,
