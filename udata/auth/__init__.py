@@ -31,16 +31,17 @@ log = logging.getLogger(__name__)
 # TID251: each caller says whether it needs a user or does without, so that a credential
 # standing for no user can't be taken for one.
 def current_user_or_none() -> "User | None":
-    """The user behind the request, or None: anonymous, or outside a request (a task, a
-    command), where flask-login gives None instead of an anonymous user."""
+    """The user behind the request, for code that also serves requests without one, or None:
+    anonymous, or outside a request (a task, a command), where flask-login gives None instead of
+    an anonymous user."""
     if not _current_user_proxy or not _current_user_proxy.is_authenticated:
         return None
     return _current_user_proxy._get_current_object()
 
 
 def current_user() -> "User":
-    """The user behind the request, for code that records them as an author or owner, or
-    acts on their account. Refuses the request without one."""
+    """The user behind the request, for code that can't do without one, whether it reads, records
+    or acts on their account. Refuses the request without one."""
     user = current_user_or_none()
     if user is None:
         abort(401)
