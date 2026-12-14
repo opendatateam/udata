@@ -635,15 +635,11 @@ class DateRangeField(Field):
             self.data = None
 
 
-def default_owner():
-    return current_user_or_none()
-
-
 class CurrentUserField(ModelFieldMixin, Field):
     model = User
 
     def __init__(self, *args, **kwargs):
-        kwargs["default"] = kwargs.pop("default", default_owner)
+        kwargs["default"] = kwargs.pop("default", current_user_or_none)
         super().__init__(*args, **kwargs)
 
     def process(self, formdata, data=unset_value, **kwargs):
