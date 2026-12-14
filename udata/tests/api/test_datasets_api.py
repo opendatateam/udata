@@ -1657,6 +1657,28 @@ class DatasetAPITest(APITestCase):
             self.assert400(response)
             assert "temporal_coverage" in response.json["errors"]
 
+    def test_update_owner_as_admin_moves_the_dataset_out_of_its_organization(self):
+        admin = self.login(AdminFactory())
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        response = self.put(url_for("api.dataset", dataset=dataset), {"owner": str(admin.id)})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.owner == admin
+        assert dataset.organization is None
+
+    def test_update_owner_as_admin_with_its_organization_keeps_the_organization(self):
+        admin = self.login(AdminFactory())
+        org = OrganizationFactory()
+        dataset = DatasetFactory(organization=org)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"organization": str(org.id), "owner": str(admin.id)},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.organization == org
+        assert dataset.owner is None
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()

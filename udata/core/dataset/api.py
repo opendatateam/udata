@@ -615,10 +615,6 @@ def patch_dataset(dataset: Dataset, data: dict) -> None:
         for key in stored_spatial._fields:
             if key not in sent_spatial:
                 setattr(dataset.spatial, key, getattr(stored_spatial, key))
-    # Published by its organization when it has one, as the dataset form did: clients
-    # send the owner along with the organization, e.g. when moving their own dataset to it.
-    if dataset.organization:
-        dataset.owner = None
 
 
 def dataset_input(dataset: Dataset, data: dict) -> dict:
@@ -635,6 +631,11 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # The spatial coverage is completed instead (see `patch_dataset`): `{}` changes nothing.
     if data.get("spatial") == {}:
         data = {key: value for key, value in data.items() if key != "spatial"}
+    # Published by the organization sent, as the dataset form did: clients send the owner
+    # along with it, e.g. when moving their own dataset to it. Writing the owner as well
+    # would make `Owned.clean` drop the organization when it is sent unchanged.
+    if data.get("organization"):
+        data = {key: value for key, value in data.items() if key != "owner"}
     # The dataset form read a string as WTForms does: only `"false"` and `""` are false.
     if isinstance(data.get("private"), str):
         data = {**data, "private": data["private"] not in ("false", "")}
