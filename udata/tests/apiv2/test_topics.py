@@ -585,6 +585,22 @@ class TopicAPITest(APITestCase):
         self.assertEqual(topic.description, "new description")
         self.assertGreater(topic.last_modified, topic.created_at)
 
+    def test_topic_api_update_spatial_with_an_invalid_geom_is_rejected(self):
+        """A ring of three positions is no polygon."""
+        owner = self.login()
+        topic = TopicFactory(owner=owner)
+        response = self.put(
+            url_for("apiv2.topic", topic=topic),
+            {
+                "spatial": {
+                    "geom": {"type": "MultiPolygon", "coordinates": [[[[0, 0], [1, 1], [0, 0]]]]}
+                }
+            },
+        )
+        self.assert400(response)
+        topic.reload()
+        assert topic.spatial is None
+
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""
         owner = UserFactory()

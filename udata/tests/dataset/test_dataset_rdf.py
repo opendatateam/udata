@@ -1610,6 +1610,24 @@ class RdfToDatasetTest(PytestOnlyDBTestCase):
             geom={"type": "MultiPolygon", "coordinates": [[coords]]}
         )
 
+    def test_parse_spatial_geometry_invalid_is_dropped(self):
+        """A ring of three positions is no polygon: the dataset is harvested without it."""
+        g = Graph()
+        dataset = URIRef("http://example.org/dataset")
+        coords = [[0.0, 0.0], [1.0, 1.0], [0.0, 0.0]]
+        spatial = BNode()
+        g.add((spatial, RDF.type, DCT.Location))
+        g.add(
+            (
+                spatial,
+                LOCN.geometry,
+                Literal(_to_geojson(coords), datatype=GEOSPARQL.geoJSONLiteral),
+            )
+        )
+        g.add((dataset, DCT.spatial, spatial))
+
+        assert spatial_from_rdf(g.resource(dataset)) is None
+
     @pytest.mark.parametrize(
         "value, datatype",
         [
