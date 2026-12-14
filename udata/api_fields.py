@@ -995,9 +995,9 @@ def field(
             called then. Not supported with `full_object`.
         partial: On an `EmbeddedDocumentField`, a written value completes the stored
             document instead of replacing it: the keys it leaves out keep their value, and
-            `{}` changes nothing. For a document whose keys stand alone (a spatial coverage,
-            whose geometry clients never send), not for one whose keys go together (a
-            schema name and its version).
+            `{}` changes nothing. For a document whose keys stand alone (the zones and the
+            granularity of a spatial coverage), not for one whose keys go together (a
+            schema name and its version, a checksum type and its value).
         **kwargs: Any additional parameters not explicitly defined
 
     Returns:

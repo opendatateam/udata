@@ -4330,6 +4330,35 @@ class CommunityResourceAPITest(APITestCase):
         assert community_resource.checksum.type == "md5"
         assert community_resource.checksum.value == "1" * 32
 
+    def test_community_resource_api_update_checksum_type_alone_is_rejected(self):
+        """The stored value is a hash of the stored type: a new type needs its value."""
+        user = self.login()
+        community_resource = CommunityResourceFactory(
+            owner=user, filetype="remote", checksum=Checksum(type="sha1", value="0" * 40)
+        )
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"checksum": {"type": "md5"}},
+        )
+        self.assert400(response)
+        community_resource.reload()
+        assert community_resource.checksum.type == "sha1"
+
+    def test_community_resource_api_update_checksum_on_a_stored_one_without_value(self):
+        user = self.login()
+        community_resource = CommunityResourceFactory(owner=user, filetype="remote")
+        CommunityResource.objects(id=community_resource.id).update(
+            __raw__={"$set": {"checksum": {"type": "sha1"}}}
+        )
+        response = self.put(
+            url_for("api.community_resource", community=community_resource),
+            {"checksum": {"value": "1" * 40}},
+        )
+        self.assert200(response)
+        community_resource.reload()
+        assert community_resource.checksum.type == "sha1"
+        assert community_resource.checksum.value == "1" * 40
+
     def test_community_resource_api_update_cannot_remove_dataset(self):
         user = self.login()
         dataset = DatasetFactory()

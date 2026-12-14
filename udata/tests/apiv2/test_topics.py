@@ -596,6 +596,24 @@ class TopicAPITest(APITestCase):
         assert topic.spatial.geom == SAMPLE_GEOM
         assert topic.spatial.granularity == "other"
 
+    def test_topic_api_update_spatial_zones_on_a_stored_geometry_is_rejected(self):
+        """The geometry is kept, and a coverage cannot have both: it is removed with `null`."""
+        owner = self.login()
+        create_geozones_fixtures()
+        topic = TopicFactory(owner=owner, spatial=SpatialCoverage(geom=SAMPLE_GEOM))
+        response = self.put(
+            url_for("apiv2.topic", topic=topic), {"spatial": {"zones": ["fr:region:93"]}}
+        )
+        self.assert400(response)
+        response = self.put(
+            url_for("apiv2.topic", topic=topic),
+            {"spatial": {"zones": ["fr:region:93"], "geom": None}},
+        )
+        self.assert200(response)
+        topic.reload()
+        assert topic.spatial.geom is None
+        assert [zone.id for zone in topic.spatial.zones] == ["fr:region:93"]
+
     def test_topic_api_update_perm(self):
         """It should not update a topic from the API"""
         owner = UserFactory()
