@@ -45,6 +45,7 @@ from flask_storage.mongo import ImageField as FlaskStorageImageField
 import udata.api.fields as custom_restx_fields
 from udata.api import add_pagination_arguments, api, base_reference, geojson
 from udata.core.dataset.constants import FULL_OBJECTS_HEADER
+from udata.i18n import gettext
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import DBPaginator, UDataQuerySet
 
@@ -1055,7 +1056,7 @@ def _patch_embedded(
     `document_class`.
     """
     if not isinstance(value, dict):
-        raise FieldValidationError(message="Expected an object", field=field)
+        raise FieldValidationError(message=gettext("Expected an object"), field=field)
     if generic_key is not None:
         document_class = resolve_generic_class(value, generic_key, allowed_classes, field)
     # A copy, so that a value refused by its checks leaves the stored document as it was.
@@ -1064,7 +1065,7 @@ def _patch_embedded(
 
 def _expect_list(value, field: str) -> list:
     if not isinstance(value, list):
-        raise FieldValidationError(message="Expected a list", field=field)
+        raise FieldValidationError(message=gettext("Expected a list"), field=field)
     return value
 
 
@@ -1095,15 +1096,44 @@ def patch(obj: _T, request) -> _T:
                 and not value.strip()
             ):
                 value = None
+            # Some clients serialize a boolean as an integer or a string.
+            if isinstance(model_attribute, mongo_fields.BooleanField):
+                if type(value) is int and value in (0, 1):
+                    value = bool(value)
+                elif isinstance(value, str) and value.lower() in ("true", "false"):
+                    value = value.lower() == "true"
+            # MongoEngine only checks the type at validation, after `clean()` and the
+            # pre-save signals read the value (e.g. a slug built from a number), as a 500.
+            if (
+                isinstance(model_attribute, mongo_fields.StringField)
+                and not hasattr(model_attribute, "from_input")
+                and value is not None
+                and not isinstance(value, str)
+            ):
+                raise FieldValidationError(message=gettext("Expected a string"), field=api_key)
 
             if hasattr(model_attribute, "from_input"):
                 value = model_attribute.from_input(value)
+            elif isinstance(model_attribute, mongo_fields.EnumField):
+                # Cast here, so that `clean()` and the checks read the enum and not the raw
+                # value: MongoEngine only casts it while validating.
+                if value is not None:
+                    try:
+                        value = model_attribute._enum_cls(value)
+                    except ValueError:
+                        valid_choices = ", ".join(e.value for e in model_attribute._enum_cls)
+                        raise FieldValidationError(
+                            message=f"Value must be one of: {valid_choices}", field=api_key
+                        )
             elif isinstance(model_attribute, mongoengine.fields.ListField) and isinstance(
                 model_attribute.field,
                 mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
             ):
                 # TODO `wrap_primary_key` do Mongo request, do a first pass to fetch all documents before calling it (to avoid multiple queries).
-                value = [wrap_primary_key(key, model_attribute.field, id) for id in value]
+                value = [
+                    wrap_primary_key(key, model_attribute.field, id)
+                    for id in ([] if value is None else _expect_list(value, key))
+                ]
             elif isinstance(
                 model_attribute, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
             ):
@@ -1167,10 +1197,14 @@ def patch(obj: _T, request) -> _T:
                         value, key, model_attribute.document_type().__class__, stored=stored
                     )
                 )
-            elif value and isinstance(
-                model_attribute,
-                mongoengine.fields.EmbeddedDocumentField,
+            elif (
+                value is not None
+                and value != {}
+                and isinstance(model_attribute, mongoengine.fields.EmbeddedDocumentField)
             ):
+                # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
+                # refused here instead of reaching the checks as is. `{}` stays refused by the
+                # validation, rather than becoming a document of defaults.
                 value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,

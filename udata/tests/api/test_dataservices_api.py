@@ -311,6 +311,36 @@ class DataserviceAPITest(APITestCase):
         self.assertEqual(dataservice.title, "Undeleted title")
         self.assertIsNone(dataservice.deleted_at)
 
+    def test_dataservice_api_patch_with_a_non_string_title_is_rejected(self):
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        response = self.patch(url_for("api.dataservice", dataservice=dataservice), {"title": 123})
+        self.assert400(response)
+        assert "title" in response.json["errors"]
+
+    def test_dataservice_api_patch_with_null_lists_empties_them(self):
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        response = self.patch(
+            url_for("api.dataservice", dataservice=dataservice),
+            {"contact_points": None, "access_audiences": None},
+        )
+        self.assert200(response)
+        dataservice.reload()
+        assert dataservice.contact_points == []
+        assert dataservice.access_audiences == []
+
+    def test_dataservice_api_patch_private_from_an_integer_or_a_string(self):
+        user = self.login()
+        dataservice = DataserviceFactory(owner=user)
+        for value, expected in ((1, True), (0, False), ("true", True), ("false", False)):
+            response = self.patch(
+                url_for("api.dataservice", dataservice=dataservice), {"private": value}
+            )
+            self.assert200(response)
+            dataservice.reload()
+            assert dataservice.private is expected
+
     def test_dataservice_api_patch_deleted_with_non_object_body(self):
         user = self.login()
         dataservice = DataserviceFactory(owner=user, deleted_at=datetime.now(UTC))
