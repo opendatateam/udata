@@ -1,3 +1,5 @@
+import logging
+
 import geojson
 from mongoengine import EmbeddedDocument
 from mongoengine.errors import ValidationError
@@ -25,6 +27,8 @@ from .api_fields import granularity_fields
 from .constants import ADMIN_LEVEL_MAX, ADMIN_LEVEL_MIN, BASE_GRANULARITIES
 
 __all__ = ("GeoLevel", "GeoZone", "SpatialCoverage", "spatial_granularities")
+
+log = logging.getLogger(__name__)
 
 
 class GeoLevel(Document):
@@ -222,3 +226,43 @@ class SpatialCoverage(EmbeddedDocument):
     def clean(self):
         if self.zones and self.geom:
             raise ValidationError("The spatial coverage cannot contains a Geozone and a Geometry")
+
+    @classmethod
+    def from_geojsons(cls, geojsons: list) -> "SpatialCoverage | None":
+        """The coverage of the polygons in `geojsons`, merged into one `MultiPolygon`.
+
+        Used by the harvesters: an unusable geometry is logged and left out, the dataset
+        is harvested without it.
+        """
+        # Only `Polygon` and `MultiPolygon` can be merged into the single `MultiPolygon` we
+        # store, and the merge loses the GeoJSON properties. Several `Polygon` is not the
+        # DCAT way (it requires a `MultiPolygon`), but some portals do it, and some send the
+        # same polygon several times in different formats, hence the deduplication.
+        # See https://github.com/datagouv/data.gouv.fr/issues/1362#issuecomment-2112774115
+        polygons = []
+        for geometry in geojsons:
+            geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
+            if geometry_type == "Polygon":
+                candidates = [geometry.get("coordinates")]
+            elif geometry_type == "MultiPolygon":
+                candidates = geometry.get("coordinates") or []
+            else:
+                log.warning(
+                    f"Unsupported spatial geometry type {geometry_type} "
+                    "(supported types are `Polygon` and `MultiPolygon`)"
+                )
+                continue
+            for coordinates in candidates:
+                if coordinates not in polygons:
+                    polygons.append(coordinates)
+
+        if not polygons:
+            return None
+
+        coverage = cls(geom={"type": "MultiPolygon", "coordinates": polygons})
+        try:
+            coverage.validate()
+        except ValidationError as e:
+            log.warning(f"Unusable spatial geometry: {e}")
+            return None
+        return coverage
