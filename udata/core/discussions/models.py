@@ -5,7 +5,6 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from bson import ObjectId
 from flask import current_app, g, url_for
-from flask_login import current_user
 from flask_restx.inputs import boolean
 from mongoengine import EmbeddedDocument
 from mongoengine.errors import ValidationError
@@ -22,7 +21,7 @@ from mongoengine.signals import post_save
 from udata import uris
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth import Permission
+from udata.auth import Permission, current_user_or_none
 from udata.core.checks import only_creation
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
@@ -392,7 +391,7 @@ class Discussion(SpamMixin, Linkable, Document):
         from udata.core.dataset.permissions import OwnablePermission
         from udata.core.owned import Owned
 
-        if not current_user or not current_user.is_authenticated or not hasattr(g, "identity"):
+        if current_user_or_none() is None or not hasattr(g, "identity"):
             return False
 
         if not isinstance(self.subject, Owned):

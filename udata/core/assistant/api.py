@@ -19,7 +19,6 @@ from uuid import UUID
 
 from flask import Response, current_app, request, stream_with_context
 from flask_babel import format_timedelta
-from flask_login import current_user
 from mongoengine.errors import NotUniqueError
 from pydantic import BaseModel, ValidationError, field_validator
 from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, RunContext
@@ -62,6 +61,7 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 from werkzeug.exceptions import TooManyRequests
 
 from udata.api import API, api, fields
+from udata.auth import current_user
 from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
@@ -619,7 +619,7 @@ class AssistantChatAPI(API):
         chat_id = run_input.id
         if not 0 < len(chat_id) <= MAX_CHAT_ID_LENGTH:
             api.abort(400, _("Invalid conversation id."))
-        user = current_user._get_current_object()
+        user = current_user()
         conversation = AssistantConversation.objects(user=user, chat_id=chat_id).first()
         if conversation is None:
             model = _new_conversation_model(chat_context.model)
