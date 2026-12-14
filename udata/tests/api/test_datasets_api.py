@@ -1505,6 +1505,36 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         assert dataset.temporal_coverage is None
 
+    def test_update_without_temporal_coverage_nor_tags_keeps_them(self):
+        """The dataset form cleared both when left out, e.g. when the moderation only sends
+        `private`: an update leaves out what it does not change, `null` clears a field."""
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user,
+            tags=["tag-a", "tag-b"],
+            temporal_coverage=DateRange(start="2024-01-01", end="2024-01-31"),
+        )
+        response = self.put(url_for("api.dataset", dataset=dataset), {"private": True})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.tags == ["tag-a", "tag-b"]
+        assert str(dataset.temporal_coverage.start) == "2024-01-01"
+
+    def test_update_with_null_temporal_coverage_and_empty_tags_clears_them(self):
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user,
+            tags=["tag-a", "tag-b"],
+            temporal_coverage=DateRange(start="2024-01-01", end="2024-01-31"),
+        )
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"temporal_coverage": None, "tags": []}
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.tags == []
+        assert dataset.temporal_coverage is None
+
     def test_update_temporal_coverage_without_start_is_rejected(self):
         user = self.login()
         dataset = DatasetFactory(owner=user)
