@@ -1244,7 +1244,8 @@ def patch(obj: _T, request) -> _T:
 
     # Same rule for the fields absent from the request, on the value the object holds: the
     # default, or what the server set before `patch()`, for a creation; the stored value for
-    # an `always_run` check (e.g. the comment that a refused harvest validation requires).
+    # an `always_run` check (e.g. the backend of a stored harvest source, rejected once it is
+    # no longer enabled even when the update leaves it out).
     for key, _, info in get_fields(obj.__class__):
         api_key = info.get("rename") or key
         if api_key in data:
