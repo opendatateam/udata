@@ -184,10 +184,16 @@ class GeoZonesField(ListField):
         for geoid in value:
             if isinstance(geoid, dict):
                 geoid = geoid.get("id")
-            try:
-                zone = GeoZone.objects.resolve(geoid) if isinstance(geoid, str) else None
-            except geoids.GeoIDError:
-                zone = None
+            zone = None
+            if isinstance(geoid, str):
+                # The id first: `resolve` lowers the code, which keeps its case in some
+                # ids (`fr:commune:2A004`).
+                zone = GeoZone.objects(id=geoid).first()
+                if zone is None:
+                    try:
+                        zone = GeoZone.objects.resolve(geoid)
+                    except geoids.GeoIDError:
+                        pass
             if zone is None:
                 unknown.append(str(geoid))
             else:

@@ -1588,6 +1588,18 @@ class DatasetAPITest(APITestCase):
         self.assert400(response)
         assert "extras" in response.json["errors"]
 
+    def test_update_spatial_zones_with_an_upper_case_code(self):
+        user = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        zone = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": [zone.id]}}
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial.zones == [zone]
+
     def test_update_spatial_zones_by_legacy_geoid(self):
         user = self.login()
         level = GeoLevelFactory(id="fr:commune")
