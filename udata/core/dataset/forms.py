@@ -197,6 +197,7 @@ class DatasetForm(ModelForm):
         _("Spatial coverage"), description=_("The geographical area covered by the data.")
     )
     tags = fields.TagField(_("Tags"), description=_("Some taxonomy keywords"))
+    themes = fields.ThemeListField(_("Themes"), description=_("The dataset themes"))
     private = fields.BooleanField(
         _("Private"),
         description=_("Restrict the dataset visibility to you or your organization only."),
