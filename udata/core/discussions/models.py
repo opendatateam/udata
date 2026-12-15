@@ -388,13 +388,9 @@ class Discussion(SpamMixin, Linkable, Document):
         return self.discussion[1:]
 
     def spam_is_whitelisted(self) -> bool:
-        from udata.core.dataset.permissions import OwnablePermission
-        from udata.core.owned import Owned
+        from .permissions import subject_edit_permission
 
         if current_user_or_none() is None or not hasattr(g, "identity"):
-            return False
-
-        if not isinstance(self.subject, Owned):
             return False
 
         # When creating a new Discussion the `subject` is an empty model
@@ -403,7 +399,7 @@ class Discussion(SpamMixin, Linkable, Document):
         if not self.subject.owner or not self.subject.organization:
             self.subject.reload()
 
-        return OwnablePermission(self.subject).can()
+        return subject_edit_permission(self.subject).can()
 
     def __str__(self):
         return self.title or ""

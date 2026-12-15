@@ -2,14 +2,17 @@ from flask_principal import Permission as BasePermission
 from flask_principal import RoleNeed
 
 from udata.auth import Permission
+from udata.core.dataset.permissions import OwnablePermission
 
 
-class PostEditPermission(Permission):
-    pass
+def PostEditPermission(post):
+    if not post.is_editorial and post.has_active_organization:
+        return OwnablePermission(post)
+    return Permission()
 
 
 class PostReadPermission(BasePermission):
-    """Permission to read a post: everyone for a published one, sysadmins only for a draft.
+    """Published posts are public. Members can also read their organization's drafts.
 
     We inherit from BasePermission instead of udata's Permission because
     Permission automatically adds RoleNeed("admin") to all needs. This means
@@ -19,5 +22,9 @@ class PostReadPermission(BasePermission):
     """
 
     def __init__(self, post):
-        needs = [] if post.is_visible else [RoleNeed("admin")]
-        super().__init__(*needs)
+        if post.is_visible:
+            super().__init__()
+        elif not post.is_editorial and post.has_active_organization:
+            super().__init__(*post.organization.permissions["private"].needs)
+        else:
+            super().__init__(RoleNeed("admin"))
