@@ -299,7 +299,7 @@ class DcatBackend(BaseBackend):
                             harvest__record_id=parent_record_id,
                             harvest__source_id=str(self.source.id),
                         )
-                        .visible()
+                        .filter(deleted=None)
                         .only("id")
                         .first()
                     ):

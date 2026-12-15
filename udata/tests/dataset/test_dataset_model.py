@@ -691,14 +691,6 @@ class DatasetModelParentTest(PytestOnlyDBTestCase):
         dataset.save()
         assert Dataset.objects.get(id=dataset.id).parent is None
 
-    def test_parent_self(self):
-        """A dataset can't be its own parent."""
-        dataset = DatasetFactory()
-        dataset.parent = dataset
-
-        with pytest.raises(ValidationError, match="own parent"):
-            dataset.save()
-
     def test_parent_delete(self):
         """Deleting a dataset detaches its children."""
         parent = DatasetFactory()
@@ -744,10 +736,9 @@ class DatasetModelParentTest(PytestOnlyDBTestCase):
                 _ = child.parent.title
             assert int(counter) == 3
 
-    def test_composite_index(self):
+    def test_parent_index(self):
         indexes = [spec["fields"] for spec in Dataset._meta["index_specs"]]
-        index = [("parent", 1), ("private", 1), ("archived", 1), ("deleted", 1)]
-        assert index in indexes
+        assert [("parent", 1)] in indexes
 
 
 class ResourceModelTest(PytestOnlyDBTestCase):

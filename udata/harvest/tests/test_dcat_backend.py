@@ -1,7 +1,7 @@
 import logging
 import os
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from flask import current_app, url_for
@@ -1241,10 +1241,18 @@ class DcatBackendTest(PytestOnlyDBTestCase):
 
         assert child.parent == (parent if item == "parent" else None)
 
-    @pytest.mark.parametrize("visible", [True, False])
-    def test_resolve_parents_same_source(self, visible):
-        """A parent from the same source is resolvable, as long as it is visible."""
-        parent = DatasetFactory(record_id="parent-record", private=not visible)
+    @pytest.mark.parametrize(
+        "field, value",
+        argvalues(
+            ("archived", datetime.now(UTC)),
+            ("deleted", datetime.now(UTC)),
+            ("private", True),
+            ids=lambda v: v[0],
+        ),
+    )
+    def test_resolve_parents_same_source(self, field, value):
+        """A parent from the same source is resolvable unless deleted; visibility is handled API-side."""
+        parent = DatasetFactory(record_id="parent-record", **{field: value})
         child = DatasetFactory()
 
         backend = _backend_with_items(
@@ -1266,7 +1274,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
 
         backend.resolve_parents()
 
-        assert child.parent == (parent if visible else None)
+        assert child.parent == (parent if field != "deleted" else None)
 
     def test_resolve_parents_other_source(self):
         """A parent from another source is not resolvable."""
