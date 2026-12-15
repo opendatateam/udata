@@ -161,12 +161,3 @@ class PostImageAPI(API):
         parse_uploaded_image(post.image)
         post.save()
         return post
-
-    @api.secure(admin_permission)
-    @api.doc("resize_post_image")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
-    def put(self, post):
-        """Set the image BBox"""
-        parse_uploaded_image(post.image)
-        return post
