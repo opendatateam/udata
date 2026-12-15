@@ -10,7 +10,7 @@ from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
 from udata.core.storages.api import (
     image_parser,
-    parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 from udata.frontend.markdown import md
@@ -158,6 +158,5 @@ class PostImageAPI(API):
     @api.marshal_with(uploaded_image_fields)
     def post(self, post):
         """Upload a new image"""
-        parse_uploaded_image(post.image)
-        post.save()
+        replace_uploaded_image(post)
         return post
