@@ -1,5 +1,16 @@
 # Changelog
 
+## 17.34.0 (2026-12-15)
+
+- chore(deps): update redis:alpine docker digest to 7c001f9 ([#4172](https://github.com/opendatateam/udata/pull/4172))
+- feat(api): complete the embedded documents a model declares partial instead of replacing them ([#4185](https://github.com/opendatateam/udata/pull/4185))
+- feat(visualizations): give a visualization its type in a content field ([#4153](https://github.com/opendatateam/udata/pull/4153))
+- fix(api): read the input types in patch() instead of failing at save() as a 500 ([#4183](https://github.com/opendatateam/udata/pull/4183))
+- fix(api): run the checks of the fields a creation leaves out, on their default ([#4184](https://github.com/opendatateam/udata/pull/4184))
+- fix(spatial): refuse an invalid geometry, and harvest a CKAN dataset without it ([#4187](https://github.com/opendatateam/udata/pull/4187))
+- refactor(auth): ask for the user of a request through current_user() or current_user_or_none() ([#4182](https://github.com/opendatateam/udata/pull/4182))
+
+
 ## 17.33.0 (2026-12-14)
 
 - chore(deps): lock file maintenance ([#4180](https://github.com/opendatateam/udata/pull/4180))
