@@ -62,7 +62,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             response = self.post(url_for("api.posts"), page_data(organization))
             assert201(response)
             data = response.json
-            assert data["is_editorial"] is False
+            assert data["is_site"] is False
             assert data["owner"] is None
             assert data["organization"]["id"] == str(organization.id)
             assert data["published"] is None
@@ -80,7 +80,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         )
         assert201(site)
         assert site.json["slug"] == "elections"
-        assert site.json["is_editorial"] is True
+        assert site.json["is_site"] is True
         assert site.json["page"].endswith("/pages/elections")
 
     def test_editor_can_manage_and_publish_a_page(self):
@@ -175,11 +175,11 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert self.get(url_for("apiv2.post_search")).json["total"] == 1
 
     def test_post_without_scope_in_database_is_a_site_post(self):
-        # Posts created before organization pages have no `is_editorial` in MongoDB.
+        # Posts created before organization pages have no `is_site` in MongoDB.
         editor = UserFactory()
         OrganizationFactory(editors=[editor])
         site = PostFactory(kind="page", published=None, owner=editor)
-        Post.objects(id=site.id).update(unset__is_editorial=1)
+        Post.objects(id=site.id).update(unset__is_site=1)
         self.login(editor)
         assert404(self.get(url_for("api.post", post=site)))
         assert403(self.put(url_for("api.post", post=site), {"name": "Changed"}))
@@ -305,7 +305,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         )
         assert201(site)
         reported = [report.subject.pk for report in Report.objects(reason=REASON_AUTO_SPAM)]
-        assert reported == [Post.objects.get(organization__ne=certified, is_editorial=False).id]
+        assert reported == [Post.objects.get(organization__ne=certified, is_site=False).id]
 
     def test_organization_pages_can_be_reported(self):
         page = PostFactory(
@@ -331,9 +331,9 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         self.login(AdminFactory())
         org = OrganizationFactory()
         site = PostFactory(kind="page")
-        assert201(self.post(url_for("api.posts"), page_data(org, is_editorial=True)))
+        assert201(self.post(url_for("api.posts"), page_data(org, is_site=True)))
         page = Post.objects.get(organization=org)
-        assert not page.is_editorial
+        assert not page.is_site
         for changes in [
             {"organization": None},
             {"parent": str(site.id)},
@@ -391,7 +391,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         purge_organizations()
         page.reload()
         assert page.organization is None
-        assert not page.is_editorial
+        assert not page.is_site
         assert page.published is None
         assert page.self_web_url() is None
         assert404(self.get(url))

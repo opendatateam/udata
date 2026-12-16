@@ -49,7 +49,7 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
     # Left empty at creation, the slug is derived from the name
     if slug is None and not is_update:
         return
-    if obj.organization or not obj.is_editorial:
+    if obj.organization or not obj.is_site:
         raise FieldValidationError(
             _("Organization page slugs are generated automatically"), field="slug"
         )
@@ -67,14 +67,14 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
 
 
 def check_organization_page_blocs(blocs, obj, field, **_kwargs):
-    if obj.organization or not obj.is_editorial:
+    if obj.organization or not obj.is_site:
         check_no_colored_sections(blocs, field)
 
 
 class PostQuerySet(OwnedQuerySet):
-    def editorial(self):
+    def site(self):
         # Posts created before organization pages have no flag in MongoDB.
-        return self(is_editorial__ne=False)
+        return self(is_site__ne=False)
 
     def visible(self):
         return self(published__ne=None)
@@ -149,10 +149,10 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         description="The post reuses",
     )
 
-    is_editorial = field(
+    is_site = field(
         BooleanField(default=True, required=True),
         readonly=True,
-        description="Site editorial content (news or page), independent of its current owner",
+        description="Site post (news or page) rather than an organization page",
     )
     published = field(
         DateTimeField(),
@@ -219,7 +219,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
 
     @property
     def is_visible(self):
-        return self.published is not None and (self.is_editorial or self.has_active_organization)
+        return self.published is not None and (self.is_site or self.has_active_organization)
 
     @property
     def permissions(self):
@@ -230,7 +230,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
 
     def spam_is_whitelisted(self) -> bool:
         # Site posts are written by sysadmins.
-        return self.is_editorial or bool(self.organization and self.organization.certified)
+        return self.is_site or bool(self.organization and self.organization.certified)
 
     @property
     @field(
@@ -259,13 +259,13 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         super().clean()
         if self._created:
             # Keep the original scope even after Owned's NULLIFY on organization purge.
-            self.is_editorial = self.organization is None
+            self.is_site = self.organization is None
 
-        if self.is_editorial and self.organization:
+        if self.is_site and self.organization:
             raise ValidationError(
                 "A site post cannot belong to an organization", field_name="organization"
             )
-        if not self.is_editorial:
+        if not self.is_site:
             if not self.has_active_organization:
                 raise ValidationError(
                     "An active organization is required", field_name="organization"
@@ -290,7 +290,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
             raise ValidationError("content is required when body_type is 'markdown' or 'html'")
 
         if self.parent:
-            if not self.is_editorial or not self.parent.is_editorial:
+            if not self.is_site or not self.parent.is_site:
                 raise ValidationError("Only site pages can have sub-pages", field_name="parent")
             if self.kind != "page" or self.parent.kind != "page":
                 raise ValidationError(
@@ -319,7 +319,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         return self.name or ""
 
     def self_web_url(self, **kwargs):
-        if not self.is_editorial:
+        if not self.is_site:
             if not self.has_active_organization:
                 return None
             slug = self.slug.removeprefix(f"{self.organization.id}-")

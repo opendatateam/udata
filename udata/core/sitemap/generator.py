@@ -39,7 +39,7 @@ _SITEMAP_CONFIGS = [
         "posts",
         Post,
         "visible",
-        ["slug", "kind", "parent", "is_editorial", "organization", "last_modified"],
+        ["slug", "kind", "parent", "is_site", "organization", "last_modified"],
         "last_modified",
     ),
     SitemapConfig(

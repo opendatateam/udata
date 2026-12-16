@@ -40,7 +40,7 @@ class PostsAPI(API):
     @api.expect(parser)
     @api.marshal_with(Post.__page_fields__)
     def get(self):
-        """List editorial posts, or one organization's pages with the organization filter"""
+        """List site posts, or one organization's pages with the organization filter"""
         args = parser.parse_args()
 
         posts = Post.apply_sort_filters(Post.objects())
@@ -48,10 +48,10 @@ class PostsAPI(API):
             organization = Organization.objects.visible().filter(id=args["organization"]).first()
             if not organization:
                 return Post.apply_pagination(posts.none())
-            posts = posts(is_editorial=False)
+            posts = posts(is_site=False)
             can_read_drafts = organization.permissions["private"]
         else:
-            posts = posts.editorial()
+            posts = posts.site()
             can_read_drafts = admin_permission
 
         if not (args["with_drafts"] and can_read_drafts.can()):

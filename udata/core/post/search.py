@@ -25,11 +25,11 @@ class PostSearch(ModelSearchAdapter):
     def is_indexable(cls, post: Post) -> bool:
         # Unpublished posts are drafts: they must never reach the search index,
         # which is public and unauthenticated.
-        return post.is_editorial and post.is_visible
+        return post.is_site and post.is_visible
 
     @classmethod
     def mongo_search(cls, args):
-        posts = Post.objects.editorial().visible()
+        posts = Post.objects.site().visible()
         if args.get("q"):
             # Following code splits the 'q' argument by spaces to surround
             # every word in it with quotes before rebuild it.

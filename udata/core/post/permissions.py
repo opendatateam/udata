@@ -8,7 +8,7 @@ from udata.core.dataset.permissions import OwnablePermission
 # A function named like a class: it keeps the constructor API of the other permissions while
 # returning a different permission for organization pages and site posts.
 def PostEditPermission(post):
-    if not post.is_editorial and post.has_active_organization:
+    if not post.is_site and post.has_active_organization:
         return OwnablePermission(post)
     return Permission()
 
@@ -26,7 +26,7 @@ class PostReadPermission(BasePermission):
     def __init__(self, post):
         if post.is_visible:
             super().__init__()
-        elif not post.is_editorial and post.has_active_organization:
+        elif not post.is_site and post.has_active_organization:
             super().__init__(*post.organization.permissions["private"].needs)
         else:
             super().__init__(RoleNeed("admin"))

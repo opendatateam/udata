@@ -486,7 +486,7 @@ class PostsAPITest(APITestCase):
         page = PostFactory(kind="page", slug="cgu")
 
         response = self.get(url_for("api.post", post=news))
-        assert response.json["is_editorial"] is True
+        assert response.json["is_site"] is True
         assert response.json["page"] == "https://www.data.gouv.fr/posts/actualite"
         response = self.get(url_for("api.post", post=page)).json
         assert response["page"] == "https://www.data.gouv.fr/pages/cgu"
