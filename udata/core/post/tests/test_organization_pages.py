@@ -205,6 +205,27 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert not page.datasets
         assert not page.reuses
 
+    def test_organization_page_sections_keep_neutral_backgrounds(self):
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        self.login(editor)
+
+        def blocs(color):
+            return [
+                {
+                    "class": "SectionBloc",
+                    "color": color,
+                    "blocs": [{"class": "TitleBloc", "title": "Hero"}],
+                }
+            ]
+
+        assert400(self.post(url_for("api.posts"), page_data(org, blocs=blocs("purple"))))
+        assert not Post.objects.count()
+        assert201(self.post(url_for("api.posts"), page_data(org, blocs=blocs(None))))
+        page = Post.objects.get()
+        assert400(self.put(url_for("api.post", post=page), {"blocs": blocs("purple")}))
+        assert page.reload().blocs[0].color is None
+
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())
         org = OrganizationFactory()

@@ -15,7 +15,7 @@ from mongoengine.fields import (
 
 from udata.api_fields import field, generate_fields
 from udata.core.dataset.api_fields import dataset_fields
-from udata.core.edito_blocs.base import Bloc, check_blocs_layout
+from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_colored_sections
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.reuse.models import Reuse
@@ -63,6 +63,11 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
         raise FieldValidationError(_("This slug is already used by another post"), field="slug")
 
 
+def check_organization_page_blocs(blocs, obj, field, **_kwargs):
+    if obj.organization or not obj.is_editorial:
+        check_no_colored_sections(blocs, field)
+
+
 class PostQuerySet(OwnedQuerySet):
     def editorial(self):
         # Posts created before organization pages have no flag in MongoDB.
@@ -103,7 +108,7 @@ class Post(Datetimed, Linkable, Owned, Document[PostQuerySet]):
     blocs = field(
         EmbeddedDocumentListField(Bloc),
         generic=True,
-        checks=[check_blocs_layout],
+        checks=[check_blocs_layout, check_organization_page_blocs],
     )
     image_url = field(
         StringField(),
