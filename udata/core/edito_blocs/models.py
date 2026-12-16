@@ -15,7 +15,7 @@ from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import get_dataset_by_resource_id
 from udata.core.edito_blocs.base import Bloc, SizedMixin
 from udata.core.reuse.models import Reuse
-from udata.core.visualizations.models import Chart, Visualization
+from udata.core.visualizations.models import Visualization
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.uuid_fields import AutoUUIDField
 
@@ -64,26 +64,13 @@ class DataserviceBloc(SizedMixin, Bloc):
 
 @generate_fields()
 class VisualizationBloc(SizedMixin, Bloc):
-    """A chart or a key figure, drawn in the page: served with what draws it, and with the
-    dataset its data comes from, which the page names as its source."""
+    """A chart or a key figure, drawn in the page from its content. The page loads the dataset
+    its data comes from only when the reader opens its sources."""
 
     visualization = field(
         ReferenceField("Visualization", required=True),
         nested_fields=visualization_bloc_fields,
     )
-
-    @property
-    @field(nested_fields=dataset_card_fields, readonly=True, allow_null=True)
-    def source_dataset(self):
-        content = self.visualization.content
-        # A chart may draw several resources: the first one is its source
-        if isinstance(content, Chart):
-            resource_id = content.series[0].resource_id if content.series else None
-        else:
-            resource_id = content.resource_id
-        if not resource_id:
-            return None
-        return get_dataset_by_resource_id(resource_id, exclude_resources=True)
 
 
 @generate_fields()
