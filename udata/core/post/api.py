@@ -66,12 +66,14 @@ class PostsAPI(API):
     @api.response(400, "Validation error")
     def post(self):
         """Create a post"""
+        # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
+        if not api.json_payload().get("organization"):
+            admin_permission.test()
         post = patch(Post(), request)
 
         if post.organization:
             OwnablePermission(post).test()
         else:
-            admin_permission.test()
             post.owner = current_user()
 
         post.save()

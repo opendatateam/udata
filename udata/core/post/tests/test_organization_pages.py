@@ -155,6 +155,16 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         )
         assert not Post.objects.count()
 
+    def test_site_post_creation_is_refused_before_validation(self):
+        # Validating first would answer 400 on a slug taken by a site draft and 403 otherwise.
+        PostFactory(kind="page", slug="elections-2027", published=None)
+        self.login(UserFactory())
+        response = self.post(
+            url_for("api.posts"),
+            {"kind": "page", "name": "Test", "body_type": "blocs", "slug": "elections-2027"},
+        )
+        assert403(response)
+
     @pytest.mark.parametrize(
         "changes",
         [
