@@ -206,7 +206,10 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     @property
     def slug_source(self):
         if self.organization:
-            return f"{self.organization.id}-{self.name}"
+            # Cut to leave room for the prefix, otherwise `slugify` drops a long last word
+            # whole. A title without letters or digits would leave the prefix alone.
+            name_slug = Post.slug.slugify(self.name)[: Post.slug.max_length - 25] or "page"
+            return f"{self.organization.id}-{name_slug}"
         if self._created:
             check_site_slug(Post.slug.slugify(self.name))
         return self.name

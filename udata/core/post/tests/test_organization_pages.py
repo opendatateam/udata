@@ -94,6 +94,15 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert200(self.delete(publish))
         assert204(self.delete(url))
 
+    def test_slug_falls_back_when_the_title_gives_none(self):
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        self.login(editor)
+        for name, slug in [("🗳️", "page"), ("!!!", "page-1"), ("a" * 240, "a" * 230)]:
+            response = self.post(url_for("api.posts"), page_data(org, name=name))
+            assert201(response)
+            assert response.json["slug"] == f"{org.id}-{slug}"
+
     def test_published_pages_can_be_filtered_by_organization_and_tag(self):
         self.login(AdminFactory())
         org = OrganizationFactory()
