@@ -1426,6 +1426,7 @@ class PostBlocsDeletedObjectsAPITest(PytestOnlyAPITestCase):
             (DatasetFactory, DatasetBloc, "dataset"),
             (ReuseFactory, ReuseBloc, "reuse"),
             (DataserviceFactory, DataserviceBloc, "dataservice"),
+            (VisualizationFactory, VisualizationBloc, "visualization"),
         ],
     )
     def test_blocs_of_hard_deleted_objects_are_left_out(self, factory, bloc_cls, ref):
