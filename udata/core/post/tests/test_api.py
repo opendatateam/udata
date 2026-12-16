@@ -993,6 +993,33 @@ class PostsAPITest(APITestCase):
         ]
         assert "organization" not in blocs[0]["visualization"]
 
+    def test_post_api_get_visualization_bloc_source_status(self):
+        """A private or deleted source is served with its status, like the object blocs"""
+        hidden = DatasetFactory(visible=True, private=True)
+        deleted = DatasetFactory(visible=True, deleted=datetime.now(UTC))
+        post = PostFactory(
+            body_type="blocs",
+            blocs=[
+                SectionBloc(
+                    blocs=[
+                        VisualizationBloc(
+                            visualization=VisualizationFactory(
+                                content=IndicatorFactory(resource_id=dataset.resources[0].id)
+                            )
+                        )
+                        for dataset in (hidden, deleted)
+                    ]
+                )
+            ],
+        )
+        response = self.get(url_for("api.post", post=post))
+        assert200(response)
+
+        private, gone = (b["source_dataset"] for b in response.json["blocs"][0]["blocs"])
+        assert (private["id"], private["private"]) == (str(hidden.id), True)
+        assert gone["id"] == str(deleted.id)
+        assert gone["deleted"] is not None
+
     def test_post_api_create_with_visualization_blocs(self):
         """A visualization bloc is returned with what draws it, a chart and a key figure alike"""
         chart = VisualizationFactory()
