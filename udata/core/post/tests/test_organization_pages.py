@@ -116,13 +116,22 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             assert201(response)
             assert response.json["slug"] == f"{org.id}-{slug}"
 
-    def test_published_pages_can_be_filtered_by_organization(self):
+    def test_published_pages_can_be_filtered_by_organization_and_tag(self):
+        self.login(AdminFactory())
         org = OrganizationFactory()
-        page = organization_page(org)
-        organization_page(OrganizationFactory())
-        response = self.get(url_for("api.posts", organization=org.id))
+        for organization, tag in [
+            (org, "cities"),
+            (org, "regions"),
+            (OrganizationFactory(), "cities"),
+        ]:
+            response = self.post(url_for("api.posts"), page_data(organization, tags=[tag]))
+            assert201(response)
+            assert200(self.post(url_for("api.publish_post", post=response.json["id"])))
+        self.logout()
+        response = self.get(url_for("api.posts", organization=org.id, tag="cities"))
         assert200(response)
-        assert [p["id"] for p in response.json["data"]] == [str(page.id)]
+        assert response.json["total"] == 1
+        assert response.json["data"][0]["slug"] == f"{org.id}-elections"
 
     def test_members_read_their_organization_drafts(self):
         editor = UserFactory()
