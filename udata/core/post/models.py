@@ -255,6 +255,13 @@ class Post(Datetimed, Linkable, Owned, Document[PostQuerySet]):
                 raise ValidationError("Organizations can only publish pages", field_name="kind")
             if self.body_type != "blocs" or self.content:
                 raise ValidationError("Organization pages use blocks only", field_name="body_type")
+            # Serialized in full without checking that the author can read them: a private
+            # dataset of another organization would be served publicly.
+            if self.datasets or self.reuses:
+                raise ValidationError(
+                    "Organization pages reference datasets and reuses through blocks",
+                    field_name="datasets",
+                )
             if self.published and not self.headline:
                 raise ValidationError("A published page needs a description", field_name="headline")
             if not self.slug or not self.slug.startswith(f"{self.organization.id}-"):

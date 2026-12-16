@@ -3,11 +3,13 @@ from datetime import UTC, datetime
 import pytest
 from flask import url_for
 
+from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.tasks import purge_organizations
 from udata.core.post.factories import PostFactory
 from udata.core.post.models import Post
 from udata.core.post.search import PostSearch
+from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.helpers import (
@@ -169,6 +171,29 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert201(self.post(url_for("api.posts"), page_data(org)))
         page = Post.objects.get()
         assert400(self.put(url_for("api.post", post=page), changes))
+
+    def test_organization_pages_cannot_list_datasets_or_reuses(self):
+        # These legacy fields serialize the whole object without checking that the author
+        # can read it: a private dataset of another organization would be served publicly.
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        self.login(editor)
+        for changes in [
+            {"datasets": [str(DatasetFactory(private=True).id)]},
+            {"reuses": [str(ReuseFactory(private=True).id)]},
+        ]:
+            assert400(self.post(url_for("api.posts"), page_data(org, **changes)))
+            assert not Post.objects.count()
+        assert201(self.post(url_for("api.posts"), page_data(org)))
+        page = Post.objects.get()
+        for changes in [
+            {"datasets": [str(DatasetFactory(private=True).id)]},
+            {"reuses": [str(ReuseFactory(private=True).id)]},
+        ]:
+            assert400(self.put(url_for("api.post", post=page), changes))
+        page.reload()
+        assert not page.datasets
+        assert not page.reuses
 
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())
