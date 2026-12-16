@@ -128,6 +128,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert self.get(drafts).json["total"] == 0
         assert404(self.get(url_for("api.post", post=page)))
         assert403(self.post(url_for("api.publish_post", post=page)))
+        assert403(self.delete(url_for("api.publish_post", post=page)))
         assert403(self.put(url_for("api.post", post=page), {"name": "Changed"}))
         assert403(self.delete(url_for("api.post", post=page)))
         self.login(AdminFactory())
