@@ -4,6 +4,7 @@ import pytest
 from flask import url_for
 
 from udata.core.dataset.factories import DatasetFactory
+from udata.core.organization.assignment import Assignment
 from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
@@ -164,10 +165,26 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             self.post(url_for("api.posts"), {"kind": "page", "name": "Test", "body_type": "blocs"})
         )
         assert400(self.post(url_for("api.posts"), page_data(org)))
-        assert403(
-            self.post(url_for("api.posts"), page_data(OrganizationFactory(partial_editors=[user])))
-        )
         assert not Post.objects.count()
+
+    def test_partial_editor_manages_only_their_own_pages(self):
+        partial_editor = UserFactory()
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor], partial_editors=[partial_editor])
+        self.login(editor)
+        assert201(self.post(url_for("api.posts"), page_data(org, name="Budget")))
+        colleague_page = Post.objects.get()
+
+        self.login(partial_editor)
+        assert201(self.post(url_for("api.posts"), page_data(org)))
+        page = Post.objects.get(id__ne=colleague_page.id)
+        url = url_for("api.post", post=page)
+        assert200(self.put(url, {"name": "Results"}))
+        assert200(self.post(url_for("api.publish_post", post=page)))
+        assert403(self.put(url_for("api.post", post=colleague_page), {"name": "Changed"}))
+        assert403(self.post(url_for("api.publish_post", post=colleague_page)))
+        assert204(self.delete(url))
+        assert not Assignment.objects(user=partial_editor.id).count()
 
     def test_site_post_creation_is_refused_before_validation(self):
         # Validating first would answer 400 on a slug taken by a site draft and 403 otherwise.

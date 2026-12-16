@@ -7,8 +7,8 @@ from flask_restx.inputs import boolean
 from udata.api import API, api
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user
-from udata.core.dataset.permissions import OwnablePermission
 from udata.core.discussions.models import Discussion
+from udata.core.organization.assignment import Assignment
 from udata.core.organization.models import Organization
 from udata.core.storages.api import (
     image_parser,
@@ -69,11 +69,11 @@ class PostsAPI(API):
         # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
         if not api.json_payload().get("organization"):
             admin_permission.test()
+        # Any member creates a page for their organization: the `organization` field checks
+        # the membership, and a partial editor is then assigned the page.
         post = patch(Post(), request)
 
-        if post.organization:
-            OwnablePermission(post).test()
-        else:
+        if not post.organization:
             post.owner = current_user()
 
         post.save()
@@ -142,6 +142,7 @@ class PostAPI(API):
         if Post.objects(parent=post).count():
             api.abort(400, _("This page has sub-pages: move or delete them first"))
         Discussion.objects(subject=post).delete()
+        Assignment.objects(subject=post).delete()
         post.delete()
         return "", 204
 
