@@ -283,6 +283,8 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             assert400(self.put(url_for("api.post", post=page), changes))
         assert400(self.put(url_for("api.post", post=site), {"parent": str(page.id)}))
         assert400(self.put(url_for("api.post", post=site), {"slug": f"{org.id}-results"}))
+        assert400(self.put(url_for("api.post", post=site), {"organization": str(org.id)}))
+        assert site.reload().organization is None
 
     def test_reserved_slug_rejection_preserves_existing_redirects(self):
         self.login(AdminFactory())

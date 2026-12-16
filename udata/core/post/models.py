@@ -261,6 +261,10 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         elif "is_editorial" in self._get_changed_fields():
             raise ValidationError("A post cannot change scope", field_name="is_editorial")
 
+        if self.is_editorial and self.organization:
+            raise ValidationError(
+                "A site post cannot belong to an organization", field_name="organization"
+            )
         if not self.is_editorial:
             if not self.has_active_organization:
                 raise ValidationError(
