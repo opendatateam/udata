@@ -55,7 +55,8 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
     # `SlugField` is exempted from the `required` check.
     if not slug:
         raise FieldValidationError(_("The slug must contain letters or digits"), field="slug")
-    # SlugField updates redirects on pre_save, before model validation.
+    # Checked here rather than in `clean()`: by then, `SlugField`'s pre_save would already
+    # have rewritten the redirects of the previous slug.
     check_site_slug(slug)
     # Rejected rather than suffixed like a derived slug: the post would be published under
     # a URL nobody asked for.
