@@ -269,7 +269,7 @@ class Post(Datetimed, Linkable, Owned, Document[PostQuerySet]):
                     field_name="datasets",
                 )
             if self.published and not self.headline:
-                raise ValidationError("A published page needs a description", field_name="headline")
+                raise ValidationError("A published page needs a headline", field_name="headline")
             if not self.slug or not self.slug.startswith(f"{self.organization.id}-"):
                 raise ValidationError("Invalid organization page slug", field_name="slug")
 
