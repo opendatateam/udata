@@ -113,6 +113,12 @@ def refresh(inspire_rdf, hvd_rdf, out):
     inspire_scheme = parse_inspire(inspire_graph)
     hvd_scheme = parse_hvd(hvd_graph)
 
+    for name, scheme in (("INSPIRE", inspire_scheme), ("HVD", hvd_scheme)):
+        if not scheme["concepts"]:
+            raise ValueError(
+                f"No concepts found in the {name} dump: refusing to write an empty scheme"
+            )
+
     data = {
         "schemes": {inspire_scheme["uri"]: inspire_scheme, hvd_scheme["uri"]: hvd_scheme},
     }

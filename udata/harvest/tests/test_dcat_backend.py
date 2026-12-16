@@ -551,7 +551,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert "inspire" not in datasets["3"].tags
 
         assert datasets["1"].themes == []  # blank-node concepts are not stored
-        assert [t.uri for t in datasets["2"].themes] == ["http://bnode.namespace.voc/theme/hy"]
+        assert [t.uri for t in datasets["2"].themes] == ["http://example.org/voc/theme/hy"]
         assert datasets["2"].themes[0].label == "Hydrographie"
         assert datasets["2"].themes[0].scheme.uri == "http://inspire.ec.europa.eu/theme"
         assert datasets["3"].themes == []

@@ -39,7 +39,12 @@ from udata import uris
 from udata.core.contact_point.models import ContactPoint
 from udata.core.organization.models import Organization
 from udata.core.owned import ownership_filter
-from udata.core.themes import INSPIRE_SCHEME_URIS, INSPIRE_THEME_NAMESPACE, is_known_scheme
+from udata.core.themes import (
+    INSPIRE_SCHEME_URIS,
+    INSPIRE_THEME_NAMESPACE,
+    is_known_scheme,
+    is_known_theme,
+)
 from udata.core.themes import scheme_label as vocab_scheme_label
 from udata.core.themes import theme as vocab_theme
 from udata.core.user.models import User
@@ -412,8 +417,7 @@ def keywords_from_rdf(rdf):
             # dcat:keyword should be Literal, not a Resource/URIRef
             log.warning(f"Ignoring dcat:keyword with URI value: {tag.identifier}")
             continue
-        if normalized := normalize_tag(tag.toPython()):
-            tags.append(normalized)
+        tags.append(tag.toPython())
     for theme in rdf.objects(DCAT.theme):
         if isinstance(theme, RdfResource):
             label = rdf_value(theme, SKOS.prefLabel)
@@ -491,19 +495,34 @@ def themes_from_rdf(rdf) -> list[dict]:
         if not isinstance(obj, RdfResource):
             continue
         if theme := theme_from_rdf(obj):
+            # Skip themes whose URI fails the SSRF policy (private/local hosts,
+            # exotic schemes or unknown TLDs): such identifiers are not stored.
+            try:
+                uris.validate(theme["uri"], resolve=False)
+            except uris.ValidationError:
+                log.warning(f"Skipping theme with invalid URI: {theme['uri']}")
+                continue
             themes.setdefault(theme["uri"], theme)
     return list(themes.values())
 
 
 def theme_to_rdf(theme: Theme, graph) -> RdfResource:
-    """Serialize a theme to a `dcat:theme` `skos:Concept` value."""
+    """Serialize a theme to a `dcat:theme` value.
+
+    Only concepts of the bundled vocabularies are described in-line; any other
+    URI is emitted as a bare `dcat:theme` reference so a shared graph is not
+    clobbered with unrelated triples.
+    """
     uri = theme.uri
+    node = graph.resource(uri)
+    if not is_known_theme(uri):
+        return node
+
     label = theme.label
     scheme = theme.scheme
     scheme_uri = scheme.uri if scheme else None
     scheme_label = scheme.label if scheme else None
 
-    node = graph.resource(uri)
     node.set(RDF.type, SKOS.Concept)
     if label:
         node.set(SKOS.prefLabel, Literal(label))

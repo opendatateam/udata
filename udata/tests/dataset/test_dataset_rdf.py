@@ -148,8 +148,11 @@ class DatasetToRdfTest(PytestOnlyAPITestCase):
         ]
         assert themes[0]["label"] == theme_label("http://inspire.ec.europa.eu/theme/lu")
         assert themes[0]["scheme"]["uri"] == "http://inspire.ec.europa.eu/theme"
-        assert themes[1]["label"] == "Environmental management"
-        assert themes[1]["scheme"] == {"uri": "http://example.org/scheme", "label": "Custom themes"}
+        # Unknown concepts are exported as bare `dcat:theme` references, so
+        # round-tripping loses their label and scheme.
+        assert themes[1]["uri"] == "http://www.eionet.europa.eu/gemet/concept/834"
+        assert themes[1]["label"] is None
+        assert themes[1]["scheme"] is None
 
     def test_all_dataset_fields(self, app):
         resources = ResourceFactory.build_batch(3)

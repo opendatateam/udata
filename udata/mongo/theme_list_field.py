@@ -4,26 +4,24 @@ MongoEngine field for a list of `dcat:theme`-like concepts.
 `Theme = {uri, label?, scheme?: {uri, label?}}`, deduplicated by `uri`.
 """
 
-from urllib.parse import urlparse
-
 from mongoengine import EmbeddedDocument
 from mongoengine.fields import EmbeddedDocumentField, ListField, StringField
 
+from udata import uris
 from udata.api_fields import field, generate_fields
 from udata.core.themes import theme as vocab_theme
 from udata.mongo.errors import FieldValidationError
 
 
 def _is_valid_uri(value: str) -> bool:
-    """A non-blank, whitespace-free absolute URI (a scheme is required)."""
+    """A URI acceptable to the SSRF policy (`udata.uris.validate`)."""
     if not isinstance(value, str) or not value.strip():
         return False
-    if any(char.isspace() for char in value):
+    try:
+        uris.validate(value, resolve=False)
+        return True
+    except uris.ValidationError:
         return False
-    parsed = urlparse(value)
-    return bool(parsed.scheme) and bool(
-        parsed.netloc or parsed.path or parsed.query or parsed.fragment or parsed.params
-    )
 
 
 @generate_fields()
@@ -36,7 +34,7 @@ class ThemeScheme(EmbeddedDocument):
 class Theme(EmbeddedDocument):
     uri = field(StringField(required=True))
     label = field(StringField())
-    scheme = field(EmbeddedDocumentField(ThemeScheme))
+    scheme = field(EmbeddedDocumentField(ThemeScheme), allow_null=True)
 
 
 class ThemeListField(ListField):

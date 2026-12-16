@@ -199,6 +199,79 @@ class ThemesRefreshCommandTest(PytestOnlyTestCase):
             "http://data.europa.eu/bna/c_subcategory": {"fr": "Sous-catégorie"},
         }
 
+    def test_refresh_raises_when_a_dump_has_no_concepts(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from click.testing import CliRunner
+
+        from udata.core.themes.commands import refresh
+
+        with (
+            mock.patch("udata.core.themes.commands._load_graph", return_value=Graph()),
+            mock.patch(
+                "udata.core.themes.commands.parse_inspire",
+                return_value={"uri": INSPIRE_THEME_NAMESPACE, "label": {}, "concepts": {}},
+            ),
+            mock.patch(
+                "udata.core.themes.commands.parse_hvd",
+                return_value={
+                    "uri": HVD_SCHEME_URI,
+                    "label": {},
+                    "concepts": {HVD_CATEGORY_URI: {"fr": "Geospatiales"}},
+                },
+            ),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            out = Path(tmp) / "themes.json"
+            result = CliRunner().invoke(refresh, ["inspire.rdf", "hvd.rdf", "--out", str(out)])
+            assert isinstance(result.exception, ValueError)
+            assert "No concepts found in the INSPIRE dump" in str(result.exception)
+            assert not Path(out).exists()
+
+    def test_refresh_writes_bundle_when_both_dumps_have_concepts(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from click.testing import CliRunner
+
+        from udata.core.themes.commands import refresh
+
+        with (
+            mock.patch("udata.core.themes.commands._load_graph", return_value=Graph()),
+            mock.patch(
+                "udata.core.themes.commands.parse_inspire",
+                return_value={
+                    "uri": INSPIRE_THEME_NAMESPACE,
+                    "label": {"en": "INSPIRE theme register"},
+                    "concepts": {LU_URI: {"fr": "Usage des sols", "en": "Land use"}},
+                },
+            ),
+            mock.patch(
+                "udata.core.themes.commands.parse_hvd",
+                return_value={
+                    "uri": HVD_SCHEME_URI,
+                    "label": {"en": "High-value dataset categories"},
+                    "concepts": {HVD_CATEGORY_URI: {"fr": "Geospatiales"}},
+                },
+            ),
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            out = Path(tmp) / "themes.json"
+            result = CliRunner().invoke(refresh, ["inspire.rdf", "hvd.rdf", "--out", str(out)])
+            assert result.exit_code == 0, result.output
+            written = json.loads(out.read_text(encoding="utf-8"))
+            assert written["schemes"][INSPIRE_THEME_NAMESPACE]["concepts"][LU_URI] == {
+                "fr": "Usage des sols",
+                "en": "Land use",
+            }
+            assert written["schemes"][HVD_SCHEME_URI]["concepts"][HVD_CATEGORY_URI] == {
+                "fr": "Geospatiales"
+            }
+
 
 class ThemeListFieldTest(PytestOnlyTestCase):
     def test_from_input_known_scheme_is_enriched(self):
@@ -240,8 +313,13 @@ class ThemeListFieldTest(PytestOnlyTestCase):
             with pytest.raises(FieldValidationError):
                 ThemeListField.from_input([{"uri": bad}])
 
+    def test_from_input_rejects_unsafe_uri_schemes(self):
+        for bad in ("javascript:alert(1)", "data:text/plain;base64,SGVsbG8="):
+            with pytest.raises(FieldValidationError):
+                ThemeListField.from_input([{"uri": bad}])
+
     def test_from_input_rejects_non_uri_string(self):
-        for bad in ("not-a-uri", "http://", "//example.org/theme", "usage des sols"):
+        for bad in ("not-a-uri", "http://", "usage des sols"):
             with pytest.raises(FieldValidationError):
                 ThemeListField.from_input([{"uri": bad}])
 
@@ -318,16 +396,17 @@ class ThemeListFieldTest(PytestOnlyTestCase):
         )
         assert ThemeListField.from_input([theme]) == [theme]
 
-    def test_form_field_process_formdata_single_list_value(self):
+    def test_form_field_process_formdata_rejects_nested_list_value(self):
         from wtforms import Form as WTForm
+        from wtforms.validators import ValidationError
 
         from udata.forms.fields import ThemeListField as FormThemeListField
 
         field = FormThemeListField(_form=WTForm(), name="themes")
-        field.process_formdata([[{"uri": UNKNOWN_URI, "scheme": {"label": "Custom"}}]])
-        assert len(field.data) == 1
-        assert field.data[0].uri == UNKNOWN_URI
-        assert field.data[0].scheme.label == "Custom"
+        # The list-of-lists unwrapping was removed: `valuelist` is passed
+        # straight to `from_input`, so a single list-wrapped value is invalid.
+        with pytest.raises(ValidationError):
+            field.process_formdata([[{"uri": UNKNOWN_URI, "scheme": {"label": "Custom"}}]])
 
     def test_form_field_process_formdata_multi_value(self):
         from wtforms import Form as WTForm

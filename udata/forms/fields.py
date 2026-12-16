@@ -364,11 +364,8 @@ class ThemeListField(Field):
         if not valuelist:
             self.data = []
             return
-        value = (
-            valuelist[0] if len(valuelist) == 1 and isinstance(valuelist[0], list) else valuelist
-        )
         try:
-            self.data = MongoThemeListField.from_input(value)
+            self.data = MongoThemeListField.from_input(valuelist)
         except FieldValidationError as e:
             raise validators.ValidationError(str(e))
 
