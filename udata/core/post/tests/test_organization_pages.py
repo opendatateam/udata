@@ -4,11 +4,15 @@ import pytest
 from flask import url_for
 
 from udata.core.dataset.factories import DatasetFactory
+from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.organization.models import OrganizationBadge
 from udata.core.organization.tasks import purge_organizations
 from udata.core.post.factories import PostFactory
 from udata.core.post.models import Post
 from udata.core.post.search import PostSearch
+from udata.core.reports.constants import REASON_AUTO_SPAM, REASON_SPAM
+from udata.core.reports.models import Report
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.tests.api import PytestOnlyAPITestCase
@@ -226,6 +230,43 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         page = Post.objects.get()
         assert400(self.put(url_for("api.post", post=page), {"blocs": blocs("purple")}))
         assert page.reload().blocs[0].color is None
+
+    @pytest.mark.options(SPAM_WORDS=["casino"])
+    def test_organization_pages_are_checked_for_spam(self):
+        certified = OrganizationFactory(badges=[OrganizationBadge(kind=CERTIFIED)])
+        self.login(AdminFactory())
+        for organization in [OrganizationFactory(), certified]:
+            response = self.post(
+                url_for("api.posts"), page_data(organization, headline="Best casino in town")
+            )
+            assert201(response)
+        site = self.post(
+            url_for("api.posts"),
+            {"kind": "page", "name": "Casino", "body_type": "blocs"},
+        )
+        assert201(site)
+        reported = [report.subject.pk for report in Report.objects(reason=REASON_AUTO_SPAM)]
+        assert reported == [Post.objects.get(organization__ne=certified, is_editorial=False).id]
+
+    def test_organization_pages_can_be_reported(self):
+        page = PostFactory(
+            kind="page",
+            organization=OrganizationFactory(),
+            body_type="blocs",
+            content=None,
+            datasets=[],
+            reuses=[],
+        )
+        response = self.post(
+            url_for("api.reports"),
+            {
+                "subject": {"class": "Post", "id": str(page.id)},
+                "message": "Ads for a casino",
+                "reason": REASON_SPAM,
+            },
+        )
+        assert201(response)
+        assert Report.objects.get().subject.pk == page.id
 
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())

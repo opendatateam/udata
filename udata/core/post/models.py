@@ -12,6 +12,7 @@ from mongoengine.fields import (
     ReferenceField,
     StringField,
 )
+from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
 from udata.core.dataset.api_fields import dataset_fields
@@ -19,6 +20,7 @@ from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_color
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.reuse.models import Reuse
+from udata.core.spam.models import SpamMixin
 from udata.core.storages import default_image_basename, images
 from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
@@ -87,7 +89,7 @@ class PostQuerySet(OwnedQuerySet):
     default_sort="-published",
     page_mask_exclude=["blocs"],
 )
-class Post(Datetimed, Linkable, Owned, Document[PostQuerySet]):
+class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     name = field(
         StringField(max_length=255, required=True),
         sortable=True,
@@ -221,6 +223,13 @@ class Post(Datetimed, Linkable, Owned, Document[PostQuerySet]):
     def permissions(self):
         return {"read": PostReadPermission(self), "edit": PostEditPermission(self)}
 
+    def fields_to_check_for_spam(self):
+        return {"name": self.name, "headline": self.headline}
+
+    def spam_is_whitelisted(self) -> bool:
+        # Site posts are written by sysadmins.
+        return self.is_editorial or bool(self.organization and self.organization.certified)
+
     @property
     @field(
         nested_fields=post_ancestor_fields,
@@ -331,3 +340,6 @@ class Post(Datetimed, Linkable, Owned, Document[PostQuerySet]):
     def count_discussions(self):
         # There are no metrics on Post to store discussions count
         pass
+
+
+post_save.connect(SpamMixin.post_save, sender=Post)
