@@ -186,6 +186,7 @@ def filter_by_organization(base_query, filter_value):
     # `Dataservice` itself is registered.
     from udata.core.dataservices.models import Dataservice
     from udata.core.dataset.models import Dataset
+    from udata.core.post.models import Post
     from udata.core.reuse.models import Reuse
 
     org = Organization.objects.get_or_404(id=filter_value)
@@ -193,6 +194,7 @@ def filter_by_organization(base_query, filter_value):
         list(Reuse.objects(organization=org).only("id"))
         + list(Dataset.objects(organization=org).only("id"))
         + list(Dataservice.objects(organization=org).only("id"))
+        + list(Post.objects(organization=org).only("id"))
     )
     return base_query(subject__in=subjects)
 

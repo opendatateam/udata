@@ -925,16 +925,26 @@ class DiscussionsTest(APITestCase):
         dataset = DatasetFactory(organization=organization)
         dataservice = DataserviceFactory(organization=organization)
         reuse = ReuseFactory(organization=organization)
+        page = PostFactory(
+            kind="page",
+            organization=organization,
+            body_type="blocs",
+            content=None,
+            datasets=[],
+            reuses=[],
+        )
         discussion_for_dataset: Discussion = DiscussionFactory(subject=dataset, user=user)
         discussion_for_dataservice: Discussion = DiscussionFactory(subject=dataservice, user=user)
         discussion_for_reuse: Discussion = DiscussionFactory(subject=reuse, user=user)
+        discussion_for_page: Discussion = DiscussionFactory(subject=page, user=user)
 
         response: TestResponse = self.get(url_for("api.discussions", org=organization.id))
         self.assert200(response)
-        self.assertEqual(len(response.json["data"]), 3)
+        self.assertEqual(len(response.json["data"]), 4)
         self.assertIdIn(response.json["data"], str(discussion_for_dataset.id))
         self.assertIdIn(response.json["data"], str(discussion_for_dataservice.id))
         self.assertIdIn(response.json["data"], str(discussion_for_reuse.id))
+        self.assertIdIn(response.json["data"], str(discussion_for_page.id))
 
     def test_list_discussions_sort(self) -> None:
         user: User = UserFactory()
