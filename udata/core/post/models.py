@@ -261,8 +261,6 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         if self._created:
             # Keep the original scope even after Owned's NULLIFY on organization purge.
             self.is_editorial = self.organization is None
-        elif "is_editorial" in self._get_changed_fields():
-            raise ValidationError("A post cannot change scope", field_name="is_editorial")
 
         if self.is_editorial and self.organization:
             raise ValidationError(
