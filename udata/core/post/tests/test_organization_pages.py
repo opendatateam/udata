@@ -39,6 +39,18 @@ def page_data(org, **kwargs):
     }
 
 
+def organization_page(org, **kwargs):
+    return PostFactory(
+        kind="page",
+        organization=org,
+        body_type="blocs",
+        content=None,
+        datasets=[],
+        reuses=[],
+        **kwargs,
+    )
+
+
 @pytest.mark.options(CDATA_BASE_URL="https://www.data.gouv.fr")
 class OrganizationPagesTest(PytestOnlyAPITestCase):
     def test_slug_is_local_to_the_organization_and_stable(self):
@@ -121,41 +133,71 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert response.json["total"] == 1
         assert response.json["data"][0]["slug"] == f"{org.id}-elections"
 
-    def test_drafts_and_listings(self):
+    def test_members_read_their_organization_drafts(self):
         editor = UserFactory()
         org = OrganizationFactory(editors=[editor])
-        site = PostFactory(kind="page", published=None, owner=editor)
-        Post.objects(id=site.id).update(unset__is_editorial=1)
-        self.login(editor)
-        assert201(self.post(url_for("api.posts"), page_data(org)))
-        page = Post.objects.get(organization=org)
+        page = organization_page(org, published=None)
         drafts = url_for("api.posts", organization=org.id, with_drafts=True)
+        self.login(editor)
         assert self.get(drafts).json["total"] == 1
         assert (
             self.get(url_for("api.posts", organization=org.id, with_drafts="false")).json["total"]
             == 0
         )
-        assert self.get(url_for("api.posts", with_drafts=True)).json["total"] == 0
-        assert404(self.get(url_for("api.post", post=site)))
-        assert403(self.put(url_for("api.post", post=site), {"name": "Changed"}))
+        assert200(self.get(url_for("api.post", post=page)))
         self.login(UserFactory())
         assert self.get(drafts).json["total"] == 0
         assert404(self.get(url_for("api.post", post=page)))
-        assert403(self.post(url_for("api.publish_post", post=page)))
-        assert403(self.delete(url_for("api.publish_post", post=page)))
-        assert403(self.put(url_for("api.post", post=page), {"name": "Changed"}))
-        assert403(self.delete(url_for("api.post", post=page)))
-        self.login(AdminFactory())
-        assert200(self.post(url_for("api.publish_post", post=page)))
-        assert200(self.post(url_for("api.publish_post", post=site)))
+
+    @pytest.mark.parametrize(
+        "method,endpoint",
+        [
+            ("post", "api.publish_post"),
+            ("delete", "api.publish_post"),
+            ("put", "api.post"),
+            ("delete", "api.post"),
+        ],
+    )
+    def test_third_parties_cannot_write_an_organization_page(self, method, endpoint):
+        page = organization_page(OrganizationFactory(), published=None)
+        self.login(UserFactory())
+        response = getattr(self, method)(url_for(endpoint, post=page), {"name": "Changed"})
+        assert403(response)
+        assert Post.objects.get().name == page.name
+
+    def test_site_and_organization_pages_are_listed_apart(self):
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        site = PostFactory(kind="page")
+        page = organization_page(org)
+        PostFactory(kind="page", published=None)
+        self.login(editor)
+        assert self.get(url_for("api.posts", with_drafts=True)).json["total"] == 1
         self.logout()
-        assert200(self.get(url_for("api.post", post=page)))
-        assert self.get(url_for("api.posts", organization=org.id)).json["total"] == 1
+        assert [
+            p["id"] for p in self.get(url_for("api.posts", organization=org.id)).json["data"]
+        ] == [str(page.id)]
         assert [p["id"] for p in self.get(url_for("api.posts", kind="page")).json["data"]] == [
             str(site.id)
         ]
-        assert not PostSearch.is_indexable(page.reload())
+        assert not PostSearch.is_indexable(page)
         assert self.get(url_for("apiv2.post_search")).json["total"] == 1
+
+    def test_post_without_scope_in_database_is_a_site_post(self):
+        # Posts created before organization pages have no `is_editorial` in MongoDB.
+        editor = UserFactory()
+        OrganizationFactory(editors=[editor])
+        site = PostFactory(kind="page", published=None, owner=editor)
+        Post.objects(id=site.id).update(unset__is_editorial=1)
+        self.login(editor)
+        assert404(self.get(url_for("api.post", post=site)))
+        assert403(self.put(url_for("api.post", post=site), {"name": "Changed"}))
+        self.login(AdminFactory())
+        assert200(self.post(url_for("api.publish_post", post=site)))
+        self.logout()
+        assert [p["id"] for p in self.get(url_for("api.posts", kind="page")).json["data"]] == [
+            str(site.id)
+        ]
 
     def test_creation_requires_organization_or_sysadmin(self):
         user = UserFactory()
