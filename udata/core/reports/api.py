@@ -1,11 +1,10 @@
 from datetime import UTC, datetime
 
 from flask import request
-from flask_login import current_user
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user, current_user_or_none
 
 from .constants import reports_reasons_translations
 from .models import Report
@@ -29,8 +28,8 @@ class ReportsAPI(API):
     @api.marshal_with(Report.__read_fields__, code=201)
     def post(self):
         report = patch(Report(), request)
-        if current_user.is_authenticated:
-            report.by = current_user._get_current_object()
+        if user := current_user_or_none():
+            report.by = user
 
         report.save()
         return report, 201
@@ -65,7 +64,7 @@ class DismissReportAPI(API):
             return report
 
         report.dismissed_at = datetime.now(UTC)
-        report.dismissed_by = current_user._get_current_object()
+        report.dismissed_by = current_user()
         # The callbacks are the actions spam detection held back (notifications…): dismissing
         # the report means the subject is not a spam, so they are run now.
         callbacks = report.callbacks

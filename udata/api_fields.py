@@ -25,6 +25,7 @@ Generated attributes on decorated classes:
 For field-specific metadata, see the `field()` function documentation.
 """
 
+import copy
 import functools
 import typing
 from collections.abc import Callable, Iterable
@@ -44,6 +45,7 @@ from flask_storage.mongo import ImageField as FlaskStorageImageField
 import udata.api.fields as custom_restx_fields
 from udata.api import add_pagination_arguments, api, base_reference, geojson
 from udata.core.dataset.constants import FULL_OBJECTS_HEADER
+from udata.i18n import gettext
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import DBPaginator, UDataQuerySet
 
@@ -51,6 +53,7 @@ PYTHON_TYPE_TO_RESTX_FIELD = {
     int: restx_fields.Integer,
     float: restx_fields.Float,
     bool: restx_fields.Boolean,
+    datetime: custom_restx_fields.ISODateTime,
 }
 
 
@@ -881,6 +884,7 @@ class _FieldKwargs(TypedDict, total=False):
     allow_null: bool | None
     full_object: Literal[True] | restx_fields.Raw | None
     visible_if: Callable[[Any], bool] | None
+    partial: bool | None
 
 
 @overload
@@ -938,6 +942,7 @@ def field(
     allow_null: bool | None = None,
     full_object: Literal[True] | restx_fields.Raw | None = None,
     visible_if: Callable[[Any], bool] | None = None,
+    partial: bool | None = None,
     **kwargs: Any,  # Accept any additional parameters, forward to flask rest x constructor.
 ):
     """Universal field decorator/wrapper for API field metadata.
@@ -993,6 +998,11 @@ def field(
         visible_if: Predicate on the serialized object, e.g. "the reader is a sysadmin or
             the owner": the field reads `None` when it does not hold. A getter is not even
             called then. Not supported with `full_object`.
+        partial: On an `EmbeddedDocumentField`, a written value completes the stored
+            document instead of replacing it: the keys it leaves out keep their value, and
+            `{}` changes nothing. For a document whose keys stand alone (the zones and the
+            granularity of a spatial coverage), not for one whose keys go together (a
+            schema name and its version, a checksum type and its value).
         **kwargs: Any additional parameters not explicitly defined
 
     Returns:
@@ -1040,22 +1050,26 @@ def _patch_embedded(
     document_class=None,
     generic_key: str | None = None,
     allowed_classes: Iterable = (),
+    stored=None,
 ):
-    """Patch a new embedded document from a field value, `field` naming the value in errors.
+    """Patch an embedded document from a field value, `field` naming the value in errors.
 
-    A generic embedded document gets its class from `value[generic_key]`, which must be
-    one of `allowed_classes`, instead of `document_class`.
+    A new document, or a copy of the `stored` one when the value completes it: the keys
+    the value leaves out keep their stored value. A generic embedded document gets its
+    class from `value[generic_key]`, which must be one of `allowed_classes`, instead of
+    `document_class`.
     """
     if not isinstance(value, dict):
-        raise FieldValidationError(message="Expected an object", field=field)
+        raise FieldValidationError(message=gettext("Expected an object"), field=field)
     if generic_key is not None:
         document_class = resolve_generic_class(value, generic_key, allowed_classes, field)
-    return patch(document_class(), value)
+    # A copy, so that a value refused by its checks leaves the stored document as it was.
+    return patch(copy.deepcopy(stored) if stored is not None else document_class(), value)
 
 
 def _expect_list(value, field: str) -> list:
     if not isinstance(value, list):
-        raise FieldValidationError(message="Expected a list", field=field)
+        raise FieldValidationError(message=gettext("Expected a list"), field=field)
     return value
 
 
@@ -1086,15 +1100,44 @@ def patch(obj: _T, request) -> _T:
                 and not value.strip()
             ):
                 value = None
+            # Some clients serialize a boolean as an integer or a string.
+            if isinstance(model_attribute, mongo_fields.BooleanField):
+                if type(value) is int and value in (0, 1):
+                    value = bool(value)
+                elif isinstance(value, str) and value.lower() in ("true", "false"):
+                    value = value.lower() == "true"
+            # MongoEngine only checks the type at validation, after `clean()` and the
+            # pre-save signals read the value (e.g. a slug built from a number), as a 500.
+            if (
+                isinstance(model_attribute, mongo_fields.StringField)
+                and not hasattr(model_attribute, "from_input")
+                and value is not None
+                and not isinstance(value, str)
+            ):
+                raise FieldValidationError(message=gettext("Expected a string"), field=api_key)
 
             if hasattr(model_attribute, "from_input"):
                 value = model_attribute.from_input(value)
+            elif isinstance(model_attribute, mongo_fields.EnumField):
+                # Cast here, so that `clean()` and the checks read the enum and not the raw
+                # value: MongoEngine only casts it while validating.
+                if value is not None:
+                    try:
+                        value = model_attribute._enum_cls(value)
+                    except ValueError:
+                        valid_choices = ", ".join(e.value for e in model_attribute._enum_cls)
+                        raise FieldValidationError(
+                            message=f"Value must be one of: {valid_choices}", field=api_key
+                        )
             elif isinstance(model_attribute, mongoengine.fields.ListField) and isinstance(
                 model_attribute.field,
                 mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
             ):
                 # TODO `wrap_primary_key` do Mongo request, do a first pass to fetch all documents before calling it (to avoid multiple queries).
-                value = [wrap_primary_key(key, model_attribute.field, id) for id in value]
+                value = [
+                    wrap_primary_key(key, model_attribute.field, id)
+                    for id in ([] if value is None else _expect_list(value, key))
+                ]
             elif isinstance(
                 model_attribute, mongo_fields.ReferenceField | mongo_fields.LazyReferenceField
             ):
@@ -1144,10 +1187,28 @@ def patch(obj: _T, request) -> _T:
                     generic_key=info.get("generic_key", DEFAULT_GENERIC_KEY),
                     allowed_classes=model_attribute.choices or [],
                 )
-            elif value and isinstance(
-                model_attribute,
-                mongoengine.fields.EmbeddedDocumentField,
+            elif (
+                value is not None
+                and info.get("partial")
+                and isinstance(model_attribute, mongoengine.fields.EmbeddedDocumentField)
             ):
+                stored = getattr(obj, key)
+                # `{}` completes nothing: a missing document stays missing.
+                value = (
+                    stored
+                    if value == {}
+                    else _patch_embedded(
+                        value, key, model_attribute.document_type().__class__, stored=stored
+                    )
+                )
+            elif (
+                value is not None
+                and value != {}
+                and isinstance(model_attribute, mongoengine.fields.EmbeddedDocumentField)
+            ):
+                # Any value but `null` is patched, so that a falsy one (`""`, `0`, `[]`) is
+                # refused here instead of reaching the checks as is. `{}` stays refused by the
+                # validation, rather than becoming a document of defaults.
                 value = _patch_embedded(value, key, model_attribute.document_type().__class__)
             elif value and isinstance(
                 model_attribute,
@@ -1245,16 +1306,16 @@ def patch(obj: _T, request) -> _T:
 
             setattr(obj, key, value)
 
-    # Run `always_run` checks on fields absent from the request too. Some checks (like
-    # `required_if`) validate a cross-field constraint on the resulting object rather
-    # than on the value being written (e.g. "page_id is required if body_type is
-    # blocs"), so leaving the field out of the payload must not be a way to escape them.
+    # Same rule for the fields absent from the request, on the value the object holds: the
+    # default, or what the server set before `patch()`, for a creation; the stored value for
+    # an `always_run` check (e.g. the backend of a stored harvest source, rejected once it is
+    # no longer enabled even when the update leaves it out).
     for key, _, info in get_fields(obj.__class__):
         api_key = info.get("rename") or key
         if api_key in data:
             continue
         for check in info.get("checks", []):
-            if getattr(check, "always_run", False):
+            if obj._created or getattr(check, "always_run", False):
                 pending_checks.append((check, getattr(obj, key, None), api_key))
 
     # Checks run once every field of the payload is written, so that a check reading
@@ -1337,7 +1398,12 @@ def wrap_primary_key(
 
     # Get the foreign document from MongoDB because the othewise it fails during read
     # Also useful to get a DBRef for non ObjectId references (see below)
-    foreign_document = document_type.objects(**{id_field_name: value}).first()
+    try:
+        foreign_document = document_type.objects(**{id_field_name: value}).first()
+    except mongoengine.errors.ValidationError:
+        # A malformed id (e.g. not an ObjectId) names no document either, and the error
+        # MongoEngine raises carries no field name.
+        foreign_document = None
     if foreign_document is None:
         raise FieldValidationError(field=field_name, message=f"Unknown reference '{value}'")
 

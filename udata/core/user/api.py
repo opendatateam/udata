@@ -1,16 +1,16 @@
 from datetime import UTC, datetime
 
 from flask import request
-from flask_security import current_user, logout_user
+from flask_security import logout_user
 from slugify import slugify
 
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, fresh_session_required
+from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.core.api_token.api import apitoken_created_fields
 from udata.core.api_token.models import ApiToken, parse_future_datetime
-from udata.core.dataset.api_fields import community_resource_fields, dataset_fields
+from udata.core.dataset.api_fields import dataset_fields
 from udata.core.discussions.actions import discussions_for
 from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
@@ -95,7 +95,7 @@ class MeAPI(API):
     @api.marshal_with(User.__read_fields__)
     def get(self):
         """Fetch the current user (me) identity"""
-        return current_user._get_current_object()
+        return current_user()
 
     @api.secure
     @api.doc("update_me")
@@ -104,7 +104,7 @@ class MeAPI(API):
     @api.response(400, "Validation error")
     def put(self, **kwargs):
         """Update my profile"""
-        user = current_user._get_current_object()
+        user = current_user()
         return patch_and_save(user, request)
 
     @api.secure
@@ -112,7 +112,7 @@ class MeAPI(API):
     @api.response(204, "Object deleted")
     def delete(self, **kwargs):
         """Delete my profile"""
-        user = current_user._get_current_object()
+        user = current_user()
         user.mark_as_deleted()
         logout_user()
         return "", 204
@@ -126,9 +126,10 @@ class AvatarAPI(API):
     @api.marshal_with(uploaded_image_fields)
     def post(self):
         """Upload a new avatar"""
-        parse_uploaded_image(current_user.avatar)
-        current_user.save()
-        return {"image": current_user.avatar}
+        user = current_user()
+        parse_uploaded_image(user.avatar)
+        user.save()
+        return {"image": user.avatar}
 
 
 @me.route("/reuses/", endpoint="my_reuses")
@@ -138,7 +139,7 @@ class MyReusesAPI(API):
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self):
         """List all my reuses (including private ones)"""
-        return list(Reuse.objects.owned_by(current_user.id))
+        return list(Reuse.objects.owned_by(current_user().id))
 
 
 @me.route("/datasets/", endpoint="my_datasets")
@@ -148,7 +149,7 @@ class MyDatasetsAPI(API):
     @api.marshal_list_with(dataset_fields)
     def get(self):
         """List all my datasets (including private ones)"""
-        return list(Dataset.objects.owned_by(current_user.id))
+        return list(Dataset.objects.owned_by(current_user().id))
 
 
 @me.route("/metrics/", endpoint="my_metrics")
@@ -158,7 +159,7 @@ class MyMetricsAPI(API):
     @api.marshal_list_with(me_metrics_fields)
     def get(self):
         """Fetch the current user (me) metrics"""
-        return current_user._get_current_object()
+        return current_user()
 
 
 @me.route("/org_datasets/", endpoint="my_org_datasets")
@@ -170,7 +171,8 @@ class MyOrgDatasetsAPI(API):
     def get(self):
         """List all datasets related to me and my organizations."""
         q = filter_parser.parse_args().get("q")
-        owners = list(current_user.organizations) + [current_user.id]
+        user = current_user()
+        owners = list(user.organizations) + [user.id]
         datasets = Dataset.objects.owned_by(*owners).order_by("-last_modified")
         if q:
             datasets = datasets.filter(title__icontains=q)
@@ -182,11 +184,12 @@ class MyOrgCommunityResourcesAPI(API):
     @api.secure
     @api.doc("my_org_community_resources")
     @api.expect(filter_parser)
-    @api.marshal_list_with(community_resource_fields)
+    @api.marshal_list_with(CommunityResource.__read_fields__)
     def get(self):
         """List all community resources related to me and my organizations."""
         q = filter_parser.parse_args().get("q")
-        owners = list(current_user.organizations) + [current_user.id]
+        user = current_user()
+        owners = list(user.organizations) + [user.id]
         community_resources = CommunityResource.objects.owned_by(*owners).order_by("-last_modified")
         if q:
             community_resources = community_resources.filter(title__icontains=q)
@@ -202,7 +205,8 @@ class MyOrgReusesAPI(API):
     def get(self):
         """List all reuses related to me and my organizations."""
         q = filter_parser.parse_args().get("q")
-        owners = list(current_user.organizations) + [current_user.id]
+        user = current_user()
+        owners = list(user.organizations) + [user.id]
         reuses = Reuse.objects.owned_by(*owners).order_by("-last_modified")
         if q:
             reuses = reuses.filter(title__icontains=q)
@@ -218,7 +222,7 @@ class MyOrgDiscussionsAPI(API):
     def get(self):
         """List all discussions related to my organizations."""
         q = filter_parser.parse_args().get("q")
-        discussions = discussions_for(current_user._get_current_object())
+        discussions = discussions_for(current_user())
         discussions = discussions.order_by("-created")
         if q:
             decoded = q
@@ -247,7 +251,7 @@ class ApiTokenListAPI(API):
     @api.marshal_list_with(ApiToken.__read_fields__)
     def get(self):
         """List all my active API tokens"""
-        return list(ApiToken.objects(user=current_user.id, revoked_at=None))
+        return list(ApiToken.objects(user=current_user().id, revoked_at=None))
 
     @api.secure
     # A key outlives the session that creates it: whoever got hold of one would keep the
@@ -267,7 +271,7 @@ class ApiTokenListAPI(API):
         # owner, rights nobody granted it then.
         if "sysadmin" in scopes and not admin_permission.can():
             api.abort(403, "Only a sysadmin can create a token with the sysadmin scope")
-        user = current_user._get_current_object()
+        user = current_user()
         expires_at = parse_future_datetime(data["expires_at"]) if data.get("expires_at") else None
         token, plaintext = ApiToken.generate(
             user,
@@ -290,7 +294,7 @@ class ApiTokenAPI(API):
     @api.response(410, "Token already revoked")
     def delete(self, api_token):
         """Revoke an API token"""
-        if api_token.user != current_user._get_current_object():
+        if api_token.user != current_user():
             api.abort(404, "Token not found")
         if api_token.revoked_at is not None:
             api.abort(410, "Token already revoked")
@@ -305,7 +309,7 @@ class MyOrgInvitationsAPI(API):
     @api.marshal_list_with(pending_invitation_fields)
     def get(self):
         """List pending organization invitations for current user."""
-        user = current_user._get_current_object()
+        user = current_user()
         invitations = []
 
         for org in Organization.objects(
@@ -336,7 +340,7 @@ class AcceptOrgInvitationAPI(API):
     @api.response(404, "Invitation not found")
     def post(self, id):
         """Accept an organization invitation."""
-        user = current_user._get_current_object()
+        user = current_user()
 
         for org in Organization.objects(requests__id=id):
             for req in org.requests:
@@ -373,7 +377,7 @@ class RefuseOrgInvitationAPI(API):
     @api.response(404, "Invitation not found")
     def post(self, id):
         """Refuse an organization invitation."""
-        user = current_user._get_current_object()
+        user = current_user()
 
         for org in Organization.objects(requests__id=id):
             for req in org.requests:
@@ -502,7 +506,7 @@ class UserAPI(API):
         args = delete_parser.parse_args()
         if user.deleted:
             api.abort(410, "User has already been deleted")
-        if user == current_user._get_current_object():
+        if user == current_user():
             api.abort(
                 403, "You cannot delete yourself with this API. " + 'Use the "me" API instead.'
             )
@@ -556,7 +560,7 @@ class FollowUserAPI(FollowAPI):
     @api.response(403, "When trying to follow yourself")
     def post(self, id):
         """Follow a user given its ID"""
-        if id == str(current_user.id):
+        if id == str(current_user().id):
             api.abort(403, "You can't follow yourself")
         return super().post(id)
 

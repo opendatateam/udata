@@ -230,7 +230,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         response = self.get(url_for("apiv2.resource", rid=com_resource.id))
         self.assert200(response)
         data = response.json
-        assert data["dataset_id"] is None
+        assert data["dataset_id"] == str(com_resource.dataset.id)
         assert data["resource"]["id"] == str(com_resource.id)
         assert data["resource"]["title"] == com_resource.title
 

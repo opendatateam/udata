@@ -19,7 +19,7 @@ def request_transfer(subject, recipient, comment):
     if Transfer.objects(subject=subject, status="pending").count():
         raise ValueError("A transfer of this object is already pending")
     transfer = Transfer.objects.create(
-        user=current_user._get_current_object(),
+        user=current_user(),
         owner=subject.organization or subject.owner,
         recipient=recipient,
         subject=subject,
@@ -47,7 +47,7 @@ def accept_transfer(transfer, comment=None):
     ]
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = current_user._get_current_object()
+    transfer.responder = current_user()
     transfer.status = "accepted"
     transfer.response_comment = comment
     transfer.save()
@@ -71,7 +71,7 @@ def refuse_transfer(transfer, comment=None):
     TransferResponsePermission(transfer).test()
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = current_user._get_current_object()
+    transfer.responder = current_user()
     transfer.status = "refused"
     transfer.response_comment = comment
     transfer.save()

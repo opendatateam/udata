@@ -1,7 +1,9 @@
 from mongoengine import EmbeddedDocument
 from mongoengine.fields import (
     EmbeddedDocumentField,
+    IntField,
     ListField,
+    MapField,
     ReferenceField,
     StringField,
 )
@@ -35,11 +37,29 @@ class AssistantConversation(Datetimed, Document):
     # The `name` of the model that answers: the stored history never mixes two models.
     ai_model = StringField(required=True)
     messages = ListField(EmbeddedDocumentField(AssistantMessage))
+    # Only ever changed by add_tokens, so that save() never writes them back.
+    input_tokens = IntField(default=0)
+    output_tokens = IntField(default=0)
+    daily_tokens = MapField(IntField())
 
     meta = {
         "indexes": [{"fields": ["user", "chat_id"], "unique": True}],
         "auto_create_index_on_save": True,
     }
+
+    def add_tokens(self, input_tokens: int, output_tokens: int, day: str) -> None:
+        """Add the tokens of a model request to the totals and to those of `day`, atomically."""
+        AssistantConversation.objects(id=self.id).update_one(
+            inc__input_tokens=input_tokens,
+            inc__output_tokens=output_tokens,
+            **{f"inc__daily_tokens__{day}": input_tokens + output_tokens},
+        )
+
+    @classmethod
+    def tokens_of_the_day(cls, user, day: str) -> int:
+        """The tokens of all the conversations of `user` on `day`."""
+        conversations = cls.objects(user=user, **{f"daily_tokens__{day}__exists": True})
+        return sum(c.daily_tokens.get(day, 0) for c in conversations.only("daily_tokens"))
 
     def model_messages(self) -> list[ModelMessage]:
         return [MESSAGE_ADAPTER.validate_json(stored.content) for stored in self.messages]

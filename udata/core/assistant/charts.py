@@ -3,7 +3,14 @@
 from collections.abc import Iterable
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_serializer
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+)
 
 from udata.core.assistant.data_query import (
     Aggregate,
@@ -13,7 +20,7 @@ from udata.core.assistant.data_query import (
     filter_errors,
     model_choices,
 )
-from udata.core.visualizations import models as chart_models
+from udata.core.visualizations import models as visualization_models
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 
 NUMERIC_TYPES = frozenset({"int", "float"})
@@ -21,13 +28,13 @@ NUMERIC_TYPES = frozenset({"int", "float"})
 # Never empty: a chart needs a title and a description to be saved.
 StrippedText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
-ChartType = model_choices(chart_models.DataSeries.type)
-AxisType = model_choices(chart_models.XAxis.type)
-SortBy = model_choices(chart_models.XAxis.sort_x_by)
-SortDirection = model_choices(chart_models.XAxis.sort_x_direction)
-UnitPosition = model_choices(chart_models.YAxis.unit_position)
-X_AXIS_LIMIT = chart_models.XAxis.limit
-CHART_CLASS = chart_models.Chart.__name__
+ChartType = model_choices(visualization_models.DataSeries.type)
+AxisType = model_choices(visualization_models.XAxis.type)
+SortBy = model_choices(visualization_models.XAxis.sort_x_by)
+SortDirection = model_choices(visualization_models.XAxis.sort_x_direction)
+UnitPosition = model_choices(visualization_models.YAxis.unit_position)
+X_AXIS_LIMIT = visualization_models.XAxis.limit
+CHART_CLASS = visualization_models.Chart.__name__
 
 
 class WithUnit(APIModel):
@@ -35,6 +42,12 @@ class WithUnit(APIModel):
     unit_position: UnitPosition = Field(
         "suffix", description="Whether the unit is written before or after the value"
     )
+
+    # A null from the model takes the default, rather than a validation error that costs a retry.
+    @field_validator("unit_position", mode="before")
+    @classmethod
+    def _null_is_the_default(cls, value, info):
+        return cls.model_fields[info.field_name].default if value is None else value
 
 
 class XAxis(APIModel):
@@ -193,13 +206,13 @@ def to_chart_output(config: CreateChartInput, resource_id: str) -> ChartOutput:
             x_axis=content.x_axis,
             y_axis=content.y_axis or YAxis(),
             series=[
-                {
-                    "type": content.type,
-                    "column_y": x if s.aggregate_y == "count" else s.column_y,
-                    "aggregate_y": s.aggregate_y,
-                    "resource_id": resource_id,
-                    "filters": content.filters,
-                }
+                DataSeries(
+                    type=content.type,
+                    column_y=x if s.aggregate_y == "count" else s.column_y,
+                    aggregate_y=s.aggregate_y,
+                    resource_id=resource_id,
+                    filters=content.filters,
+                )
                 for s in series
             ],
         ),

@@ -29,6 +29,7 @@ from udata.core.assistant.tools import (
     MAX_STEPS,
     NO_ACTIVE_RESOURCE,
     NO_CHART_TO_UPDATE,
+    NO_VISUALIZATION_TO_UPDATE,
     TABULAR_UNREADABLE,
     AssistantDeps,
     QueryOutput,
@@ -602,7 +603,12 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result.status == "ok"
 
-    @pytest.mark.parametrize("visualization_class", ["Indicator", "Map", None])
+    def test_update_chart_without_any_visualization_says_to_create_one(self):
+        deps = self.make_deps(visualization_class=None)
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result == ToolError(errors=[NO_VISUALIZATION_TO_UPDATE])
+
+    @pytest.mark.parametrize("visualization_class", ["Indicator", "Map"])
     def test_update_chart_refuses_anything_but_a_chart(self, visualization_class):
         deps = self.make_deps(visualization_class=visualization_class)
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
@@ -662,10 +668,13 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         assert self.call("create_indicator", deps, config=config).value == 3
         assert self.tabular.queries == ["n_cum_dose1__sum&dep__differs=75&page=1&page_size=1"]
 
-    def test_create_indicator_counts_the_rows_without_aggregate(self):
+    @pytest.mark.parametrize("column", [None, "n_cum_dose1"])
+    def test_create_indicator_counts_the_rows_without_aggregate(self, column):
         deps, _ = self.active(rows=MANY_DEPS)
-        config = make_indicator_input(aggregate="count", column=None)
-        assert self.call("create_indicator", deps, config=config).value == len(MANY_DEPS)
+        config = make_indicator_input(aggregate="count", column=column)
+        result = self.call("create_indicator", deps, config=config)
+        assert result.value == len(MANY_DEPS)
+        assert result.visualization.content.column is None
         assert self.tabular.queries == ["page=1&page_size=1"]
 
     def test_create_indicator_replaces_a_saved_chart(self):

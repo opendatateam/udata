@@ -999,7 +999,7 @@ class PostsAPITest(APITestCase):
         indicator = VisualizationFactory(
             title="Montant total",
             description="En euros",
-            content=IndicatorFactory(column="montant"),
+            content=IndicatorFactory(column="montant", aggregate="sum"),
         )
         self.login(AdminFactory())
         data = {
@@ -1034,6 +1034,21 @@ class PostsAPITest(APITestCase):
         assert figure["content"]["column"] == "montant"
         assert (drawn["id"], drawn["content"]["class"]) == (str(chart.id), "Chart")
         assert drawn["content"]["x_axis"]["column_x"] == chart.content.x_axis.column_x
+
+    def test_post_api_create_with_explore_bloc_without_resource(self):
+        self.login(AdminFactory())
+        for bloc in ({"class": "ExploreBloc"}, {"class": "ExploreBloc", "resource_id": None}):
+            data = {
+                "name": "Test explore post",
+                "body_type": "blocs",
+                "blocs": [{"class": "SectionBloc", "blocs": [bloc]}],
+            }
+            response = self.post(url_for("api.posts"), data)
+            assert400(response)
+            assert response.json["errors"] == {
+                "blocs": {"0": {"blocs": {"0": {"resource_id": "Field is required"}}}}
+            }
+        assert Post.objects.count() == 0
 
     def test_post_api_get_with_blocs(self):
         """It should return blocs directly on the post"""

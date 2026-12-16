@@ -27,15 +27,31 @@ def test_a_row_count_without_column_is_valid():
     assert validate_indicator(make(aggregate="count", column=None), COLUMNS) == []
 
 
+def test_a_row_count_drops_its_column_even_unknown():
+    config = make(aggregate="count", column="foo")
+    assert config.content.column is None
+    assert validate_indicator(config, COLUMNS) == []
+
+
 @pytest.mark.parametrize("aggregate", ["sum", "avg", "min", "max"])
 def test_an_aggregate_of_a_column_without_column_is_refused(aggregate):
     config = make(aggregate=aggregate, column=None)
     assert validate_indicator(config, COLUMNS) == [INDICATOR_COLUMN_REQUIRED]
 
 
-def test_a_blank_column_is_refused_by_the_input():
+def test_an_empty_column_is_refused_by_the_input():
     with pytest.raises(ValidationError):
-        make(column="  ")
+        make(column="")
+
+
+def test_a_column_is_kept_as_the_profile_names_it():
+    config = make(column="Montant ")
+    assert validate_indicator(config, {"Montant ": "int"}) == []
+    assert to_indicator_output(config, str(uuid4())).content.column == "Montant "
+
+
+def test_a_null_unit_position_is_the_suffix():
+    assert make(unit_position=None).content.unit_position == "suffix"
 
 
 def test_unknown_columns_are_refused():
@@ -94,9 +110,10 @@ def test_the_value_of_an_aggregate_is_read_from_its_column(answer, value):
     assert indicator_value(make().content, answer) == value
 
 
-def test_the_value_of_a_row_count_is_the_total():
-    rows = [{"dep": "01"}, {"dep": "02"}]
-    assert indicator_value(make(aggregate="count", column=None).content, page(rows, 926)) == 926
+@pytest.mark.parametrize("column", [None, "dep"])
+def test_the_value_of_a_row_count_is_the_total(column):
+    rows = [{"dep": "01", "dep__count": 1}, {"dep": "02"}]
+    assert indicator_value(make(aggregate="count", column=column).content, page(rows, 926)) == 926
 
 
 class IndicatorOutputMatchesTheIndicatorModelTest(PytestOnlyAPITestCase):

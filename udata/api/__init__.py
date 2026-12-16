@@ -26,7 +26,7 @@ from udata.auth import (
     RoleNeed,
     admin_permission,
     authenticate_request,
-    current_user,
+    current_user_or_none,
 )
 from udata.i18n import get_locale
 from udata.mongo import db
@@ -94,8 +94,9 @@ class UDataApi(Api):
 
         @wraps(func)
         def wrapper(*args, **kwargs):
+            user = current_user_or_none()
             if (
-                not current_user.is_anonymous
+                user is not None
                 and not admin_permission.can()
                 and current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
@@ -105,10 +106,7 @@ class UDataApi(Api):
                     "Due to security reasons, the creation of new content is currently disabled.",
                 )
 
-            if not current_user.is_authenticated:
-                self.abort(401)
-
-            if current_user.deleted:
+            if user is None or user.deleted:
                 self.abort(401)
 
             if permission is not None:
@@ -126,7 +124,7 @@ class UDataApi(Api):
         def wrapper(*args, **kwargs):
             from udata.api.oauth2 import check_credentials
 
-            if current_user.is_authenticated:
+            if current_user_or_none() is not None:
                 return func(*args, **kwargs)
 
             apikey = request.headers.get(HEADER_API_KEY)

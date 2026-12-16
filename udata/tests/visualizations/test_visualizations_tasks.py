@@ -1,13 +1,15 @@
 from datetime import datetime
-from unittest.mock import MagicMock, patch
 
+import pytest
 from pytz import UTC
 
+from udata.core import storages
 from udata.core.user.factories import UserFactory
 from udata.core.visualizations.factories import IndicatorFactory, VisualizationFactory
 from udata.core.visualizations.models import Visualization
 from udata.core.visualizations.tasks import purge_visualizations
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.helpers import create_test_image
 
 
 class VisualizationTasksTest(PytestOnlyDBTestCase):
@@ -22,13 +24,22 @@ class VisualizationTasksTest(PytestOnlyDBTestCase):
 
         assert list(Visualization.objects) == [kept]
 
+    @pytest.mark.usefixtures("instance_path")
+    def test_purge_deletes_the_image_files(self):
+        visualization = VisualizationFactory(owner=UserFactory(), deleted_at=datetime.now(UTC))
+        visualization.image.save(create_test_image(), filename="visualization.png")
+        visualization.save()
+        filenames = {visualization.image.filename, visualization.image.original}
+        assert all(storages.images.exists(filename) for filename in filenames)
+
+        purge_visualizations()
+
+        assert not any(storages.images.exists(filename) for filename in filenames)
+        assert Visualization.objects.count() == 0
+
     def test_purge_visualization_without_image(self):
-        """It should purge a deleted visualization without image files"""
         VisualizationFactory(owner=UserFactory(), image=None, deleted_at=datetime.now(UTC))
-        mock_storage = MagicMock()
 
-        with patch("udata.core.visualizations.models.images", mock_storage):
-            purge_visualizations()
+        purge_visualizations()
 
-        assert mock_storage.delete.call_count == 0
         assert Visualization.objects.count() == 0
