@@ -5,6 +5,8 @@ from udata.auth import Permission
 from udata.core.dataset.permissions import OwnablePermission
 
 
+# A function named like a class: it keeps the constructor API of the other permissions while
+# returning a different permission for organization pages and site posts.
 def PostEditPermission(post):
     if not post.is_editorial and post.has_active_organization:
         return OwnablePermission(post)

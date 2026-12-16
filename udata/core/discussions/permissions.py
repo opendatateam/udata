@@ -33,6 +33,8 @@ def subject_edit_permission(subject):
     return OwnablePermission(subject)
 
 
+# A function named like a class: it keeps the constructor API of the other permissions while
+# returning the `.union()` of two of them, which a subclass cannot express.
 def DiscussionAuthorOrSubjectOwnerPermission(discussion: Discussion):
     return subject_edit_permission(discussion.subject).union(DiscussionAuthorPermission(discussion))
 
