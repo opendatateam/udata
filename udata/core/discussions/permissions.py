@@ -26,7 +26,8 @@ def organization_voice_needs(organization, subject) -> list:
 def subject_edit_permission(subject):
     from udata.core.post.models import Post
 
-    # A site post's author does not have editorial rights.
+    # `OwnablePermission` would let the owner of a site post moderate it, even once no longer
+    # a sysadmin: a post is moderated by whoever may edit it.
     if isinstance(subject, Post):
         return subject.permissions["edit"]
     return OwnablePermission(subject)

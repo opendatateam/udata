@@ -308,7 +308,7 @@ class DiscussionsTest(APITestCase):
         assert discussion.closed_by_organization == org
 
     def test_close_discussion_on_a_post(self):
-        """The author of a site post has no moderation rights by virtue of authorship."""
+        """The owner of a site post has no moderation rights by virtue of ownership."""
         author = UserFactory()
         post = PostFactory(owner=UserFactory())
         discussion = DiscussionFactory(
