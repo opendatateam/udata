@@ -1,6 +1,6 @@
 {
   "create_chart": {
-    "description": "Create a chart on the active resource, replacing the current visualization: for a series\nor several categories; for a single value, use create_indicator.\n\nOnly call it after a check with `query_data`. `content` follows the chart model,\nwith one `type` (line or histogram) and one `filters` for its 1 to 8\nseries. Returns the validated chart as a visualization, or the list of errors to fix.\n`more_groups` is true when a series has more than 50 points (groups,\nor rows without aggregate) and the chart only shows the first 50: tell\nthe user and suggest a filter or an aggregate. It is false with an X sort and a\nlimit up to 50, which the chart shows in full. null: the check was not\npossible.",
+    "description": "Create a chart on the active resource, replacing the current visualization: for a series\nor several categories; for a single value, use create_indicator.\n\nOnly call it after a check with `query_data`. `content` follows the chart model,\nwith one `type` and one `filters` for its 1 to 8 series. A pie or donut chart has exactly one series, of raw values or aggregated by sum or count,\nand a discrete X axis: each X value is a slice, labelled with its share of the total of the\ndrawn slices, zero, null and negative values left out. Returns the validated chart as a\nvisualization, or the list of errors to fix.\n`more_groups` is true when a series has more than 50 points (groups,\nor rows without aggregate) and the chart only shows the first 50: tell\nthe user and suggest a filter or an aggregate; on a pie or donut, the shares are\nthen of these 50 slices, not of the whole. It is false with an X sort and a\nlimit up to 50, which the chart shows in full; on a pie or donut, the shares\nare then of the slices the sort and the limit keep, not of the whole. null: the check\nwas not possible.",
     "parameters": {
       "$defs": {
         "AndFilters": {
@@ -1460,7 +1460,7 @@
     }
   },
   "update_chart": {
-    "description": "Update the presentation of the current chart: title, description, type, Y axis.\n\nNever use it to change the columns, aggregates, filters or X axis:\nuse `create_chart` for that. It cannot change an indicator.",
+    "description": "Update the presentation of the current chart: title, description, type, Y axis.\n\nNever use it to change the columns, aggregates, filters or X axis:\nuse `create_chart` for that. It cannot change an indicator. A pie or donut chart has exactly one series, of raw values or aggregated by sum or count:\nturn another chart into one with `create_chart`.",
     "parameters": {
       "$defs": {
         "ContentUpdate": {

@@ -32,6 +32,7 @@ from udata.core.assistant.tools import (
     NO_VISUALIZATION_TO_UPDATE,
     TABULAR_UNREADABLE,
     AssistantDeps,
+    CurrentVisualization,
     QueryOutput,
     ToolError,
     _render_result,
@@ -42,7 +43,7 @@ from udata.core.assistant.tools import (
 )
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.visualizations.models import INDICATOR_COLUMN_REQUIRED
+from udata.core.visualizations.models import CIRCULAR_SINGLE_SERIES, INDICATOR_COLUMN_REQUIRED
 from udata.tests.api import PytestOnlyDBTestCase
 from udata.tests.assistant import make_chart_input, make_indicator_input
 
@@ -74,6 +75,8 @@ class SlowCountersDeps(AssistantDeps):
 COLUMNS = {"dep": "string", "n_cum_dose1": "int", "label": "string"}
 # More departments than a page holds, each with its doses and a label.
 MANY_DEPS = [{"dep": f"{i:02}", "n_cum_dose1": i, "label": "x"} for i in range(PAGE_SIZE + 1)]
+
+CHART = CurrentVisualization("Chart")
 
 
 class AssistantToolsTest(PytestOnlyDBTestCase):
@@ -245,7 +248,7 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
             return list(pool.map(lambda _: call(), range(calls)))
 
     def test_tool_budget_holds_under_parallel_calls(self):
-        deps = SlowCountersDeps(tabular=TabularClient(), visualization_class="Chart")
+        deps = SlowCountersDeps(tabular=TabularClient(), visualization=CHART)
         results = self._race(
             "update_chart", deps, 2 * MAX_STEPS, patch=UpdateChartInput(title="Neuf")
         )
@@ -579,11 +582,21 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         assert len(self.tabular.queries) == 1
         assert "Could not check the group count" in caplog.text
 
+    def test_create_chart_makes_a_pie(self):
+        deps, _ = self.active()
+        series = [{"column_y": "n_cum_dose1", "aggregate_y": "sum"}]
+        result = self.call(
+            "create_chart", deps, config=self.chart_config(type="pie", series=series)
+        )
+        series = result.model_dump()["visualization"]["content"]["series"]
+        assert [s["type"] for s in series] == ["pie"]
+        assert deps.visualization == CurrentVisualization("Chart", 1, "sum")
+
     # update_chart.
 
     def test_update_chart_returns_the_changes_as_a_patch(self):
         patch = UpdateChartInput(title="Neuf", content={"type": "histogram"})
-        deps = self.make_deps(visualization_class="Chart")
+        deps = self.make_deps(visualization=CHART)
         result = self.call("update_chart", deps, patch=patch)
         assert result.model_dump() == {
             "status": "ok",
@@ -594,44 +607,70 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         }
 
     def test_update_chart_rejects_an_empty_patch(self):
-        deps = self.make_deps(visualization_class="Chart")
+        deps = self.make_deps(visualization=CHART)
         result = self.call("update_chart", deps, patch=UpdateChartInput())
         assert result == ToolError(errors=["At least one change is required."])
 
     def test_update_chart_changes_a_saved_chart(self):
-        deps = self.make_deps(visualization_class="Chart")
+        deps = self.make_deps(visualization=CHART)
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result.status == "ok"
 
     def test_update_chart_without_any_visualization_says_to_create_one(self):
-        deps = self.make_deps(visualization_class=None)
+        deps = self.make_deps()
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result == ToolError(errors=[NO_VISUALIZATION_TO_UPDATE])
 
-    @pytest.mark.parametrize("visualization_class", ["Indicator", "Map"])
-    def test_update_chart_refuses_anything_but_a_chart(self, visualization_class):
-        deps = self.make_deps(visualization_class=visualization_class)
+    @pytest.mark.parametrize("cls", ["Indicator", "Map"])
+    def test_update_chart_refuses_anything_but_a_chart(self, cls):
+        deps = self.make_deps(visualization=CurrentVisualization(cls))
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result == ToolError(errors=[NO_CHART_TO_UPDATE])
 
     def test_update_chart_refuses_a_chart_replaced_by_an_indicator_in_the_same_turn(self):
         deps, _ = self.active()
-        deps.visualization_class = "Chart"
+        deps.visualization = CHART
         assert self.call("create_indicator", deps, config=make_indicator_input()).status == "ok"
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result == ToolError(errors=[NO_CHART_TO_UPDATE])
 
     def test_update_chart_changes_a_chart_created_in_the_same_turn(self):
         deps, _ = self.active()
-        deps.visualization_class = "Indicator"
+        deps.visualization = CurrentVisualization("Indicator")
         assert self.call("create_chart", deps, config=self.chart_config()).status == "ok"
         result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
         assert result.status == "ok"
 
+    def test_update_chart_turns_a_single_series_chart_into_a_donut(self):
+        deps = self.make_deps(visualization=CurrentVisualization("Chart", 1))
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "donut"}))
+        assert result.model_dump()["patch"] == {"content": {"class": "Chart", "type": "donut"}}
+
+    def test_update_chart_leaves_a_pie_of_an_unknown_series_count_to_the_save(self):
+        deps = self.make_deps(visualization=CHART)
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "pie"}))
+        assert result.status == "ok"
+
+    def test_update_chart_turns_a_chart_of_several_series_into_areas(self):
+        deps = self.make_deps(visualization=CurrentVisualization("Chart", 2))
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "area"}))
+        assert result.status == "ok"
+
+    def test_update_chart_refuses_a_pie_of_a_chart_of_two_series_created_in_the_turn(self):
+        deps, _ = self.active()
+        series = [{"column_y": "n_cum_dose1"}, {"column_y": "label", "aggregate_y": "count"}]
+        assert (
+            self.call("create_chart", deps, config=self.chart_config(series=series)).status == "ok"
+        )
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "pie"}))
+        assert result == ToolError(
+            errors=[f"{CIRCULAR_SINGLE_SERIES} Change the series with create_chart."]
+        )
+
     def test_a_refused_create_keeps_the_current_visualization_type(self):
-        deps = self.make_deps(visualization_class="Chart")
+        deps = self.make_deps(visualization=CHART)
         assert self.call("create_indicator", deps, config=make_indicator_input()).status == "error"
-        assert deps.visualization_class == "Chart"
+        assert deps.visualization == CHART
 
     # create_indicator.
 
@@ -679,9 +718,10 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
 
     def test_create_indicator_replaces_a_saved_chart(self):
         deps, _ = self.active()
-        deps.visualization_class = "Chart"
+        deps.visualization = CurrentVisualization("Chart", 2, "avg")
         result = self.call("create_indicator", deps, config=make_indicator_input())
         assert result.visualization.content.cls == "Indicator"
+        assert deps.visualization == CurrentVisualization("Indicator")
 
     def test_create_indicator_refuses_a_sum_without_column(self):
         deps, _ = self.active()

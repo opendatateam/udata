@@ -58,6 +58,7 @@ from udata.core.assistant.tabular import (
     has_more_rows,
 )
 from udata.core.dataset.models import Dataset, Resource, get_dataset_and_resource_by_id
+from udata.core.visualizations import models as visualization_models
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 
 log = logging.getLogger(__name__)
@@ -69,6 +70,35 @@ MAX_STEPS = 5
 MODEL_REQUEST_LIMIT = MAX_STEPS + 2
 
 
+@dataclass(frozen=True)
+class CurrentVisualization:
+    """The visualization the client has open, then the last one a tool created in the turn.
+
+    `cls` is its `content.class`, None without a visualization; `series_count` is its
+    number of series and `aggregate_y` the aggregate of its first one: both describe a
+    chart and are None when unknown.
+    """
+
+    cls: str | None = None
+    series_count: int | None = None
+    aggregate_y: str | None = None
+
+    @classmethod
+    def of_content(cls, content: object) -> "CurrentVisualization":
+        """Read from a `content` of the API: a value of an unexpected type is unknown."""
+        if not isinstance(content, dict):
+            return cls()
+        content_class = content.get("class")
+        series = content.get("series")
+        first = series[0] if isinstance(series, list) and series else None
+        aggregate = first.get("aggregate_y") if isinstance(first, dict) else None
+        return cls(
+            cls=content_class if isinstance(content_class, str) else None,
+            series_count=len(series) if isinstance(series, list) else None,
+            aggregate_y=aggregate if isinstance(aggregate, str) else None,
+        )
+
+
 @dataclass
 class AssistantDeps:
     """Per-turn state shared with the assistant agent.
@@ -76,15 +106,13 @@ class AssistantDeps:
     `resource_id` is the active resource, set only when the requesting user can read
     it (see `load_active_resource`), and `columns` its profile columns, None while
     the profile could not be fetched, and `profile_error` a failure that would repeat.
-    `visualization_class` is the `content.class` of the visualization the client has open,
-    then of the last one a tool created in the turn.
     """
 
     tabular: TabularClient
     resource_id: UUID | None = None
     columns: dict[str, str] | None = None
     profile_error: TabularError | None = None
-    visualization_class: str | None = None
+    visualization: CurrentVisualization = CurrentVisualization()
     tool_count: int = 0
     query_count: int = 0
     # Parallel tool calls run in separate threads: budgets are checked and spent atomically.
@@ -386,18 +414,34 @@ value). Returns at most {PAGE_SIZE} rows in `table`, with `rows` the number
 shown, `total` the number of matching rows when known (without aggregate),
 and `more_groups` true when there are more than {PAGE_SIZE} groups."""
 
+CIRCULAR_CHART_RULE = (
+    "A pie or donut chart has exactly one series, of raw values or aggregated by"
+    f" {' or '.join(visualization_models.CIRCULAR_AGGREGATES)}"
+)
+
 CREATE_CHART_DESCRIPTION = f"""\
 Create a chart on the active resource, replacing the current visualization: for a series
 or several categories; for a single value, use create_indicator.
 
 Only call it after a check with `query_data`. `content` follows the chart model,
-with one `type` (line or histogram) and one `filters` for its 1 to {MAX_CHART_SERIES}
-series. Returns the validated chart as a visualization, or the list of errors to fix.
+with one `type` and one `filters` for its 1 to {MAX_CHART_SERIES} series. {CIRCULAR_CHART_RULE},
+and a discrete X axis: each X value is a slice, labelled with its share of the total of the
+drawn slices, zero, null and negative values left out. Returns the validated chart as a
+visualization, or the list of errors to fix.
 `more_groups` is true when a series has more than {PAGE_SIZE} points (groups,
 or rows without aggregate) and the chart only shows the first {PAGE_SIZE}: tell
-the user and suggest a filter or an aggregate. It is false with an X sort and a
-limit up to {PAGE_SIZE}, which the chart shows in full. null: the check was not
-possible."""
+the user and suggest a filter or an aggregate; on a pie or donut, the shares are
+then of these {PAGE_SIZE} slices, not of the whole. It is false with an X sort and a
+limit up to {PAGE_SIZE}, which the chart shows in full; on a pie or donut, the shares
+are then of the slices the sort and the limit keep, not of the whole. null: the check
+was not possible."""
+
+UPDATE_CHART_DESCRIPTION = f"""\
+Update the presentation of the current chart: title, description, type, Y axis.
+
+Never use it to change the columns, aggregates, filters or X axis:
+use `create_chart` for that. It cannot change an indicator. {CIRCULAR_CHART_RULE}:
+turn another chart into one with `create_chart`."""
 
 CREATE_INDICATOR_DESCRIPTION = """\
 Create an indicator on the active resource, replacing the current visualization: one value,
@@ -506,10 +550,11 @@ def register_tools(agent: Agent) -> None:
             more_groups = _chart_has_more_groups(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
             return _refused(_tabular_error_message(refusal))
-        ctx.deps.visualization_class = CHART_CLASS
-        return ChartToolOutput(
-            visualization=to_chart_output(config, str(resource_id)), more_groups=more_groups
+        output = to_chart_output(config, str(resource_id))
+        ctx.deps.visualization = CurrentVisualization.of_content(
+            output.content.model_dump(mode="json")
         )
+        return ChartToolOutput(visualization=output, more_groups=more_groups)
 
     @agent.tool(description=CREATE_INDICATOR_DESCRIPTION, sequential=True)
     def create_indicator(
@@ -527,26 +572,28 @@ def register_tools(agent: Agent) -> None:
             value = _read_indicator_value(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
             return _refused(_tabular_error_message(refusal))
-        ctx.deps.visualization_class = INDICATOR_CLASS
+        ctx.deps.visualization = CurrentVisualization(INDICATOR_CLASS)
         return IndicatorToolOutput(
             visualization=to_indicator_output(config, str(resource_id)), value=value
         )
 
-    @agent.tool(sequential=True)
+    @agent.tool(description=UPDATE_CHART_DESCRIPTION, sequential=True)
     def update_chart(
         ctx: RunContext[AssistantDeps], patch: UpdateChartInput
     ) -> UpdateToolOutput | ToolError:
-        """Update the presentation of the current chart: title, description, type, Y axis.
-
-        Never use it to change the columns, aggregates, filters or X axis:
-        use `create_chart` for that. It cannot change an indicator.
-        """
         if refusal := _consume_tool_budget(ctx):
             return _refused(refusal)
-        if ctx.deps.visualization_class is None:
+        current = ctx.deps.visualization
+        if current.cls is None:
             return _refused(NO_VISUALIZATION_TO_UPDATE)
-        if ctx.deps.visualization_class != CHART_CLASS:
+        if current.cls != CHART_CLASS:
             return _refused(NO_CHART_TO_UPDATE)
+        chart_type = patch.content.type if patch.content else None
+        # The X axis is left out: cdata makes it discrete when it turns a chart circular.
+        if error := visualization_models.circular_chart_error(
+            chart_type, current.series_count, None, current.aggregate_y
+        ):
+            return _refused(f"{error} Change the series with create_chart.")
         if not (changes := to_update_output(patch)):
             return _refused("At least one change is required.")
         return UpdateToolOutput(patch=changes)
