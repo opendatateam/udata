@@ -31,7 +31,7 @@ dependencies = [
     "authlib>=1.5.1,<2",
     "awesome-slugify>=1.6.5,<2",
     "babel>=2.17.0,<3",
-    "bcrypt>=4.0.0,<5",
+    "bcrypt>=5.1,<6",
     "bleach[css]>=6.2.0,<7",
     "blinker>=1.5,<2",
     "boto3>=1.26.102,<2",
@@ -187,7 +187,7 @@ line-length = 100
 
 [tool.ruff.lint]
 # ["I"] is to also sort imports with an isort rule
-extend-select = ["I"]
+extend-select = ["I", "TID251"]
 ignore = [
     # Flask config classes, mongoengine `meta`, factories and API field declarations
     # are class attributes by design.
@@ -201,6 +201,12 @@ ignore = [
     # carry the exception.
     "TRY401",
 ]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# The proxy may be anonymous, or None outside a request: the code says instead whether it needs
+# a user (`current_user()`, which refuses the request without one) or does without.
+"flask_login.current_user".msg = "Use udata.auth.current_user() or current_user_or_none()"
+"flask_security.current_user".msg = "Use udata.auth.current_user() or current_user_or_none()"
 
 [tool.ruff.lint.per-file-ignores]
 # Migrations are one-shot batch scripts: they must not stop on one broken document, and

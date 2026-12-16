@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 
 import requests
 from flask import current_app, session
-from flask_login import current_user
 from flask_security.forms import (
     ChangePasswordForm,
     ForgotPasswordForm,
@@ -15,6 +14,7 @@ from flask_security.forms import (
     VerifyForm,
 )
 
+from udata.auth import current_user
 from udata.auth.proconnect import LOGIN_KEY, PENDING_LOGIN_KEY, session_login
 from udata.core.captchetat import bearer_token
 from udata.forms import fields, validators
@@ -109,7 +109,7 @@ class ExtendedResetPasswordForm(ResetPasswordForm):
 class ExtendedChangePasswordForm(ChangePasswordForm):
     def validate(self, **kwargs):
         # flask-security lets an account without a password set one with a fresh session.
-        if current_user.signs_in_with_proconnect_only:
+        if current_user().signs_in_with_proconnect_only:
             self.new_password.errors = [PROCONNECT_ONLY]
             return False
 
@@ -166,7 +166,7 @@ class ChangeEmailForm(Form):
         if not super().validate(**kwargs):
             return False
 
-        self.user = current_user
+        self.user = current_user()
 
         if self.user.email.strip() == self.new_email.data.strip():
             self.new_email.errors.append(

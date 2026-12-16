@@ -1,8 +1,8 @@
 from flask import request
-from flask_login import current_user
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
+from udata.auth import current_user
 from udata.core.dataset.permissions import OwnablePermission
 from udata.i18n import lazy_gettext as _
 from udata.mongo.errors import FieldValidationError
@@ -25,7 +25,7 @@ class ContactPointsListAPI(API):
         """Creates a contact point"""
         contact_point = patch(ContactPoint(), request)
         if not contact_point.owner and not contact_point.organization:
-            contact_point.owner = current_user._get_current_object()
+            contact_point.owner = current_user()
         # Atomic get_or_create to avoid duplicates from concurrent requests.
         query = {name: getattr(contact_point, name) for name in MASK_FIELDS if name != "id"}
         query["owner"] = contact_point.owner

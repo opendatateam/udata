@@ -182,6 +182,8 @@ class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
     spatial = field(
         EmbeddedDocumentField(SpatialCoverage),
         allow_null=True,
+        # A client that sends only the zones or the granularity keeps the rest.
+        partial=True,
     )
 
     meta = {

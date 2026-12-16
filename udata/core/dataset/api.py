@@ -30,14 +30,13 @@ from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import abort, current_app, make_response, redirect, request, url_for
 from flask_restx.inputs import boolean
-from flask_security import current_user
 from mongoengine.queryset.visitor import Q
 from wtforms import validators
 
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user, current_user_or_none
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
@@ -271,21 +270,21 @@ class DatasetApiParser(ModelApiParser):
             else:
                 datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
         if args.get("archived") is not None:
-            if current_user.is_anonymous:
+            if current_user_or_none() is None:
                 abort(401)
             if args["archived"] is True:
                 datasets = datasets.filter(archived__exists=True)
             else:
                 datasets = datasets.filter(archived=None)
         if args.get("deleted") is not None:
-            if current_user.is_anonymous:
+            if current_user_or_none() is None:
                 abort(401)
             if args["deleted"] is True:
                 datasets = datasets.filter(deleted__exists=True)
             else:
                 datasets = datasets.filter(deleted=None)
         if args.get("private") is not None:
-            if current_user.is_anonymous:
+            if current_user_or_none() is None:
                 abort(401)
             datasets = datasets.filter(private=args["private"])
         return datasets
@@ -643,7 +642,7 @@ def assign_community_owner(community: CommunityResource) -> None:
         # left unwritten.
         community.owner = None
     elif not community.owner:
-        community.owner = current_user._get_current_object()
+        community.owner = current_user()
 
 
 def check_created_without_upload(resource: Resource | CommunityResource) -> None:
@@ -840,7 +839,7 @@ class UploadNewCommunityResources(UploadMixin, API):
         metadata = self.parse_metadata()
         community_resource_id = uuid4()
         infos = self.handle_upload(dataset, community_resource_id)
-        infos["owner"] = current_user._get_current_object()
+        infos["owner"] = current_user()
         infos["dataset"] = dataset
         with self.dropping_file_on_error(infos["fs_filename"]):
             community_resource = CommunityResource(id=community_resource_id, **infos)
@@ -1053,7 +1052,7 @@ class CommunityResourcesAPI(API):
         patch(resource, resource_input(resource, api.json_payload()))
         check_created_without_upload(resource)
         if not resource.organization:
-            resource.owner = current_user._get_current_object()
+            resource.owner = current_user()
         resource.last_modified_internal = datetime.now(UTC)
         resource.save()
         return resource, 201

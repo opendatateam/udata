@@ -2,7 +2,7 @@ from flask import has_request_context, request
 from mongoengine import NotUniqueError
 
 from udata.api import HEADER_API_KEY
-from udata.auth import current_user
+from udata.auth import current_user_or_none
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.signals import (
@@ -55,10 +55,9 @@ def follow_if_by_hand(subject, origin: FollowOrigin, user: User | None = None) -
         or request.headers.get("Authorization", "").lower().startswith("bearer ")
     ):
         return
+    user = user or current_user_or_none()
     if user is None:
-        if not current_user or not current_user.is_authenticated:
-            return
-        user = current_user._get_current_object()
+        return
     follow_worked_on(user, subject, origin)
 
 
