@@ -263,6 +263,18 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert400(self.post(url_for("api.posts"), data))
         assert not Post.objects.count()
 
+    def test_editors_lose_their_pages_with_their_deleted_organization(self):
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        self.login(editor)
+        assert201(self.post(url_for("api.posts"), page_data(org)))
+        page = Post.objects.get()
+        org.update(set__deleted=datetime.now(UTC))
+        url = url_for("api.post", post=page)
+        assert403(self.put(url, {"name": "Changed"}))
+        assert403(self.delete(url))
+        assert Post.objects.count() == 1
+
     def test_deleted_organization_never_promotes_a_page(self):
         org = OrganizationFactory()
         self.login(AdminFactory())
