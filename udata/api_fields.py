@@ -13,14 +13,16 @@ The `@generate_fields` decorator parameters:
 - additional_sorts: add more sorts than the already available ones based on fields (see below). Eg, sort by metrics.
 - nested_filters: filter on a field of a field (aka "join"), eg filter on `Reuse__organization__badge=PUBLIC_SERVICE`.
 - standalone_filters: filter on something else than a field. Should be a list of dicts with filterable attributes, as returned by `compute_filter`.
-- page_mask: explicit mask string applied to `__page_fields__` (e.g. "*,datasets{id,title}").
+- page_mask: explicit mask string applied to `__page_fields__` and `__search_page_fields__` (e.g. "*,datasets{id,title}").
 - read_mask_exclude: list of field names to exclude from `__read_fields__` default response.
-- page_mask_exclude: list of field names to exclude from `__page_fields__` (paginated list) default response.
+- page_mask_exclude: list of field names to exclude from `__page_fields__` and `__search_page_fields__` (paginated lists) default response.
 
 Generated attributes on decorated classes:
 - ref_fields: Minimal fields for embedded/referenced documents
 - read_fields: All fields returned when querying a document
 - write_fields: Fields accepted when creating/updating a document
+- page_fields: A page of documents, as returned by a listing endpoint
+- search_page_fields: A page of documents with the search facets, as returned by a search endpoint
 
 For field-specific metadata, see the `field()` function documentation.
 """
@@ -743,6 +745,12 @@ def generate_fields(**kwargs) -> Callable:
         cls.__page_fields__ = api.model(
             f"{cls.__name__}Page",
             custom_restx_fields.pager(cls.__read_fields__),
+            mask=page_mask,
+            **kwargs,
+        )
+        cls.__search_page_fields__ = api.model(
+            f"{cls.__name__}SearchPage",
+            custom_restx_fields.search_pager(cls.__read_fields__),
             mask=page_mask,
             **kwargs,
         )

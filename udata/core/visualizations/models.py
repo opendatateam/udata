@@ -22,7 +22,12 @@ from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermiss
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
-from udata.core.storages import default_image_basename, images
+from udata.core.storages import (
+    default_image_basename,
+    delete_image_files,
+    images,
+    stored_image_files,
+)
 from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument
@@ -311,19 +316,7 @@ class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[Visua
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
         """Clean up image files when a visualization is deleted"""
-        if document.image.filename is not None:
-            delete_stored_files(stored_image_files(document.image))
-
-
-def stored_image_files(image) -> set[str]:
-    # A set: `original` falls back to `filename` when the image was not resized
-    return {image.filename, image.original}
-
-
-def delete_stored_files(filenames: set[str]) -> None:
-    for filename in filenames:
-        if filename in images:
-            images.delete(filename)
+        delete_image_files(stored_image_files(document.image))
 
 
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

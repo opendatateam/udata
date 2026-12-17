@@ -27,6 +27,19 @@ def default_image_basename(*args, **kwargs):
     return "/".join((uuid[:2], uuid[2:]))
 
 
+def stored_image_files(image) -> set[str]:
+    if not image:
+        return set()
+    # The original falls back to the main file when the image was not resized.
+    return {image.filename, image.original, *image.thumbnails.values()}
+
+
+def delete_image_files(filenames: set[str]) -> None:
+    for filename in filenames:
+        if filename in images:
+            images.delete(filename)
+
+
 def init_app(app):
     if "BUCKETS_PREFIX" not in app.config:
         app.config["BUCKETS_PREFIX"] = "/s"
