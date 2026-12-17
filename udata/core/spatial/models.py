@@ -1,3 +1,4 @@
+import json
 import logging
 
 import geojson
@@ -195,12 +196,16 @@ class GeoZonesField(ListField):
             geoid = item.get("id") if isinstance(item, dict) else item
             if geoid == "":
                 continue
+            if not isinstance(geoid, str):
+                raise FieldValidationError(
+                    f"Unsupported identifier: {json.dumps(item)}", field=self.name
+                )
             try:
-                zone = GeoZone.objects.resolve(geoid) if isinstance(geoid, str) else None
-            except geoids.GeoIDError:
-                zone = None
+                zone = GeoZone.objects.resolve(geoid)
+            except geoids.GeoIDError as e:
+                raise FieldValidationError(str(e), field=self.name)
             if zone is None:
-                unknown.append(str(item))
+                unknown.append(geoid)
             else:
                 zones.append(zone)
         if unknown:

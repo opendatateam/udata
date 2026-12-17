@@ -618,20 +618,25 @@ class TopicAPITest(APITestCase):
     def test_topic_api_update_spatial_with_an_unknown_zone_is_rejected(self):
         owner = self.login()
         topic = TopicFactory(owner=owner)
-        response = self.put(
-            url_for("apiv2.topic", topic=topic), {"spatial": {"zones": ["fr:commune:00000"]}}
-        )
-        self.assert400(response)
-        assert response.json["message"] == _("Unknown geoid(s): {identifiers}").format(
-            identifiers="fr:commune:00000"
-        )
+        for zones in (["fr:commune:00000"], [{"id": "fr:commune:00000"}]):
+            response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"zones": zones}})
+            self.assert400(response)
+            assert response.json["message"] == _("Unknown geoid(s): {identifiers}").format(
+                identifiers="fr:commune:00000"
+            ), zones
 
     def test_topic_api_update_spatial_with_a_malformed_zone_is_rejected(self):
         owner = self.login()
         topic = TopicFactory(owner=owner)
-        for zones in (["fr:commune:75056@1942@2000"], [{"name": "Paris"}], [42]):
+        for zones, message in (
+            (["fr:commune:75056@1942@2000"], "Bad GeoID format: fr:commune:75056@1942@2000"),
+            ([{"name": "Paris"}], 'Unsupported identifier: {"name": "Paris"}'),
+            ([42], "Unsupported identifier: 42"),
+            (42, _("Expected a list")),
+        ):
             response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"zones": zones}})
             self.assert400(response)
+            assert response.json["message"] == message, zones
 
     def test_topic_api_update_spatial_with_an_invalid_geom_is_rejected(self):
         """A ring of three positions is no polygon."""
