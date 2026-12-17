@@ -20,7 +20,6 @@ from mongoengine.fields import (
     EnumField,
     GenericEmbeddedDocumentField,
     IntField,
-    LazyReferenceField,
     ListField,
     MapField,
     ReferenceField,
@@ -711,11 +710,10 @@ class Dataset(
     )
 
     parent = field(
-        LazyReferenceField("self", passthrough=True, reverse_delete_rule=NULLIFY),
+        ReferenceField("Dataset", reverse_delete_rule=NULLIFY),
         readonly=True,
         allow_null=True,
         auditable=False,
-        filterable={},
         description="The parent dataset",
     )
 

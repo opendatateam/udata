@@ -10,8 +10,6 @@ from flask import current_app
 from flask_login import login_user
 from mongoengine import ValidationError as MongoEngineValidationError
 from mongoengine import post_save
-from mongoengine.base import LazyReference
-from mongoengine.context_managers import query_counter
 from mongoengine.errors import ValidationError
 
 from udata.app import cache
@@ -716,25 +714,6 @@ class DatasetModelParentTest(PytestOnlyDBTestCase):
         DatasetFactory(parent=DatasetFactory())  # not related, ignore
 
         assert set(parent.children) == set(children)
-
-    def test_children_parent_dereference(self):
-        """Children's parents aren't automatically dereferenced."""
-        parent = DatasetFactory()
-        DatasetFactory(parent=parent)
-        DatasetFactory(parent=parent)
-
-        with query_counter() as counter:
-            children = list(parent.children)
-            assert int(counter) == 1
-
-            for child in children:
-                assert isinstance(child.parent, LazyReference)
-                assert child.parent.id == parent.id
-            assert int(counter) == 1
-
-            for child in children:
-                _ = child.parent.title
-            assert int(counter) == 3
 
     def test_parent_index(self):
         indexes = [spec["fields"] for spec in Dataset._meta["index_specs"]]

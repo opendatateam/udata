@@ -39,8 +39,8 @@ class DatasetParentMigrationTest(PytestOnlyDBTestCase):
 
     @pytest.mark.parametrize(
         "parent",
-        [str(ObjectId()), "not-an-id", "self"],
-        ids=["missing-parent", "not-an-id", "self-id"],
+        [None, str(ObjectId()), "not-an-id", "self"],
+        ids=["none", "missing-parent", "not-an-id", "self-id"],
     )
     def test_invalid_parent_is_dropped(self, parent):
         """A parent which doesn't exist, is not an id, or is the dataset itself is dropped."""

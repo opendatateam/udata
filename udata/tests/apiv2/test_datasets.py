@@ -1129,20 +1129,23 @@ class DatasetResourceReservedExtrasAPITest(APITestCase):
         assert self.dataset.resources[0].extras["apidocUrl"] == "https://example.org/openapi.json"
 
 
-def _parent_ref(dataset_id):
+def _parent_ref(dataset: Dataset):
     return {
-        "rel": "up",
-        "href": url_for("apiv2.dataset", dataset=dataset_id, _external=True),
-        "type": "GET",
+        "class": "Dataset",
+        "id": str(dataset.id),
+        "title": dataset.title,
+        "acronym": dataset.acronym,
+        "uri": dataset.self_api_url(),
+        "page": dataset.self_web_url(),
     }
 
 
-def _children_ref(dataset_id, total):
+def _children_ref(dataset: Dataset, total: int):
     return {
         "rel": "subsection",
         "href": url_for(
             "apiv2.datasets",
-            parent=dataset_id,
+            parent=dataset.id,
             page=1,
             page_size=DEFAULT_PAGE_SIZE,
             _external=True,
@@ -1168,7 +1171,7 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
         r = self.get(url_for("apiv2.dataset", dataset=child.id))
         self.assert200(r)
 
-        assert r.json["parent"] == _parent_ref(parent.id)
+        assert r.json["parent"] == _parent_ref(parent)
 
     @pytest.mark.parametrize(
         "field, value",
@@ -1186,17 +1189,7 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
         r = self.get(url_for("apiv2.dataset", dataset=child.id))
         self.assert200(r)
 
-        assert r.json["parent"] == _parent_ref(parent.id)
-
-    def test_get_dataset_with_dangling_parent(self):
-        parent = DatasetFactory()
-        child = DatasetFactory(parent=parent)
-        Dataset._get_collection().delete_one({"_id": parent.id})
-
-        r = self.get(url_for("apiv2.dataset", dataset=child.id))
-        self.assert200(r)
-
-        assert r.json["parent"] == _parent_ref(parent.id)
+        assert r.json["parent"] == _parent_ref(parent)
 
     def test_get_dataset_with_children(self):
         parent = DatasetFactory()
@@ -1211,7 +1204,7 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
         self.assert200(r)
 
         assert r.json["parent"] is None
-        assert r.json["children"] == _children_ref(parent.id, 5)
+        assert r.json["children"] == _children_ref(parent, 5)
 
     def test_get_dataset_without_children(self):
         parent = DatasetFactory()
@@ -1219,31 +1212,20 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
         r = self.get(url_for("apiv2.dataset", dataset=parent.id))
         self.assert200(r)
 
-        assert r.json["children"] == _children_ref(parent.id, 0)
+        assert r.json["children"] == _children_ref(parent, 0)
 
-    def test_list_datasets_default_fields(self):
-        """Dataset list doesn't show parents/children by default."""
-        parent = DatasetFactory(title="Parent")
-        DatasetFactory(title="Child", parent=parent)
+    def test_list_datasets_fields(self):
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
 
         r = self.get(url_for("apiv2.datasets"))
         self.assert200(r)
 
-        assert all("parent" not in d and "children" not in d for d in r.json["data"])
-
-    def test_list_datasets_xfields(self):
-        """Masked fields can still be fetched with the `X-Fields` header."""
-        parent = DatasetFactory()
-        child = DatasetFactory(parent=parent)
-
-        r = self.get(url_for("apiv2.datasets"), headers={"X-Fields": "data{id,parent,children}"})
-        self.assert200(r)
-
         by_id = {ObjectId(d["id"]): d for d in r.json["data"]}
         assert by_id[parent.id]["parent"] is None
-        assert by_id[parent.id]["children"] == _children_ref(parent.id, 1)
-        assert by_id[child.id]["parent"] == _parent_ref(parent.id)
-        assert by_id[child.id]["children"] == _children_ref(child.id, 0)
+        assert by_id[parent.id]["children"] == _children_ref(parent, 1)
+        assert by_id[child.id]["parent"] == _parent_ref(parent)
+        assert by_id[child.id]["children"] == _children_ref(child, 0)
 
     def test_list_datasets_parent_filter_only_visible_children(self):
         parent = DatasetFactory()
@@ -1275,6 +1257,12 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
 
         assert r.json["total"] == 0
         assert r.json["data"] == []
+
+    def test_list_datasets_parent_filter_invalid_parent(self):
+        DatasetFactory()  # ensure filter isn't ignored
+
+        r = self.get(url_for("apiv2.datasets", parent="not-an-id"))
+        self.assert400(r)
 
     def test_list_datasets_parent_filter_deleted_parent(self):
         parent = DatasetFactory(deleted=datetime.now(UTC))

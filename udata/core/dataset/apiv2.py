@@ -22,10 +22,12 @@ from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
 from .api_fields import (
     catalog_schema_fields,
     checksum_fields,
+    community_resource_fields,
     dataset_geopf_fields,
     dataset_harvest_fields,
     dataset_internal_fields,
     dataset_permissions_fields,
+    dataset_ref_fields,
     resource_fields,
     resource_geopf_fields,
     resource_harvest_fields,
@@ -82,11 +84,10 @@ DEFAULT_MASK_APIV2 = ",".join(
         "contact_points",
         "featured",
         "permissions",
+        "parent",
+        "children",
     )
 )
-
-# don't include children by default as it'll run a count for each dataset in the response
-HIERARCHY_MASK_APIV2 = f"{DEFAULT_MASK_APIV2},parent,children"
 
 log = logging.getLogger(__name__)
 
@@ -254,18 +255,11 @@ dataset_fields = apiv2.model(
             description="The dataset contact points",
         ),
         "permissions": fields.Nested(dataset_permissions_fields),
-        "parent": fields.Raw(
-            attribute=lambda d: (
-                {
-                    "rel": "up",
-                    "href": url_for("apiv2.dataset", dataset=d.parent.id, _external=True),
-                    "type": "GET",
-                }
-                if d.parent
-                else None
-            ),
+        "parent": fields.Nested(
+            dataset_ref_fields,
             readonly=True,
-            description="Link to the parent dataset",
+            allow_null=True,
+            description="The parent dataset, if any",
         ),
         "children": fields.Raw(
             attribute=lambda d: {
@@ -338,6 +332,8 @@ apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("Schema", schema_fields)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
 apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
+apiv2.inherit("DatasetReference", dataset_ref_fields)
+apiv2.inherit("CommunityResource", community_resource_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")
@@ -384,7 +380,7 @@ class DatasetListAPI(API):
 @apiv2.response(410, "Dataset has been deleted")
 class DatasetAPI(API):
     @apiv2.doc("get_dataset")
-    @apiv2.marshal_with(dataset_fields, mask=HIERARCHY_MASK_APIV2)
+    @apiv2.marshal_with(dataset_fields)
     def get(self, dataset):
         """Get a dataset given its identifier"""
         if not dataset.permissions["read"].can():

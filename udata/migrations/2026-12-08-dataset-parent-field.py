@@ -8,17 +8,13 @@ Section `extras["dcat"]` is removed if "parent" was the only key present.
 import logging
 
 from bson import ObjectId
-from bson.errors import InvalidId
 from pymongo import UpdateOne
 
 log = logging.getLogger(__name__)
 
 
 def to_object_id(value):
-    try:
-        return ObjectId(value)
-    except (InvalidId, TypeError):
-        return None
+    return ObjectId(value) if ObjectId.is_valid(value) else None
 
 
 def migrate(db):
@@ -41,6 +37,7 @@ def migrate(db):
             update["$set"] = {"parent": parent_id}
             moved += 1
         else:
+            log.info(f"ignoring parent={parent_id} for doc={doc['_id']}")
             dropped += 1
         has_other = len(doc["extras"]["dcat"]) > 1  # "parent" + other
         unset_key = "extras.dcat.parent" if has_other else "extras.dcat"

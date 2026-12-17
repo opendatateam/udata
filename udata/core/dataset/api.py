@@ -237,12 +237,7 @@ class DatasetApiParser(ModelApiParser):
         if parent_id := args.get("parent"):
             if not ObjectId.is_valid(parent_id):
                 api.abort(400, "Parent arg must be an identifier")
-            try:
-                parent = Dataset.objects(id=parent_id).only("id").get()
-            except Dataset.DoesNotExist:
-                return datasets.none()
-            else:
-                datasets = datasets.filter(parent=parent.id)
+            datasets = datasets.filter(parent=parent_id)
         if args.get("topic"):
             if not ObjectId.is_valid(args["topic"]):
                 api.abort(400, "Topic arg must be an identifier")

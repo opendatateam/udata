@@ -1310,15 +1310,10 @@ class DcatBackendTest(PytestOnlyDBTestCase):
 
         resolve_parents_mock.assert_called_once()
 
-    @pytest.mark.parametrize("dangling", [False, True], ids=["detached", "dangling"])
-    def test_resolve_parents_stale_parent(self, dangling):
+    def test_resolve_parents_stale_parent(self):
         """A child which has no parent anymore is cleaned up."""
         old_parent = DatasetFactory()
         child = DatasetFactory(record_id="child-record", parent=old_parent)
-        if dangling:
-            # bypass mongoengine NULLIFY so the reference is left dangling
-            Dataset._get_collection().delete_one({"_id": old_parent.id})
-            child = _get_dataset(id=child.id)
         hi = HarvestItem(
             remote_id="child",
             status="done",

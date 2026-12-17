@@ -292,7 +292,7 @@ class DcatBackend(BaseBackend):
                 continue
 
             try:
-                new_parent_id = None
+                new_parent = None
                 if parent_record_id:
                     if parent := (
                         Dataset.objects(
@@ -303,21 +303,21 @@ class DcatBackend(BaseBackend):
                         .only("id")
                         .first()
                     ):
-                        new_parent_id = parent.id
+                        new_parent = parent
                     else:
                         msg = f'Failed resolving parent "{parent_record_id}" for item "{harvest_item.remote_id}"'
                         log.warning(msg)
                         harvest_item.errors.append(HarvestError(message=msg))
 
-                if new_parent_id == existing_parent_id:
+                if existing_parent_id == (new_parent.id if new_parent else None):
                     continue
 
-                dataset.parent = new_parent_id
+                dataset.parent = new_parent
                 if not self.dryrun:
                     # Targeted update to avoid triggering another full `save()`.
                     qs = Dataset.objects(id=dataset.id)
-                    if new_parent_id:
-                        qs.update_one(set__parent=new_parent_id)
+                    if new_parent:
+                        qs.update_one(set__parent=new_parent.id)
                     else:
                         qs.update_one(unset__parent=1)
             except Exception as e:
