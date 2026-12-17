@@ -5,6 +5,7 @@ from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
 
+import udata.core.reuse.versioning  # noqa: F401 — register version transforms
 from udata.api import API, api, errors
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user
