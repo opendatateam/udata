@@ -1,3 +1,4 @@
+import json
 import logging
 
 import geojson
@@ -20,6 +21,7 @@ from udata.app import cache
 from udata.core.metrics.models import WithMetrics
 from udata.i18n import _, get_locale, language
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import UDataQuerySet
 
 from . import geoids
@@ -46,11 +48,13 @@ class GeoZoneQuerySet(UDataQuerySet):
         the result will be the resolved GeoID
         instead of the resolved zone.
         """
-        level, code = geoids.parse(geoid)
-        qs = self(level=level, code=code)
-        if id_only:
-            qs = qs.only("id")
-        result = qs.first()
+        # The id first: parsing lowers the GeoID, whose code keeps its case in some ids
+        # (`fr:commune:2A004`).
+        qs = self.only("id") if id_only else self
+        result = qs(id=geoid).first()
+        if result is None:
+            level, code = geoids.parse(geoid)
+            result = qs(level=level, code=code).first()
         return result.id if id_only and result else result
 
 
@@ -169,6 +173,49 @@ def get_zone_bboxes():
     }
 
 
+class GeoZonesField(ListField):
+    """Zones written by their GeoID: current (`fr:commune:75056`) or legacy
+    (`FR/Commune/75056@1942-01-01`) ones, in a list, a comma-separated string, or as
+    `{"id": …}` objects."""
+
+    def __init__(self, **kwargs):
+        super().__init__(ReferenceField(GeoZone), **kwargs)
+
+    def from_input(self, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            value = value.split(",")
+        elif isinstance(value, dict):
+            value = [value]
+        if not isinstance(value, list):
+            raise FieldValidationError(_("Expected a list"), field=self.name)
+        zones = []
+        unknown = []
+        for item in value:
+            geoid = item.get("id") if isinstance(item, dict) else item
+            if geoid == "":
+                continue
+            if not isinstance(geoid, str):
+                raise FieldValidationError(
+                    f"Unsupported identifier: {json.dumps(item)}", field=self.name
+                )
+            try:
+                zone = GeoZone.objects.resolve(geoid)
+            except geoids.GeoIDError as e:
+                raise FieldValidationError(str(e), field=self.name)
+            if zone is None:
+                unknown.append(geoid)
+            else:
+                zones.append(zone)
+        if unknown:
+            raise FieldValidationError(
+                _("Unknown geoid(s): {identifiers}").format(identifiers=", ".join(unknown)),
+                field=self.name,
+            )
+        return zones
+
+
 def validate_geom(value):
     try:
         geometry = geojson.loads(geojson.dumps(value))
@@ -194,7 +241,7 @@ class SpatialCoverage(EmbeddedDocument):
         description="A multipolygon for the whole coverage",
     )
     zones = field(
-        ListField(ReferenceField(GeoZone)),
+        GeoZonesField(),
         full_object=True,
         description="The covered zones identifiers (full GeoZone objects if `X-Get-Datasets-Full-Objects` is set, IDs of the zones otherwise)",
     )

@@ -1469,6 +1469,44 @@ class DatasetAPITest(APITestCase):
         self.assertEqual("2024-01-01", str(dataset.temporal_coverage.start))
         self.assertIsNone(dataset.temporal_coverage.end)
 
+    def test_update_spatial_zones_by_geoid(self):
+        """Legacy GeoIDs, a comma-separated string, ids that keep the case of their code."""
+        user = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        paris = GeoZoneFactory(id="fr:commune:75056", level=level.id, code="75056")
+        ajaccio = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
+        dataset = DatasetFactory(owner=user)
+        for zones, expected in (
+            (["FR/Commune/75056@1942-01-01"], [paris]),
+            ("fr:commune:75056,fr:commune:2A004", [paris, ajaccio]),
+            (["fr:commune:2A004"], [ajaccio]),
+            ({"id": "fr:commune:75056"}, [paris]),
+            ([{"id": "fr:commune:2A004"}], [ajaccio]),
+            ([""], []),
+            (["fr:commune:75056"], [paris]),
+            ("", []),
+            (["fr:commune:75056"], [paris]),
+            (None, []),
+            (["fr:commune:75056"], [paris]),
+            # Unlike a topic, whose zones an empty list clears.
+            ([], [paris]),
+        ):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"spatial": {"zones": zones}}
+            )
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.spatial.zones == expected, zones
+
+    def test_update_spatial_with_an_unknown_zone_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": ["fr:commune:00000"]}}
+        )
+        self.assert400(response)
+        assert "fr:commune:00000" in json.dumps(response.json)
+
     def test_update_spatial_keeps_the_geometry_it_leaves_out(self):
         """cdata sends the zones and the granularity, never the geometry harvesting writes."""
         user = self.login()
