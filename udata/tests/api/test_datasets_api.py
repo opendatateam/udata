@@ -743,7 +743,7 @@ class DatasetAPITest(APITestCase):
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
         self.assert400(response)
-        assert "filetype" in response.json["errors"]["resources"][0]
+        assert "filetype" in response.json["errors"]["resources"]["0"]
         assert Dataset.objects.count() == 0
 
     def test_dataset_api_create_resource_without_filetype_is_rejected(self):
@@ -752,7 +752,7 @@ class DatasetAPITest(APITestCase):
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
         self.assert400(response)
-        assert "filetype" in response.json["errors"]["resources"][0]
+        assert "filetype" in response.json["errors"]["resources"]["0"]
         assert Dataset.objects.count() == 0
 
     def test_dataset_api_create_with_resources_dict(self):
@@ -858,14 +858,14 @@ class DatasetAPITest(APITestCase):
         data["frequency"] = 1  # invalid type
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        self.assertEqual(response.json.get("message"), "'1' is not a valid UpdateFrequency")
+        assert response.json["errors"]["frequency"].startswith("Value must be one of: ")
         self.assertEqual(Dataset.objects.count(), 1)
         self.assertEqual(Dataset.objects.first().frequency, UpdateFrequency.ANNUAL)
 
         data["frequency"] = "foo"  # valid type but invalid term
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        self.assertEqual(response.json.get("message"), "'foo' is not a valid UpdateFrequency")
+        assert response.json["errors"]["frequency"].startswith("Value must be one of: ")
         self.assertEqual(Dataset.objects.count(), 1)
         self.assertEqual(Dataset.objects.first().frequency, UpdateFrequency.ANNUAL)
 
@@ -1042,6 +1042,8 @@ class DatasetAPITest(APITestCase):
         round-trip through the API, which is how clients update a dataset.
         """
         user = self.login()
+        # A dataset without license is read with this one, as stored in production.
+        LicenseFactory(id=DEFAULT_LICENSE["id"])
         dataset = DatasetFactory(owner=user, nb_resources=2)
         initial_ids = [resource.id for resource in dataset.resources]
 
@@ -1201,8 +1203,8 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_preserves_omitted_reserved_resource_extra(self):
         """A resource whose extras are emptied by a full PUT keeps its reserved keys.
 
-        The resource path differs from the dataset one: NestedModelList rebuilds a
-        subform per resource, so the merge has to happen there too.
+        Each resource of the payload merges its own extras (`resource_input`), apart from
+        the dataset ones.
         """
         user = self.login()
         resource = ResourceFactory(extras={"check:status": 200})
@@ -1322,7 +1324,7 @@ class DatasetAPITest(APITestCase):
         data["resources"][0]["filesize"] = 123456
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        assert "filetype" in response.json["errors"]["resources"][0]
+        assert "filetype" in response.json["errors"]["resources"]["0"]
         dataset.reload()
         self.assertEqual(dataset.resources[0].filetype, "remote")
         self.assertEqual(dataset.resources[0].format, "url")
@@ -1336,7 +1338,7 @@ class DatasetAPITest(APITestCase):
         data["resources"][0]["filetype"] = "remote"
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        assert "filetype" in response.json["errors"]["resources"][0]
+        assert "filetype" in response.json["errors"]["resources"]["0"]
         dataset.reload()
         self.assertEqual(dataset.resources[0].filetype, "file")
 
@@ -1367,6 +1369,18 @@ class DatasetAPITest(APITestCase):
         dataset.reload()
         self.assertEqual(dataset.description, data["description"])
         self.assertEqual(len(dataset.resources), initial_length)
+
+    def test_dataset_api_update_with_an_empty_resource_list_keeps_the_resources(self):
+        """cdata publishes a new dataset by sending back the creation response, read before
+        its files were uploaded."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, private=True, resources=ResourceFactory.build_batch(2))
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"private": False, "resources": []}
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert len(dataset.resources) == 2
 
     def test_dataset_api_update_with_extras(self):
         """It should update a dataset from the API with extras parameters"""
@@ -1469,6 +1483,201 @@ class DatasetAPITest(APITestCase):
         self.assertEqual("2024-01-01", str(dataset.temporal_coverage.start))
         self.assertIsNone(dataset.temporal_coverage.end)
 
+    def test_update_temporal_coverage_keeps_the_date_of_a_datetime(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"temporal_coverage": {"start": "2024-01-01T10:00:00Z", "end": "2024-01-31T00:00:00Z"}},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert str(dataset.temporal_coverage.start) == "2024-01-01"
+        assert str(dataset.temporal_coverage.end) == "2024-01-31"
+
+    def test_update_temporal_coverage_with_an_empty_object_removes_it(self):
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user, temporal_coverage=DateRange(start="2024-01-01", end="2024-01-31")
+        )
+        response = self.put(url_for("api.dataset", dataset=dataset), {"temporal_coverage": {}})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.temporal_coverage is None
+
+    def test_update_without_temporal_coverage_nor_tags_keeps_them(self):
+        """The dataset form cleared both when left out, e.g. when the moderation only sends
+        `private`: an update leaves out what it does not change, `null` clears a field."""
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user,
+            tags=["tag-a", "tag-b"],
+            temporal_coverage=DateRange(start="2024-01-01", end="2024-01-31"),
+        )
+        response = self.put(url_for("api.dataset", dataset=dataset), {"private": True})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.tags == ["tag-a", "tag-b"]
+        assert str(dataset.temporal_coverage.start) == "2024-01-01"
+
+    def test_update_with_null_temporal_coverage_and_empty_tags_clears_them(self):
+        user = self.login()
+        dataset = DatasetFactory(
+            owner=user,
+            tags=["tag-a", "tag-b"],
+            temporal_coverage=DateRange(start="2024-01-01", end="2024-01-31"),
+        )
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"temporal_coverage": None, "tags": []}
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.tags == []
+        assert dataset.temporal_coverage is None
+
+    def test_update_temporal_coverage_without_start_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"temporal_coverage": {"end": "2024-01-31"}}
+        )
+        self.assert400(response)
+        assert "temporal_coverage" in response.json["errors"]
+
+    def test_create_as_organization(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        data = DatasetFactory.as_dict()
+        data["organization"] = str(org.id)
+        response = self.post(url_for("api.datasets"), data)
+        self.assert201(response)
+        dataset = Dataset.objects.get(id=response.json["id"])
+        assert dataset.organization == org
+        assert dataset.owner is None
+
+    def test_owner_and_organization_sent_together_are_rejected(self):
+        """As for the other owned objects: a dataset belongs to one of them."""
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        both = {"organization": str(org.id), "owner": str(user.id)}
+        response = self.post(url_for("api.datasets"), {**DatasetFactory.as_dict(), **both})
+        self.assert400(response)
+        assert Dataset.objects.count() == 0
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), both)
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.owner == user
+        assert dataset.organization is None
+
+    def test_create_without_frequency_defaults_to_unknown(self):
+        self.login()
+        response = self.post(url_for("api.datasets"), {"title": "Title", "description": "Desc"})
+        self.assert201(response)
+        dataset = Dataset.objects.get(id=response.json["id"])
+        assert dataset.frequency == UpdateFrequency.UNKNOWN
+
+    def test_update_moves_own_dataset_to_an_organization(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"organization": str(org.id)})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.organization == org
+        assert dataset.owner is None
+
+    def test_update_cannot_move_a_dataset_to_another_organization(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        other = OrganizationFactory(members=[Member(user=user, role="admin")])
+        dataset = DatasetFactory(organization=org)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"organization": str(other.id)}
+        )
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.organization == org
+
+    def test_update_with_an_empty_license_removes_it(self):
+        """The dataset form read an empty license as none, as clients relied on to remove it."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, license=LicenseFactory())
+        response = self.put(url_for("api.dataset", dataset=dataset), {"license": ""})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.license is None
+
+    def test_update_with_an_empty_description_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"description": " "})
+        self.assert400(response)
+        assert "description" in response.json["errors"]
+
+    def test_update_with_too_long_title_and_description_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for key, limit in (("title", TITLE_SIZE_LIMIT), ("description", DESCRIPTION_SIZE_LIMIT)):
+            response = self.put(url_for("api.dataset", dataset=dataset), {key: "x" * (limit + 1)})
+            self.assert400(response)
+            assert key in response.json["errors"]
+
+    def test_update_with_non_object_extras_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"extras": ["a"]})
+        self.assert400(response)
+        assert "extras" in response.json["errors"]
+
+    def test_update_spatial_zones_with_an_upper_case_code(self):
+        user = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        zone = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": [zone.id]}}
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial.zones == [zone]
+
+    def test_update_spatial_zones_by_legacy_geoid(self):
+        user = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        zone = GeoZoneFactory(id="fr:commune:75056", level=level.id, code="75056")
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"spatial": {"zones": ["FR/Commune/75056@1942-01-01"], "granularity": level.id}},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial.zones == [zone]
+        assert dataset.spatial.granularity == level.id
+
+    def test_update_spatial_with_unknown_zone_or_granularity_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for spatial in ({"zones": ["fr:commune:00000"]}, {"granularity": "unknown-level"}):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"spatial": spatial})
+            self.assert400(response)
+        dataset.reload()
+        assert dataset.spatial is None
+
+    def test_update_private_from_a_string(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for value, expected in (("true", True), ("false", False)):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.private is expected
+        for value in ("1", ""):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
+            self.assert400(response)
+            assert "private" in response.json["errors"]
+
     def test_update_spatial_keeps_the_geometry_it_leaves_out(self):
         """cdata sends the zones and the granularity, never the geometry harvesting writes."""
         user = self.login()
@@ -1531,6 +1740,123 @@ class DatasetAPITest(APITestCase):
         assert dataset.resources[0].checksum.type == "md5"
         assert dataset.resources[0].checksum.value == "1" * 32
 
+    def test_create_without_description_is_rejected(self):
+        self.login()
+        response = self.post(url_for("api.datasets"), {"title": "Title"})
+        self.assert400(response)
+        assert "description" in response.json["errors"]
+        assert Dataset.objects.count() == 0
+
+    def test_update_temporal_coverage_with_an_unreadable_date_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for coverage in (
+            {"start": "2024-01-01", "end": "abc"},
+            {"start": "2024-01-01", "end": 5},
+            {"start": "2024-01-01", "end": "2024-13-45"},
+        ):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"temporal_coverage": coverage}
+            )
+            self.assert400(response)
+            assert "temporal_coverage" in response.json["errors"]
+
+    def test_update_owner_as_admin_moves_the_dataset_out_of_its_organization(self):
+        admin = self.login(AdminFactory())
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        response = self.put(url_for("api.dataset", dataset=dataset), {"owner": str(admin.id)})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.owner == admin
+        assert dataset.organization is None
+
+    def test_update_with_a_null_owner_keeps_it(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"owner": None})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.owner == user
+
+    def test_update_with_an_empty_owner_or_organization_keeps_them(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        for owner, organization, data in (
+            (user, None, {"owner": ""}),
+            (None, org, {"organization": ""}),
+        ):
+            dataset = DatasetFactory(owner=owner, organization=organization)
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.owner == owner
+            assert dataset.organization == organization
+
+    def test_update_private_from_an_integer(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for value, expected in ((1, True), (0, False)):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.private is expected
+
+    def test_update_with_an_empty_frequency_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user, frequency=UpdateFrequency.ANNUAL)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"frequency": ""})
+        self.assert400(response)
+        dataset.reload()
+        assert dataset.frequency == UpdateFrequency.ANNUAL
+
+    def test_update_ignores_the_dataset_schema(self):
+        """Only harvesting writes the schema of a dataset: unlike a resource one, it is not
+        checked against the catalog."""
+        user = self.login()
+        dataset = DatasetFactory(owner=user, schema=Schema(name="harvested"))
+        for schema in ({"name": "made-up"}, {}, None):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"schema": schema})
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.schema.name == "harvested"
+
+    def test_update_with_a_non_object_resource_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"resources": ["x"]})
+        self.assert400(response)
+        assert response.json["errors"] == {"resources": {"0": _("Expected an object")}}
+
+    def test_update_with_a_non_string_value_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for data, key in (
+            ({"title": 123}, "title"),
+            ({"description": 5}, "description"),
+            ({"spatial": {"granularity": ["x"]}}, "granularity"),
+        ):
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
+            self.assert400(response)
+            assert key in response.json["errors"]
+
+    def test_update_with_a_non_object_temporal_coverage_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        for value in ("", 0, []):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"temporal_coverage": value}
+            )
+            self.assert400(response)
+            assert "temporal_coverage" in response.json["errors"]
+
+    def test_update_with_null_access_audiences_removes_them(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(url_for("api.dataset", dataset=dataset), {"access_audiences": None})
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.access_audiences == []
+
     def test_dataset_api_update_contact_point(self):
         """It should update a dataset from the API"""
         self.login()
@@ -1566,10 +1892,14 @@ class DatasetAPITest(APITestCase):
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
 
-        dataset = Dataset.objects.first()
-        # This is weird, we should have no contact point if sending an empty array… :RemoveAllContactPoints (in cdata)
-        self.assertEqual(dataset.contact_points[0].name, contact_point_data["name"])
+        dataset.reload()
+        self.assertEqual(dataset.contact_points, [])
 
+        data["contact_points"] = [contact_point_id]
+        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        self.assert200(response)
+
+        # `null` clears them too, as cdata sends it (:RemoveAllContactPoints in cdata).
         data["contact_points"] = None
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
@@ -1687,6 +2017,8 @@ class DatasetAPITest(APITestCase):
         rmock.get("https://example.com/schemas", json=ResourceSchemaMockData.get_mock_data())
 
         user = self.login()
+        # The API reads a dataset without license with this one, sent back below.
+        LicenseFactory(id=DEFAULT_LICENSE["id"])
         dataset = DatasetFactory(owner=user)
         data = dataset.to_dict()
         resource_data = ResourceFactory.as_dict(filetype="remote")
@@ -1695,43 +2027,41 @@ class DatasetAPITest(APITestCase):
         data["resources"].append(resource_data)
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        assert response.json["errors"]["resources"][0]["schema"]["url"] == [
-            _('Invalid URL "{url}"').format(url="test")
-        ]
+        assert response.json["errors"]["resources"]["0"]["schema"]["url"] == _(
+            'Invalid URL "{url}"'
+        ).format(url="test")
 
         resource_data["schema"] = {"name": "unknown-schema"}
         data["resources"].append(resource_data)
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        assert response.json["errors"]["resources"][0]["schema"]["name"] == [
-            _('Schema name "{schema}" is not an allowed value. Allowed values: {values}').format(
-                schema="unknown-schema",
-                values="etalab/schema-irve-statique, 139bercy/format-commande-publique",
-            )
-        ]
+        assert response.json["errors"]["resources"]["0"]["schema"] == _(
+            'Schema name "{schema}" is not an allowed value. Allowed values: {values}'
+        ).format(
+            schema="unknown-schema",
+            values="etalab/schema-irve-statique, 139bercy/format-commande-publique",
+        )
 
         resource_data["schema"] = {"name": "etalab/schema-irve"}
         data["resources"].append(resource_data)
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        assert response.json["errors"]["resources"][0]["schema"]["name"] == [
-            _('Schema name "{schema}" is not an allowed value. Allowed values: {values}').format(
-                schema="etalab/schema-irve",
-                values="etalab/schema-irve-statique, 139bercy/format-commande-publique",
-            )
-        ]
+        assert response.json["errors"]["resources"]["0"]["schema"] == _(
+            'Schema name "{schema}" is not an allowed value. Allowed values: {values}'
+        ).format(
+            schema="etalab/schema-irve",
+            values="etalab/schema-irve-statique, 139bercy/format-commande-publique",
+        )
 
         resource_data["schema"] = {"name": "etalab/schema-irve-statique", "version": "42.0.0"}
         data["resources"].append(resource_data)
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert400(response)
-        assert response.json["errors"]["resources"][0]["schema"]["version"] == [
-            _(
-                'Version "{version}" is not an allowed value for the schema "{name}". Allowed versions: {values}'
-            ).format(
-                version="42.0.0", name="etalab/schema-irve-statique", values="2.2.0, 2.2.1, latest"
-            )
-        ]
+        assert response.json["errors"]["resources"]["0"]["schema"] == _(
+            'Version "{version}" is not an allowed value for the schema "{name}". Allowed versions: {values}'
+        ).format(
+            version="42.0.0", name="etalab/schema-irve-statique", values="2.2.0, 2.2.1, latest"
+        )
 
         resource_data["schema"] = {
             "url": "http://example.com",
@@ -1777,33 +2107,14 @@ class DatasetAPITest(APITestCase):
         assert dataset.resources[0].schema["url"] is None
         assert dataset.resources[0].schema["version"] == "2.2.1"
 
-        # Putting `None` as the schema argument do not remove the schema
-        # Not sure if it's the correct behaviour but it's the normal behaviour on the API v1… :-(
-        # I think it should be if the key 'schema' is missing, the old value is kept, if the key is present
-        # but `None` update it inside the DB as `None`.
+        # A null schema removes it, as on the resource endpoint.
         data = response.json
         data["resources"][0]["schema"] = None
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
 
         dataset.reload()
-        assert dataset.resources[0].schema["name"] == "etalab/schema-irve-statique"
-        assert dataset.resources[0].schema["url"] is None
-        assert dataset.resources[0].schema["version"] == "2.2.1"
-
-        # Putting `None` as the schema name and version remove the schema
-        # This is a workaround for the None on schema behaviour explain above.
-        data = response.json
-        data["resources"][0]["schema"]["name"] = None
-        data["resources"][0]["schema"]["version"] = None
-
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
-        self.assert200(response)
-
-        dataset.reload()
-        assert dataset.resources[0].schema["name"] is None
-        assert dataset.resources[0].schema["url"] is None
-        assert dataset.resources[0].schema["version"] is None
+        assert not dataset.resources[0].schema
 
     def test_get_schemas(self):
         resources = []

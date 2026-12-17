@@ -75,6 +75,14 @@ class GeopfDatasetMetadata(EmbeddedDocument):
     push = EmbeddedDocumentField(GeopfDatasetPushMetadata)
     pull = EmbeddedDocumentField(GeopfDatasetPullMetadata)
 
+    @property
+    @field(
+        description="Public Géoplateforme fiche (dashboard) url, once pushed",
+        allow_null=True,
+    )
+    def datasheet_url(self) -> str | None:
+        return self.push.datasheet_url if self.push else None
+
 
 @generate_fields()
 class GeopfResourcePushMetadata(EmbeddedDocument):

@@ -503,9 +503,9 @@ class TransferAPITest(APITestCase):
         self.assertEqual(Notification.objects(user=recipient_admin).count(), 1)
 
         self.login(AdminFactory())
-        data = dataset.to_dict()
-        data["organization"] = {"id": OrganizationFactory().id}
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"organization": str(OrganizationFactory().id)}
+        )
 
         self.assert200(response)
         self.assertEqual(Transfer.objects(id=transfer.id).count(), 0)

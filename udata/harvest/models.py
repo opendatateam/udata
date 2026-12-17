@@ -23,7 +23,6 @@ from udata.api import fields
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth import admin_permission
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.dataset.models import Dataset
 from udata.core.jobs.models import PeriodicTask
 from udata.core.owned import Owned, OwnedQuerySet
@@ -108,7 +107,6 @@ class HarvestItem(EmbeddedDocument):
     remote_url = field(StringField(), description="The item remote url (if available)")
     dataset = field(
         ReferenceField(Dataset),
-        nested_fields=dataset_ref_fields,
         description="The processed dataset",
         allow_null=True,
     )

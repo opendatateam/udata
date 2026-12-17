@@ -20,6 +20,7 @@ from udata.app import cache
 from udata.core.metrics.models import WithMetrics
 from udata.i18n import _, get_locale, language
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import UDataQuerySet
 
 from . import geoids
@@ -169,6 +170,53 @@ def get_zone_bboxes():
     }
 
 
+class GeoZonesField(ListField):
+    """Zones written by their GeoID, legacy forms included (`@validity`, `/`, upper case)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(ReferenceField(GeoZone), **kwargs)
+
+    def from_input(self, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            value = [geoid for geoid in value.split(",") if geoid]
+        if not isinstance(value, list):
+            raise FieldValidationError(_("Expected a list"), field=self.name)
+        zones = []
+        unknown = []
+        for geoid in value:
+            if isinstance(geoid, dict):
+                geoid = geoid.get("id")
+            zone = None
+            if isinstance(geoid, str):
+                # The id first: `resolve` lowers the code, which keeps its case in some
+                # ids (`fr:commune:2A004`).
+                zone = GeoZone.objects(id=geoid).first()
+                if zone is None:
+                    try:
+                        zone = GeoZone.objects.resolve(geoid)
+                    except geoids.GeoIDError:
+                        pass
+            if zone is None:
+                unknown.append(str(geoid))
+            else:
+                zones.append(zone)
+        if unknown:
+            raise FieldValidationError(
+                _("Unknown geoid(s): {identifiers}").format(identifiers=", ".join(unknown)),
+                field=self.name,
+            )
+        return zones
+
+
+def check_granularity(coverage, field, **_kwargs):
+    if coverage and coverage.granularity not in dict(spatial_granularities):
+        raise FieldValidationError(
+            _("Unknown granularity: %(value)s", value=coverage.granularity), field=field
+        )
+
+
 def validate_geom(value):
     try:
         geometry = geojson.loads(geojson.dumps(value))
@@ -194,7 +242,7 @@ class SpatialCoverage(EmbeddedDocument):
         description="A multipolygon for the whole coverage",
     )
     zones = field(
-        ListField(ReferenceField(GeoZone)),
+        GeoZonesField(),
         full_object=True,
         description="The covered zones identifiers (full GeoZone objects if `X-Get-Datasets-Full-Objects` is set, IDs of the zones otherwise)",
     )
