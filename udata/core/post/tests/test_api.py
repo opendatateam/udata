@@ -849,6 +849,16 @@ class PostsAPITest(APITestCase):
         assert response.json["total"] == 3
         assert {p["id"] for p in response.json["data"]} == expected
 
+    def test_post_search_api_excludes_blocs(self):
+        """Like the list endpoint, the v2 search should leave out the blocs"""
+        bloc = SectionBloc(blocs=[TitleBloc(title="Test")])
+        PostFactory(body_type="blocs", blocs=[bloc])
+
+        response = self.get(url_for("apiv2.post_search"))
+        assert200(response)
+        assert len(response.json["data"]) == 1
+        assert "blocs" not in response.json["data"][0]
+
     def test_post_search_api_filters_on_query_and_tags(self):
         """The Mongo fallback of the v2 search should actually apply `q` and `tag`"""
         named = PostFactory(name="Foobar", tags=["transport"])
