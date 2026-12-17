@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from enum import Enum
 
 import factory
 import mongoengine
@@ -12,6 +13,7 @@ from mongoengine.fields import (
     DateTimeField,
     DictField,
     EmbeddedDocumentField,
+    EnumField,
     FloatField,
     IntField,
     ListField,
@@ -21,8 +23,16 @@ from mongoengine.fields import (
 from werkzeug.exceptions import BadRequest
 
 from udata.api import api
-from udata.api_fields import field, generate_fields, patch, patch_and_save, required_if
+from udata.api_fields import (
+    convert_db_to_field,
+    field,
+    generate_fields,
+    patch,
+    patch_and_save,
+    required_if,
+)
 from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.factories import LicenseFactory
 from udata.core.dataset.models import License
 from udata.core.organization import constants as org_constants
 from udata.core.organization.factories import OrganizationFactory
@@ -729,6 +739,15 @@ class ChecksOnCreationTest(PytestOnlyDBTestCase):
     def test_valid_value_is_accepted_on_creation(self) -> None:
         assert patch(FakeWithDefaultRejectingCheck(), {"kind": "a value"}).kind == "a value"
 
+    def test_absent_field_is_checked_on_creation(self) -> None:
+        """Leaving a field out of a creation writes its default all the same."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithDefaultRejectingCheck(), {})
+
+    def test_absent_field_is_not_checked_on_update(self) -> None:
+        stored = FakeWithRename.objects.create(label=FORBIDDEN_VALUE)
+        assert patch(FakeWithRename.objects.get(pk=stored.pk), {}).label == FORBIDDEN_VALUE
+
     def test_unchanged_value_is_not_rechecked_on_update(self) -> None:
         """A check that rejects the value already stored (uniqueness, immutability)
         must not fire on an update that merely echoes it back."""
@@ -753,6 +772,118 @@ class CrossFieldCheckTest(PytestOnlyDBTestCase):
         for payload in [{"code": "x", "kind": "plain"}, {"kind": "plain", "code": "x"}]:
             with pytest.raises(FieldValidationError):
                 patch(FakeWithCrossFieldCheck(), payload)
+
+
+class FakeKind(Enum):
+    FIRST = "first"
+    SECOND = "second"
+
+
+@generate_fields()
+class FakeWithTypedFields(EmbeddedDocument):
+    kind = field(EnumField(FakeKind))
+    name = field(StringField())
+    flag = field(BooleanField())
+    license = field(ReferenceField(License))
+    licenses = field(ListField(ReferenceField(License)))
+    embedded = field(EmbeddedDocumentField(FakeEmbedded))
+
+
+class PatchInputTypesTest(PytestOnlyDBTestCase):
+    """A value of the wrong type is refused by `patch()`, before `clean()` or a pre-save
+    signal reads it and fails as a 500."""
+
+    def test_enum_value_is_cast(self) -> None:
+        assert patch(FakeWithTypedFields(), {"kind": "first"}).kind is FakeKind.FIRST
+
+    def test_invalid_or_empty_enum_value_is_refused(self) -> None:
+        for value in ("unknown", ""):
+            with pytest.raises(FieldValidationError) as error:
+                patch(FakeWithTypedFields(), {"kind": value})
+            assert "first, second" in error.value.message
+
+    def test_non_string_value_for_a_string_field_is_refused(self) -> None:
+        for value in (123, ["x"], {"a": 1}):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"name": value})
+
+    def test_falsy_non_object_value_for_an_embedded_document_is_refused(self) -> None:
+        for value in ("", 0, []):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"embedded": value})
+
+    def test_empty_object_for_an_embedded_document_is_left_to_the_validation(self) -> None:
+        """As before `patch()` read the types: `{}` is not an empty document of defaults."""
+        obj = patch(FakeWithTypedFields(), {"embedded": {}})
+        with pytest.raises(mongoengine.ValidationError, match="Invalid embedded document"):
+            obj.validate()
+
+    def test_non_list_value_for_a_list_of_references_is_refused(self) -> None:
+        for value in ("an-id", "", 0, False, {}):
+            with pytest.raises(FieldValidationError):
+                patch(FakeWithTypedFields(), {"licenses": value})
+
+    def test_null_list_of_references_is_empty(self) -> None:
+        assert patch(FakeWithTypedFields(), {"licenses": None}).licenses == []
+
+    def test_blank_reference_is_refused(self) -> None:
+        """`null` removes a reference, `""` names none."""
+        with pytest.raises(FieldValidationError):
+            patch(FakeWithTypedFields(license=LicenseFactory()), {"license": ""})
+
+    def test_zero_one_true_and_false_are_read_as_booleans(self) -> None:
+        for value, expected in ((1, True), (0, False), ("true", True), ("FALSE", False)):
+            assert patch(FakeWithTypedFields(), {"flag": value}).flag is expected
+
+    def test_other_boolean_values_are_left_to_the_validation(self) -> None:
+        for value in (2, "1", "", "yes"):
+            assert patch(FakeWithTypedFields(), {"flag": value}).flag == value
+
+
+@generate_fields()
+class FakePart(EmbeddedDocument):
+    first = field(StringField())
+    second = field(StringField())
+    status = field(StringField(choices=["valid"]))
+
+
+@generate_fields()
+class FakeWithPartialEmbedded(EmbeddedDocument):
+    partial = field(EmbeddedDocumentField(FakePart), partial=True)
+    whole = field(EmbeddedDocumentField(FakePart))
+
+
+class PatchPartialEmbeddedTest(PytestOnlyDBTestCase):
+    def stored(self) -> FakeWithPartialEmbedded:
+        return FakeWithPartialEmbedded(
+            partial=FakePart(first="a", second="b"), whole=FakePart(first="a", second="b")
+        )
+
+    def test_partial_embedded_keeps_the_keys_left_out(self) -> None:
+        obj = patch(self.stored(), {"partial": {"first": "c"}, "whole": {"first": "c"}})
+        assert (obj.partial.first, obj.partial.second) == ("c", "b")
+        assert (obj.whole.first, obj.whole.second) == ("c", None)
+
+    def test_empty_object_leaves_a_partial_embedded_as_it_is(self) -> None:
+        obj = patch(self.stored(), {"partial": {}})
+        assert (obj.partial.first, obj.partial.second) == ("a", "b")
+
+    def test_null_removes_a_partial_embedded(self) -> None:
+        assert patch(self.stored(), {"partial": None}).partial is None
+
+    def test_empty_object_leaves_a_missing_partial_embedded_missing(self) -> None:
+        assert patch(FakeWithPartialEmbedded(), {"partial": {}}).partial is None
+
+    def test_partial_embedded_without_stored_value_is_created(self) -> None:
+        obj = patch(FakeWithPartialEmbedded(), {"partial": {"first": "c"}})
+        assert (obj.partial.first, obj.partial.second) == ("c", None)
+
+    def test_stored_embedded_is_not_changed_when_the_patch_fails(self) -> None:
+        stored = self.stored()
+        part = stored.partial
+        with pytest.raises(FieldValidationError):
+            patch(stored, {"partial": {"first": "c", "status": "invalid"}})
+        assert (part.first, part.second) == ("a", "b")
 
 
 class PatchBlankStringTest(PytestOnlyDBTestCase):
@@ -974,3 +1105,14 @@ class ListAttributeFieldTest(PytestOnlyDBTestCase):
         with app.test_request_context("/"):
             things = marshal(obj, FakeWithUntypedList.__read_fields__)["things"]
         assert things == ["a string", 42, {"a-key": "a-value"}]
+
+
+class ListMaxItemsTest:
+    def test_a_capped_list_documents_its_cap_as_max_items(self) -> None:
+        read, write = convert_db_to_field("tags", ListField(StringField(), max_length=3), {})
+        assert read.__schema__["maxItems"] == write.__schema__["maxItems"] == 3
+
+    def test_an_uncapped_list_documents_no_max_items(self) -> None:
+        read, write = convert_db_to_field("tags", ListField(StringField()), {})
+        assert "maxItems" not in read.__schema__
+        assert "maxItems" not in write.__schema__

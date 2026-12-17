@@ -2,12 +2,11 @@ from datetime import UTC, datetime
 
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
-from flask_login import current_user
 
 from udata.api import API, api
 from udata.api_fields import patch, patch_and_save
 from udata.auth import Permission as AdminPermission
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
 from udata.core.storages.api import (
     image_parser,
@@ -60,7 +59,7 @@ class PostsAPI(API):
         post = patch(Post(), request)
 
         if not post.owner:
-            post.owner = current_user._get_current_object()
+            post.owner = current_user()
 
         post.save()
         return post, 201

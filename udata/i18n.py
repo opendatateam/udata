@@ -4,7 +4,6 @@ from importlib.metadata import entry_points
 import flask_babel
 from flask import current_app, g, request
 from flask_babel import Babel, refresh
-from flask_login import current_user
 from werkzeug.local import LocalProxy
 
 from udata.app import Blueprint
@@ -67,7 +66,10 @@ def lazy_pgettext(*args, **kwargs):
 
 
 def _default_lang(user=None):
-    lang = getattr(user or current_user, "prefered_language", None)
+    # Imported here: `udata.auth` imports `udata.mail`, which imports this module.
+    from udata.auth import current_user_or_none
+
+    lang = getattr(user or current_user_or_none(), "prefered_language", None)
     return lang or current_app.config["DEFAULT_LANGUAGE"]
 
 

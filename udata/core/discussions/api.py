@@ -1,10 +1,10 @@
 from datetime import UTC, datetime
 
 from flask_restx.inputs import boolean
-from flask_security import current_user
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save, wrap_primary_key
+from udata.auth import current_user
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
 from udata.utils import id_or_404
@@ -110,7 +110,7 @@ class DiscussionAPI(API):
         check_organization_voice(organization, discussion)
 
         message = patch(
-            Message(posted_by=current_user.id, posted_by_organization=organization),
+            Message(posted_by=current_user().id, posted_by_organization=organization),
             {"content": data.get("comment")},
         )
 
@@ -126,7 +126,7 @@ class DiscussionAPI(API):
 
         if close:
             discussion.permissions["close"].test()
-            discussion.closed_by = current_user._get_current_object()
+            discussion.closed_by = current_user()
             discussion.closed_by_organization = organization
             discussion.closed = datetime.now(UTC)
 
@@ -247,11 +247,12 @@ class DiscussionsAPI(API):
         # which is why we cannot rely on Discussion's `patch()` alone for it. The message
         # goes through `patch()` too, so that a blank comment is emptied here like it is
         # on the other endpoints.
-        discussion = patch(Discussion(user=current_user.id), data)
+        user = current_user()
+        discussion = patch(Discussion(user=user.id), data)
         discussion.discussion = [
             patch(
                 Message(
-                    posted_by=current_user.id,
+                    posted_by=user.id,
                     posted_by_organization=discussion.organization,
                 ),
                 {"content": data.get("comment")},
