@@ -2,12 +2,11 @@ import logging
 
 import mongoengine
 from flask import abort, request, url_for
-from flask_security import current_user
 
 from udata import search
 from udata.api import API, api, apiv2, fields
 from udata.api_fields import lazy_reference, patch, patch_and_save
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
 from udata.core.topic import DEFAULT_PAGE_SIZE
 from udata.core.topic.models import Topic, TopicElement, TopicElementsWriter
@@ -124,7 +123,7 @@ class TopicsAPI(API):
         topic = patch(Topic(), data)
 
         if not topic.owner and not topic.organization:
-            topic.owner = current_user._get_current_object()
+            topic.owner = current_user()
 
         topic.save()
 

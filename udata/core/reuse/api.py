@@ -4,11 +4,10 @@ import mongoengine
 from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
-from flask_login import current_user
 
 from udata.api import API, api, errors
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
@@ -99,7 +98,7 @@ class ReuseListAPI(API):
         reuse = patch(Reuse(), request)
 
         if not reuse.owner and not reuse.organization:
-            reuse.owner = current_user._get_current_object()
+            reuse.owner = current_user()
 
         reuse.save()
 

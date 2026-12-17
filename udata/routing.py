@@ -12,7 +12,7 @@ from udata import models
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.models import Dataservice
 from udata.core.spatial.models import GeoZone
-from udata.core.visualizations.models import Chart
+from udata.core.visualizations.models import Visualization
 from udata.features.notifications.models import Notification
 from udata.harvest.models import HarvestJob, HarvestSource
 from udata.mongo.slug_fields import SlugField
@@ -196,7 +196,7 @@ class ApiTokenConverter(ModelConverter):
 
 
 class VisualizationConverter(ModelConverter):
-    model = Chart
+    model = Visualization
 
 
 class TerritoryConverter(PathConverter):

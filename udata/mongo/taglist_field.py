@@ -2,6 +2,7 @@ from mongoengine.fields import ListField, StringField
 
 from udata import tags
 from udata.i18n import lazy_gettext as _
+from udata.mongo.errors import FieldValidationError
 from udata.tags import slug as slugify_tag
 
 
@@ -10,14 +11,14 @@ class TagListField(ListField):
         self.tags = []
         super().__init__(StringField(), **kwargs)
 
-    @staticmethod
-    def from_input(input):
-        if isinstance(input, list):
-            return [tags.slug(value) for value in input]
-        elif isinstance(input, str):
-            return tags.tags_list(input)
-        else:
+    def from_input(self, input):
+        if input is None:
             return []
+        if isinstance(input, str):
+            return tags.tags_list(input)
+        if not isinstance(input, list) or not all(isinstance(value, str) for value in input):
+            raise FieldValidationError(_("Expected a list of strings"), field=self.name)
+        return [tags.slug(value) for value in input]
 
     def clean(self, value):
         return sorted({slugify_tag(v) for v in value})

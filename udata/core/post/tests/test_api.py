@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from io import BytesIO
 from unittest import mock
 from uuid import uuid4
@@ -25,12 +26,17 @@ from udata.core.edito_blocs.models import (
     ReuseBloc,
     SectionBloc,
     TitleBloc,
+    VisualizationBloc,
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.post.factories import PostFactory
 from udata.core.post.models import Post
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.visualizations.factories import (
+    IndicatorFactory,
+    VisualizationFactory,
+)
 from udata.features.notifications.settings import NotificationSetting
 from udata.tests.api import APITestCase, PytestOnlyAPITestCase
 from udata.tests.helpers import (
@@ -849,6 +855,16 @@ class PostsAPITest(APITestCase):
         assert response.json["total"] == 3
         assert {p["id"] for p in response.json["data"]} == expected
 
+    def test_post_search_api_excludes_blocs(self):
+        """Like the list endpoint, the v2 search should leave out the blocs"""
+        bloc = SectionBloc(blocs=[TitleBloc(title="Test")])
+        PostFactory(body_type="blocs", blocs=[bloc])
+
+        response = self.get(url_for("apiv2.post_search"))
+        assert200(response)
+        assert len(response.json["data"]) == 1
+        assert "blocs" not in response.json["data"][0]
+
     def test_post_search_api_filters_on_query_and_tags(self):
         """The Mongo fallback of the v2 search should actually apply `q` and `tag`"""
         named = PostFactory(name="Foobar", tags=["transport"])
@@ -953,6 +969,63 @@ class PostsAPITest(APITestCase):
             assert400(response)
         assert Post.objects.count() == 0
 
+    def test_post_api_create_with_visualization_blocs(self):
+        """A visualization bloc is returned with what draws it, a chart and a key figure alike"""
+        chart = VisualizationFactory()
+        indicator = VisualizationFactory(
+            title="Montant total",
+            description="En euros",
+            content=IndicatorFactory(column="montant", aggregate="sum"),
+        )
+        self.login(AdminFactory())
+        data = {
+            "name": "Dashboard",
+            "body_type": "blocs",
+            "blocs": [
+                {
+                    "class": "SectionBloc",
+                    "blocs": [
+                        {
+                            "class": "VisualizationBloc",
+                            "width": "1/3",
+                            "visualization": str(indicator.id),
+                        },
+                        {
+                            "class": "VisualizationBloc",
+                            "width": "1/2",
+                            "visualization": str(chart.id),
+                        },
+                    ],
+                }
+            ],
+        }
+        response = self.post(url_for("api.posts"), data)
+        assert201(response)
+
+        response = self.get(url_for("api.post", post=Post.objects.first()))
+        assert200(response)
+        figure, drawn = (bloc["visualization"] for bloc in response.json["blocs"][0]["blocs"])
+        assert (figure["id"], figure["content"]["class"]) == (str(indicator.id), "Indicator")
+        assert (figure["title"], figure["description"]) == ("Montant total", "En euros")
+        assert figure["content"]["column"] == "montant"
+        assert (drawn["id"], drawn["content"]["class"]) == (str(chart.id), "Chart")
+        assert drawn["content"]["x_axis"]["column_x"] == chart.content.x_axis.column_x
+
+    def test_post_api_create_with_explore_bloc_without_resource(self):
+        self.login(AdminFactory())
+        for bloc in ({"class": "ExploreBloc"}, {"class": "ExploreBloc", "resource_id": None}):
+            data = {
+                "name": "Test explore post",
+                "body_type": "blocs",
+                "blocs": [{"class": "SectionBloc", "blocs": [bloc]}],
+            }
+            response = self.post(url_for("api.posts"), data)
+            assert400(response)
+            assert response.json["errors"] == {
+                "blocs": {"0": {"blocs": {"0": {"resource_id": "Field is required"}}}}
+            }
+        assert Post.objects.count() == 0
+
     def test_post_api_get_with_blocs(self):
         """It should return blocs directly on the post"""
         dataset = DatasetFactory()
@@ -1005,6 +1078,36 @@ class PostsAPITest(APITestCase):
         assert "title" in dataservice_json
         assert "datasets" not in dataservice_json
 
+    def test_post_api_get_visualization_bloc_status(self):
+        """A visualization made private or deleted after it was placed carries its status, and
+        only what draws it"""
+        private = VisualizationFactory(
+            private=True, organization=OrganizationFactory(), extras={"source": "studio"}
+        )
+        deleted = VisualizationFactory(deleted_at=datetime.now(UTC))
+        post = PostFactory(
+            body_type="blocs",
+            blocs=[
+                SectionBloc(
+                    blocs=[
+                        VisualizationBloc(visualization=private),
+                        VisualizationBloc(visualization=deleted),
+                    ]
+                )
+            ],
+        )
+        response = self.get(url_for("api.post", post=post))
+        assert200(response)
+
+        private_json, deleted_json = (
+            bloc["visualization"] for bloc in response.json["blocs"][0]["blocs"]
+        )
+        assert (private_json["private"], private_json["deleted_at"]) == (True, None)
+        assert deleted_json["deleted_at"] is not None
+        assert private_json["content"]["class"] == "Chart"
+        for hidden in ("extras", "permissions", "metrics", "owner", "organization"):
+            assert hidden not in private_json
+
     def test_post_api_filter_by_kind(self):
         """It should filter posts by kind"""
         news_post = PostFactory(kind="news")
@@ -1047,6 +1150,43 @@ class PostsAPITest(APITestCase):
         assert post.image
         assert post.image.filename in storages.images
         assert post.image.original in storages.images
+
+    def test_post_image_replacement_removes_previous_files(self):
+        post = PostFactory()
+        self.login(AdminFactory())
+        url = url_for("api.post_image", post=post)
+
+        def upload():
+            response = self.post(url, {"file": (create_test_image(), "cover.png")}, json=False)
+            assert200(response)
+            image = post.reload().image
+            assert image.thumbnails
+            return {image.filename, image.original, *image.thumbnails.values()}
+
+        previous = upload()
+        assert all(filename in storages.images for filename in previous)
+        # Without optimization the new image doubles as its own original.
+        self.app.config["FS_IMAGES_OPTIMIZE"] = False
+        current = upload()
+        assert post.image.original == post.image.filename
+        assert previous.isdisjoint(current)
+        assert not any(filename in storages.images for filename in previous)
+        assert all(filename in storages.images for filename in current)
+
+        upload()
+        assert not any(filename in storages.images for filename in current)
+
+    def test_rejected_post_image_preserves_previous_files(self):
+        post = PostFactory()
+        self.login(AdminFactory())
+        url = url_for("api.post_image", post=post)
+        assert200(self.post(url, {"file": (create_test_image(), "cover.png")}, json=False))
+        image = post.reload().image
+        previous = {image.filename, image.original, *image.thumbnails.values()}
+
+        assert400(self.post(url, {"file": (BytesIO(b"invalid"), "cover.png")}, json=False))
+        assert post.reload().image.filename == image.filename
+        assert all(filename in storages.images for filename in previous)
 
     def test_post_image_upload_of_a_jpeg_holding_several_pictures(self):
         """As phone cameras write them: Pillow reads them as MPO."""
@@ -1299,6 +1439,7 @@ class PostBlocsDeletedObjectsAPITest(PytestOnlyAPITestCase):
             (DatasetFactory, DatasetBloc, "dataset"),
             (ReuseFactory, ReuseBloc, "reuse"),
             (DataserviceFactory, DataserviceBloc, "dataservice"),
+            (VisualizationFactory, VisualizationBloc, "visualization"),
         ],
     )
     def test_blocs_of_hard_deleted_objects_are_left_out(self, factory, bloc_cls, ref):

@@ -1,4 +1,5 @@
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 from bson import DBRef
@@ -22,7 +23,12 @@ from udata.core.topic.factories import TopicElementFactory, TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.db.migrations import load_migration
 from udata.search import get_elastic_client
-from udata.search.commands import default_index_suffix_name, finalize_reindex, index_alias
+from udata.search.commands import (
+    default_index_suffix_name,
+    finalize_reindex,
+    index_alias,
+    iter_adapters,
+)
 from udata.tests.api import APITestCase
 from udata.tests.helpers import requires_search_service
 
@@ -61,6 +67,17 @@ class SearchIntegrationTest(APITestCase):
         finalize_reindex(["dataset"], start)
 
         assert list(es.indices.get_alias(name=alias)) == [new_index]
+
+    def test_init_creates_search_indices(self):
+        """`udata init` on a fresh Elasticsearch: the search API must not fail on a missing index."""
+        es = get_elastic_client().es
+        es.indices.delete(index="udata-test-*", ignore=[404])
+
+        with patch("udata.commands.init.IS_TTY", False):
+            self.cli("init")
+
+        for adapter in iter_adapters():
+            assert es.indices.exists_alias(name=index_alias(adapter.model.__name__.lower()))
 
     def test_dataset_fuzzy_search(self):
         """
@@ -540,6 +557,8 @@ class SearchIntegrationTest(APITestCase):
         assert response.json["total"] >= 1
         names = [p["name"] for p in response.json["data"]]
         assert "Actualités open data" in names
+        # Like the listing, the search leaves out the blocs of each post
+        assert all("blocs" not in p for p in response.json["data"])
 
     def test_post_search_follows_publication_state(self):
         """A post should be searchable only while it is published."""

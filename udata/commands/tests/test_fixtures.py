@@ -5,6 +5,7 @@ import requests
 from werkzeug.wrappers.response import Response
 
 from udata import models
+from udata.commands.fixtures import clean_blocs_for_generate
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import (
@@ -212,3 +213,19 @@ class FixturesTest(PytestOnlyAPITestCase):
             "Découvrez quelques-uns des jeux de données les plus populaires sur la plateforme.",
         )
         assert rest == []
+
+
+def test_clean_blocs_for_generate_drops_visualizations():
+    """No visualization is exported: their blocs would not import"""
+    dataset_bloc = {"class": "DatasetBloc", "dataset": {"id": "exported"}}
+    blocs = [
+        {
+            "class": "SectionBloc",
+            "blocs": [
+                dataset_bloc,
+                {"class": "VisualizationBloc", "visualization": {"id": "not-exported"}},
+            ],
+        }
+    ]
+    cleaned = clean_blocs_for_generate(blocs, object_ids={"exported"}, resource_ids=set())
+    assert cleaned == [{"class": "SectionBloc", "blocs": [dataset_bloc]}]

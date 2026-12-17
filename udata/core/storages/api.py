@@ -10,7 +10,7 @@ from werkzeug.datastructures import FileStorage
 
 from udata.api import API, api, fields
 
-from . import chunks, images, utils
+from . import chunks, delete_image_files, images, stored_image_files, utils
 
 META = "meta.json"
 
@@ -289,6 +289,16 @@ def parse_uploaded_image(field):
         bbox = None
 
     field.save(image, bbox=bbox)
+
+
+def replace_uploaded_image(document):
+    """Keep the previous files until the new image is saved on the document."""
+    previous = stored_image_files(document.image)
+    # Start with a fresh reference so the new image cannot inherit an old original or thumbnail.
+    document.image = None
+    parse_uploaded_image(document.image)
+    document.save()
+    delete_image_files(previous - stored_image_files(document.image))
 
 
 content_image_parser = api.parser()

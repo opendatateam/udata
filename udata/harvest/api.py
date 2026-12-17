@@ -1,10 +1,9 @@
 from flask import current_app, request
-from flask_login import current_user
 from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_fields
 from udata.flask_mongoengine.pagination import Pagination
@@ -145,7 +144,7 @@ def source_from_payload(request) -> HarvestSource:
     if source.organization:
         source.organization.permissions["harvest"].test()
     if not source.owner and not source.organization:
-        source.owner = current_user._get_current_object()
+        source.owner = current_user()
     return source
 
 

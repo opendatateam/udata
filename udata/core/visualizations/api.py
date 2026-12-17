@@ -2,22 +2,33 @@ from datetime import UTC, datetime
 
 import mongoengine
 from flask import request
-from flask_login import current_user
+from flask_restx.inputs import int_range
 
 from udata.api import API, api
 from udata.api_fields import patch
-from udata.core.storages import images
+from udata.auth import current_user
+from udata.core.storages import delete_image_files, stored_image_files
 from udata.core.storages.api import (
     image_parser,
-    parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 
-from .models import Chart
+from .models import VISUALIZATION_TYPES, Visualization
 
 ns = api.namespace("visualizations", "Visualizations related operations")
 
 common_doc = {"params": {"visualization": "The visualization ID or slug"}}
+
+# Swagger registers each model, the body is the last; validating would check the body against all
+expected_models = [
+    *(
+        model
+        for cls in VISUALIZATION_TYPES.values()
+        for model in (cls.__read_fields__, cls.__write_fields__)
+    ),
+    Visualization.__write_fields__,
+]
 
 
 @ns.route("/", endpoint="visualizations")
@@ -25,33 +36,71 @@ class VisualizationsAPI(API):
     """Visualizations collection endpoint"""
 
     @api.doc("list_visualizations")
-    @api.expect(Chart.__index_parser__)
-    @api.marshal_with(Chart.__page_fields__)
+    @api.expect(Visualization.__index_parser__)
+    @api.marshal_with(Visualization.__page_fields__)
     def get(self):
         """List or search all visualizations"""
-        query = Chart.objects.visible_by_current_user(
+        query = Visualization.objects.visible_by_current_user(
             mongoengine.Q(private__ne=True, deleted_at=None)
         )
 
-        return Chart.apply_pagination(Chart.apply_sort_filters(query))
+        return Visualization.apply_pagination(Visualization.apply_sort_filters(query))
 
     @api.secure
     @api.doc("create_visualization", responses={400: "Validation error"})
-    @api.expect(Chart.__write_fields__)
-    @api.marshal_with(Chart.__read_fields__, code=201)
+    @api.expect(*expected_models, validate=False)
+    @api.marshal_with(Visualization.__read_fields__, code=201)
     def post(self):
-        """Create a new visualization"""
-        visualization = patch(Chart(), request)
+        """Create a new visualization, of the type named by `content.class`"""
+        visualization = patch(Visualization(), request)
         if not visualization.owner and not visualization.organization:
-            visualization.owner = current_user._get_current_object()
+            visualization.owner = current_user()
         visualization.save()
         return visualization, 201
+
+
+suggest_parser = api.parser()
+suggest_parser.add_argument(
+    "q", help="The string to autocomplete/suggest", location="args", required=True
+)
+suggest_parser.add_argument(
+    "size",
+    type=int_range(1, 20),
+    help="The amount of suggestion to fetch",
+    location="args",
+    default=10,
+)
+
+
+# What the card of the selector shows, and what the bloc built from it draws
+VISUALIZATION_SUGGESTION_MASK = (
+    "{id,title,description,content,image,owner,organization,last_modified,metrics,"
+    "private,deleted_at}"
+)
+visualization_suggestion_fields = api.model(
+    "Visualization (suggestion)",
+    dict(Visualization.__read_fields__),
+    mask=VISUALIZATION_SUGGESTION_MASK,
+)
+
+
+@ns.route("/suggest/", endpoint="suggest_visualizations")
+class VisualizationsSuggestAPI(API):
+    @api.doc("suggest_visualizations")
+    @api.expect(suggest_parser)
+    @api.marshal_list_with(visualization_suggestion_fields)
+    def get(self):
+        """Public visualizations whose title holds the query, to show them in a page"""
+        args = suggest_parser.parse_args()
+        return list(
+            Visualization.objects.visible().filter(title__icontains=args["q"]).limit(args["size"])
+        )
 
 
 @ns.route("/<visualization:visualization>/", endpoint="visualization", doc=common_doc)
 class VisualizationAPI(API):
     @api.doc("get_visualization")
-    @api.marshal_with(Chart.__read_fields__)
+    @api.marshal_with(Visualization.__read_fields__)
     def get(self, visualization):
         """Get a visualization given its identifier"""
         if not visualization.permissions["read"].can():
@@ -62,8 +111,8 @@ class VisualizationAPI(API):
 
     @api.secure
     @api.doc("update_visualization", responses={400: "Validation error"})
-    @api.expect(Chart.__write_fields__)
-    @api.marshal_with(Chart.__read_fields__)
+    @api.expect(*expected_models, validate=False)
+    @api.marshal_with(Visualization.__read_fields__)
     def patch(self, visualization):
         """Update a visualization given its identifier"""
         if visualization.deleted_at:
@@ -71,8 +120,15 @@ class VisualizationAPI(API):
 
         visualization.permissions["edit"].test()
 
+        previous_type = type(visualization.content)
         patch(visualization, request)
+        dropped = set()
+        if visualization.image and type(visualization.content) is not previous_type:
+            # The image is a picture of the previous type
+            dropped = stored_image_files(visualization.image)
+            visualization.image = None
         visualization.save()
+        delete_image_files(dropped)
         return visualization
 
     @api.secure
@@ -103,17 +159,6 @@ class VisualizationImageAPI(API):
             api.abort(410, "Visualization has been deleted")
 
         visualization.permissions["edit"].test()
-        # Capture the stored files to delete the superseded ones
-        previous = (
-            {visualization.image.filename, visualization.image.original}
-            if visualization.image
-            else set()
-        )
-        parse_uploaded_image(visualization.image)
-        visualization.save()
-        current = {visualization.image.filename, visualization.image.original}
-        for filename in previous - current:
-            if filename in images:
-                images.delete(filename)
+        replace_uploaded_image(visualization)
 
         return visualization

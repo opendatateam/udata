@@ -1,8 +1,7 @@
 from datetime import UTC, datetime
 
-from flask_security import current_user
-
 from udata.api import API, api
+from udata.auth import current_user
 from udata.models import Follow
 from udata.utils import id_or_404
 
@@ -37,7 +36,7 @@ class FollowAPI(API):
         """Follow an object given its ID"""
         model = self.model.objects.get_or_404(id=id_or_404(id))
         _follow, created = Follow.objects.get_or_create(
-            follower=current_user.id, following=model, until=None
+            follower=current_user().id, following=model, until=None
         )
         count = Follow.objects.followers(model).count()
         return {"followers": count}, 201 if created else 200
@@ -47,7 +46,7 @@ class FollowAPI(API):
     def delete(self, id):
         """Unfollow an object given its ID"""
         model = self.model.objects.only("id").get_or_404(id=id_or_404(id))
-        follow = Follow.objects.get_or_404(follower=current_user.id, following=model, until=None)
+        follow = Follow.objects.get_or_404(follower=current_user().id, following=model, until=None)
         follow.until = datetime.now(UTC)
         follow.save()
         count = Follow.objects.followers(model).count()

@@ -18,6 +18,15 @@ def model_choices(field) -> type:
     return Literal[tuple(field.choices)]
 
 
+class APIModel(BaseModel):
+    """Read and written by the keys of the visualizations API (`_cls`, `class`)."""
+
+    # Numbers become strings: the agent writes a filter value 75 for the string "75".
+    model_config = ConfigDict(
+        serialize_by_alias=True, validate_by_name=True, coerce_numbers_to_str=True
+    )
+
+
 FilterCondition = model_choices(chart_models.Filter.condition)
 Aggregate = model_choices(chart_models.DataSeries.aggregate_y)
 PAGE_SIZE = 50
@@ -25,44 +34,46 @@ PAGE_SIZE = 50
 MAX_QUERIES_PER_QUESTION = 3
 
 
-class Filter(BaseModel):
-    model_config = ConfigDict(populate_by_name=True, coerce_numbers_to_str=True)
-
+class Filter(APIModel):
     cls: Literal["Filter"] = Field("Filter", alias="_cls")
     column: str
     condition: FilterCondition
     value: str | None = None
 
 
-class AndFilters(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    cls: Literal["AndFilters"] = Field("AndFilters", alias="_cls")
-    filters: list["Filter | OrFilters"]
-
-
-class OrFilters(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    cls: Literal["OrFilters"] = Field("OrFilters", alias="_cls")
-    filters: list["Filter | AndFilters"]
-
-
-AndFilters.model_rebuild()
-OrFilters.model_rebuild()
-
-
 def _filter_tag(value) -> str | None:
-    # `_cls` is optional in the published schema: a bare condition is a Filter.
+    # The API requires `_cls`, the agent may leave it out: a bare condition is a Filter.
     if isinstance(value, dict):
         return value.get("_cls") or value.get("cls") or "Filter"
     return getattr(value, "cls", None)
 
 
+class AndFilters(APIModel):
+    cls: Literal["AndFilters"] = Field("AndFilters", alias="_cls")
+    filters: list[
+        Annotated[
+            Annotated[Filter, Tag("Filter")] | Annotated["OrFilters", Tag("OrFilters")],
+            Discriminator(_filter_tag),
+        ]
+    ] = Field(default_factory=list)
+
+
+class OrFilters(APIModel):
+    cls: Literal["OrFilters"] = Field("OrFilters", alias="_cls")
+    filters: list[
+        Annotated[
+            Annotated[Filter, Tag("Filter")] | Annotated[AndFilters, Tag("AndFilters")],
+            Discriminator(_filter_tag),
+        ]
+    ] = Field(default_factory=list)
+
+
+AndFilters.model_rebuild()
+
 GenericFilter = Annotated[
-    Annotated[Filter, Tag("Filter")]
-    | Annotated[AndFilters, Tag("AndFilters")]
-    | Annotated[OrFilters, Tag("OrFilters")],
+    Annotated[AndFilters, Tag("AndFilters")]
+    | Annotated[OrFilters, Tag("OrFilters")]
+    | Annotated[Filter, Tag("Filter")],
     Discriminator(_filter_tag),
 ]
 
@@ -194,8 +205,8 @@ def build_data_query(
     return "&".join(params)
 
 
-def with_page(query: str) -> str:
-    paging = f"page=1&page_size={PAGE_SIZE}"
+def with_page(query: str, page_size: int = PAGE_SIZE) -> str:
+    paging = f"page=1&page_size={page_size}"
     return f"{query}&{paging}" if query else paging
 
 

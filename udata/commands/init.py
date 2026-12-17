@@ -8,7 +8,7 @@ from udata.core.dataset.commands import licenses
 from udata.core.spatial.commands import load as spatial_load
 from udata.core.user import commands as user_commands
 from udata.i18n import gettext as _
-from udata.search.commands import index
+from udata.search.commands import index, init_es
 
 from .db import migrate
 from .fixtures import import_fixtures
@@ -26,6 +26,7 @@ def init(ctx):
 
     if current_app.config["ELASTICSEARCH_URL"]:
         log.info("Preparing index")
+        ctx.invoke(init_es)
         ctx.invoke(index)
 
     if IS_TTY:

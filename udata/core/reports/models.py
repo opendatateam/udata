@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 
 from bson import DBRef
 from flask import url_for
-from flask_login import current_user
 from flask_restx import inputs
 from mongoengine import NULLIFY, Q, signals
 from mongoengine.fields import (
@@ -15,6 +14,7 @@ from mongoengine.fields import (
 )
 
 from udata.api_fields import field, generate_fields
+from udata.auth import current_user_or_none
 from udata.core.user.models import User
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
@@ -161,18 +161,9 @@ class Report(Document[ReportQuerySet]):
         return url_for("api.report", report=self, _external=True)
 
     @classmethod
-    def _deleted_by_user(cls):
-        try:
-            if current_user and current_user.is_authenticated:
-                return current_user._get_current_object()
-        except RuntimeError:
-            pass
-        return None
-
-    @classmethod
     def _build_deletion_update(cls):
         update = {"subject_deleted_at": datetime.now(UTC)}
-        user = cls._deleted_by_user()
+        user = current_user_or_none()
         if user:
             update["subject_deleted_by"] = user.id
         return update

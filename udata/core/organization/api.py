@@ -115,7 +115,7 @@ class OrganizationListAPI(API):
     def post(self):
         """Create a new organization"""
         organization = patch(Organization(), request)
-        user = current_user._get_current_object()
+        user = current_user()
         member = Member(user=user, role="admin")
         organization.members.append(member)
         organization.count_members()
@@ -345,9 +345,7 @@ class MembershipRequestAPI(API):
         """List membership requests for a given organization"""
         args = requests_parser.parse_args()
         if args["user"]:
-            if not current_user.is_authenticated or (
-                str(current_user.id) != args["user"] and not org.permissions["members"].can()
-            ):
+            if str(current_user().id) != args["user"] and not org.permissions["members"].can():
                 api.abort(
                     403,
                     "You can only access your own membership requests or the one of your organizations.",
@@ -371,7 +369,7 @@ class MembershipRequestAPI(API):
     @api.marshal_with(request_fields)
     def post(self, org):
         """Apply for membership to a given organization."""
-        user = current_user._get_current_object()
+        user = current_user()
         if org.is_member(user):
             api.abort(400, "You are already a member of this organization")
         membership_request = org.pending_request(user)
@@ -419,9 +417,7 @@ class MembershipAcceptAPI(MembershipAPI):
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
 
-        member = org.accept_membership_request(
-            membership_request, handled_by=current_user._get_current_object()
-        )
+        member = org.accept_membership_request(membership_request, handled_by=current_user())
 
         notify_membership_response.delay(str(org.id), str(membership_request.id))
 
@@ -447,7 +443,7 @@ class MembershipRefuseAPI(MembershipAPI):
         comment = api.json_payload().get("comment")
 
         membership_request.status = "refused"
-        membership_request.handled_by = current_user._get_current_object()
+        membership_request.handled_by = current_user()
         membership_request.handled_on = datetime.now(UTC)
         membership_request.refusal_comment = comment or None
 
@@ -476,7 +472,7 @@ class MembershipCancelAPI(MembershipAPI):
             api.abort(400, "Only pending invitations can be canceled")
 
         membership_request.status = "canceled"
-        membership_request.handled_by = current_user._get_current_object()
+        membership_request.handled_by = current_user()
         membership_request.handled_on = datetime.now(UTC)
 
         org.save()
@@ -514,7 +510,7 @@ class MemberInviteAPI(API):
         assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
 
         invitation = org.create_invitation(
-            invited_by=current_user._get_current_object(),
+            invited_by=current_user(),
             user=user,
             email=data.get("email"),
             role=data.get("role") or DEFAULT_ROLE,
