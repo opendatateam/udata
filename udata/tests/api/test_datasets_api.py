@@ -1487,13 +1487,16 @@ class DatasetAPITest(APITestCase):
             ("", []),
             (["fr:commune:75056"], [paris]),
             (None, []),
+            (["fr:commune:75056"], [paris]),
+            # Unlike a topic, whose zones an empty list clears.
+            ([], [paris]),
         ):
             response = self.put(
                 url_for("api.dataset", dataset=dataset), {"spatial": {"zones": zones}}
             )
             self.assert200(response)
             dataset.reload()
-            assert dataset.spatial.zones == expected
+            assert dataset.spatial.zones == expected, zones
 
     def test_update_spatial_with_an_unknown_zone_is_rejected(self):
         user = self.login()

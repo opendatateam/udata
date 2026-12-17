@@ -609,11 +609,14 @@ class TopicAPITest(APITestCase):
             ("", []),
             (["fr:commune:75056"], [paris]),
             (None, []),
+            (["fr:commune:75056"], [paris]),
+            # Unlike the dataset form, which keeps the stored zones.
+            ([], []),
         ):
             response = self.put(url_for("apiv2.topic", topic=topic), {"spatial": {"zones": zones}})
             self.assert200(response)
             topic.reload()
-            assert topic.spatial.zones == expected
+            assert topic.spatial.zones == expected, zones
 
     def test_topic_api_update_spatial_with_an_unknown_zone_is_rejected(self):
         owner = self.login()
