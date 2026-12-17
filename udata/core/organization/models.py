@@ -164,7 +164,7 @@ class MembershipRequest(EmbeddedDocument):
     email = field(StringField(), readonly=True)
     created_by = field(ReferenceField(User), allow_null=True, readonly=True)
     role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE), readonly=True)
-    # Not wrapped with field() because GenericReferenceField choices (Dataset, Dataservice, Reuse)
+    # Not wrapped with field() because GenericReferenceField choices (ASSIGNABLE_OBJECT_TYPES)
     # are not yet registered at import time. Serialized via manual request_fields in api_fields.py.
     assignments = ListField(GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES))
 
