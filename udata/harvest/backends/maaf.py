@@ -2,6 +2,7 @@ import logging
 import os
 import re
 from collections import OrderedDict
+from datetime import UTC, datetime
 from urllib.parse import urljoin
 
 from lxml import etree, html
@@ -9,7 +10,7 @@ from typing_extensions import override
 from voluptuous import All, Any, In, Length, Lower, Optional, Schema
 
 from udata.core.dataset.constants import UpdateFrequency
-from udata.core.dataset.models import Dataset
+from udata.core.dataset.models import Dataset, HarvestResourceMetadata
 from udata.harvest.backends import BaseBackend
 from udata.harvest.exceptions import HarvestValidationError
 from udata.harvest.filters import (
@@ -201,24 +202,35 @@ class MaafBackend(BaseBackend):
             if metadata.get("territorial_coverage_code"):
                 dataset.spatial.zones = [ZONES[metadata["territorial_coverage_code"]]]
 
-        dataset.resources = []
+        # The descriptors give their resources no id: a harvested resource is found by its url.
         cle = get_by(metadata["resources"], format="cle")
+        published = set()
         for row in metadata["resources"]:
             if row["format"] == "cle":
                 continue
-            else:
-                resource = Resource(
-                    title=row["name"],
-                    description=(row["description"] + "\n\n" + SSL_COMMENT).strip(),
-                    filetype="remote",
-                    url=row["url"],
-                    format=row["format"],
-                )
-                if resource.format == "csv" and cle:
-                    resource.checksum = Checksum(type="sha256", value=self.get(cle["url"]).text)
-                if row.get("last_modified"):
-                    resource.last_modified_internal = row["last_modified"]
+            resource = get_by(dataset.resources, url=row["url"])
+            if not resource:
+                resource = Resource()
                 dataset.resources.append(resource)
+            if not resource.harvest:
+                resource.harvest = HarvestResourceMetadata()
+            resource.title = row["name"]
+            resource.description = (row["description"] + "\n\n" + SSL_COMMENT).strip()
+            resource.filetype = "remote"
+            resource.url = row["url"]
+            resource.format = row["format"]
+            resource.checksum = (
+                Checksum(type="sha256", value=self.get(cle["url"]).text)
+                if resource.format == "csv" and cle
+                else None
+            )
+            if row.get("last_modified"):
+                resource.last_modified_internal = row["last_modified"]
+            resource.harvest.last_update = datetime.now(UTC)
+            published.add(resource.id)
+        # A resource the source no longer publishes goes, as one whose url changed: without
+        # ids, the two cannot be told apart. The resources the harvest does not manage stay.
+        dataset.resources = [r for r in dataset.resources if not r.harvest or r.id in published]
 
         if metadata.get("author"):
             dataset.extras["author"] = metadata["author"]
