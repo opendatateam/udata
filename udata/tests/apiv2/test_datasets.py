@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+from bson import ObjectId
 from flask import url_for
 from mongoengine.context_managers import query_counter
 from mongoengine.fields import DateTimeField
@@ -20,8 +22,8 @@ from udata.core.reuse.factories import ReuseFactory
 from udata.core.storages import images
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.models import Dataset
-from udata.tests.api import APITestCase
-from udata.tests.helpers import assert_not_emit
+from udata.tests.api import APITestCase, PytestOnlyAPITestCase
+from udata.tests.helpers import argvalues, assert_not_emit
 
 
 class DatasetAPIV2Test(APITestCase):
@@ -1125,3 +1127,192 @@ class DatasetResourceReservedExtrasAPITest(APITestCase):
         self.assert200(self.put(url, {"apidocUrl": "https://example.org/openapi.json"}))
         self.dataset.reload()
         assert self.dataset.resources[0].extras["apidocUrl"] == "https://example.org/openapi.json"
+
+
+def _parent_ref(dataset: Dataset):
+    return {
+        "class": "Dataset",
+        "id": str(dataset.id),
+        "title": dataset.title,
+        "acronym": dataset.acronym,
+        "uri": dataset.self_api_url(),
+        "page": dataset.self_web_url(),
+    }
+
+
+def _children_ref(dataset: Dataset, total: int):
+    return {
+        "rel": "subsection",
+        "href": url_for(
+            "apiv2.datasets",
+            parent=dataset.id,
+            page=1,
+            page_size=DEFAULT_PAGE_SIZE,
+            _external=True,
+        ),
+        "type": "GET",
+        "total": total,
+    }
+
+
+class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
+    def test_get_dataset_without_parent(self):
+        child = DatasetFactory()
+
+        r = self.get(url_for("apiv2.dataset", dataset=child.id))
+        self.assert200(r)
+
+        assert r.json["parent"] is None
+
+    def test_get_dataset_with_parent(self):
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
+
+        r = self.get(url_for("apiv2.dataset", dataset=child.id))
+        self.assert200(r)
+
+        assert r.json["parent"] == _parent_ref(parent)
+
+    @pytest.mark.parametrize(
+        "field, value",
+        argvalues(
+            ("archived", datetime.now(UTC)),
+            ("deleted", datetime.now(UTC)),
+            ("private", True),
+            ids=lambda v: v[0],
+        ),
+    )
+    def test_get_dataset_with_hidden_parent(self, field, value):
+        parent = DatasetFactory(**{field: value})
+        child = DatasetFactory(parent=parent)
+
+        r = self.get(url_for("apiv2.dataset", dataset=child.id))
+        self.assert200(r)
+
+        assert r.json["parent"] == _parent_ref(parent)
+
+    def test_get_dataset_with_children(self):
+        parent = DatasetFactory()
+        DatasetFactory(parent=parent)
+        DatasetFactory(parent=parent)
+        DatasetFactory(parent=parent, private=True)
+        DatasetFactory(parent=parent, archived=datetime.now(UTC))
+        DatasetFactory(parent=parent, deleted=datetime.now(UTC))
+        DatasetFactory()
+
+        r = self.get(url_for("apiv2.dataset", dataset=parent.id))
+        self.assert200(r)
+
+        assert r.json["parent"] is None
+        assert r.json["children"] == _children_ref(parent, 5)
+
+    def test_get_dataset_without_children(self):
+        parent = DatasetFactory()
+
+        r = self.get(url_for("apiv2.dataset", dataset=parent.id))
+        self.assert200(r)
+
+        assert r.json["children"] == _children_ref(parent, 0)
+
+    def test_list_datasets_fields(self):
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
+
+        r = self.get(url_for("apiv2.datasets"))
+        self.assert200(r)
+
+        by_id = {ObjectId(d["id"]): d for d in r.json["data"]}
+        assert by_id[parent.id]["parent"] is None
+        assert by_id[parent.id]["children"] == _children_ref(parent, 1)
+        assert by_id[child.id]["parent"] == _parent_ref(parent)
+        assert by_id[child.id]["children"] == _children_ref(child, 0)
+
+    def test_list_datasets_parent_filter_only_visible_children(self):
+        parent = DatasetFactory()
+        children = [DatasetFactory(parent=parent) for _ in range(3)]
+        DatasetFactory(parent=parent, private=True)
+        DatasetFactory(parent=parent, deleted=datetime.now(UTC))
+        DatasetFactory()
+
+        r = self.get(url_for("apiv2.datasets", parent=parent.id))
+        self.assert200(r)
+
+        assert r.json["total"] == len(children)
+        assert {d["id"] for d in r.json["data"]} == {str(c.id) for c in children}
+
+    def test_list_datasets_parent_filter_no_children(self):
+        DatasetFactory()  # ensure filter isn't ignored
+
+        r = self.get(url_for("apiv2.datasets", parent=DatasetFactory().id))
+        self.assert200(r)
+
+        assert r.json["total"] == 0
+        assert r.json["data"] == []
+
+    def test_list_datasets_parent_filter_unknown_parent(self):
+        DatasetFactory()  # ensure filter isn't ignored
+
+        r = self.get(url_for("apiv2.datasets", parent="000000000000000000000000"))
+        self.assert200(r)
+
+        assert r.json["total"] == 0
+        assert r.json["data"] == []
+
+    def test_list_datasets_parent_filter_invalid_parent(self):
+        DatasetFactory()  # ensure filter isn't ignored
+
+        r = self.get(url_for("apiv2.datasets", parent="not-an-id"))
+        self.assert400(r)
+
+    def test_list_datasets_parent_filter_deleted_parent(self):
+        parent = DatasetFactory(deleted=datetime.now(UTC))
+        child = DatasetFactory(parent=parent)
+
+        r = self.get(url_for("apiv2.datasets", parent=parent.id))
+        self.assert200(r)
+
+        assert r.json["total"] == 1
+        assert r.json["data"][0]["id"] == str(child.id)
+
+    def test_list_datasets_parent_filter_private_parent_unauthorized(self):
+        parent = DatasetFactory(private=True)
+        child = DatasetFactory(parent=parent)
+
+        r = self.get(url_for("apiv2.datasets", parent=parent.id))
+        self.assert200(r)
+
+        assert r.json["total"] == 1
+        assert r.json["data"][0]["id"] == str(child.id)
+
+    def test_list_datasets_parent_filter_private_parent_authorized(self):
+        user = self.login()
+        parent = DatasetFactory(private=True, owner=user)
+        child = DatasetFactory(parent=parent)
+
+        r = self.get(url_for("apiv2.datasets", parent=parent.id))
+        self.assert200(r)
+
+        assert r.json["total"] == 1
+        assert r.json["data"][0]["id"] == str(child.id)
+
+    def test_list_datasets_parent_filter_private_child_unauthorized(self):
+        parent = DatasetFactory()
+        DatasetFactory(parent=parent, private=True)
+
+        r = self.get(url_for("apiv2.datasets", parent=parent.id))
+        self.assert200(r)
+
+        assert r.json["total"] == 0
+        assert r.json["data"] == []
+
+    def test_list_datasets_parent_filter_private_child_authorized(self):
+        user = UserFactory()
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent, private=True, owner=user)
+
+        self.login(user)
+        r = self.get(url_for("apiv2.datasets", parent=parent.id))
+        self.assert200(r)
+
+        assert r.json["total"] == 1
+        assert r.json["data"][0]["id"] == str(child.id)

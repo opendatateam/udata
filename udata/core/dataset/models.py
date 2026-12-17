@@ -884,6 +884,14 @@ class Dataset(
         "has one can no longer be deleted, only archived.",
     )
 
+    parent = field(
+        ReferenceField("Dataset", reverse_delete_rule=NULLIFY),
+        readonly=True,
+        allow_null=True,
+        auditable=False,
+        description="The parent dataset",
+    )
+
     def __str__(self):
         return self.title or ""
 
@@ -911,6 +919,8 @@ class Dataset(
             "slug",
             "resources.id",
             "resources.urlhash",
+            # Serves listing filtered by parent + parent field's reverse_delete_rule
+            {"fields": ["parent"], "sparse": True},
             # Serves the public listing sorted by title, and its count, without scanning
             # the collection. Only works with `private=False`: `private__ne=True` is a
             # range, and a range before the sort key prevents using the index to sort.
@@ -1494,6 +1504,11 @@ class Dataset(
     def set_harvested(self):
         if not self.harvest:
             self.harvest = HarvestDatasetMetadata()
+
+    @property
+    def children(self) -> DatasetQuerySet:
+        """The child datasets, i.e. the list of datasets having this dataset as their parent."""
+        return Dataset.objects(parent=self.id)
 
 
 pre_init.connect(Dataset.pre_init, sender=Dataset)

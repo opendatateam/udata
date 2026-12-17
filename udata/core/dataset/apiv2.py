@@ -35,6 +35,8 @@ from .models import (
     HarvestResourceMetadata,
     Resource,
     Schema,
+    community_resource_permissions_fields,
+    dataset_ref_fields,
     get_dataset_and_resource_by_id,
     resource_internal_fields,
     temporal_coverage_fields,
@@ -86,13 +88,17 @@ DEFAULT_MASK_APIV2 = ",".join(
         "contact_points",
         "featured",
         "permissions",
+        "parent",
+        "children",
     )
 )
 
 log = logging.getLogger(__name__)
 
 ns = apiv2.namespace("datasets", "Dataset related operations")
+
 search_parser = DatasetSearch.as_request_parser(store_missing=False)
+
 resources_parser = apiv2.parser()
 add_pagination_arguments(resources_parser, page_size=DEFAULT_PAGE_SIZE)
 resources_parser.add_argument(
@@ -253,10 +259,31 @@ dataset_fields = apiv2.model(
             description="The dataset contact points",
         ),
         "permissions": fields.Nested(dataset_permissions_fields),
+        "parent": fields.Nested(
+            dataset_ref_fields,
+            readonly=True,
+            allow_null=True,
+            description="The parent dataset, if any",
+        ),
+        "children": fields.Raw(
+            attribute=lambda d: {
+                "rel": "subsection",
+                "href": url_for(
+                    "apiv2.datasets",
+                    parent=d.id,
+                    page=1,
+                    page_size=DEFAULT_PAGE_SIZE,
+                    _external=True,
+                ),
+                "type": "GET",
+                "total": d.children.count(),
+            },
+            readonly=True,
+            description="Link to the children datasets",
+        ),
     },
     mask=DEFAULT_MASK_APIV2,
 )
-
 
 resource_page_fields = apiv2.model(
     "ResourcePage",
@@ -311,6 +338,9 @@ apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("Schema (read)", Schema.__read_fields__)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
 apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
+apiv2.inherit("DatasetReference", dataset_ref_fields)
+apiv2.inherit("CommunityResource (read)", CommunityResource.__read_fields__)
+apiv2.inherit("CommunityResourcePermissions", community_resource_permissions_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")

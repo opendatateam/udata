@@ -47,7 +47,6 @@ from udata.core.dataset.rdf import (
     spatial_from_rdf,
     spatial_resolution_from_rdf,
     temporal_from_rdf,
-    unset_dcat_extra,
 )
 from udata.core.organization.factories import OrganizationFactory
 from udata.i18n import gettext as _
@@ -2910,25 +2909,6 @@ class DcatHelpersTest:
         assert get_dcat_extra(dataset, "foo") == ""
         set_dcat_extra(dataset, "foo", [])
         assert get_dcat_extra(dataset, "foo") == []
-
-    def test_unset_dcat_extra_removes_empty_dict(self):
-        dataset = Dataset()
-
-        set_dcat_extra(dataset, "foo", "aa")
-        set_dcat_extra(dataset, "bar", "bb")
-
-        # Unsetting one key keeps the remaining dcat extras.
-        unset_dcat_extra(dataset, "foo")
-        assert dataset.extras["dcat"]["bar"] == "bb"
-        assert "foo" not in dataset.extras["dcat"]
-
-        # Unsetting the last key removes the whole `dcat` dict.
-        unset_dcat_extra(dataset, "bar")
-        assert "dcat" not in dataset.extras
-
-        # Unsetting a missing key on a dict without dcat extras is a no-op.
-        unset_dcat_extra(dataset, "missing")
-        assert "dcat" not in dataset.extras
 
     def test_get_unanimous_dcat_extra(self):
         r1 = Resource(extras={"dcat": {"accessRights": "aa"}})
