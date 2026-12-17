@@ -116,6 +116,21 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             assert201(response)
             assert response.json["slug"] == f"{org.id}-{slug}"
 
+    def test_page_without_name_is_rejected(self):
+        editor = UserFactory()
+        org = OrganizationFactory(editors=[editor])
+        page = organization_page(org)
+        self.login(editor)
+        data = page_data(org)
+        del data["name"]
+        for response in [
+            self.post(url_for("api.posts"), data),
+            self.post(url_for("api.posts"), page_data(org, name=None)),
+            self.put(url_for("api.post", post=page), {"name": None}),
+        ]:
+            assert400(response)
+            assert "name" in response.json["errors"]
+
     def test_published_pages_can_be_filtered_by_organization_and_tag(self):
         self.login(AdminFactory())
         org = OrganizationFactory()
