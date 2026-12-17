@@ -1063,6 +1063,43 @@ class PostsAPITest(APITestCase):
         assert post.image.filename in storages.images
         assert post.image.original in storages.images
 
+    def test_post_image_replacement_removes_previous_files(self):
+        post = PostFactory()
+        self.login(AdminFactory())
+        url = url_for("api.post_image", post=post)
+
+        def upload():
+            response = self.post(url, {"file": (create_test_image(), "cover.png")}, json=False)
+            assert200(response)
+            image = post.reload().image
+            assert image.thumbnails
+            return {image.filename, image.original, *image.thumbnails.values()}
+
+        previous = upload()
+        assert all(filename in storages.images for filename in previous)
+        # Without optimization the new image doubles as its own original.
+        self.app.config["FS_IMAGES_OPTIMIZE"] = False
+        current = upload()
+        assert post.image.original == post.image.filename
+        assert previous.isdisjoint(current)
+        assert not any(filename in storages.images for filename in previous)
+        assert all(filename in storages.images for filename in current)
+
+        upload()
+        assert not any(filename in storages.images for filename in current)
+
+    def test_rejected_post_image_preserves_previous_files(self):
+        post = PostFactory()
+        self.login(AdminFactory())
+        url = url_for("api.post_image", post=post)
+        assert200(self.post(url, {"file": (create_test_image(), "cover.png")}, json=False))
+        image = post.reload().image
+        previous = {image.filename, image.original, *image.thumbnails.values()}
+
+        assert400(self.post(url, {"file": (BytesIO(b"invalid"), "cover.png")}, json=False))
+        assert post.reload().image.filename == image.filename
+        assert all(filename in storages.images for filename in previous)
+
     def test_post_image_upload_of_a_jpeg_holding_several_pictures(self):
         """As phone cameras write them: Pillow reads them as MPO."""
         post = PostFactory()

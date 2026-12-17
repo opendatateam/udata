@@ -12,7 +12,7 @@ from udata.core.organization.assignment import Assignment
 from udata.core.organization.models import Organization
 from udata.core.storages.api import (
     image_parser,
-    parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 from udata.frontend.markdown import md
@@ -179,15 +179,5 @@ class PostImageAPI(API):
     def post(self, post):
         """Upload a new image"""
         post.permissions["edit"].test()
-        parse_uploaded_image(post.image)
-        post.save()
-        return post
-
-    @api.secure(admin_permission)
-    @api.doc("resize_post_image")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
-    def put(self, post):
-        """Set the image BBox"""
-        parse_uploaded_image(post.image)
+        replace_uploaded_image(post)
         return post
