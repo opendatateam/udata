@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from unittest.mock import patch
 from xml.etree import ElementTree
 
@@ -94,6 +95,25 @@ class SitemapGeneratorTest(PytestOnlyDBTestCase):
         elections = PostFactory(kind="page", slug="elections")
         PostFactory(kind="page", slug="municipales", parent=elections)
         PostFactory(kind="news", slug="actualite")
+        PostFactory(
+            kind="page",
+            name="Élections",
+            organization=OrganizationFactory(slug="grand-poitiers"),
+            body_type="blocs",
+            content=None,
+            datasets=[],
+            reuses=[],
+        )
+        deleted = OrganizationFactory()
+        PostFactory(
+            kind="page",
+            organization=deleted,
+            body_type="blocs",
+            content=None,
+            datasets=[],
+            reuses=[],
+        )
+        deleted.update(set__deleted=datetime.now(UTC))
 
         result, uploaded = self._generate()
 
@@ -104,6 +124,7 @@ class SitemapGeneratorTest(PytestOnlyDBTestCase):
             "https://data.gouv.fr/pages/elections",
             "https://data.gouv.fr/pages/elections/municipales",
             "https://data.gouv.fr/posts/actualite",
+            "https://data.gouv.fr/organizations/grand-poitiers/pages/elections",
         }
 
     @pytest.mark.options(SITEMAP_URLS_PER_FILE=2)

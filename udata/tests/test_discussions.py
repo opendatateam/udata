@@ -308,9 +308,7 @@ class DiscussionsTest(APITestCase):
         assert discussion.closed_by_organization == org
 
     def test_close_discussion_on_a_post(self):
-        """A `Post` has no owner in the permission sense, only sysadmins manage it:
-        closing stays open to the discussion author, and to nobody else.
-        """
+        """The owner of a site post has no moderation rights by virtue of ownership."""
         author = UserFactory()
         post = PostFactory(owner=UserFactory())
         discussion = DiscussionFactory(
@@ -327,6 +325,31 @@ class DiscussionsTest(APITestCase):
 
         discussion.reload()
         assert discussion.closed is not None
+
+    def test_close_discussion_on_an_organization_page(self):
+        editor = UserFactory()
+        organization = OrganizationFactory(editors=[editor])
+        page = PostFactory(
+            kind="page",
+            organization=organization,
+            body_type="blocs",
+            content=None,
+            datasets=[],
+            reuses=[],
+        )
+        author = UserFactory()
+        discussion = DiscussionFactory(
+            subject=page,
+            user=author,
+            discussion=[Message(content="bla bla", posted_by=author)],
+        )
+
+        self.login(UserFactory())
+        self.assert403(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
+
+        self.login(editor)
+        self.assert200(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
+        assert discussion.reload().closed is not None
 
     def test_write_endpoints_reject_a_non_object_payload(self):
         """A JSON body decoding to anything but an object must be a 400, not a 500."""
@@ -471,6 +494,20 @@ class DiscussionsTest(APITestCase):
         )
         self.assertStatus(response, 200)
         self.assertFalse(self.has_spam_report(discussion.reload()))
+
+    @pytest.mark.options(SPAM_WORDS=["spam"], CDATA_BASE_URL="https://data.gouv.fr")
+    def test_site_post_author_is_not_whitelisted(self):
+        post = PostFactory(owner=self.login())
+        with assert_emit(on_new_potential_spam):
+            response = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "spam and blah",
+                    "comment": "bla bla",
+                    "subject": {"class": "Post", "id": post.id},
+                },
+            )
+            self.assertStatus(response, 201)
 
     @pytest.mark.options(SPAM_WORDS=["spam"])
     def test_spam_by_owner(self):
@@ -913,16 +950,26 @@ class DiscussionsTest(APITestCase):
         dataset = DatasetFactory(organization=organization)
         dataservice = DataserviceFactory(organization=organization)
         reuse = ReuseFactory(organization=organization)
+        page = PostFactory(
+            kind="page",
+            organization=organization,
+            body_type="blocs",
+            content=None,
+            datasets=[],
+            reuses=[],
+        )
         discussion_for_dataset: Discussion = DiscussionFactory(subject=dataset, user=user)
         discussion_for_dataservice: Discussion = DiscussionFactory(subject=dataservice, user=user)
         discussion_for_reuse: Discussion = DiscussionFactory(subject=reuse, user=user)
+        discussion_for_page: Discussion = DiscussionFactory(subject=page, user=user)
 
         response: TestResponse = self.get(url_for("api.discussions", org=organization.id))
         self.assert200(response)
-        self.assertEqual(len(response.json["data"]), 3)
+        self.assertEqual(len(response.json["data"]), 4)
         self.assertIdIn(response.json["data"], str(discussion_for_dataset.id))
         self.assertIdIn(response.json["data"], str(discussion_for_dataservice.id))
         self.assertIdIn(response.json["data"], str(discussion_for_reuse.id))
+        self.assertIdIn(response.json["data"], str(discussion_for_page.id))
 
     def test_list_discussions_sort(self) -> None:
         user: User = UserFactory()

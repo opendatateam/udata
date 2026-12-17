@@ -186,6 +186,7 @@ def filter_by_organization(base_query, filter_value):
     # `Dataservice` itself is registered.
     from udata.core.dataservices.models import Dataservice
     from udata.core.dataset.models import Dataset
+    from udata.core.post.models import Post
     from udata.core.reuse.models import Reuse
 
     org = Organization.objects.get_or_404(id=filter_value)
@@ -193,6 +194,7 @@ def filter_by_organization(base_query, filter_value):
         list(Reuse.objects(organization=org).only("id"))
         + list(Dataset.objects(organization=org).only("id"))
         + list(Dataservice.objects(organization=org).only("id"))
+        + list(Post.objects(organization=org).only("id"))
     )
     return base_query(subject__in=subjects)
 
@@ -388,13 +390,9 @@ class Discussion(SpamMixin, Linkable, Document):
         return self.discussion[1:]
 
     def spam_is_whitelisted(self) -> bool:
-        from udata.core.dataset.permissions import OwnablePermission
-        from udata.core.owned import Owned
+        from .permissions import subject_edit_permission
 
         if current_user_or_none() is None or not hasattr(g, "identity"):
-            return False
-
-        if not isinstance(self.subject, Owned):
             return False
 
         # When creating a new Discussion the `subject` is an empty model
@@ -403,7 +401,7 @@ class Discussion(SpamMixin, Linkable, Document):
         if not self.subject.owner or not self.subject.organization:
             self.subject.reload()
 
-        return OwnablePermission(self.subject).can()
+        return subject_edit_permission(self.subject).can()
 
     def __str__(self):
         return self.title or ""

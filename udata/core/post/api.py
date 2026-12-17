@@ -2,12 +2,14 @@ from datetime import UTC, datetime
 
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
+from flask_restx.inputs import boolean
 
 from udata.api import API, api
 from udata.api_fields import patch, patch_and_save
-from udata.auth import Permission as AdminPermission
 from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
+from udata.core.organization.assignment import Assignment
+from udata.core.organization.models import Organization
 from udata.core.storages.api import (
     image_parser,
     replace_uploaded_image,
@@ -25,10 +27,10 @@ ns = api.namespace("posts", "Posts related operations")
 parser = Post.__index_parser__
 parser.add_argument(
     "with_drafts",
-    type=bool,
+    type=boolean,
     default=False,
     location="args",
-    help="`True` also returns the unpublished posts (only for super-admins)",
+    help="Include drafts visible to the current user",
 )
 
 
@@ -38,27 +40,40 @@ class PostsAPI(API):
     @api.expect(parser)
     @api.marshal_with(Post.__page_fields__)
     def get(self):
-        """List all posts"""
+        """List site posts, or one organization's pages with the organization filter"""
         args = parser.parse_args()
 
-        posts = Post.objects()
+        posts = Post.apply_sort_filters(Post.objects())
+        if args["organization"]:
+            organization = Organization.objects.visible().filter(id=args["organization"]).first()
+            if not organization:
+                return Post.apply_pagination(posts.none())
+            posts = posts(is_site=False)
+            can_read_drafts = organization.permissions["private"]
+        else:
+            posts = posts.site()
+            can_read_drafts = admin_permission
 
-        if not (AdminPermission().can() and args["with_drafts"]):
+        if not (args["with_drafts"] and can_read_drafts.can()):
             posts = posts.visible()
 
-        # The search is already handled by apply_sort_filters if searchable=True
-        return Post.apply_pagination(Post.apply_sort_filters(posts))
+        return Post.apply_pagination(posts)
 
     @api.doc("create_post")
-    @api.secure(admin_permission)
+    @api.secure
     @api.expect(Post.__write_fields__)
     @api.marshal_with(Post.__read_fields__)
     @api.response(400, "Validation error")
     def post(self):
         """Create a post"""
+        # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
+        if not api.json_payload().get("organization"):
+            admin_permission.test()
+        # Any member creates a page for their organization: the `organization` field checks
+        # the membership, and a partial editor is then assigned the page.
         post = patch(Post(), request)
 
-        if not post.owner:
+        if not post.organization:
             post.owner = current_user()
 
         post.save()
@@ -106,45 +121,50 @@ class PostAPI(API):
         return post
 
     @api.doc("update_post")
-    @api.secure(admin_permission)
+    @api.secure
     @api.expect(Post.__write_fields__)
     @api.marshal_with(Post.__read_fields__)
     @api.response(400, "Validation error")
     def put(self, post):
         """Update a given post"""
+        post.permissions["edit"].test()
         post = patch_and_save(post, request)
         return post
 
-    @api.secure(admin_permission)
+    @api.secure
     @api.doc("delete_post")
     @api.response(204, "Object deleted")
     def delete(self, post):
         """Delete a given post"""
+        post.permissions["edit"].test()
         # Checked before anything is deleted: the DENY rule on `parent` only fires on
         # `post.delete()`, after the discussions would already be gone.
         if Post.objects(parent=post).count():
             api.abort(400, _("This page has sub-pages: move or delete them first"))
         Discussion.objects(subject=post).delete()
+        Assignment.objects(subject=post).delete()
         post.delete()
         return "", 204
 
 
 @ns.route("/<post:post>/publish/", endpoint="publish_post")
 class PublishPostAPI(API):
-    @api.secure(admin_permission)
+    @api.secure
     @api.doc("publish_post")
     @api.marshal_with(Post.__read_fields__)
     def post(self, post):
         """Publish an existing post"""
+        post.permissions["edit"].test()
         post.published = datetime.now(UTC)
         post.save()
         return post
 
-    @api.secure(admin_permission)
+    @api.secure
     @api.doc("unpublish_post")
     @api.marshal_with(Post.__read_fields__)
     def delete(self, post):
         """Unpublish an existing post"""
+        post.permissions["edit"].test()
         post.published = None
         post.save()
         return post
@@ -152,11 +172,12 @@ class PublishPostAPI(API):
 
 @ns.route("/<post:post>/image/", endpoint="post_image")
 class PostImageAPI(API):
-    @api.secure(admin_permission)
+    @api.secure
     @api.doc("post_image")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def post(self, post):
         """Upload a new image"""
+        post.permissions["edit"].test()
         replace_uploaded_image(post)
         return post
