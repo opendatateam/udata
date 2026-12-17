@@ -557,6 +557,8 @@ class SearchIntegrationTest(APITestCase):
         assert response.json["total"] >= 1
         names = [p["name"] for p in response.json["data"]]
         assert "Actualités open data" in names
+        # Like the listing, the search leaves out the blocs of each post
+        assert all("blocs" not in p for p in response.json["data"])
 
     def test_post_search_follows_publication_state(self):
         """A post should be searchable only while it is published."""
