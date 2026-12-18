@@ -1,4 +1,6 @@
 import json
+import re
+from urllib.parse import unquote
 
 from flask import url_for
 from flask_restx import schemas
@@ -23,3 +25,19 @@ class SwaggerBlueprintTest(PytestOnlyAPITestCase):
         except schemas.SchemaValidationError as e:
             print(e.errors)
             raise
+
+    def test_swagger_defines_every_referenced_model(self):
+        response = self.get(url_for("apiv2.specs"))
+        definitions = response.json["definitions"]
+        references = {
+            unquote(name)
+            for name in re.findall(r'"#/definitions/([^"]+)"', json.dumps(response.json))
+        }
+        assert references - definitions.keys() == set()
+
+    def test_swagger_documents_bloc_cards_with_the_models_the_api_returns(self):
+        """Blocs are marshalled with the v1 models, whatever the version of the endpoint."""
+        v1 = self.get(url_for("api.specs")).json["definitions"]
+        v2 = self.get(url_for("apiv2.specs")).json["definitions"]
+        for model in ("Dataset (card)", "Reuse (card)", "Dataservice (card)", "SectionBloc (read)"):
+            assert v2[model] == v1[model]

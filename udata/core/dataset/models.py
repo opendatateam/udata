@@ -130,6 +130,27 @@ temporal_coverage_fields = api.model(
     },
 )
 
+# Here rather than in `api_fields.py`, which imports this module, because `Dataset` (until it
+# marks these fields `show_as_ref`) and `CommunityResource` render their dataset with it.
+dataset_ref_fields = api.inherit(
+    "DatasetReference",
+    base_reference,
+    {
+        "title": fields.String(description="The dataset title", readonly=True),
+        "acronym": fields.String(description="An optional dataset acronym", readonly=True),
+        "uri": fields.String(
+            attribute=lambda d: d.self_api_url(),
+            description="The API URI for this dataset",
+            readonly=True,
+        ),
+        "page": fields.String(
+            attribute=lambda d: d.self_web_url(),
+            description="The dataset web page URL",
+            readonly=True,
+        ),
+    },
+)
+
 resource_internal_fields = api.model(
     "ResourceInternals",
     {
@@ -773,7 +794,7 @@ class DatasetBadgeMixin(BadgeMixin):
     __badges__ = BADGES
 
 
-@generate_fields()
+@generate_fields(ref_fields=dataset_ref_fields)
 class Dataset(
     Auditable,
     SpamMixin,
@@ -1519,28 +1540,6 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
             return
     only_creation(value, is_update=is_update, field=field, **kwargs)
 
-
-# Here rather than in `api_fields.py`, which imports this module, because
-# `CommunityResource` renders its dataset with it. To be replaced by
-# `Dataset.__ref_fields__` once `Dataset` marks these fields `show_as_ref`.
-dataset_ref_fields = api.inherit(
-    "DatasetReference",
-    base_reference,
-    {
-        "title": fields.String(description="The dataset title", readonly=True),
-        "acronym": fields.String(description="An optional dataset acronym", readonly=True),
-        "uri": fields.String(
-            attribute=lambda d: d.self_api_url(),
-            description="The API URI for this dataset",
-            readonly=True,
-        ),
-        "page": fields.String(
-            attribute=lambda d: d.self_web_url(),
-            description="The dataset web page URL",
-            readonly=True,
-        ),
-    },
-)
 
 community_resource_permissions_fields = api.model(
     "CommunityResourcePermissions",

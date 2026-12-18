@@ -16,6 +16,7 @@ The `@generate_fields` decorator parameters:
 - page_mask: explicit mask string applied to `__page_fields__` and `__search_page_fields__` (e.g. "*,datasets{id,title}").
 - read_mask_exclude: list of field names to exclude from `__read_fields__` default response.
 - page_mask_exclude: list of field names to exclude from `__page_fields__` and `__search_page_fields__` (paginated lists) default response.
+- ref_fields: a hand-written reference model, used as `__ref_fields__` instead of the generated one.
 
 Generated attributes on decorated classes:
 - ref_fields: Minimal fields for embedded/referenced documents
@@ -110,7 +111,9 @@ def resolve_choices(choices: Iterable) -> list[type]:
 
 
 class GenericField(restx_fields.Raw):
-    def __init__(self, fields_by_type, generic_key=DEFAULT_GENERIC_KEY, **kwargs):
+    def __init__(
+        self, fields_by_type, generic_key=DEFAULT_GENERIC_KEY, accepted_types=None, **kwargs
+    ):
         super().__init__(**kwargs)
         self.default = None
         # Key under which the concrete class name is emitted on output. Comes from
@@ -123,6 +126,8 @@ class GenericField(restx_fields.Raw):
         # registry can still be incomplete because of import ordering / cycles
         # (e.g. `Organization.blocs`, decorated before the `Bloc` subclasses are loaded).
         self._fields_by_type = fields_by_type
+        # Only documents the choices the checks accept: marshalling still reads any class.
+        self.accepted_types = accepted_types
 
     @property
     def fields_by_type(self):
@@ -130,11 +135,33 @@ class GenericField(restx_fields.Raw):
             self._fields_by_type = self._fields_by_type()
         return self._fields_by_type
 
+    @property
+    def documented_fields_by_type(self):
+        if self.accepted_types is None:
+            return self.fields_by_type
+        unknown = set(self.accepted_types) - self.fields_by_type.keys()
+        if unknown:
+            raise ValueError(f"Accepted types {sorted(unknown)} are not choices of this field")
+        return {name: self.fields_by_type[name] for name in self.accepted_types}
+
     def format(self, value):
         # Value is one of the generic object
         data = marshal(value, self.fields_by_type[value.__class__.__name__])
         data[self.generic_key] = value.__class__.__name__
         return data
+
+    def schema(self):
+        documented = self.documented_fields_by_type
+        names = sorted(documented)
+        return {
+            **super().schema(),
+            "required": [self.generic_key],
+            "properties": {self.generic_key: {"type": "string", "enum": names}},
+            # Without it, generated clients drop every property but the class key.
+            "additionalProperties": True,
+            # Swagger 2.0 has no `oneOf`, and its discriminator needs values named like definitions.
+            "x-oneOf": [{"$ref": f"#/definitions/{documented[name].name}"} for name in names],
+        }
 
 
 class PrefetchingList(restx_fields.List):
@@ -335,8 +362,15 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
                     for cls in classes_by_parents.get(parent, set())
                 }
 
-            field_read = GenericField(lambda: {k: v[0].model for k, v in generic_fields().items()})
-            field_write = GenericField(lambda: {k: v[1].model for k, v in generic_fields().items()})
+            accepted_types = info.get("generic_choices")
+            field_read = GenericField(
+                lambda: {k: v[0].model for k, v in generic_fields().items()},
+                accepted_types=accepted_types,
+            )
+            field_write = GenericField(
+                lambda: {k: v[1].model for k, v in generic_fields().items()},
+                accepted_types=accepted_types,
+            )
 
             # The base class may declare a `prefetch` (see `generate_fields`) to batch-load
             # what its instances reference — e.g. `Bloc` and the datasets/reuses shown by
@@ -718,6 +752,7 @@ def generate_fields(**kwargs) -> Callable:
         read_mask_exclude: list | None = kwargs.pop("read_mask_exclude", None)
         page_mask_exclude: list | None = kwargs.pop("page_mask_exclude", None)
         page_mask: str | None = kwargs.pop("page_mask", None)
+        reference_model = kwargs.pop("ref_fields", None)
 
         # A class whose instances reference other documents can declare how to batch-load
         # them, so a list of such instances doesn't dereference one document at a time
@@ -735,7 +770,11 @@ def generate_fields(**kwargs) -> Callable:
             f"{cls.__name__} (read)", read_fields, mask=read_mask, **kwargs
         )
         cls.__write_fields__ = api.model(f"{cls.__name__} (write)", write_fields, **kwargs)
-        cls.__ref_fields__ = api.inherit(f"{cls.__name__}Reference", base_reference, ref_fields)
+        cls.__ref_fields__ = (
+            api.inherit(f"{cls.__name__}Reference", base_reference, ref_fields)
+            if reference_model is None
+            else reference_model
+        )
 
         if page_mask_exclude:
             page_mask = "data{{{}}},*".format(
@@ -888,6 +927,7 @@ class _FieldKwargs(TypedDict, total=False):
     href_total: Callable | None
     generic: bool | None
     generic_key: str | None
+    generic_choices: Iterable[str] | None
     convert_to: Callable | None
     allow_null: bool | None
     full_object: Literal[True] | restx_fields.Raw | None
@@ -946,6 +986,7 @@ def field(
     href_total: Callable | None = None,
     generic: bool | None = None,
     generic_key: str | None = None,
+    generic_choices: Iterable[str] | None = None,
     convert_to: Callable | None = None,
     allow_null: bool | None = None,
     full_object: Literal[True] | restx_fields.Raw | None = None,
@@ -995,6 +1036,8 @@ def field(
             counted. Only applies when used together with `href`.
         generic: If True, handle generic embedded documents
         generic_key: Key for generic type discrimination
+        generic_choices: Names of the subclasses a generic list accepts, when its checks
+            narrow them down: the only ones the specs document.
         convert_to: Custom converter for RestX
         allow_null: If True, field can be null
         full_object: Render the identifier(s) by default, and the full object(s) when

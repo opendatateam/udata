@@ -1,5 +1,6 @@
 import uuid
 
+from flask_restx.mask import Mask
 from mongoengine import EmbeddedDocument
 from mongoengine.fields import (
     EmbeddedDocumentListField,
@@ -13,7 +14,13 @@ from udata.api_fields import field, generate_fields
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.dataset.models import get_dataset_by_resource_id
-from udata.core.edito_blocs.base import Bloc, SizedMixin
+from udata.core.edito_blocs.base import (
+    ACCORDION_BLOCS,
+    COLUMN_BLOCS,
+    SECTION_BLOCS,
+    Bloc,
+    SizedMixin,
+)
 from udata.core.reuse.models import Reuse
 from udata.core.visualizations.models import Visualization
 from udata.mongo.errors import FieldValidationError
@@ -21,14 +28,14 @@ from udata.mongo.uuid_fields import AutoUUIDField
 
 # Each card mask carries the fields its front card computes its status badge from
 DATASET_CARD_MASK = "{id,title,acronym,slug,description,description_short,page,uri,private,archived,deleted,access_type,organization,owner,last_update,quality,metrics,badges,tags}"
-dataset_card_fields = api.model("Dataset (card)", dict(dataset_fields), mask=DATASET_CARD_MASK)
+dataset_card_fields = api.model("Dataset (card)", Mask(DATASET_CARD_MASK).apply(dataset_fields))
 
 REUSE_CARD_MASK = "{id,title,slug,description,type,url,image,image_thumbnail,page,uri,organization,owner,metrics,badges,tags,topic,private,archived,deleted,created_at,last_modified}"
-reuse_card_fields = api.model("Reuse (card)", dict(Reuse.__read_fields__), mask=REUSE_CARD_MASK)
+reuse_card_fields = api.model("Reuse (card)", Mask(REUSE_CARD_MASK).apply(Reuse.__read_fields__))
 
 DATASERVICE_CARD_MASK = "{id,title,acronym,slug,description,base_api_url,format,self_api_url,self_web_url,organization,owner,quality,metrics,badges,tags,private,archived_at,deleted_at,access_type,created_at,metadata_modified_at}"
 dataservice_card_fields = api.model(
-    "Dataservice (card)", dict(Dataservice.__read_fields__), mask=DATASERVICE_CARD_MASK
+    "Dataservice (card)", Mask(DATASERVICE_CARD_MASK).apply(Dataservice.__read_fields__)
 )
 
 # Not a card: what draws the visualization in the page, and its status for the badge
@@ -160,7 +167,7 @@ class AccordionItemBloc(EmbeddedDocument):
     # apart by it as they move.
     id = field(AutoUUIDField(primary_key=True))
     title = field(StringField(required=True))
-    content = field(EmbeddedDocumentListField(Bloc), generic=True)
+    content = field(EmbeddedDocumentListField(Bloc), generic=True, generic_choices=ACCORDION_BLOCS)
 
 
 @generate_fields()
@@ -175,7 +182,7 @@ class SectionBloc(Bloc):
         description="Background of the section. Without it, the sections of a page alternate "
         "their neutral backgrounds.",
     )
-    blocs = field(EmbeddedDocumentListField(Bloc), generic=True)
+    blocs = field(EmbeddedDocumentListField(Bloc), generic=True, generic_choices=SECTION_BLOCS)
 
 
 @generate_fields()
@@ -183,7 +190,7 @@ class ColumnBloc(SizedMixin, Bloc):
     """Blocs stacked in a share of a row, beside the others: a title and its text beside an
     illustration."""
 
-    blocs = field(EmbeddedDocumentListField(Bloc), generic=True)
+    blocs = field(EmbeddedDocumentListField(Bloc), generic=True, generic_choices=COLUMN_BLOCS)
 
 
 SITE_BLOCS_FIELDS = ("datasets_blocs", "reuses_blocs", "dataservices_blocs")
