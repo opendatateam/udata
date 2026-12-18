@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-08 12:22+0100\n"
+"POT-Creation-Date: 2026-12-16 18:40+0100\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: pt\n"
@@ -59,7 +59,7 @@ msgstr "O seu conjunto de dados foi arquivado"
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr ""
 
-#: udata/tests/api/test_datasets_api.py:1699 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:1840 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -353,7 +353,7 @@ msgid "Your udata instance is ready!"
 msgstr "O uData foi iniciado com sucesso!"
 
 #: udata/core/checks.py:25 udata/core/dataset/forms.py:110
-#: udata/core/dataset/models.py:497
+#: udata/core/dataset/models.py:498
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr ""
@@ -362,8 +362,8 @@ msgstr ""
 msgid "Invalid email address"
 msgstr ""
 
-#: udata/core/owned.py:65 udata/forms/fields.py:667
-#: udata/tests/api/test_dataservices_api.py:643
+#: udata/core/owned.py:65 udata/forms/fields.py:706
+#: udata/tests/api/test_dataservices_api.py:745
 msgid "You can only set yourself as owner"
 msgstr "Apenas pode definir-se como proprietário"
 
@@ -372,7 +372,7 @@ msgid "Unknown organization"
 msgstr ""
 
 #: udata/core/discussions/models.py:235 udata/core/owned.py:82
-#: udata/forms/fields.py:698 udata/tests/api/test_dataservices_api.py:656
+#: udata/forms/fields.py:737 udata/tests/api/test_dataservices_api.py:758
 #: udata/tests/test_owned.py:405
 msgid "Permission denied for this organization"
 msgstr "Permissão recusada para esta organização"
@@ -649,7 +649,7 @@ msgid "A contact point cannot change owner."
 msgstr ""
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1609
+#: udata/tests/api/test_datasets_api.py:1750
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr ""
@@ -670,20 +670,20 @@ msgstr ""
 msgid "Latest APIs"
 msgstr ""
 
-#: udata/core/dataservices/models.py:49
+#: udata/core/dataservices/models.py:50
 msgid "Dataservice serving high value datasets"
 msgstr ""
 
-#: udata/core/dataservices/models.py:220
+#: udata/core/dataservices/models.py:221
 msgid "dataservice"
 msgstr ""
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:857
+#: udata/core/dataservices/models.py:316 udata/core/dataset/models.py:861
 #: udata/mongo/datetime_fields.py:62
 msgid "Creation date"
 msgstr "Data de criação"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:863
+#: udata/core/dataservices/models.py:323 udata/core/dataset/models.py:867
 #: udata/mongo/datetime_fields.py:69
 msgid "Last modification date"
 msgstr "Data da última modificação"
@@ -1078,93 +1078,101 @@ msgstr "Etiquetas"
 msgid "Some taxonomy keywords"
 msgstr "Algumas palavras-chave de taxonomia"
 
-#: udata/core/dataset/forms.py:201
+#: udata/core/dataset/forms.py:200
+msgid "Themes"
+msgstr ""
+
+#: udata/core/dataset/forms.py:200
+msgid "The dataset themes"
+msgstr ""
+
+#: udata/core/dataset/forms.py:202
 msgid "Private"
 msgstr "Privado"
 
-#: udata/core/dataset/forms.py:202
+#: udata/core/dataset/forms.py:203
 msgid "Restrict the dataset visibility to you or your organization only."
 msgstr ""
 "Restringir a visibilidade do dataset para si ou para a sua organização "
 "apenas."
 
-#: udata/core/dataset/forms.py:206
+#: udata/core/dataset/forms.py:207
 msgid "Publish as"
 msgstr "Publicar como"
 
-#: udata/core/dataset/models.py:113
+#: udata/core/dataset/models.py:114
 msgid "Pivotal data"
 msgstr "Dados centrais"
 
-#: udata/core/dataset/models.py:114
+#: udata/core/dataset/models.py:115
 msgid "Reference data public service"
 msgstr ""
 
-#: udata/core/dataset/models.py:115
+#: udata/core/dataset/models.py:116
 msgid "Inspire"
 msgstr ""
 
-#: udata/core/dataset/models.py:116
+#: udata/core/dataset/models.py:117
 msgid "High value datasets"
 msgstr ""
 
-#: udata/core/dataset/models.py:117
+#: udata/core/dataset/models.py:118
 msgid "Certified statistic series"
 msgstr ""
 
-#: udata/core/dataset/models.py:118
+#: udata/core/dataset/models.py:119
 msgid "Statistical series of general interest"
 msgstr ""
 
-#: udata/core/dataset/models.py:235
+#: udata/core/dataset/models.py:236
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr ""
 
-#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1707
-#: udata/tests/api/test_datasets_api.py:1718
+#: udata/core/dataset/models.py:268 udata/tests/api/test_datasets_api.py:1848
+#: udata/tests/api/test_datasets_api.py:1859
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1730
+#: udata/core/dataset/models.py:285 udata/tests/api/test_datasets_api.py:1871
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
 "Allowed versions: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:506
+#: udata/core/dataset/models.py:507
 msgid "This field is required"
 msgstr ""
 
-#: udata/core/dataset/models.py:689 udata/core/dataset/rdf.py:760
-#: udata/tests/dataset/test_dataset_rdf.py:1124
-#: udata/tests/dataset/test_dataset_rdf.py:1137
+#: udata/core/dataset/models.py:690 udata/core/dataset/rdf.py:766
+#: udata/tests/dataset/test_dataset_rdf.py:1198
+#: udata/tests/dataset/test_dataset_rdf.py:1211
 msgid "Nameless resource"
 msgstr "Recurso sem nome"
 
-#: udata/core/dataset/models.py:808
+#: udata/core/dataset/models.py:812
 msgid "Future date of update"
 msgstr "Data futura de atualização"
 
-#: udata/core/dataset/models.py:871
+#: udata/core/dataset/models.py:875
 msgid "Last update of the dataset resources"
 msgstr ""
 
-#: udata/core/dataset/models.py:937
+#: udata/core/dataset/models.py:941
 msgid "dataset"
 msgstr "conjunto de dados"
 
-#: udata/core/dataset/models.py:1001
+#: udata/core/dataset/models.py:1005
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 
-#: udata/core/dataset/models.py:1006
+#: udata/core/dataset/models.py:1010
 msgid "A dataset with a DOI cannot be made private"
 msgstr ""
 
-#: udata/core/dataset/rdf.py:758 udata/tests/dataset/test_dataset_rdf.py:1094
-#: udata/tests/dataset/test_dataset_rdf.py:1111
+#: udata/core/dataset/rdf.py:764 udata/tests/dataset/test_dataset_rdf.py:1168
+#: udata/tests/dataset/test_dataset_rdf.py:1185
 #, python-brace-format
 msgid "{format} resource"
 msgstr "{format} recurso"
@@ -2005,7 +2013,7 @@ msgstr "Editor do site"
 msgid "Site moderator"
 msgstr "Moderador do site"
 
-#: udata/core/visualizations/models.py:314
+#: udata/core/visualizations/models.py:309
 msgid "visualization"
 msgstr ""
 
@@ -2116,45 +2124,45 @@ msgstr ""
 msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
 msgstr "A tag \"%(tag)s\" deve ter entre %(min)d e %(max)d caracteres."
 
-#: udata/forms/fields.py:362 udata/forms/fields.py:420
+#: udata/forms/fields.py:401 udata/forms/fields.py:459
 #, python-brace-format
 msgid "{0} does not exists"
 msgstr "{0} não existe"
 
-#: udata/forms/fields.py:395 udata/tests/forms/test_model_field.py:332
+#: udata/forms/fields.py:434 udata/tests/forms/test_model_field.py:332
 #: udata/tests/forms/test_model_field.py:348
 msgid "Missing \"id\" field"
 msgstr ""
 
-#: udata/forms/fields.py:402
+#: udata/forms/fields.py:441
 #, python-brace-format
 msgid "Expect a \"{0}\" class but \"{1}\" was found"
 msgstr ""
 
-#: udata/forms/fields.py:407 udata/tests/forms/test_model_field.py:40
+#: udata/forms/fields.py:446 udata/tests/forms/test_model_field.py:40
 #: udata/tests/forms/test_model_field.py:55
 msgid "Expect both class and identifier"
 msgstr "Esperados uma classe e um identificador"
 
-#: udata/forms/fields.py:452
+#: udata/forms/fields.py:491
 #, python-brace-format
 msgid "Model for {0} not found"
 msgstr "Modelo para {0} não foi encontrado"
 
-#: udata/forms/fields.py:486
+#: udata/forms/fields.py:525
 #, python-brace-format
 msgid "Unknown identifiers: {identifiers}"
 msgstr "Identificadores desconhecidos: {identifiers}"
 
-#: udata/forms/fields.py:621 udata/forms/fields.py:624
+#: udata/forms/fields.py:660 udata/forms/fields.py:663
 msgid "Date must be a string"
 msgstr ""
 
-#: udata/forms/fields.py:633
+#: udata/forms/fields.py:672
 msgid "Unable to parse date range"
 msgstr "Não é possível analisar o intervalo de datas"
 
-#: udata/forms/fields.py:659 udata/forms/fields.py:691
+#: udata/forms/fields.py:698 udata/forms/fields.py:730
 #: udata/tests/forms/test_publish_as_field.py:214
 #: udata/tests/forms/test_publish_as_field.py:315
 #: udata/tests/forms/test_publish_as_field.py:333
@@ -2163,7 +2171,7 @@ msgstr "Não é possível analisar o intervalo de datas"
 msgid "Cannot change owner after creation. Please use transfer feature."
 msgstr ""
 
-#: udata/forms/fields.py:665 udata/forms/fields.py:696
+#: udata/forms/fields.py:704 udata/forms/fields.py:735
 msgid "You must be authenticated"
 msgstr "Você deve estar autenticado"
 

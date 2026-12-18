@@ -42,6 +42,7 @@ from udata.mongo.document import UDataDocument as Document
 from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.taglist_field import TagListField
+from udata.mongo.theme_list_field import ThemeListField
 from udata.mongo.url_field import URLField
 from udata.uris import cdata_url
 
@@ -277,6 +278,8 @@ class Dataservice(
             "key": "tag",
         },
     )
+
+    themes = field(ThemeListField())
 
     private = field(
         BooleanField(default=False),

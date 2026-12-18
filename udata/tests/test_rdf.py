@@ -14,7 +14,9 @@ from rdflib import parser as rdflib_parser
 from rdflib.resource import Resource as RdfResource
 
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.themes import scheme_label, theme_label
 from udata.models import ContactPoint
+from udata.mongo.theme_list_field import Theme, ThemeScheme
 from udata.rdf import (
     ACCEPTED_MIME_TYPES,
     AGENT_ROLE_TO_RDF_PREDICATE,
@@ -33,8 +35,12 @@ from udata.rdf import (
     contact_points_from_rdf,
     contact_points_to_rdf,
     guess_format,
+    keywords_from_rdf,
     negociate_content,
     serialize_value,
+    theme_from_rdf,
+    theme_to_rdf,
+    themes_from_rdf,
     vocabulary_key,
     want_rdf,
 )
@@ -758,3 +764,206 @@ class ContactFromRdfTest(PytestOnlyDBTestCase):
         name, _, _ = contact_point_from_foaf(RdfResource(g, contact))
 
         assert name == expected_name
+
+
+class ThemesFromRdfTest(PytestOnlyTestCase):
+    @pytest.fixture(autouse=True)
+    def _app_context(self):
+        with self.app.app_context():
+            yield
+
+    def test_keywords_from_rdf_keeps_theme_tags(self):
+        node = URIRef("http://example.org/dataset")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCAT.keyword, Literal("foo")))
+        theme = URIRef("http://inspire.ec.europa.eu/theme/lu")
+        g.add((node, DCAT.theme, theme))
+        g.add((theme, SKOS.prefLabel, Literal("Land use")))
+        g.add((node, DCAT.keyword, URIRef("http://example.org/keyword/ignored")))
+
+        record = RdfResource(g, node)
+
+        # Theme labels are kept as tags (with the `inspire` marker) for
+        # continuity with the tag-based INSPIRE/HVD badge and export flows.
+        assert keywords_from_rdf(record) == ["foo", "inspire", "land-use"]
+
+    def test_theme_from_rdf_known_scheme_is_enriched(self):
+        uri = "http://inspire.ec.europa.eu/theme/lu"
+        node = URIRef(uri)
+        g = Graph()
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, SKOS.inScheme, URIRef("http://inspire.ec.europa.eu/theme")))
+        g.add((node, SKOS.prefLabel, Literal("outdated label")))
+
+        theme = theme_from_rdf(RdfResource(g, node))
+
+        assert theme == {
+            "uri": uri,
+            "label": theme_label(uri),
+            "scheme": {
+                "uri": "http://inspire.ec.europa.eu/theme",
+                "label": scheme_label("http://inspire.ec.europa.eu/theme"),
+            },
+        }
+
+    def test_theme_from_rdf_unknown_scheme_keeps_rdf_values(self):
+        uri = "http://www.eionet.europa.eu/gemet/concept/834"
+        scheme_uri = "http://example.org/scheme/themes"
+        node = URIRef(uri)
+        scheme_node = URIRef(scheme_uri)
+        g = Graph()
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, SKOS.prefLabel, Literal("Environmental management")))
+        g.add((node, SKOS.inScheme, scheme_node))
+        g.add((scheme_node, DCT.title, Literal("Custom themes")))
+
+        theme = theme_from_rdf(RdfResource(g, node))
+
+        assert theme == {
+            "uri": uri,
+            "label": "Environmental management",
+            "scheme": {"uri": scheme_uri, "label": "Custom themes"},
+        }
+
+    def test_theme_from_rdf_blank_node_scheme_keeps_label_without_uri(self):
+        node = URIRef("http://example.org/theme/t1")
+        scheme_bnode = BNode()
+        g = Graph()
+        g.add((node, RDF.type, SKOS.Concept))
+        g.add((node, SKOS.prefLabel, Literal("Custom")))
+        g.add((node, SKOS.inScheme, scheme_bnode))
+        g.add((scheme_bnode, DCT.title, Literal("Anonymous scheme")))
+
+        theme = theme_from_rdf(RdfResource(g, node))
+
+        # A scheme without a URI has no URI, but its label must not be lost.
+        assert theme == {
+            "uri": "http://example.org/theme/t1",
+            "label": "Custom",
+            "scheme": {"uri": None, "label": "Anonymous scheme"},
+        }
+
+    def test_themes_from_rdf_mixed_schemes(self):
+        node = URIRef("http://example.org/dataset")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        inspire = URIRef("http://inspire.ec.europa.eu/theme/lu")
+        g.add((node, DCAT.theme, inspire))
+        gemet_uri = "http://www.eionet.europa.eu/gemet/concept/834"
+        gemet = URIRef(gemet_uri)
+        g.add((node, DCAT.theme, gemet))
+        g.add((gemet, SKOS.prefLabel, Literal("Environmental management")))
+
+        themes = themes_from_rdf(RdfResource(g, node))
+
+        assert [t["uri"] for t in themes] == [
+            "http://inspire.ec.europa.eu/theme/lu",
+            gemet_uri,
+        ]
+        assert themes[0]["scheme"]["uri"] == "http://inspire.ec.europa.eu/theme"
+        assert themes[1]["scheme"] is None
+        assert themes[1]["label"] == "Environmental management"
+
+    def test_themes_from_rdf_discards_literals_and_blank_nodes(self):
+        node = URIRef("http://example.org/dataset")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCAT.theme, Literal("Usage des sols")))
+        bnode = BNode()
+        g.add((bnode, SKOS.prefLabel, Literal("Usage des sols")))
+        g.add((node, DCAT.theme, bnode))
+
+        assert themes_from_rdf(RdfResource(g, node)) == []
+
+    def test_themes_from_rdf_keyword_only_record_has_no_themes(self):
+        node = URIRef("http://example.org/dataset")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        g.add((node, DCAT.keyword, Literal("usage des sols")))
+        g.add((node, DCAT.keyword, Literal("unrelated-tag")))
+
+        assert themes_from_rdf(RdfResource(g, node)) == []
+
+    def test_theme_to_rdf_known_concept_is_described(self):
+        uri = "http://inspire.ec.europa.eu/theme/lu"
+        g = Graph()
+        node = theme_to_rdf(Theme(uri=uri), g)
+
+        assert (node.identifier, RDF.type, SKOS.Concept) in g
+        assert theme_from_rdf(node) == {
+            "uri": uri,
+            "label": theme_label(uri),
+            "scheme": {
+                "uri": "http://inspire.ec.europa.eu/theme",
+                "label": scheme_label("http://inspire.ec.europa.eu/theme"),
+            },
+        }
+
+    def test_theme_to_rdf_unknown_concept_is_bare_uri(self):
+        uri = "http://www.eionet.europa.eu/gemet/concept/834"
+        g = Graph()
+        node = theme_to_rdf(
+            Theme(
+                uri=uri,
+                label="Environmental management",
+                scheme=ThemeScheme(uri="http://example.org/scheme/themes", label="Custom themes"),
+            ),
+            g,
+        )
+
+        # Unknown concepts are emitted as a bare `dcat:theme` reference:
+        # describing them in-line would clobber the graph with unrelated triples.
+        assert node.identifier.toPython() == uri
+        assert list(g.triples((node.identifier, None, None))) == []
+        assert theme_from_rdf(node) == {"uri": uri, "label": None, "scheme": None}
+
+    def test_theme_to_rdf_known_concept_keeps_scheme_label_without_uri(self):
+        # A known concept is still enriched with its bundled scheme when its
+        # stored value carries only a label.
+        uri = "http://inspire.ec.europa.eu/theme/lu"
+        g = Graph()
+        node = theme_to_rdf(Theme(uri=uri, label="Usage des sols"), g)
+
+        assert (node.identifier, RDF.type, SKOS.Concept) in g
+        assert (node.identifier, SKOS.prefLabel, Literal("Usage des sols")) in g
+        assert theme_from_rdf(node) == {
+            "uri": uri,
+            "label": "Usage des sols",
+            "scheme": {
+                "uri": "http://inspire.ec.europa.eu/theme",
+                "label": scheme_label("http://inspire.ec.europa.eu/theme"),
+            },
+        }
+
+    def test_theme_from_rdf_unknown_uri_other_scheme_keeps_rdf_values(self):
+        # Unknown concepts under a scheme that is not INSPIRE keep their RDF values.
+        uri = "http://example.org/voc/theme/hy"
+        statement = URIRef(uri)
+        g = Graph()
+        g.add((statement, RDF.type, SKOS.Concept))
+        g.add((statement, SKOS.prefLabel, Literal("Unknown vocabulary concept")))
+        g.add((statement, SKOS.inScheme, URIRef("https://example.org/voc/theme")))
+
+        theme = theme_from_rdf(RdfResource(g, statement))
+
+        assert theme == {
+            "uri": uri,
+            "label": "Unknown vocabulary concept",
+            "scheme": {"uri": "https://example.org/voc/theme", "label": None},
+        }
+
+    def test_themes_from_rdf_skips_invalid_theme_uris(self):
+        node = URIRef("http://example.org/dataset")
+        g = Graph()
+        g.add((node, RDF.type, DCAT.Dataset))
+        bad = URIRef("javascript:alert(1)")
+        g.add((bad, SKOS.prefLabel, Literal("bad")))
+        g.add((node, DCAT.theme, bad))
+        good = URIRef("http://example.org/theme/good")
+        g.add((good, SKOS.prefLabel, Literal("good")))
+        g.add((node, DCAT.theme, good))
+
+        themes = themes_from_rdf(RdfResource(g, node))
+
+        assert [t["uri"] for t in themes] == ["http://example.org/theme/good"]

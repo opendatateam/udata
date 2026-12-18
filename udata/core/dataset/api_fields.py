@@ -6,6 +6,7 @@ from udata.core.organization.constants import BIGGEST_LOGO_SIZE
 from udata.core.organization.models import Organization
 from udata.core.spatial.models import SpatialCoverage
 from udata.core.user.models import User
+from udata.mongo.theme_list_field import Theme
 
 from .constants import DEFAULT_LICENSE, UpdateFrequency
 from .models import (
@@ -142,6 +143,7 @@ DEFAULT_MASK = ",".join(
         "deleted",
         "private",
         "tags",
+        "themes",
         "badges",
         "resources",
         "frequency",
@@ -222,6 +224,16 @@ dataset_fields = api.model(
             description="Is the dataset private to the owner or the organization"
         ),
         "tags": fields.List(fields.String),
+        "themes": fields.List(
+            fields.Nested(
+                Theme.__read_fields__,
+                description=(
+                    "Structural themes. Each theme requires a `uri` (an absolute URI); "
+                    "known concepts (INSPIRE/HVD) are enriched with their label and scheme."
+                ),
+            ),
+            description="The dataset themes",
+        ),
         "badges": fields.List(
             fields.Nested(Badge.__read_fields__), description="The dataset badges", readonly=True
         ),

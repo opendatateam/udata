@@ -84,3 +84,6 @@ udata.cfg
 
 # Local data directory
 data
+
+# ... except the bundled vocabulary data that ships in the repository
+!udata/core/themes/data/
