@@ -21,13 +21,36 @@ def describe_grants(token):
     ]
 
 
+grant_fields = api.model(
+    "TokenGrant",
+    {
+        "permission": fields.String(required=True, example="dataset:update"),
+        "scope": fields.String(required=True, example="organization:507f1f77bcf86cd799439011"),
+    },
+)
+personal_token_input = api.model(
+    "PersonalTokenInput",
+    {
+        **ApiToken.__write_fields__,
+        "grants": fields.List(fields.Nested(grant_fields), min_items=1),
+    },
+)
+service_token_input = api.model(
+    "ServiceTokenInput",
+    {
+        "name": ApiToken.__write_fields__["name"],
+        "expires_at": ApiToken.__write_fields__["expires_at"],
+        "grants": fields.List(fields.Nested(grant_fields), required=True, min_items=1),
+    },
+)
+
 managed_token_fields = api.model(
     "ManagedApiToken",
     {
         **ApiToken.__read_fields__,
         "name": fields.String(),
         "restricted": fields.Boolean(),
-        "grants": fields.Raw(attribute=describe_grants),
+        "grants": fields.List(fields.Nested(grant_fields), attribute=describe_grants),
     },
 )
 
@@ -109,6 +132,7 @@ class ServiceTokens(API):
 
     @api.secure
     @fresh_session_required
+    @api.expect(service_token_input)
     @api.marshal_with(apitoken_created_fields, code=201)
     def post(self, org=None):
         check_manager(org)

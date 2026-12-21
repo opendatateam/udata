@@ -10,7 +10,12 @@ from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
 from udata.auth.grants import Action, Scope
-from udata.core.api_token.api import apitoken_created_fields, managed_token_fields, parse_grants
+from udata.core.api_token.api import (
+    apitoken_created_fields,
+    managed_token_fields,
+    parse_grants,
+    personal_token_input,
+)
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.discussions.actions import discussions_for
@@ -261,7 +266,7 @@ class ApiTokenListAPI(API):
     # account once it is closed. A key, never fresh, can't create another one either.
     @fresh_session_required
     @api.doc("create_api_token")
-    @api.expect(ApiToken.__write_fields__)
+    @api.expect(personal_token_input)
     @api.marshal_with(apitoken_created_fields, code=201)
     @api.response(401, "The session must be reauthenticated")
     @api.response(403, "Only a sysadmin can create a token with the sysadmin scope")
