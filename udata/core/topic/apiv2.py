@@ -11,7 +11,6 @@ from udata.core.discussions.models import Discussion
 from udata.core.topic import DEFAULT_PAGE_SIZE
 from udata.core.topic.models import Topic, TopicElement, TopicElementsWriter
 from udata.core.topic.parsers import TopicApiParser, TopicElementsParser
-from udata.core.topic.permissions import TopicEditPermission
 from udata.core.topic.search import TopicSearch
 from udata.features.transfer.models import Transfer
 from udata.mongo.errors import FieldValidationError
@@ -152,7 +151,7 @@ class TopicAPI(API):
     @apiv2.response(403, "Forbidden")
     def put(self, topic):
         """Update a given topic"""
-        if not TopicEditPermission(topic).can():
+        if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
 
         data = request.json
@@ -178,7 +177,7 @@ class TopicAPI(API):
     @apiv2.response(403, "Forbidden")
     def delete(self, topic):
         """Delete a given topic"""
-        if not TopicEditPermission(topic).can():
+        if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
         # Remove discussions linked to the topic
         Discussion.objects(subject=topic).delete()
@@ -210,7 +209,7 @@ class TopicElementsAPI(API):
     @apiv2.response(404, "Topic not found")
     @apiv2.response(403, "Forbidden")
     def post(self, topic):
-        if not TopicEditPermission(topic).can():
+        if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
 
         data = request.json
@@ -245,7 +244,7 @@ class TopicElementsAPI(API):
         This a workaround for https://github.com/kvesteri/wtforms-json/issues/43
         -> we can't use PUT /api/2/topics/{topic}/ with an empty list of elements
         """
-        if not TopicEditPermission(topic).can():
+        if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
 
         # TODO: still one activity and one element reindex task per element on a huge topic
@@ -268,7 +267,7 @@ class TopicElementAPI(API):
     @apiv2.response(204, "Success")
     def delete(self, topic, element_id):
         """Delete a given element from the given topic"""
-        if not TopicEditPermission(topic).can():
+        if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
 
         element = TopicElement.objects.get_or_404(pk=element_id, topic=topic)
@@ -285,7 +284,7 @@ class TopicElementAPI(API):
     @apiv2.response(204, "Success")
     def put(self, topic, element_id):
         """Update a given element from the given topic"""
-        if not TopicEditPermission(topic).can():
+        if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
 
         element = TopicElement.objects.get_or_404(pk=element_id, topic=topic)
