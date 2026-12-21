@@ -7,7 +7,7 @@ from udata.core.organization.models import Organization
 from udata.core.reuse.models import Reuse
 from udata.core.user.models import User
 
-from .api_fields import post_ancestor_fields
+from .api_fields import post_ancestor_fields, post_permissions_fields
 from .models import Post
 from .search import PostSearch
 
@@ -21,6 +21,7 @@ apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
 apiv2.inherit("DatasetReference", dataset_fields)
 apiv2.inherit("ReuseReference", Reuse.__ref_fields__)
 apiv2.inherit("PostAncestor", post_ancestor_fields)
+apiv2.inherit("PostPermissions", post_permissions_fields)
 apiv2.inherit("Post (read)", Post.__read_fields__)
 apiv2.inherit("PostSearchPage", Post.__search_page_fields__)
 
