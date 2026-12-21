@@ -523,6 +523,37 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.put(api_url, data)
         assert200(response)
 
+    @pytest.mark.parametrize(
+        "payload, expected_config",
+        [
+            ({"name": "Renamed"}, {"custom": "value", "apikey": "secret"}),
+            ({"config": {"new": 1}}, {"new": 1, "apikey": "secret"}),
+            ({"config": None}, {"apikey": "secret"}),
+            ({"config": {"apikey": "replacement"}}, {"apikey": "replacement"}),
+            ({"config": {"apikey": None}}, {}),
+            ({"url": "https://other.example.org/"}, {"custom": "value"}),
+            ({"backend": "factory"}, {"custom": "value"}),
+            ({"url": "https://other.example.org/", "config": {}}, {}),
+            (
+                {"url": "https://other.example.org/", "config": {"apikey": "new"}},
+                {"apikey": "new"},
+            ),
+        ],
+    )
+    def test_update_source_api_key(self, payload, expected_config):
+        source = HarvestSourceFactory(
+            owner=self.login(),
+            backend="ckan" if "backend" in payload else "factory",
+            url="https://source.example.org/",
+            config={"custom": "value", "apikey": "secret"},
+        )
+
+        response = self.put(url_for("api.harvest_source", source=source), payload)
+
+        assert200(response)
+        assert "apikey" not in response.json["config"]
+        assert source.reload().config == expected_config
+
     def test_update_source_config_without_resending_backend(self):
         """A config sent alone is still validated against the backend already stored"""
         user = self.login()
