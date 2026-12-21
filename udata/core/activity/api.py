@@ -3,7 +3,7 @@ import logging
 from mongoengine.errors import DoesNotExist
 
 from udata.api import API, api
-from udata.core.dataset.permissions import OwnableReadPermission
+from udata.auth.access import Access
 from udata.core.owned import Owned
 from udata.models import Activity
 
@@ -38,10 +38,7 @@ class SiteActivityAPI(API):
                 log.exception(e)
                 continue
 
-            if (
-                isinstance(item.related_to, Owned)
-                and not OwnableReadPermission(item.related_to).can()
-            ):
+            if isinstance(item.related_to, Owned) and not Access(item.related_to).can():
                 continue
             safe_items.append(item)
         qs.queryset.items = safe_items

@@ -8,6 +8,8 @@ from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.api_token.api import apitoken_created_fields, managed_token_fields, parse_grants
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import dataset_fields
@@ -16,7 +18,6 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
-from udata.core.organization.assignment import assign
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import (
     image_parser,
@@ -52,6 +53,7 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
     make it a regular write field, no primary key change involved.
     """
     if "roles" in data:
+        admin_permission.test()
         roles = []
         for name in data["roles"] or []:
             role = datastore.find_role(name)
@@ -60,6 +62,7 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
             roles.append(role)
         user.roles = roles
     if "active" in data:
+        Access(Scope.PLATFORM, Action.CHANGE_STATUS).test()
         # No `bool()` coercion: it would turn the string "false" into True and silently
         # keep the account enabled. Let mongoengine reject non-booleans with a 400.
         user.active = data["active"]
@@ -350,14 +353,6 @@ class AcceptOrgInvitationAPI(API):
                         api.abort(400, "Invitation is not pending")
                     org.accept_membership_request(req, handled_by=user)
 
-                    if req.assignments:
-                        for subject in req.assignments:
-                            if not subject:
-                                continue
-                            if not hasattr(subject, "organization") or subject.organization != org:
-                                continue
-                            assign(user, org, subject)
-
                     notify_membership_invitation_response.delay(str(org.id), str(req.id))
 
                     return {"message": "Invitation accepted"}, 200
@@ -398,7 +393,7 @@ class RefuseOrgInvitationAPI(API):
 class UserListAPI(API):
     model = User
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.LIST_USERS)
     @api.doc("list_users")
     @api.expect(user_parser.parser)
     @api.marshal_with(User.__page_fields__)
@@ -418,7 +413,7 @@ class UserListAPI(API):
             return users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
         return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.CREATE_USER)
     @api.doc("create_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__, code=201)
@@ -434,7 +429,7 @@ class UserListAPI(API):
 
 @ns.route("/<user:user>/avatar/", endpoint="user_avatar")
 class UserAvatarAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.UPDATE_USER)
     @api.doc("user_avatar")
     @api.expect(image_parser)
     @api.marshal_with(uploaded_image_fields)
@@ -473,14 +468,14 @@ class UserAPI(API):
     @api.marshal_with(User.__read_fields__)
     def get(self, user):
         """Get a user given its identifier"""
-        if not admin_permission.can():
+        if not Access(Scope.PLATFORM, Action.LIST_USERS).can():
             if not user.active:
                 api.abort(410, "User is not active")
             if user.deleted:
                 api.abort(410, "User has been deleted")
         return user
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.UPDATE_USER)
     @api.doc("update_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)
@@ -493,7 +488,7 @@ class UserAPI(API):
         user.save()
         return user
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.DELETE_USER)
     @api.doc("delete_user")
     @api.expect(delete_parser)
     @api.response(204, "Object deleted")
@@ -501,6 +496,8 @@ class UserAPI(API):
     def delete(self, user):
         """Delete a user given its identifier"""
         args = delete_parser.parse_args()
+        if args["delete_comments"] or args["no_mail"] or args["send_legal_notice"]:
+            admin_permission.test()
         if user.deleted:
             api.abort(410, "User has already been deleted")
         if user == current_user():
@@ -518,7 +515,7 @@ class UserAPI(API):
 @ns.route("/<user:user>/rotate_password/", endpoint="rotate_user_password")
 @api.response(404, "User not found")
 class UserRotatePasswordAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.ROTATE_PASSWORD)
     @api.doc("rotate_user_password")
     @api.response(204, "Password rotation requested")
     def post(self, user):

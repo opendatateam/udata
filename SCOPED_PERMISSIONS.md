@@ -1,4 +1,4 @@
-# Dataset permissions experiment
+# Scoped permissions experiment
 
 Run the API scenarios against a dedicated local test database from this worktree.
 
@@ -17,21 +17,42 @@ UDATA_TEST_DATABASE_SUFFIX=scoped_permissions UDATA_SETTINGS=/dev/null uv run --
 | Remove a member who issued two keys | Their personal key loses membership rights. A's own key continues to work. |
 | Delete and restore A | Its keys stay revoked. |
 
-Roles live in [grants.py](udata/auth/grants.py). The moderator role adds only
-`dataset:update` for this experiment. A person's existing ownership and membership
-rights still apply. Direct grants on users and members are provisioned through the
-model. For example, with existing local objects `alice` and `organization` in a shell:
+Roles live in [grants.py](udata/auth/grants.py). The moderator role covers metadata
+on datasets, reuses, dataservices and topics, membership management and harvest
+validation. It excludes role changes, self-approval, admin invitations, admin
+removal and key management. Existing ownership and membership rights still apply.
+Direct grants on users and members are provisioned through the model. For example,
+with existing local objects `alice` and `organization` in a shell:
 
 ```python
 from udata.auth.grants import Action, Grant, Scope
 
-alice.grants.append(Grant(
-    scope=Scope.ORGANIZATION,
-    target=organization.id,
-    permissions=[Action.UPDATE],
-))
+alice.grants.append(
+    Grant(
+        scope=Scope.ORGANIZATION,
+        target=organization.id,
+        permissions=[Action.UPDATE],
+    )
+)
 alice.save()
 ```
+
+## Delegated administration
+
+Platform staff can grant a user `dataset:feature` on one dataset, across an
+organization, or on the platform. Organization members cannot issue this right.
+Badges, DOI minting, resource analysis and harvest scheduling follow the same rule.
+These privileges are excluded from scoped API keys and from the moderator role.
+
+Reports, scheduled jobs, site settings, site articles and user administration
+use platform grants. For example, `report:read` allows listing and inspecting
+reports while `report:handle` allows updating and dismissing them.
+`article:update` includes publishing and unpublishing site articles. Organization
+pages use `post:update`. Updating an account's active status requires
+`user:change_status` in addition to the creation or update right. Assigning
+platform roles and creating platform keys still require a super-admin. Delegated
+account deletion keeps comments and sends the standard notification. Only
+super-admins can override these defaults.
 
 ## Key management
 
@@ -56,10 +77,24 @@ Example request body for an organization key, substituting an existing dataset I
 }
 ```
 
-The other scopes are `organization:<id>` and `platform`. Personal keys intersect
+Keys can target a dataset, reuse, dataservice, visualization, topic or organization
+page by type and ID, or use `organization:<id>` or `platform`. Personal keys intersect
 their explicit permissions with the holder's current rights on each request.
 Omitting `grants` on the personal endpoint creates a legacy key. Service keys
 require explicit permissions. Organization keys cannot write reserved extras.
+
+## Existing assignments
+
+The [migration](udata/migrations/2026-12-21-member-grants.py) copies the editor
+role onto the matching partial editor for each dataset, reuse, dataservice and
+organization page that still belongs to the issuing organization. It preserves
+IDs and creation times. Repeating the copy skips roles already present.
+
+Pause assignment writes and transfers during the switch. New code reads only
+member grants. Old workers read only the legacy collection, which is retained
+and will become stale once writes resume. The assignment API still replaces
+the entire set of assigned objects across types. Individual permissions survive
+that operation.
 
 ## What this experiment leaves open
 
@@ -69,12 +104,10 @@ require explicit permissions. Organization keys cannot write reserved extras.
 - The prototype treats most object actions as sufficient to read a draft, including
   for keys. Review whether service keys need this visibility. Reserved extras
   are grouped per object type, so a service can write other services' reserved keys.
-- Existing assignment records remain readable. New dataset assignments are
-  projected from membership grants. The projection has no durable assignment ID
-  or creation timestamp. Other subject types retain their existing storage.
-- The scope covers local v1/v2 dataset listings and selected write routes. External
-  search, exports and other domains need separate review. Transfer authorization
-  remains unchanged. Cleanup after a transfer spans multiple collections.
-- No migration, frontend change, mandatory moderator 2FA or administration UI
-  for direct grants is included. The frontend must handle service actors with a
-  null user before rollout.
+- External search and exports need separate review. Cleanup after a transfer spans
+  multiple collections.
+- Community resources use UUIDs. Their rights are granted at producer or platform
+  level. Individual targets currently use ObjectIds.
+- The frontend must handle service actors with a null user and preserve assignments
+  for types outside its dataset selector. No frontend change, mandatory moderator
+  2FA or administration UI for direct grants is included.

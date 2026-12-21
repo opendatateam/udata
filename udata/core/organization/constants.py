@@ -1,5 +1,6 @@
 from typing import NamedTuple
 
+from udata.auth.grants import ASSIGNABLE
 from udata.i18n import lazy_gettext as _
 
 
@@ -64,7 +65,7 @@ PRODUCER_TYPES = frozenset(
 )
 
 
-ASSIGNABLE_OBJECT_TYPES = {"Dataset", "Dataservice", "Reuse", "Post"}
+ASSIGNABLE_OBJECT_TYPES = {scope.capitalize() for scope in ASSIGNABLE}
 
 TITLE_SIZE_LIMIT = 350
 DESCRIPTION_SIZE_LIMIT = 100000

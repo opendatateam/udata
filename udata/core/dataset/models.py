@@ -31,6 +31,7 @@ from werkzeug.utils import cached_property
 from udata.api import api, base_reference, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
+from udata.auth.access import Access, content_permissions
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
@@ -42,7 +43,7 @@ from udata.core.contact_point.models import (
     ContactPoint,  # noqa: F401 — must be registered before Dataset
     validate_contact_points_ownership,
 )
-from udata.core.dataset.access import CAPABILITIES, DatasetPermission, visible_datasets
+from udata.core.dataset.access import CAPABILITIES
 from udata.core.dataset.preview import TabularAPIPreview
 from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
@@ -418,9 +419,6 @@ class License(Document):
 
 
 class DatasetQuerySet(OwnedQuerySet):
-    def visible_by_current_user(self, visible_query):
-        return self(visible_datasets(visible_query))
-
     def visible(self):
         return self(private=False, deleted=None, archived=None)
 
@@ -1050,8 +1048,8 @@ class Dataset(
     @property
     def permissions(self):
         return {
-            **{name: DatasetPermission(self, action) for name, action in CAPABILITIES.items()},
-            "read": DatasetPermission(self),
+            **{name: Access(self, action) for name, action in CAPABILITIES.items()},
+            "read": Access(self),
         }
 
     def self_web_url(self, **kwargs):
@@ -1594,12 +1592,7 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
     @property
     @field(nested_fields=community_resource_permissions_fields)
     def permissions(self):
-        from .permissions import ResourceEditPermission
-
-        return {
-            "delete": ResourceEditPermission(self),
-            "edit": ResourceEditPermission(self),
-        }
+        return content_permissions(self)
 
 
 class ResourceSchema:

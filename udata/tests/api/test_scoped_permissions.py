@@ -4,13 +4,233 @@ from mongoengine import ValidationError
 
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
+from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member
+from udata.core.organization.models import Member, MembershipRequest
+from udata.core.post.factories import PostFactory
+from udata.core.reuse.factories import ReuseFactory
+from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.visualizations.factories import VisualizationFactory
 from udata.models import Dataset
 
 from . import APITestCase
+
+
+class ScopedContentTest(APITestCase):
+    def test_feature_one_dataset_only(self):
+        dataset = DatasetFactory(featured=False)
+        other = DatasetFactory(featured=False)
+        grant = Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.FEATURE_DATASET])
+        self.login(UserFactory(grants=[grant]))
+        self.assert200(self.post(url_for("api.dataset_featured", dataset=dataset)))
+        assert dataset.reload().featured
+        self.assert403(self.post(url_for("api.dataset_featured", dataset=other)))
+        self.assert403(self.delete(url_for("api.dataset", dataset=dataset)))
+        assert not other.reload().featured
+
+    def test_user_update_cannot_promote_or_disable(self):
+        target = UserFactory()
+        grant = Grant(scope=Scope.PLATFORM, permissions=[Action.UPDATE_USER])
+        self.login(UserFactory(grants=[grant]))
+        url = url_for("api.user", user=target)
+        self.assert200(self.put(url, {"first_name": "Alice"}))
+        self.assert403(self.put(url, {"first_name": "Bob", "roles": ["admin"]}))
+        self.assert403(self.put(url, {"active": False}))
+        assert target.reload().first_name == "Alice"
+        assert target.active and not target.sysadmin
+
+    def test_user_delete_does_not_allow_removing_comments_or_changing_notification(self):
+        target = UserFactory()
+        grant = Grant(scope=Scope.PLATFORM, permissions=[Action.DELETE_USER])
+        self.login(UserFactory(grants=[grant]))
+        url = url_for("api.user", user=target)
+        for option in ("delete_comments", "no_mail", "send_legal_notice"):
+            self.assert403(self.delete(f"{url}?{option}=true"))
+            assert not target.reload().deleted
+        self.assertStatus(self.delete(url), 204)
+
+    def test_site_editor_cannot_edit_organization_pages(self):
+        article = PostFactory(published=None)
+        page = PostFactory(organization_page=True, published=None)
+        grant = Grant(scope=Scope.PLATFORM, permissions=[Action.UPDATE_ARTICLE])
+        self.login(UserFactory(grants=[grant]))
+        url = url_for("api.post", post=article)
+        self.assert200(self.get(url))
+        self.assert200(self.put(url, {"name": "Updated article"}))
+        self.assert403(self.delete(url))
+        self.assert403(self.put(url_for("api.post", post=page), {"name": "Updated page"}))
+
+    def test_report_reader_cannot_list_users(self):
+        grant = Grant(scope=Scope.PLATFORM, permissions=[Action.READ_REPORTS])
+        self.login(UserFactory(grants=[grant]))
+        self.assert200(self.get(url_for("api.reports")))
+        self.assert403(self.get(url_for("api.users")))
+
+    def test_topic_and_elements_share_draft_visibility(self):
+        topic = TopicFactory(private=True)
+        urls = [
+            url_for(endpoint, topic=topic) for endpoint in ("apiv2.topic", "apiv2.topic_elements")
+        ]
+        for url in urls:
+            self.assert404(self.get(url))
+        self.login(
+            UserFactory(
+                grants=[
+                    Grant(scope=Scope.TOPIC, target=topic.id, permissions=[Action.UPDATE_TOPIC])
+                ]
+            )
+        )
+        for url in urls:
+            self.assert200(self.get(url))
+
+    def test_organization_key_creates_reuses_in_its_own_catalogue(self):
+        org = OrganizationFactory()
+        _, secret = ApiToken.generate(
+            owner_type="organization",
+            organization=org,
+            grants=[
+                Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.CREATE_REUSE])
+            ],
+        )
+        headers = {"X-API-KEY": secret}
+        payload = ReuseFactory.as_dict()
+        url = url_for("api.reuses")
+        result = self.post(url, payload, headers=headers)
+        self.assert201(result)
+        assert result.json["organization"]["id"] == str(org.id)
+        assert not result.json["permissions"]["edit"]
+        payload = ReuseFactory.as_dict()
+        payload["organization"] = OrganizationFactory().id
+        self.assert400(self.post(url, payload, headers=headers))
+
+    def test_moderator_can_review_membership_without_managing_roles_or_keys(self):
+        moderator = self.login(
+            UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
+        )
+        admin = UserFactory()
+        applicant = UserFactory()
+        own = MembershipRequest(user=moderator, comment="Self")
+        pending = MembershipRequest(user=applicant, comment="Join")
+        org = OrganizationFactory(admins=[admin], requests=[pending, own])
+        self.assert200(self.post(url_for("api.accept_membership", org=org, id=pending.id)))
+        self.assert403(self.post(url_for("api.accept_membership", org=org, id=own.id)))
+        self.assert403(self.put(url_for("api.member", org=org, user=applicant), {"role": "admin"}))
+        self.assert403(self.delete(url_for("api.member", org=org, user=admin)))
+        self.assert403(
+            self.post(url_for("api.invite_member", org=org), {"email": moderator.email.upper()})
+        )
+        self.assert403(self.get(url_for("api.organization_tokens", org=org)))
+        assert org.reload().member(applicant).role == "editor"
+        assert org.member(admin).role == "admin"
+        assert not org.member(moderator)
+
+    def test_moderator_can_correct_content_without_changing_lifecycle(self):
+        org = OrganizationFactory()
+        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        for obj, method, url, title_field, deleted, archived in (
+            (ReuseFactory(organization=org), self.put, "api.reuse", "title", "deleted", "archived"),
+            (
+                DataserviceFactory(organization=org),
+                self.patch,
+                "api.dataservice",
+                "title",
+                "deleted_at",
+                "archived_at",
+            ),
+            (TopicFactory(organization=org), self.put, "apiv2.topic", "name", None, None),
+        ):
+            endpoint = url_for(url, **{Scope.of(obj).value: obj.id})
+            self.assert200(method(endpoint, {title_field: "Correction"}))
+            self.assert403(self.delete(endpoint))
+            self.assert403(method(endpoint, {title_field: "Denied", "private": not obj.private}))
+            for field in (deleted, archived):
+                if field:
+                    self.assert403(method(endpoint, {field: "2025-01-01T00:00:00"}))
+            assert getattr(obj.reload(), title_field) == "Correction"
+
+    def test_organization_key_only_sees_and_edits_its_own_reuses(self):
+        org = OrganizationFactory()
+        reuse = ReuseFactory(organization=org, private=True)
+        other = ReuseFactory(organization=OrganizationFactory(), private=True)
+        dataset = DatasetFactory(organization=org, private=True)
+        _, secret = ApiToken.generate(
+            owner_type="organization",
+            organization=org,
+            grants=[
+                Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.UPDATE_REUSE])
+            ],
+        )
+        headers = {"X-API-KEY": secret}
+        url = url_for("api.reuse", reuse=reuse.id)
+        self.assert200(self.put(url, {"title": "Correction"}, headers=headers))
+        self.assert403(self.delete(url, headers=headers))
+        self.assert403(
+            self.put(url_for("api.reuse", reuse=other), {"title": "Denied"}, headers=headers)
+        )
+        self.assert404(self.get(url_for("api.dataset", dataset=dataset), headers=headers))
+        result = self.get(url_for("api.reuses", private="true"), headers=headers)
+        self.assert200(result)
+        assert [row["id"] for row in result.json["data"]] == [str(reuse.id)]
+
+    def test_same_id_on_different_types_does_not_share_permissions(self):
+        reuse = ReuseFactory(organization=OrganizationFactory(), private=True)
+        dataset = DatasetFactory(id=reuse.id, organization=reuse.organization, private=True)
+        self.login(
+            UserFactory(grants=[Grant(scope=Scope.REUSE, target=reuse.id, roles=[Role.EDITOR])])
+        )
+        self.assert200(self.get(url_for("api.reuse", reuse=reuse)))
+        self.assert404(self.get(url_for("api.dataset", dataset=dataset)))
+        self.assert403(self.delete(url_for("api.dataset", dataset=dataset)))
+
+    def test_targeted_visualization_update_cannot_publish(self):
+        chart = VisualizationFactory(organization=OrganizationFactory(), private=True)
+        self.login(
+            UserFactory(
+                grants=[
+                    Grant(
+                        scope=Scope.VISUALIZATION,
+                        target=chart.id,
+                        permissions=[Action.UPDATE_VISUALIZATION],
+                    )
+                ]
+            )
+        )
+        url = url_for("api.visualization", visualization=chart.id)
+        self.assert200(self.patch(url, {"title": "Correction"}))
+        self.assert403(self.patch(url, {"private": False}))
+        self.assert403(self.delete(url))
+
+    def test_sync_preserves_individual_grants_and_assignment_identity(self):
+        admin = self.login()
+        user = UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[user])
+        reuse = ReuseFactory(organization=org)
+        service = DataserviceFactory(organization=org)
+        org.member(user).grants = [
+            Grant(
+                scope=Scope.DATASERVICE, target=service.id, permissions=[Action.UPDATE_DATASERVICE]
+            )
+        ]
+        org.save()
+        url = url_for("api.member_assignments", org=org, user=user)
+        items = [
+            {"class": "Reuse", "id": str(reuse.id)},
+            {"class": "Dataservice", "id": str(service.id)},
+        ]
+        initial = self.put(url, items)
+        self.assert200(initial)
+        assert len(initial.json) == 2
+        assert initial.json[0]["id"]
+        assert self.put(url, items).json == initial.json
+        self.assert200(self.put(url, []))
+        self.login(user)
+        self.assert403(self.put(url_for("api.reuse", reuse=reuse), {"title": "Denied"}))
+        self.assert200(
+            self.patch(url_for("api.dataservice", dataservice=service), {"title": "Correction"})
+        )
+        self.assert403(self.delete(url_for("api.dataservice", dataservice=service.id)))
 
 
 class ScopedDatasetTest(APITestCase):
@@ -342,3 +562,20 @@ class ScopedDatasetTest(APITestCase):
         ):
             with pytest.raises(ValidationError):
                 ApiToken.generate(owner_type="organization", organization=self.org, grants=[grant])
+
+    def test_feature_cannot_be_granted_by_organization_or_inherited_by_keys(self):
+        grant = Grant(
+            scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.FEATURE_DATASET]
+        )
+        self.org.members = [Member(user=UserFactory(), role="partial_editor", grants=[grant])]
+        with pytest.raises(ValidationError, match="outside the issuing organization"):
+            self.org.save()
+        with pytest.raises(ValidationError):
+            ApiToken.generate(owner_type="platform", grants=[grant])
+
+    def test_organization_scope_cannot_grant_platform_management(self):
+        grant = Grant(
+            scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.UPDATE_SITE]
+        )
+        with pytest.raises(ValidationError, match="Invalid permission for this scope"):
+            grant.validate()

@@ -1,5 +1,4 @@
 from udata.core import storages
-from udata.core.organization.assignment import Assignment
 from udata.core.topic.models import TopicElement
 from udata.models import Activity, Discussion, Follow, Transfer
 from udata.tasks import get_logger, job, task
@@ -22,8 +21,6 @@ def purge_reuses(self) -> None:
         Activity.objects(related_to=reuse).delete()
         # Remove transfers
         Transfer.objects(subject=reuse).delete()
-        # Remove assignments
-        Assignment.objects(subject=reuse).delete()
         # Remove reuses references in Topics
         TopicElement.objects(element=reuse).update(element=None)
         # Remove reuse's logo in all sizes

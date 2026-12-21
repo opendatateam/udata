@@ -20,6 +20,7 @@ from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
+from udata.auth.access import content_permissions
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType
 from udata.core.auditable import Auditable
@@ -385,15 +386,7 @@ class Dataservice(
         nested_fields=dataservice_permissions_fields,
     )
     def permissions(self):
-        from udata.core.dataset.permissions import OwnableReadPermission
-
-        from .permissions import DataserviceEditPermission
-
-        return {
-            "delete": DataserviceEditPermission(self),
-            "edit": DataserviceEditPermission(self),
-            "read": OwnableReadPermission(self),
-        }
+        return content_permissions(self)
 
     @property
     @field(nested_fields=dataservice_quality_fields)

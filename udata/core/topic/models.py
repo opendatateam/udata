@@ -16,6 +16,7 @@ from mongoengine.signals import post_delete, post_save
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
+from udata.auth.access import content_permissions
 from udata.core.auditable import Auditable
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
@@ -29,8 +30,6 @@ from udata.mongo.slug_fields import SlugField
 from udata.search import reindex
 from udata.tasks import as_task_param
 from udata.uris import cdata_url
-
-from .permissions import TopicEditPermission
 
 __all__ = ("Topic", "TopicElement")
 
@@ -220,7 +219,7 @@ class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
 
     @property
     def permissions(self):
-        return {"edit": TopicEditPermission(self)}
+        return content_permissions(self)
 
     @property
     def elements(self):

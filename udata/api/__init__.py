@@ -88,21 +88,21 @@ class UDataApi(Api):
 
         return wrapper
 
-    def require_dataset(self, *actions):
+    def require(self, target=None, *actions):
         """Only migrated operations may run as a scoped key without a login."""
 
         def decorate(func):
             @wraps(func)
             def check(*args, **kwargs):
-                from udata.core.dataset.access import DatasetPermission
+                from udata.auth.access import Access
+                from udata.auth.grants import Scope
 
-                if actions and not any(
-                    DatasetPermission(kwargs["dataset"], action).can() for action in actions
-                ):
+                obj = kwargs[target] if target else Scope.PLATFORM
+                if actions and not any(Access(obj, action).can() for action in actions):
                     self.abort(403)
                 return func(*args, **kwargs)
 
-            return self._apply_secure(check, scoped=True)
+            return self._apply_secure(check, scoped=bool(target) or not actions)
 
         return decorate
 
@@ -162,9 +162,11 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                if api_token.restricted:
-                    if current_user_or_none() is not None:
+                if current_user_or_none() is not None:
+                    if api_token.restricted:
                         self.abort(400, "Use a scoped key without a login session")
+                    return func(*args, **kwargs)
+                if api_token.restricted:
                     if api_token.user and (not api_token.user.active or api_token.user.deleted):
                         self.abort(401)
                     if api_token.organization and api_token.organization.deleted:

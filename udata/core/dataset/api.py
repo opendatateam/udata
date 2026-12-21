@@ -37,13 +37,14 @@ from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
 from udata.auth import admin_permission, current_user, current_user_or_none
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.access import DatasetPermission, check_dataset_change, check_resource_change
+from udata.core.dataset.access import check_dataset_change, check_resource_change
 from udata.core.followers.api import FollowAPI
 from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
@@ -342,7 +343,7 @@ class DatasetListAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return datasets.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @api.require_dataset()
+    @api.require()
     @api.doc("create_dataset", responses={400: "Validation error"})
     @api.expect(dataset_fields)
     @api.marshal_with(dataset_fields, code=201)
@@ -352,9 +353,9 @@ class DatasetListAPI(API):
         dataset = form.save(commit=False)
         if not dataset.organization and not dataset.owner:
             api.abort(403)
-        DatasetPermission(dataset, Action.CREATE).test()
+        Access(dataset, Action.CREATE).test()
         if dataset.resources and hasattr(g, "scoped_key"):
-            DatasetPermission(dataset, Action.CREATE_RESOURCE).test()
+            Access(dataset, Action.CREATE_RESOURCE).test()
         dataset.save()
         return dataset, 201
 
@@ -440,7 +441,7 @@ class DatasetAPI(API):
             api.abort(404)
         return dataset
 
-    @api.require_dataset(Action.UPDATE, Action.ARCHIVE, Action.VISIBILITY, Action.RESTORE)
+    @api.require("dataset", Action.UPDATE, Action.ARCHIVE, Action.VISIBILITY, Action.RESTORE)
     @api.doc("update_dataset")
     @api.expect(dataset_fields)
     @api.marshal_with(dataset_fields)
@@ -459,7 +460,7 @@ class DatasetAPI(API):
         dataset.last_modified_internal = datetime.now(UTC)
         return dataset.save()
 
-    @api.require_dataset(Action.DELETE)
+    @api.require("dataset", Action.DELETE)
     @api.doc("delete_dataset")
     @api.expect(dataset_delete_parser)
     @api.response(204, "Dataset deleted")
@@ -482,7 +483,7 @@ class DatasetAPI(API):
 @ns.route("/<dataset:dataset>/doi/", endpoint="dataset_doi")
 @api.doc(**common_doc)
 class DatasetDoiAPI(API):
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.MINT_DOI)
     @api.doc("mint_dataset_doi")
     @api.response(409, "Dataset already has a DOI")
     @api.marshal_with(dataset_fields)
@@ -501,7 +502,7 @@ class DatasetDoiAPI(API):
 @ns.route("/<dataset:dataset>/featured/", endpoint="dataset_featured")
 @api.doc(**common_doc)
 class DatasetFeaturedAPI(API):
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.FEATURE_DATASET)
     @api.doc("feature_dataset")
     @api.marshal_with(dataset_fields)
     def post(self, dataset):
@@ -510,7 +511,7 @@ class DatasetFeaturedAPI(API):
         dataset.save()
         return dataset
 
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.FEATURE_DATASET)
     @api.doc("unfeature_dataset")
     @api.marshal_with(dataset_fields)
     def delete(self, dataset):
@@ -561,7 +562,7 @@ class DatasetBadgesAPI(API):
     @api.doc("add_dataset_badge", **common_doc)
     @api.expect(Badge.__write_fields__)
     @api.marshal_with(Badge.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.DATASET_BADGES)
     def post(self, dataset):
         """Create a new badge for a given dataset"""
         return badges_api.add(dataset)
@@ -570,7 +571,7 @@ class DatasetBadgesAPI(API):
 @ns.route("/<dataset:dataset>/badges/<badge_kind>/", endpoint="dataset_badge")
 class DatasetBadgeAPI(API):
     @api.doc("delete_dataset_badge", **common_doc)
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.DATASET_BADGES)
     def delete(self, dataset, badge_kind):
         """Delete a badge for a given dataset"""
         return badges_api.remove(dataset, badge_kind)
@@ -665,7 +666,7 @@ def check_created_without_upload(resource: Resource | CommunityResource) -> None
 
 @ns.route("/<dataset:dataset>/resources/", endpoint="resources")
 class ResourcesAPI(API):
-    @api.require_dataset(Action.CREATE_RESOURCE)
+    @api.require("dataset", Action.CREATE_RESOURCE)
     @api.doc("create_resource", **common_doc, responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__, code=201)
@@ -679,7 +680,7 @@ class ResourcesAPI(API):
         dataset.add_resource(resource)
         return resource, 201
 
-    @api.require_dataset(Action.REORDER)
+    @api.require("dataset", Action.REORDER)
     @api.doc("update_resources", **common_doc, responses={400: "Validation error"})
     # The read model documents the `id` each resource must carry to be reordered.
     @api.expect([Resource.__read_fields__])
@@ -812,7 +813,7 @@ class UploadMixin:
 @ns.route("/<dataset:dataset>/upload/", endpoint="upload_new_dataset_resource")
 @api.doc(**common_doc)
 class UploadNewDatasetResource(UploadMixin, API):
-    @api.require_dataset(Action.CREATE_RESOURCE)
+    @api.require("dataset", Action.CREATE_RESOURCE)
     @api.doc(
         "upload_new_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -879,7 +880,7 @@ class ResourceMixin:
 )
 @api.param("rid", "The resource unique identifier")
 class UploadDatasetResource(ResourceMixin, UploadMixin, API):
-    @api.require_dataset(Action.REPLACE)
+    @api.require("dataset", Action.REPLACE)
     @api.doc(
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -967,7 +968,7 @@ class ResourceAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         return resource
 
-    @api.require_dataset(Action.UPDATE_RESOURCE, Action.REPLACE)
+    @api.require("dataset", Action.UPDATE_RESOURCE, Action.REPLACE)
     @api.doc("update_resource", responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__)
@@ -982,7 +983,7 @@ class ResourceAPI(ResourceMixin, API):
         dataset.update_resource(resource)
         return resource
 
-    @api.require_dataset(Action.DELETE_RESOURCE)
+    @api.require("dataset", Action.DELETE_RESOURCE)
     @api.doc("delete_resource")
     def delete(self, dataset, rid):
         """Delete a given resource on a given dataset"""
@@ -998,7 +999,7 @@ class ResourceAPI(ResourceMixin, API):
 )
 @api.param("rid", "The resource unique identifier")
 class ResourceAnalysisAPI(ResourceMixin, API):
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.ANALYZE)
     @api.doc("force_resource_analysis")
     @api.response(202, "Analysis queued")
     @api.response(502, "The analyser failed or could not reach the resource")

@@ -2,7 +2,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from bson import ObjectId
-from flask_principal import Identity, RoleNeed, UserNeed
+from flask_principal import Identity, RoleNeed
 from flask_restx.inputs import boolean
 from mongoengine import CASCADE, Document, Q, ValidationError
 from mongoengine.fields import (
@@ -374,7 +374,6 @@ def readable_by(user: User, scope) -> bool:
     if read is None:
         return True
     identity = Identity(user.id)
-    identity.provides.add(UserNeed(user.fs_uniquifier))
     identity.provides.update(RoleNeed(role.name) for role in user.roles)
     identity.provides.update(organization_needs(user))
     return read.allows(identity)

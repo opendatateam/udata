@@ -26,7 +26,7 @@ from udata.core.discussions.tasks import (
     notify_new_discussion_comment,
 )
 from udata.core.linkable import Linkable
-from udata.core.organization.assignment import Assignment
+from udata.core.organization.assignment import assign
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
 from udata.core.post.factories import PostFactory
@@ -1754,9 +1754,7 @@ class DiscussionOnBehalfOfOrgAsPartialEditorTest(APITestCase):
         self.org = OrganizationFactory(partial_editors=[self.partial_editor], editors=[self.editor])
         self.assigned_dataset = DatasetFactory(organization=self.org)
         self.unassigned_dataset = DatasetFactory(organization=self.org)
-        Assignment(
-            user=self.partial_editor, organization=self.org, subject=self.assigned_dataset
-        ).save()
+        assign(self.partial_editor, self.org, self.assigned_dataset)
 
     def start_discussion(self, dataset, organization=None):
         payload = {

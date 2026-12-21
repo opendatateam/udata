@@ -6,8 +6,9 @@ from flask import abort, request, url_for
 from udata import search
 from udata.api import API, api, apiv2, fields
 from udata.api_fields import lazy_reference, patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.auth.grants import Action
 from udata.core.discussions.models import Discussion
+from udata.core.owned import new_content, patch_content
 from udata.core.topic import DEFAULT_PAGE_SIZE
 from udata.core.topic.models import Topic, TopicElement, TopicElementsWriter
 from udata.core.topic.parsers import TopicApiParser, TopicElementsParser
@@ -101,7 +102,7 @@ class TopicsAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return topics.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @apiv2.secure
+    @apiv2.require()
     @apiv2.doc("create_topic")
     @apiv2.expect(topic_input_fields)
     @apiv2.marshal_with(topic_fields)
@@ -119,11 +120,7 @@ class TopicsAPI(API):
         # avoid this manual handling.
         elements_data = data.get("elements")
 
-        topic = patch(Topic(), data)
-
-        if not topic.owner and not topic.organization:
-            topic.owner = current_user()
-
+        topic = new_content(Topic(), data)
         topic.save()
 
         if elements_data is not None:
@@ -141,9 +138,11 @@ class TopicAPI(API):
     @apiv2.marshal_with(topic_fields)
     def get(self, topic):
         """Get a given topic"""
+        if not topic.permissions["read"].can():
+            apiv2.abort(404)
         return topic
 
-    @apiv2.secure
+    @apiv2.require()
     @apiv2.doc("update_topic")
     @apiv2.expect(topic_input_fields)
     @apiv2.marshal_with(topic_fields)
@@ -151,16 +150,16 @@ class TopicAPI(API):
     @apiv2.response(403, "Forbidden")
     def put(self, topic):
         """Update a given topic"""
-        if not topic.permissions["edit"].can():
-            apiv2.abort(403, "Forbidden")
-
         data = request.json
         if not isinstance(data, dict):
             apiv2.abort(400, "Expected a JSON object")
 
         elements_data = data.get("elements")
 
-        patch_and_save(topic, data)
+        if elements_data is not None:
+            topic.permissions["edit"].test()
+        patch_content(topic, data)
+        topic.save()
 
         if elements_data is not None:
             with TopicElementsWriter(topic) as writer:
@@ -171,14 +170,12 @@ class TopicAPI(API):
 
         return topic
 
-    @apiv2.secure
+    @apiv2.require("topic", Action.DELETE_TOPIC)
     @apiv2.doc("delete_topic")
     @apiv2.response(204, "Object deleted")
     @apiv2.response(403, "Forbidden")
     def delete(self, topic):
         """Delete a given topic"""
-        if not topic.permissions["edit"].can():
-            apiv2.abort(403, "Forbidden")
         # Remove discussions linked to the topic
         Discussion.objects(subject=topic).delete()
         # Remove associated Transfers
@@ -194,6 +191,8 @@ class TopicElementsAPI(API):
     @apiv2.marshal_with(TopicElement.__page_fields__)
     def get(self, topic):
         """Get a given topic's elements with pagination."""
+        if not topic.permissions["read"].can():
+            apiv2.abort(404)
         args = elements_parser.parse()
         elements = elements_parser.parse_filters(
             topic.elements,
@@ -201,7 +200,7 @@ class TopicElementsAPI(API):
         )
         return elements.paginate(args["page"], args["page_size"])
 
-    @apiv2.secure
+    @apiv2.require("topic", Action.UPDATE_TOPIC)
     @apiv2.doc("topic_elements_create")
     @apiv2.expect([api.model_reference])
     @apiv2.marshal_list_with(TopicElement.__read_fields__)
@@ -209,9 +208,6 @@ class TopicElementsAPI(API):
     @apiv2.response(404, "Topic not found")
     @apiv2.response(403, "Forbidden")
     def post(self, topic):
-        if not topic.permissions["edit"].can():
-            apiv2.abort(403, "Forbidden")
-
         data = request.json
 
         if not isinstance(data, list):
@@ -234,7 +230,7 @@ class TopicElementsAPI(API):
 
         return elements, 201
 
-    @apiv2.secure
+    @apiv2.require("topic", Action.UPDATE_TOPIC)
     @apiv2.doc("topic_elements_delete")
     @apiv2.response(404, "Topic not found")
     @apiv2.response(403, "Forbidden")
@@ -244,9 +240,6 @@ class TopicElementsAPI(API):
         This a workaround for https://github.com/kvesteri/wtforms-json/issues/43
         -> we can't use PUT /api/2/topics/{topic}/ with an empty list of elements
         """
-        if not topic.permissions["edit"].can():
-            apiv2.abort(403, "Forbidden")
-
         # TODO: still one activity and one element reindex task per element on a huge topic
         with TopicElementsWriter(topic) as writer:
             for element in topic.elements.no_cache():
@@ -261,21 +254,18 @@ class TopicElementsAPI(API):
     doc={"params": {"topic": "The topic ID", "element": "The element ID"}},
 )
 class TopicElementAPI(API):
-    @apiv2.secure
+    @apiv2.require("topic", Action.UPDATE_TOPIC)
     @apiv2.response(404, "Topic not found")
     @apiv2.response(404, "Element not found in topic")
     @apiv2.response(204, "Success")
     def delete(self, topic, element_id):
         """Delete a given element from the given topic"""
-        if not topic.permissions["edit"].can():
-            apiv2.abort(403, "Forbidden")
-
         element = TopicElement.objects.get_or_404(pk=element_id, topic=topic)
         element.delete()
 
         return None, 204
 
-    @apiv2.secure
+    @apiv2.require("topic", Action.UPDATE_TOPIC)
     @apiv2.doc("topic_element_update")
     @apiv2.expect(TopicElement.__write_fields__)
     @apiv2.marshal_with(TopicElement.__read_fields__)
@@ -284,9 +274,6 @@ class TopicElementAPI(API):
     @apiv2.response(204, "Success")
     def put(self, topic, element_id):
         """Update a given element from the given topic"""
-        if not topic.permissions["edit"].can():
-            apiv2.abort(403, "Forbidden")
-
         element = TopicElement.objects.get_or_404(pk=element_id, topic=topic)
         patch_and_save(element, request)
 
@@ -296,7 +283,7 @@ class TopicElementAPI(API):
 @ns.route("/<topic:topic>/featured/", endpoint="topic_featured", doc=common_doc)
 @apiv2.response(404, "Topic not found")
 class TopicFeaturedAPI(API):
-    @apiv2.secure(admin_permission)
+    @apiv2.require("topic", Action.FEATURE_TOPIC)
     @apiv2.doc("feature_topic")
     @apiv2.marshal_with(topic_fields)
     def post(self, topic):
@@ -305,7 +292,7 @@ class TopicFeaturedAPI(API):
         topic.save()
         return topic
 
-    @apiv2.secure(admin_permission)
+    @apiv2.require("topic", Action.FEATURE_TOPIC)
     @apiv2.doc("unfeature_topic")
     @apiv2.marshal_with(topic_fields)
     def delete(self, topic):

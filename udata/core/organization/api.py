@@ -4,8 +4,10 @@ from flask import make_response, redirect, request, url_for
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
-from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.api_fields import patch
+from udata.auth import current_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core import csv
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
@@ -40,7 +42,7 @@ from .api_fields import (
     refuse_membership_fields,
     request_fields,
 )
-from .assignment import Assignment, assign, assignments_for
+from .assignment import Assignment, assignments_for
 from .constants import (
     ASSIGNABLE_OBJECT_TYPES,
     BANNER_MAX_SIZE,
@@ -154,7 +156,10 @@ class OrganizationAPI(API):
         if org.deleted and request_deleted is not None:
             api.abort(410, "Organization has been deleted")
         org.permissions["edit"].test()
-        return patch_and_save(org, request)
+        patch(org, request)
+        if "deleted" in org._get_changed_fields():
+            org.permissions["delete"].test()
+        return org.save()
 
     @api.secure
     @api.doc("delete_organization")
@@ -270,7 +275,7 @@ class OrganizationBadgesAPI(API):
     @api.doc("add_organization_badge", **common_doc)
     @api.expect(Badge.__write_fields__)
     @api.marshal_with(Badge.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require("org", Action.ORGANIZATION_BADGES)
     def post(self, org):
         """Create a new badge for a given organization"""
         return badges_api.add(org)
@@ -279,7 +284,7 @@ class OrganizationBadgesAPI(API):
 @ns.route("/<org:org>/badges/<badge_kind>/", endpoint="organization_badge")
 class OrganizationBadgeAPI(API):
     @api.doc("delete_organization_badge", **common_doc)
-    @api.secure(admin_permission)
+    @api.require("org", Action.ORGANIZATION_BADGES)
     def delete(self, org, badge_kind):
         """Delete a badge for a given organization"""
         return badges_api.remove(org, badge_kind)
@@ -414,6 +419,8 @@ class MembershipAcceptAPI(MembershipAPI):
         if membership_request.kind == "invitation":
             api.abort(400, "Use the cancel endpoint for invitations")
 
+        if membership_request.user == current_user() or membership_request.role == "admin":
+            Access(org, Action.ROLES).test()
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
 
@@ -505,7 +512,15 @@ class MemberInviteAPI(API):
             if not user:
                 raise FieldValidationError(field="user", message=f"Unknown user '{user_id}'")
 
-        # Resolve assignment references from request payload
+        if (
+            data.get("role") == "admin"
+            or user == current_user()
+            or (
+                isinstance(data.get("email"), str)
+                and data["email"].casefold() == current_user().email.casefold()
+            )
+        ):
+            Access(org, Action.ROLES).test()
         raw_assignments = data.get("assignments") or []
         assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
 
@@ -529,18 +544,15 @@ class MemberAPI(API):
     @api.doc("update_organization_member", responses={403: "Not Authorized"})
     def put(self, org, user):
         """Update member status into a given organization."""
-        org.permissions["members"].test()
+        Access(org, Action.ROLES).test()
         member = org.member(user)
         if not member:
             api.abort(404)
         old_role = member.role
         patch(member, request)
         if old_role == "partial_editor" and member.role != "partial_editor":
-            member.grants = [grant for grant in member.grants if not grant.is_dataset_assignment]
+            member.set_assignments([])
         org.save()
-
-        if old_role == "partial_editor" and member.role != "partial_editor":
-            Assignment.objects(user=user, organization=org).delete()
 
         return member
 
@@ -551,8 +563,9 @@ class MemberAPI(API):
         org.permissions["members"].test()
         member = org.member(user)
         if member:
+            if member.role == "admin":
+                Access(org, Action.ROLES).test()
             Organization.objects(id=org.id).update_one(pull__members=member)
-            Assignment.objects(user=user, organization=org).delete()
             org.reload()
             org.count_members()
             return "", 204
@@ -568,7 +581,7 @@ class AssignmentListAPI(API):
     def get(self, org):
         """List assignments for this organization"""
         org.permissions["members"].test()
-        return assignments_for(org)
+        return list(assignments_for(org))
 
 
 @ns.route(
@@ -585,41 +598,16 @@ class MemberAssignmentsAPI(API):
 
         Replaces all current assignments with the provided list.
         """
-        org.permissions["members"].test()
+        Access(org, Action.ROLES).test()
 
         member = org.member(user)
         if not member or member.role != "partial_editor":
             api.abort(400, "User must be a partial_editor member of this organization")
 
-        desired_subjects = resolve_assignment_subjects(request.json or [], org)
-        desired_datasets = {s.id for s in desired_subjects if isinstance(s, Dataset)}
-        existing_datasets = {grant.target for grant in member.grants if grant.is_dataset_assignment}
-        if existing_datasets - desired_datasets:
-            member.grants = [
-                grant
-                for grant in member.grants
-                if not grant.is_dataset_assignment or grant.target in desired_datasets
-            ]
-            org.save()
-
-        current = list(Assignment.objects(user=user, organization=org))
-        current_by_subject = {(a.subject.__class__.__name__, str(a.subject.id)): a for a in current}
-        desired_keys = {(s.__class__.__name__, str(s.id)) for s in desired_subjects}
-
-        # Delete removed
-        for key, assignment in current_by_subject.items():
-            if key not in desired_keys:
-                assignment.delete()
-
-        # Create new
-        for subject in desired_subjects:
-            if isinstance(subject, Dataset) and subject.id in existing_datasets:
-                continue
-            key = (subject.__class__.__name__, str(subject.id))
-            if key not in current_by_subject:
-                assign(user, org, subject)
-
-        return assignments_for(org.reload(), user)
+        subjects = resolve_assignment_subjects(request.json or [], org)
+        member.set_assignments(subjects)
+        org.save()
+        return list(assignments_for(org, user))
 
 
 @ns.route("/<id>/followers/", endpoint="organization_followers")

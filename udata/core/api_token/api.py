@@ -3,9 +3,9 @@ from flask import g
 
 from udata.api import API, api, fields
 from udata.auth import admin_permission, current_user, fresh_session_required
-from udata.auth.grants import Action, Grant, Scope
-from udata.core.dataset.access import DatasetPermission, authorizes
-from udata.core.dataset.models import Dataset
+from udata.auth.access import Access, authorizes
+from udata.auth.grants import KEY_SCOPES, Action, Grant, Scope
+from udata.mongo import db
 
 from .models import ApiToken, parse_future_datetime
 
@@ -68,12 +68,14 @@ def parse_grants(data, *, organization=None, personal=False):
             target = ObjectId(identifier)
         else:
             api.abort(400, "Expected a target id")
-        if scope == Scope.DATASET:
-            dataset = Dataset.objects(id=target).first()
-            if not dataset or (organization and dataset.organization != organization):
-                api.abort(400, "Invalid dataset target")
+        if scope.targeted:
+            if scope not in KEY_SCOPES:
+                api.abort(400, "Unsupported API key target")
+            subject = db.resolve_model(scope.capitalize()).objects(id=target).first()
+            if not subject or (organization and subject.organization != organization):
+                api.abort(400, "Invalid target")
             if personal:
-                DatasetPermission(dataset, action).test()
+                Access(subject, action).test()
         elif personal and not authorizes(g.identity, action, organization=target):
             api.abort(403)
         grants.append(Grant(scope=scope, target=target, permissions=[action]))
@@ -87,7 +89,7 @@ def check_manager(org):
     if org is None:
         admin_permission.test()
     else:
-        org.permissions["members"].test()
+        Access(org, Action.MANAGE_KEYS).test()
         if org.deleted:
             api.abort(410)
 

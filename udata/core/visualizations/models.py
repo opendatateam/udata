@@ -17,8 +17,8 @@ from mongoengine.signals import post_delete
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
+from udata.auth.access import content_permissions
 from udata.core.dataset.models import get_resource
-from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermission
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
@@ -273,11 +273,7 @@ class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[Visua
         nested_fields=visualization_permissions_fields,
     )
     def permissions(self):
-        return {
-            "delete": OwnablePermission(self),
-            "edit": OwnablePermission(self),
-            "read": OwnableReadPermission(self),
-        }
+        return content_permissions(self)
 
     def self_web_url(self, **kwargs):
         return cdata_url(f"/visualizations/{self._link_id(**kwargs)}", **kwargs)

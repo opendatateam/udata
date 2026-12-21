@@ -3,7 +3,8 @@ from flask import request
 from udata.api import API, api, fields
 from udata.api_fields import patch
 from udata.auth import current_user
-from udata.core.dataset.permissions import OwnablePermission
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.i18n import lazy_gettext as _
 from udata.mongo.errors import FieldValidationError
 
@@ -50,7 +51,7 @@ class ContactPointAPI(API):
     @api.response(400, "Validation error")
     def put(self, contact_point):
         """Updates a contact point given its identifier"""
-        OwnablePermission(contact_point).test()
+        Access(contact_point, Action.UPDATE_CONTACT).test()
 
         contact_point = patch(contact_point, request)
         # Reject if another contact point already has the exact same field values.
@@ -69,7 +70,7 @@ class ContactPointAPI(API):
     @api.response(204, "Contact point deleted")
     def delete(self, contact_point):
         """Deletes a contact point given its identifier"""
-        OwnablePermission(contact_point).test()
+        Access(contact_point, Action.DELETE_CONTACT).test()
 
         contact_point.delete()
         return "", 204

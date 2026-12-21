@@ -1,11 +1,11 @@
-"""Scoped dataset rights. Stored grants are never generic API write fields."""
+"""Stored grants are never generic API write fields."""
 
 from dataclasses import dataclass
 from enum import StrEnum
 
 from bson import ObjectId
 from mongoengine import EmbeddedDocument, ValidationError
-from mongoengine.fields import EnumField, ListField, ObjectIdField
+from mongoengine.fields import DateTimeField, EnumField, ListField, ObjectIdField
 
 
 class Action(StrEnum):
@@ -24,6 +24,72 @@ class Action(StrEnum):
     DATASET_EXTRAS = "dataset:write_reserved_extras"
     SPEAK = "discussion:speak_as_organization"
     CLOSE = "discussion:close"
+    CREATE_REUSE = "reuse:create"
+    UPDATE_REUSE = "reuse:update"
+    DELETE_REUSE = "reuse:delete"
+    RESTORE_REUSE = "reuse:restore"
+    REUSE_VISIBILITY = "reuse:change_visibility"
+    ARCHIVE_REUSE = "reuse:archive"
+    CREATE_DATASERVICE = "dataservice:create"
+    UPDATE_DATASERVICE = "dataservice:update"
+    DELETE_DATASERVICE = "dataservice:delete"
+    RESTORE_DATASERVICE = "dataservice:restore"
+    DATASERVICE_VISIBILITY = "dataservice:change_visibility"
+    ARCHIVE_DATASERVICE = "dataservice:archive"
+    CREATE_TOPIC = "topic:create"
+    UPDATE_TOPIC = "topic:update"
+    DELETE_TOPIC = "topic:delete"
+    TOPIC_VISIBILITY = "topic:change_visibility"
+    CREATE_VISUALIZATION = "visualization:create"
+    UPDATE_VISUALIZATION = "visualization:update"
+    DELETE_VISUALIZATION = "visualization:delete"
+    VISUALIZATION_VISIBILITY = "visualization:change_visibility"
+    CREATE_POST = "post:create"
+    UPDATE_POST = "post:update"
+    DELETE_POST = "post:delete"
+    UPDATE_CONTACT = "contactpoint:update"
+    DELETE_CONTACT = "contactpoint:delete"
+    UPDATE_COMMUNITY = "communityresource:update"
+    DELETE_COMMUNITY = "communityresource:delete"
+    PREVIEW = "harvestsource:preview"
+    RUN = "harvestsource:run"
+    UPDATE_SOURCE = "harvestsource:update"
+    DELETE_SOURCE = "harvestsource:delete"
+    VALIDATE = "harvestsource:validate"
+    TRANSFER = "transfer:request"
+    RESPOND = "transfer:respond"
+    MEMBERS = "organization:manage_members"
+    ROLES = "organization:manage_roles"
+    UPDATE_ORGANIZATION = "organization:update"
+    DELETE_ORGANIZATION = "organization:delete"
+    MANAGE_KEYS = "organization:manage_tokens"
+    CREATE_SOURCE = "harvestsource:create"
+    SCHEDULE = "harvestsource:schedule"
+    FORCE_RUN = "harvestsource:force_run"
+    READ_ERRORS = "harvest:read_errors"
+    MINT_DOI = "dataset:mint_doi"
+    ANALYZE = "resource:analyze"
+    DATASET_BADGES = "dataset:manage_badges"
+    REUSE_BADGES = "reuse:manage_badges"
+    ORGANIZATION_BADGES = "organization:manage_badges"
+    FEATURE_DATASET = "dataset:feature"
+    FEATURE_REUSE = "reuse:feature"
+    FEATURE_DATASERVICE = "dataservice:feature"
+    FEATURE_TOPIC = "topic:feature"
+    READ_REPORTS = "report:read"
+    HANDLE_REPORTS = "report:handle"
+    READ_JOBS = "job:read"
+    MANAGE_JOBS = "job:manage"
+    UPDATE_SITE = "site:update"
+    CREATE_ARTICLE = "article:create"
+    UPDATE_ARTICLE = "article:update"
+    DELETE_ARTICLE = "article:delete"
+    LIST_USERS = "user:list"
+    CREATE_USER = "user:create"
+    UPDATE_USER = "user:update"
+    DELETE_USER = "user:delete"
+    ROTATE_PASSWORD = "user:rotate_password"
+    CHANGE_STATUS = "user:change_status"
 
 
 class Role(StrEnum):
@@ -35,6 +101,40 @@ class Scope(StrEnum):
     PLATFORM = "platform"
     ORGANIZATION = "organization"
     DATASET = "dataset"
+    REUSE = "reuse"
+    DATASERVICE = "dataservice"
+    TOPIC = "topic"
+    VISUALIZATION = "visualization"
+    POST = "post"
+    CONTACT = "contactpoint"
+    COMMUNITY = "communityresource"
+    HARVEST = "harvestsource"
+
+    @classmethod
+    def of(cls, obj):
+        return cls(type(obj).__name__.lower())
+
+    @classmethod
+    def for_model(cls, model):
+        return next((scope for scope in cls if scope == model.__name__.lower()), None)
+
+    @property
+    def targeted(self):
+        return self not in (Scope.PLATFORM, Scope.ORGANIZATION)
+
+    def accepts(self, action):
+        if self == Scope.PLATFORM:
+            return True
+        prefix, verb = action.split(":")
+        if self == Scope.ORGANIZATION:
+            return prefix in ORGANIZATION_PREFIXES
+        if prefix == "resource":
+            return self == Scope.DATASET
+        return (prefix == self and verb != "create") or action in {
+            Action.SPEAK,
+            Action.CLOSE,
+            Action.TRANSFER,
+        }
 
 
 EDITOR = frozenset(
@@ -50,51 +150,124 @@ EDITOR = frozenset(
         Action.REPLACE,
         Action.DELETE_RESOURCE,
         Action.CLOSE,
+        Action.UPDATE_REUSE,
+        Action.DELETE_REUSE,
+        Action.RESTORE_REUSE,
+        Action.REUSE_VISIBILITY,
+        Action.ARCHIVE_REUSE,
+        Action.ARCHIVE_DATASERVICE,
+        Action.UPDATE_DATASERVICE,
+        Action.DELETE_DATASERVICE,
+        Action.RESTORE_DATASERVICE,
+        Action.DATASERVICE_VISIBILITY,
+        Action.UPDATE_TOPIC,
+        Action.DELETE_TOPIC,
+        Action.TOPIC_VISIBILITY,
+        Action.UPDATE_VISUALIZATION,
+        Action.DELETE_VISUALIZATION,
+        Action.VISUALIZATION_VISIBILITY,
+        Action.UPDATE_POST,
+        Action.DELETE_POST,
+        Action.PREVIEW,
+        Action.UPDATE_CONTACT,
+        Action.DELETE_CONTACT,
+        Action.UPDATE_COMMUNITY,
+        Action.DELETE_COMMUNITY,
     }
 )
-ROLES = {
-    Role.EDITOR: EDITOR | {Action.CREATE, Action.SPEAK},
-    Role.MODERATOR: frozenset({Action.UPDATE}),
+CREATE = frozenset(
+    {
+        Action.CREATE,
+        Action.CREATE_REUSE,
+        Action.CREATE_DATASERVICE,
+        Action.CREATE_TOPIC,
+        Action.CREATE_VISUALIZATION,
+        Action.CREATE_POST,
+    }
+)
+PRODUCER = frozenset(
+    {Action.TRANSFER, Action.RESPOND, Action.RUN, Action.UPDATE_SOURCE, Action.DELETE_SOURCE}
+)
+ADMIN = PRODUCER | {
+    Action.MEMBERS,
+    Action.ROLES,
+    Action.MANAGE_KEYS,
+    Action.UPDATE_ORGANIZATION,
+    Action.DELETE_ORGANIZATION,
+    Action.CREATE_SOURCE,
 }
-RESERVED = {Action.DATASET_EXTRAS, Action.RESOURCE_EXTRAS}
+ROLES = {
+    Role.EDITOR: EDITOR | CREATE | {Action.SPEAK},
+    Role.MODERATOR: frozenset(
+        {
+            Action.UPDATE,
+            Action.UPDATE_REUSE,
+            Action.UPDATE_DATASERVICE,
+            Action.UPDATE_TOPIC,
+            Action.MEMBERS,
+            Action.VALIDATE,
+        }
+    ),
+}
+ORGANIZATION_PREFIXES = set(Scope) | {"resource", "transfer", "discussion"}
+ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
+ASSIGNABLE = {Scope.DATASET, Scope.REUSE, Scope.DATASERVICE, Scope.POST}
+KEY_SCOPES = ASSIGNABLE | {Scope.VISUALIZATION, Scope.TOPIC}
+KEY_ACTIONS = frozenset(
+    a
+    for a in EDITOR | CREATE | {Action.DATASET_EXTRAS, Action.RESOURCE_EXTRAS}
+    if a.split(":")[0] in KEY_SCOPES | {"resource"}
+)
 
 
 class Grant(EmbeddedDocument):
+    id = ObjectIdField(default=ObjectId)
+    created_at = DateTimeField()
     scope = EnumField(Scope, required=True)
     target = ObjectIdField()
     roles = ListField(EnumField(Role))
     permissions = ListField(EnumField(Action))
 
     def clean(self):
+        if self.scope == Scope.COMMUNITY:
+            raise ValidationError("Community resources use producer scopes only")
         if (self.scope == Scope.PLATFORM) != (self.target is None):
             raise ValidationError("Only platform grants have no target")
         if not self.roles and not self.permissions:
             raise ValidationError("A grant needs at least one role or permission")
-        if self.scope == Scope.DATASET and Action.CREATE in self.permissions:
-            raise ValidationError("A dataset cannot be created inside another dataset")
+        if not isinstance(self.scope, Scope) or any(
+            not isinstance(action, Action) or not self.scope.accepts(action)
+            for action in self.permissions
+        ):
+            raise ValidationError("Invalid permission for this scope")
 
     @property
     def actions(self):
         return frozenset(self.permissions).union(*(ROLES[role] for role in self.roles))
 
     @property
-    def is_dataset_assignment(self):
-        return self.scope == Scope.DATASET and Role.EDITOR in self.roles
+    def is_assignment(self):
+        return self.scope in ASSIGNABLE and Role.EDITOR in self.roles
+
+    @classmethod
+    def editor(cls, subject):
+        return cls(scope=Scope.of(subject), target=subject.id, roles=[Role.EDITOR])
 
 
 @dataclass(frozen=True)
 class Entitlement:
-    """The issuing organization remains a constraint even on individual datasets."""
+    """Only ownership and membership include the producer's full draft history."""
 
     actions: frozenset[Action]
     organization: ObjectId | None = None
-    dataset: ObjectId | None = None
+    subject: tuple[Scope, ObjectId] | None = None
     owner: ObjectId | None = None
+    producer: bool = False
 
-    def covers(self, organization, dataset=None, owner=None):
+    def covers(self, organization, subject=None, owner=None):
         return (
             (self.organization is None or self.organization == organization)
-            and (self.dataset is None or self.dataset == dataset)
+            and (self.subject is None or self.subject == subject)
             and (self.owner is None or self.owner == owner)
         )
 
@@ -106,19 +279,19 @@ def resolve(grants, organization=None):
         if organization is not None and (
             grant.scope == Scope.PLATFORM
             or (grant.scope == Scope.ORGANIZATION and grant.target != organization)
-            or grant.actions & RESERVED
+            or not grant.actions <= ORGANIZATION_ACTIONS
         ):
             raise ValidationError("Grant outside the issuing organization")
         actions = grant.actions
-        if grant.scope == Scope.DATASET:
-            actions = actions - {Action.CREATE}
+        if grant.scope.targeted:
+            actions = frozenset(a for a in actions if grant.scope.accepts(a))
         if organization is None:
             actions = actions - {Action.SPEAK}
         rights.add(
             Entitlement(
                 actions,
                 organization=grant.target if grant.scope == Scope.ORGANIZATION else organization,
-                dataset=grant.target if grant.scope == Scope.DATASET else None,
+                subject=(grant.scope, grant.target) if grant.scope.targeted else None,
             )
         )
     return rights
@@ -136,11 +309,11 @@ def intersect(requested, available):
                 and limit.organization != right.organization
             ):
                 continue
-            if limit.dataset and right.dataset and limit.dataset != right.dataset:
+            if limit.subject and right.subject and limit.subject != right.subject:
                 continue
             yield Entitlement(
                 actions,
                 limit.organization or right.organization,
-                limit.dataset or right.dataset,
+                limit.subject or right.subject,
                 right.owner,
             )

@@ -16,6 +16,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
+from udata.auth.access import content_permissions
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_colored_sections
 from udata.core.linkable import Linkable
@@ -33,7 +34,6 @@ from udata.uris import cdata_url
 
 from .api_fields import post_ancestor_fields, post_permissions_fields
 from .constants import BODY_TYPES, IMAGE_SIZES, POST_KINDS
-from .permissions import PostEditPermission, PostReadPermission
 
 __all__ = ("Post",)
 
@@ -250,8 +250,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         description="What the current user may do with the post",
     )
     def permissions(self):
-        edit = PostEditPermission(self)
-        return {"read": PostReadPermission(self), "edit": edit, "delete": edit}
+        return content_permissions(self)
 
     def fields_to_check_for_spam(self):
         fields = {"name": self.name, "headline": self.headline}
@@ -259,7 +258,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         return fields
 
     def spam_is_whitelisted(self) -> bool:
-        # Site posts are written by sysadmins.
+        # Site publishing requires an explicit platform privilege.
         return self.is_site or bool(self.organization and self.organization.certified)
 
     @property

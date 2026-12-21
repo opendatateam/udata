@@ -7,9 +7,9 @@ from mongoengine.fields import EmbeddedDocumentListField
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
-from udata.auth.grants import Action, Entitlement, Grant, intersect, resolve
+from udata.auth.access import Access
+from udata.auth.grants import KEY_ACTIONS, Grant, intersect, resolve
 from udata.core.api_token.hashing import hash_token
-from udata.core.user.permissions import UserEditPermission
 from udata.models import db
 
 TOKEN_BYTE_LENGTH = 48
@@ -53,7 +53,7 @@ class ApiToken(db.Document):
         db.StringField(max_length=255),
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
-        visible_if=lambda token: bool(token.user and UserEditPermission(token.user).can()),
+        visible_if=lambda token: bool(token.user and Access(token.user).can()),
         show_as_ref=True,
         description="User-given label for this token, only visible to its owner and sysadmins",
     )
@@ -124,11 +124,8 @@ class ApiToken(db.Document):
         if self.restricted:
             if self.scopes or any(grant.roles for grant in self.grants):
                 raise ValidationError("Restricted tokens accept explicit permissions only")
-            if any(
-                Action.SPEAK in grant.permissions or Action.CLOSE in grant.permissions
-                for grant in self.grants
-            ):
-                raise ValidationError("Discussion endpoints require a user session")
+            if any(not KEY_ACTIONS.issuperset(grant.permissions) for grant in self.grants):
+                raise ValidationError("Unsupported API key permission")
             resolve(self.grants, self.organization.id if self.organization else None)
         elif self.owner_type != "user" or self.grants:
             raise ValidationError("Only legacy personal keys can use scopes")
@@ -195,8 +192,7 @@ class ApiToken(db.Document):
         self.clean()
         requested = resolve(self.grants, self.organization.id if self.organization else None)
         if self.user and not self.user.sysadmin:
-            available = {r for r in organization_needs(self.user) if isinstance(r, Entitlement)}
-            return set(intersect(requested, available))
+            return set(intersect(requested, organization_needs(self.user)))
         return requested
 
     def revoke(self):

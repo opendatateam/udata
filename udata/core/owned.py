@@ -1,11 +1,14 @@
 import logging
 
 from blinker import signal
+from flask import abort, g
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
 
-from udata.api_fields import field
+from udata.api_fields import field, patch
 from udata.auth import admin_permission, current_user_or_none
+from udata.auth.access import Access, check_content_changes, visible_query_for
+from udata.auth.grants import CREATE, Action, Scope
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -26,20 +29,7 @@ class OwnedQuerySet(UDataQuerySet):
     def visible_by_current_user(self, visible_query: Q):
         """Return EVERYTHING visible to the user of the request. What a sysadmin sees depends
         on the credential they came with, not on the user alone."""
-        user = current_user_or_none()
-        if user is None:
-            return self(visible_query)
-
-        if admin_permission.can():
-            return self()
-
-        owners = list(user.organizations) + [user.id]
-        # We create a new queryset because we want a pristine self._query_obj.
-        owned_qs: OwnedQuerySet = self.__class__(self._document, self._collection_obj).owned_by(
-            *owners
-        )
-
-        return self(visible_query | owned_qs._query_obj)
+        return self(visible_query_for(self._document, visible_query))
 
 
 def ownership_filter(owner: Organization | User) -> dict:
@@ -60,12 +50,15 @@ def ownership_filter(owner: Organization | User) -> dict:
 def check_owner_is_current_user(owner, **_kwargs):
     if not owner or admin_permission:
         return
-    user = current_user_or_none()
+    key = getattr(g, "scoped_key", None)
+    user = key.user if key else current_user_or_none()
     if user is None or user.id != owner.id:
         raise FieldValidationError(_("You can only set yourself as owner"), field="owner")
 
 
-def check_organization_is_valid_for_current_user(organization, **_kwargs):
+def check_organization_is_valid_for_current_user(
+    organization, obj=None, is_creation=False, **_kwargs
+):
     from udata.models import Organization
 
     # An explicit null clears the producer, like `check_owner_is_current_user` above:
@@ -77,10 +70,39 @@ def check_organization_is_valid_for_current_user(organization, **_kwargs):
     if org is None:
         raise FieldValidationError(_("Unknown organization"), field="organization")
 
+    if is_creation and obj is not None and isinstance(obj, Owned):
+        create = f"{Scope.for_model(type(obj))}:create"
+        if create in CREATE and Access(org, Action(create)).can():
+            return
     if not org.permissions["private"].can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )
+
+
+def new_content(obj, data):
+    patch(obj, data)
+    if not obj.owner and not obj.organization:
+        key = getattr(g, "scoped_key", None)
+        if key and key.organization:
+            obj.organization = key.organization
+        else:
+            obj.owner = key.user if key else current_user_or_none()
+    if not obj.owner and not obj.organization:
+        abort(403)
+    Access(obj, Action(f"{Scope.of(obj)}:create")).test()
+    return obj
+
+
+def patch_content(obj, data):
+    """A full client payload may echo unchanged lifecycle fields."""
+    scope = Scope.of(obj)
+    verbs = ("update", "change_visibility", "archive", "restore")
+    if not any(Access(obj, f"{scope}:{verb}").can() for verb in verbs):
+        abort(403)
+    patch(obj, data)
+    changes = {name.split(".")[0] for name in obj._get_changed_fields()}
+    check_content_changes(obj, changes)
 
 
 class Owned:

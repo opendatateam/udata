@@ -7,6 +7,7 @@ from flask_restx import marshal
 
 from udata import search
 from udata.api import API, add_pagination_arguments, apiv2, fields, geojson
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.access_type.models import AccessAudience
 from udata.core.badges.models import Badge
@@ -19,7 +20,6 @@ from udata.core.user.models import User
 from udata.geopf.models import GeopfResourceMetadata
 from udata.mongo.queryset import paginate_embedded_list
 
-from .access import DatasetPermission
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
 from .api_fields import (
     catalog_schema_fields,
@@ -381,8 +381,8 @@ def check_extras_are_writable(dataset, extras_field, keys) -> None:
     service = Action.RESOURCE_EXTRAS if resource else Action.DATASET_EXTRAS
     reserved = [key for key in keys if extras_field.is_reserved(key)]
     if not keys or len(reserved) != len(keys):
-        DatasetPermission(dataset, regular).test()
-    if reserved and not DatasetPermission(dataset, service).can():
+        Access(dataset, regular).test()
+    if reserved and not Access(dataset, service).can():
         apiv2.abort(400, f"Extras keys reserved to platform services: {', '.join(reserved)}")
 
 
@@ -401,7 +401,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(404)
         return dataset.extras
 
-    @apiv2.require_dataset(Action.UPDATE, Action.DATASET_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE, Action.DATASET_EXTRAS)
     @apiv2.doc("update_dataset_extras")
     def put(self, dataset):
         """Update a given dataset extras"""
@@ -427,7 +427,7 @@ class DatasetExtrasAPI(API):
         dataset.save(signal_kwargs={"ignores": ["post_save"]})
         return dataset.extras
 
-    @apiv2.require_dataset(Action.UPDATE, Action.DATASET_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE, Action.DATASET_EXTRAS)
     @apiv2.doc("delete_dataset_extras")
     def delete(self, dataset):
         """Delete a given dataset extras key on a given dataset"""
@@ -593,7 +593,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         return resource.extras
 
-    @apiv2.require_dataset(Action.UPDATE_RESOURCE, Action.RESOURCE_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE_RESOURCE, Action.RESOURCE_EXTRAS)
     @apiv2.doc("update_resource_extras")
     def put(self, dataset, rid):
         """Update a given resource extras on a given dataset"""
@@ -613,7 +613,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         dataset.update_resource_extras(resource)
         return resource.extras
 
-    @apiv2.require_dataset(Action.UPDATE_RESOURCE, Action.RESOURCE_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE_RESOURCE, Action.RESOURCE_EXTRAS)
     @apiv2.doc("delete_resource_extras")
     def delete(self, dataset, rid):
         """Delete a given resource extras key on a given dataset"""

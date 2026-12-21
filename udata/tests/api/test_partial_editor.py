@@ -3,11 +3,7 @@ from flask import url_for
 import udata.models  # noqa: F401
 from udata.auth import login_user
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import (  # noqa: F401
-    Assignment,
-    assignments_for,
-    clean_assignments_on_owner_change,
-)
+from udata.core.organization.assignment import assign, assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
 from udata.core.user.factories import UserFactory
@@ -274,9 +270,7 @@ class PartialEditorDatasetAPITest(APITestCase):
             response = self.put(url, payload)
             self.assert400(response)
 
-        self.assertEqual(
-            Assignment.objects(user=self.partial_editor_user, organization=self.org).count(), 0
-        )
+        assert not self.org.reload().member(self.partial_editor_user).grants
 
     def test_assignment_with_invalid_id_is_rejected(self):
         """An id that isn't a valid ObjectId returns 400, not 500."""
@@ -491,11 +485,7 @@ class AssignmentIntegrityTest(APITestCase):
             ]
         )
         self.dataset = DatasetFactory(organization=self.org)
-        Assignment(
-            user=self.partial_editor,
-            organization=self.org,
-            subject=self.dataset,
-        ).save()
+        assign(self.partial_editor, self.org, self.dataset)
 
     def test_transfer_to_other_org_cleans_assignments(self):
         """When a dataset is transferred to another org, assignments are removed."""
@@ -506,7 +496,7 @@ class AssignmentIntegrityTest(APITestCase):
         login_user(other_admin)
         accept_transfer(transfer)
 
-        self.assertEqual(Assignment.objects(subject=self.dataset).count(), 0)
+        assert not self.org.reload().member(self.partial_editor).grants
 
     def test_transfer_to_user_cleans_assignments(self):
         """When a dataset is transferred to a user, assignments are removed."""
@@ -516,13 +506,11 @@ class AssignmentIntegrityTest(APITestCase):
         login_user(recipient)
         accept_transfer(transfer)
 
-        self.assertEqual(Assignment.objects(subject=self.dataset).count(), 0)
+        assert not self.org.reload().member(self.partial_editor).grants
 
     def test_role_change_from_partial_editor_cleans_assignments(self):
         """When a partial_editor is promoted to editor, their assignments are removed."""
-        self.assertEqual(
-            Assignment.objects(user=self.partial_editor, organization=self.org).count(), 1
-        )
+        assert len(self.org.reload().member(self.partial_editor).grants) == 1
 
         self.login(self.admin_user)
         response = self.put(
@@ -531,9 +519,7 @@ class AssignmentIntegrityTest(APITestCase):
         )
         self.assert200(response)
 
-        self.assertEqual(
-            Assignment.objects(user=self.partial_editor, organization=self.org).count(), 0
-        )
+        assert not self.org.reload().member(self.partial_editor).grants
 
     def test_role_change_to_partial_editor_keeps_no_assignments(self):
         """When an editor becomes partial_editor, they start with no assignments."""
@@ -548,4 +534,4 @@ class AssignmentIntegrityTest(APITestCase):
         )
         self.assert200(response)
 
-        self.assertEqual(Assignment.objects(user=editor, organization=self.org).count(), 0)
+        assert not self.org.reload().member(editor).grants

@@ -1,0 +1,148 @@
+"""Evaluate the same grants for request identities and notification recipients."""
+
+from flask import g
+from flask_principal import Permission, RoleNeed
+from mongoengine import Q
+
+from udata.auth.grants import CREATE, Action, Entitlement, Scope
+
+
+def rights(identity):
+    return (right for right in identity.provides if isinstance(right, Entitlement))
+
+
+def authorizes(identity, action, organization=None, subject=None, owner=None):
+    if RoleNeed("admin") in identity.provides:
+        return True
+    return any(
+        action in r.actions and r.covers(organization, subject, owner) for r in rights(identity)
+    )
+
+
+def readable(right, scope, deleted):
+    if right.producer:
+        return True
+    if scope is None:
+        return False
+    if right.subject and right.subject[0] != scope:
+        return False
+    if deleted:
+        return f"{scope}:restore" in right.actions
+    return any(
+        scope.accepts(a)
+        for a in right.actions - CREATE - {Action.SPEAK, Action.TRANSFER, Action.CLOSE}
+    )
+
+
+class Access(Permission):
+    """The target can be a producer itself or one of its objects."""
+
+    def __init__(self, obj, action=None, *, organization=None, alternative=None):
+        super().__init__()
+        self.obj = obj
+        self.action = action
+        self.organization = organization
+        self.alternative = alternative
+
+    def allows(self, identity):
+        if RoleNeed("admin") in identity.provides:
+            return True
+        if self.alternative is not None and self.alternative.allows(identity):
+            return True
+        obj = self.obj
+        if obj is Scope.PLATFORM:
+            return authorizes(identity, self.action)
+        if obj is None:
+            return False
+        kind = type(obj).__name__
+        if kind == "User":
+            if self.action is None:
+                return any(r.producer and r.owner == obj.id for r in rights(identity))
+            return authorizes(identity, self.action, owner=obj.id)
+        if kind == "Organization":
+            if self.action is None:
+                return any(r.producer and r.organization == obj.id for r in rights(identity))
+            return authorizes(identity, self.action, obj.id)
+        org = obj.organization
+        scope = Scope.for_model(type(obj))
+        subject = (scope, obj.id)
+        if self.organization is not None:
+            # Speaking for a different organization requires a mandate across all subjects.
+            if org != self.organization:
+                subject = None
+            return authorizes(identity, self.action, self.organization.id, subject)
+        organization = org.id if org else None
+        owner = obj.owner.id if not org and obj.owner else None
+        if scope == Scope.POST:
+            if self.action is None and obj.is_visible:
+                return True
+            if not obj.is_organization_page:
+                action = {
+                    None: Action.UPDATE_ARTICLE,
+                    Action.CREATE_POST: Action.CREATE_ARTICLE,
+                    Action.UPDATE_POST: Action.UPDATE_ARTICLE,
+                    Action.DELETE_POST: Action.DELETE_ARTICLE,
+                }.get(self.action)
+                return action is not None and authorizes(identity, action)
+            if not obj.has_active_organization:
+                return False
+        if self.action:
+            actions = self.action if isinstance(self.action, tuple) else (self.action,)
+            return all(authorizes(identity, a, organization, subject, owner) for a in actions)
+        deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
+        if scope != Scope.POST and not getattr(obj, "private", False) and not deleted:
+            return True
+        return any(
+            r.covers(organization, subject, owner) and readable(r, scope, deleted)
+            for r in rights(identity)
+        )
+
+
+def content_permissions(obj):
+    scope = Scope.of(obj)
+    return {
+        "read": Access(obj),
+        "edit": Access(obj, Action(f"{scope}:update")),
+        "delete": Access(obj, Action(f"{scope}:delete")),
+    }
+
+
+def check_content_changes(obj, changes):
+    """Authorize each operation in a mixed update, ignoring unchanged fields."""
+    scope = Scope.of(obj)
+    verbs = set()
+    for name in changes:
+        if name == "private":
+            verbs.add("change_visibility")
+        elif name in {"archived", "archived_at"}:
+            verbs.add("archive")
+        elif name in {"deleted", "deleted_at"}:
+            verbs.add("delete" if getattr(obj, name) else "restore")
+        else:
+            verbs.add("update")
+    for verb in verbs:
+        Access(obj, Action(f"{scope}:{verb}")).test()
+
+
+def visible_query_for(model, public):
+    identity = g.identity
+    if RoleNeed("admin") in identity.provides:
+        return Q()
+    scope = Scope.for_model(model)
+    deleted = next((name for name in ("deleted", "deleted_at") if name in model._fields), None)
+    for right in rights(identity):
+        if not readable(right, scope, False):
+            continue
+        filters = Q()
+        if right.organization:
+            filters &= Q(organization=right.organization)
+        if right.owner:
+            filters &= Q(owner=right.owner, organization=None)
+        if right.subject:
+            filters &= Q(id=right.subject[1])
+        if deleted and not readable(right, scope, True):
+            filters &= Q(**{deleted: None})
+        if not filters:
+            return Q()
+        public |= filters
+    return public

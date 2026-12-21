@@ -1,5 +1,6 @@
 from flask import g
 
+from udata.auth.access import authorizes
 from udata.auth.grants import Action
 from udata.core.access_type.constants import (
     AccessAudienceCondition,
@@ -13,7 +14,6 @@ from udata.forms import ModelForm, fields, validators
 from udata.i18n import lazy_gettext as _
 from udata.mongo.errors import FieldValidationError
 
-from .access import authorizes
 from .constants import (
     CHECKSUM_TYPES,
     DESCRIPTION_SHORT_SIZE_LIMIT,

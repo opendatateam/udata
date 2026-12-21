@@ -5,8 +5,8 @@ from flask import request
 from udata.api import API, api, fields
 from udata.api_fields import patch
 from udata.auth import current_user
+from udata.auth.access import Access
 from udata.features.notifications.constants import is_event_name
-from udata.features.notifications.permissions import EditNotificationPermission
 
 from .models import Notification
 from .resolution import resolved_for, set_follow
@@ -205,7 +205,7 @@ class NotificationsReadAPI(API):
     @api.marshal_with(Notification.__read_fields__)
     def post(self, notification: Notification):
         """Read a notification."""
-        EditNotificationPermission(notification).test()
+        Access(notification.user).test()
 
         notification.handled_at = datetime.now()
         notification.save()

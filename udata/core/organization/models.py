@@ -25,7 +25,8 @@ from werkzeug.utils import cached_property
 from udata.api import api
 from udata.api import fields as api_fields
 from udata.api_fields import field, generate_fields, required_if
-from udata.auth.grants import Grant, resolve
+from udata.auth.access import Access
+from udata.auth.grants import Action, Grant, Scope, resolve
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import check_is_email
@@ -118,6 +119,15 @@ class Member(EmbeddedDocument):
     )
     role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE))
     since = field(DateTimeField(default=lambda: datetime.now(UTC), required=True), readonly=True)
+
+    def set_assignments(self, subjects):
+        existing = {
+            (grant.scope, grant.target): grant for grant in self.grants if grant.is_assignment
+        }
+        desired = {(Scope.of(subject), subject.id): subject for subject in subjects}
+        self.grants = [grant for grant in self.grants if not grant.is_assignment] + [
+            existing.get(key) or Grant.editor(subject) for key, subject in desired.items()
+        ]
 
     @property
     @field(readonly=True)
@@ -380,14 +390,12 @@ class Organization(
     @property
     @field(nested_fields=org_permissions_fields, show_as_ref=True)
     def permissions(self):
-        from .permissions import EditOrganizationPermission, OrganizationPrivatePermission
-
         return {
-            "edit": EditOrganizationPermission(self),
-            "delete": EditOrganizationPermission(self),
-            "members": EditOrganizationPermission(self),
-            "harvest": EditOrganizationPermission(self),
-            "private": OrganizationPrivatePermission(self),
+            "edit": Access(self, Action.UPDATE_ORGANIZATION),
+            "delete": Access(self, Action.DELETE_ORGANIZATION),
+            "members": Access(self, Action.MEMBERS),
+            "harvest": Access(self, Action.CREATE_SOURCE),
+            "private": Access(self),
         }
 
     __metrics_keys__ = [
@@ -426,12 +434,10 @@ class Organization(
         for member in self.members:
             if member.grants:
                 if any(
-                    grant.is_dataset_assignment and (grant.permissions or len(grant.roles) > 1)
+                    grant.is_assignment and (grant.permissions or len(grant.roles) > 1)
                     for grant in member.grants
                 ):
-                    raise ValidationError(
-                        "Keep dataset assignments separate from individual permissions"
-                    )
+                    raise ValidationError("Keep assignments separate from individual permissions")
                 resolve(member.grants, self.id)
 
     def spam_is_whitelisted(self) -> bool:
@@ -561,6 +567,12 @@ class Organization(
         membership_request.handled_by = handled_by
         membership_request.handled_on = datetime.now(UTC)
         member = Member(user=membership_request.user, role=membership_request.role)
+        if membership_request.kind == "invitation" and member.role == "partial_editor":
+            member.set_assignments(
+                subject
+                for subject in membership_request.assignments
+                if getattr(subject, "organization", None) == self
+            )
         self.members.append(member)
         self.count_members()
         self.save()
