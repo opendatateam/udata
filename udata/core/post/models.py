@@ -1,6 +1,7 @@
 import re
 
 from flask import url_for
+from flask_babel import LazyString
 from flask_storage.mongo import ImageField
 from mongoengine import DENY, PULL
 from mongoengine.errors import ValidationError
@@ -30,7 +31,7 @@ from udata.mongo.slug_fields import SlugField
 from udata.mongo.url_field import URLField
 from udata.uris import cdata_url
 
-from .api_fields import post_ancestor_fields
+from .api_fields import post_ancestor_fields, post_permissions_fields
 from .constants import BODY_TYPES, IMAGE_SIZES, POST_KINDS
 from .permissions import PostEditPermission, PostReadPermission
 
@@ -214,7 +215,9 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         "queryset_class": PostQuerySet,
     }
 
-    verbose_name = _("post")
+    @property
+    def verbose_name(self) -> LazyString:
+        return _("page") if self.kind == "page" else _("post")
 
     @property
     def slug_source(self):
@@ -242,6 +245,10 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         return self.published is not None and (self.is_site or self.has_active_organization)
 
     @property
+    @field(
+        nested_fields=post_permissions_fields,
+        description="What the current user may do with the post",
+    )
     def permissions(self):
         edit = PostEditPermission(self)
         return {"read": PostReadPermission(self), "edit": edit, "delete": edit}

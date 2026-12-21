@@ -24,6 +24,7 @@ from udata.tests.helpers import (
     assert400,
     assert403,
     assert404,
+    capture_mails,
     create_test_image,
 )
 
@@ -224,10 +225,16 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert201(self.post(url_for("api.posts"), page_data(org)))
         page = Post.objects.get(id__ne=colleague_page.id)
         url = url_for("api.post", post=page)
+        assert self.get(url).json["permissions"] == {"edit": True, "delete": True}
+        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == {
+            "edit": False,
+            "delete": False,
+        }
         assert200(self.put(url, {"name": "Results"}))
         assert200(self.post(url_for("api.publish_post", post=page)))
         assert403(self.put(url_for("api.post", post=colleague_page), {"name": "Changed"}))
         assert403(self.post(url_for("api.publish_post", post=colleague_page)))
+        assert403(self.delete(url_for("api.post", post=colleague_page)))
         assert204(self.delete(url))
         assert not Assignment.objects(user=partial_editor.id).count()
 
@@ -353,6 +360,30 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         )
         assert201(response)
         assert Report.objects.get().subject.pk == page.id
+
+    def test_deleting_a_reported_page_can_mail_the_organization_admins(self):
+        org_admin = UserFactory(prefered_language="fr")
+        page = PostFactory(
+            organization_page=True,
+            organization=OrganizationFactory(admins=[org_admin]),
+        )
+        self.login(AdminFactory())
+        with capture_mails() as mails:
+            assert204(self.delete(url_for("api.post", post=page, send_legal_notice=True)))
+
+        assert [mail.recipients for mail in mails] == [[org_admin.email]]
+        assert mails[0].subject == "Suppression de votre page"
+        assert "Nous avons supprimé votre page." in mails[0].body
+
+    @pytest.mark.parametrize(("kind", "label"), [("page", "page"), ("news", "article")])
+    def test_site_post_deletion_notice_uses_post_kind(self, kind, label):
+        post = PostFactory(kind=kind, owner=UserFactory(prefered_language="fr"))
+        self.login(AdminFactory())
+        with capture_mails() as mails:
+            assert204(self.delete(url_for("api.post", post=post, send_legal_notice=True)))
+
+        assert mails[0].subject == f"Suppression de votre {label}"
+        assert f"Nous avons supprimé votre {label}." in mails[0].body
 
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())
