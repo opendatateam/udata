@@ -39,18 +39,6 @@ def page_data(org, **kwargs):
     }
 
 
-def organization_page(org, **kwargs):
-    return PostFactory(
-        kind="page",
-        organization=org,
-        body_type="blocs",
-        content=None,
-        datasets=[],
-        reuses=[],
-        **kwargs,
-    )
-
-
 @pytest.mark.options(CDATA_BASE_URL="https://www.data.gouv.fr")
 class OrganizationPagesTest(PytestOnlyAPITestCase):
     def test_slug_is_local_to_the_organization_and_stable(self):
@@ -119,7 +107,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
     def test_page_without_name_is_rejected(self):
         editor = UserFactory()
         org = OrganizationFactory(editors=[editor])
-        page = organization_page(org)
+        page = PostFactory(organization_page=True, organization=org)
         self.login(editor)
         data = page_data(org)
         del data["name"]
@@ -151,7 +139,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
     def test_members_read_their_organization_drafts(self):
         editor = UserFactory()
         org = OrganizationFactory(editors=[editor])
-        page = organization_page(org, published=None)
+        page = PostFactory(organization_page=True, organization=org, published=None)
         drafts = url_for("api.posts", organization=org.id, with_drafts=True)
         self.login(editor)
         assert self.get(drafts).json["total"] == 1
@@ -174,7 +162,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         ],
     )
     def test_third_parties_cannot_write_an_organization_page(self, method, endpoint):
-        page = organization_page(OrganizationFactory(), published=None)
+        page = PostFactory(organization_page=True, published=None)
         self.login(UserFactory())
         response = getattr(self, method)(url_for(endpoint, post=page), {"name": "Changed"})
         assert403(response)
@@ -184,7 +172,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         editor = UserFactory()
         org = OrganizationFactory(editors=[editor])
         site = PostFactory(kind="page")
-        page = organization_page(org)
+        page = PostFactory(organization_page=True, organization=org)
         PostFactory(kind="page", published=None)
         self.login(editor)
         assert self.get(url_for("api.posts", with_drafts=True)).json["total"] == 1
@@ -331,15 +319,30 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         reported = [report.subject.pk for report in Report.objects(reason=REASON_AUTO_SPAM)]
         assert reported == [Post.objects.get(organization__ne=certified, is_site=False).id]
 
+    @pytest.mark.options(SPAM_WORDS=["casino"])
+    @pytest.mark.parametrize(
+        "bloc",
+        [
+            {"class": "MarkdownBloc", "content": "Best casino in town"},
+            {
+                "class": "LinksListBloc",
+                "links": [{"title": "Play", "url": "https://casino.example.org"}],
+            },
+        ],
+    )
+    def test_spam_in_nested_blocs_on_update(self, bloc):
+        self.login(AdminFactory())
+        page = PostFactory(organization_page=True, name="Élections", headline="Results")
+        accordion = {
+            "class": "AccordionListBloc",
+            "items": [{"title": "Results", "content": [bloc]}],
+        }
+        blocs = [{"class": "SectionBloc", "blocs": [accordion]}]
+        assert200(self.put(url_for("api.post", post=page), {"blocs": blocs}))
+        assert Report.objects.get(reason=REASON_AUTO_SPAM).subject.pk == page.id
+
     def test_organization_pages_can_be_reported(self):
-        page = PostFactory(
-            kind="page",
-            organization=OrganizationFactory(),
-            body_type="blocs",
-            content=None,
-            datasets=[],
-            reuses=[],
-        )
+        page = PostFactory(organization_page=True)
         response = self.post(
             url_for("api.reports"),
             {

@@ -329,14 +329,7 @@ class DiscussionsTest(APITestCase):
     def test_close_discussion_on_an_organization_page(self):
         editor = UserFactory()
         organization = OrganizationFactory(editors=[editor])
-        page = PostFactory(
-            kind="page",
-            organization=organization,
-            body_type="blocs",
-            content=None,
-            datasets=[],
-            reuses=[],
-        )
+        page = PostFactory(organization_page=True, organization=organization)
         author = UserFactory()
         discussion = DiscussionFactory(
             subject=page,
@@ -950,14 +943,7 @@ class DiscussionsTest(APITestCase):
         dataset = DatasetFactory(organization=organization)
         dataservice = DataserviceFactory(organization=organization)
         reuse = ReuseFactory(organization=organization)
-        page = PostFactory(
-            kind="page",
-            organization=organization,
-            body_type="blocs",
-            content=None,
-            datasets=[],
-            reuses=[],
-        )
+        page = PostFactory(organization_page=True, organization=organization)
         discussion_for_dataset: Discussion = DiscussionFactory(subject=dataset, user=user)
         discussion_for_dataservice: Discussion = DiscussionFactory(subject=dataservice, user=user)
         discussion_for_reuse: Discussion = DiscussionFactory(subject=reuse, user=user)

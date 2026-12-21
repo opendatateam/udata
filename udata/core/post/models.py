@@ -49,7 +49,7 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
     # Left empty at creation, the slug is derived from the name
     if slug is None and not is_update:
         return
-    if obj.organization or not obj.is_site:
+    if obj.is_organization_page:
         raise FieldValidationError(
             _("Organization page slugs are generated automatically"), field="slug"
         )
@@ -67,8 +67,21 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
 
 
 def check_organization_page_blocs(blocs, obj, field, **_kwargs):
-    if obj.organization or not obj.is_site:
+    if obj.is_organization_page:
         check_no_colored_sections(blocs, field)
+
+
+def bloc_fields_to_check_for_spam(blocs, path="blocs"):
+    for index, bloc in enumerate(blocs):
+        for name, mongo_field in bloc._fields.items():
+            value = bloc._data.get(name)
+            if not value:
+                continue
+            key = f"{path}.{index}.{name}"
+            if isinstance(mongo_field, EmbeddedDocumentListField):
+                yield from bloc_fields_to_check_for_spam(value, key)
+            elif name in ("title", "subtitle", "content", "description", "alt", "url", "image"):
+                yield key, value
 
 
 class PostQuerySet(OwnedQuerySet):
@@ -216,6 +229,11 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         return self.name
 
     @property
+    def is_organization_page(self) -> bool:
+        # Input checks run before clean() sets is_site. After a purge only the flag remains.
+        return not self.is_site or (self._created and self.organization is not None)
+
+    @property
     def has_active_organization(self):
         return self.organization is not None and not self.organization.deleted
 
@@ -228,7 +246,9 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         return {"read": PostReadPermission(self), "edit": PostEditPermission(self)}
 
     def fields_to_check_for_spam(self):
-        return {"name": self.name, "headline": self.headline}
+        fields = {"name": self.name, "headline": self.headline}
+        fields.update(bloc_fields_to_check_for_spam(self.blocs))
+        return fields
 
     def spam_is_whitelisted(self) -> bool:
         # Site posts are written by sysadmins.

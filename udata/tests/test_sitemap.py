@@ -96,23 +96,12 @@ class SitemapGeneratorTest(PytestOnlyDBTestCase):
         PostFactory(kind="page", slug="municipales", parent=elections)
         PostFactory(kind="news", slug="actualite")
         PostFactory(
-            kind="page",
+            organization_page=True,
             name="Élections",
             organization=OrganizationFactory(slug="grand-poitiers"),
-            body_type="blocs",
-            content=None,
-            datasets=[],
-            reuses=[],
         )
         deleted = OrganizationFactory()
-        PostFactory(
-            kind="page",
-            organization=deleted,
-            body_type="blocs",
-            content=None,
-            datasets=[],
-            reuses=[],
-        )
+        PostFactory(organization_page=True, organization=deleted)
         deleted.update(set__deleted=datetime.now(UTC))
 
         result, uploaded = self._generate()
