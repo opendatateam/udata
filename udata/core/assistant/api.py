@@ -203,13 +203,10 @@ def _check_daily_tokens(user) -> None:
         "You have reached the assistant's usage limit for today. Try again in %(delay)s.",
         delay=format_timedelta(timedelta(seconds=delay), threshold=1),
     )
-    try:
-        # The body repeats Retry-After: the AI SDK transport of cdata drops the response headers.
-        api.abort(429, message, retry_after=delay)
-    except TooManyRequests as error:
-        # api.abort raises a bare 429: werkzeug writes the Retry-After header from this.
-        error.retry_after = delay
-        raise
+    # The body repeats Retry-After: the AI SDK transport of cdata drops the response headers.
+    error = TooManyRequests(message, retry_after=delay)
+    error.data = {"message": str(message), "retry_after": delay}
+    raise error
 
 
 def _context_hook(context: str) -> Hooks:
