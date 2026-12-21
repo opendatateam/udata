@@ -1,6 +1,7 @@
 import pytest
 from flask import url_for
 from mongoengine import ValidationError
+from mongoengine.signals import pre_save
 
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
@@ -8,7 +9,7 @@ from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member, MembershipRequest
+from udata.core.organization.models import Member, MembershipRequest, Organization
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.topic.factories import TopicFactory
@@ -247,6 +248,33 @@ class ScopedContentTest(APITestCase):
         self.assert200(self.patch(url, {"title": "Correction"}))
         self.assert403(self.patch(url, {"private": False}))
         self.assert403(self.delete(url))
+
+    def test_sync_survives_removal_of_an_earlier_member(self):
+        admin = self.login()
+        alice, bob, chloe = UserFactory(), UserFactory(), UserFactory()
+        org = OrganizationFactory(
+            members=[
+                Member(user=alice, role="editor"),
+                Member(user=bob, role="partial_editor"),
+                Member(user=chloe, role="partial_editor"),
+                Member(user=admin, role="admin"),
+            ]
+        )
+        first, second = DatasetFactory(organization=org), DatasetFactory(organization=org)
+        org.member(chloe).set_assignments([first])
+        org.save()
+
+        def remove_alice(sender, document, **kwargs):
+            Organization.objects(id=org.id).update_one(pull__members__user=alice)
+
+        url = url_for("api.member_assignments", org=org, user=bob)
+        data = [{"class": "Dataset", "id": str(second.id)}]
+        with pre_save.connected_to(remove_alice, sender=Organization):
+            self.assertStatus(self.put(url, data), 409)
+        self.assert200(self.put(url, data))
+        org.reload()
+        assert [g.target for g in org.member(bob).grants] == [second.id]
+        assert [g.target for g in org.member(chloe).grants] == [first.id]
 
     def test_sync_preserves_individual_grants_and_assignment_identity(self):
         admin = self.login()

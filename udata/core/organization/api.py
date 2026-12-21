@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from flask import make_response, redirect, request, url_for
+from mongoengine.errors import SaveConditionError
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
@@ -536,6 +537,27 @@ class MemberInviteAPI(API):
         return invitation, 201
 
 
+def member_save_condition(org, member):
+    # MongoEngine updates embedded documents by array index. A concurrent removal
+    # can shift another member into this slot, even if the target still belongs to the org.
+    prefix = f"members.{org.members.index(member)}"
+    grants = [grant.to_mongo() for grant in member.grants]
+    return {
+        "__raw__": {
+            f"{prefix}.user": member.user.id,
+            f"{prefix}.role": member.role,
+            f"{prefix}.grants": grants or {"$in": [None, []]},
+        }
+    }
+
+
+def save_member(org, condition):
+    try:
+        org.save(save_condition=condition)
+    except SaveConditionError:
+        api.abort(409, "Membership changed. Reload the organization and try again.")
+
+
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
     @api.secure
@@ -548,11 +570,12 @@ class MemberAPI(API):
         member = org.member(user)
         if not member:
             api.abort(404)
+        condition = member_save_condition(org, member)
         old_role = member.role
         patch(member, request)
         if old_role == "partial_editor" and member.role != "partial_editor":
             member.set_assignments([])
-        org.save()
+        save_member(org, condition)
 
         return member
 
@@ -610,8 +633,9 @@ class MemberAssignmentsAPI(API):
             api.abort(400, "User must be a partial_editor member of this organization")
 
         subjects = resolve_assignment_subjects(request.json or [], org)
+        condition = member_save_condition(org, member)
         member.set_assignments(subjects)
-        org.save()
+        save_member(org, condition)
         return list(assignments_for(org, user))
 
 
