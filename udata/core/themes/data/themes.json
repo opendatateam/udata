@@ -1,0 +1,544 @@
+{
+  "schemes": {
+    "http://inspire.ec.europa.eu/theme": {
+      "uri": "http://inspire.ec.europa.eu/theme",
+      "label": {
+        "fr": "Registre de thème INSPIRE",
+        "en": "INSPIRE theme register"
+      },
+      "concepts": {
+        "http://inspire.ec.europa.eu/theme/ac": {
+          "en": "Atmospheric conditions",
+          "fr": "Conditions atmosphériques"
+        },
+        "http://inspire.ec.europa.eu/theme/ac-mf": {
+          "en": "Atmospheric Conditions and meteorological geographical features"
+        },
+        "http://inspire.ec.europa.eu/theme/ad": {
+          "fr": "Adresses",
+          "en": "Addresses"
+        },
+        "http://inspire.ec.europa.eu/theme/af": {
+          "en": "Agricultural and aquaculture facilities",
+          "fr": "Installations agricoles et aquacoles"
+        },
+        "http://inspire.ec.europa.eu/theme/am": {
+          "fr": "Zones de gestion, de restriction ou de réglementation et unités de déclaration",
+          "en": "Area management/restriction/regulation zones and reporting units"
+        },
+        "http://inspire.ec.europa.eu/theme/au": {
+          "fr": "Unités administratives",
+          "en": "Administrative units"
+        },
+        "http://inspire.ec.europa.eu/theme/br": {
+          "fr": "Régions biogéographiques",
+          "en": "Bio-geographical regions"
+        },
+        "http://inspire.ec.europa.eu/theme/bu": {
+          "en": "Buildings",
+          "fr": "Bâtiments"
+        },
+        "http://inspire.ec.europa.eu/theme/cp": {
+          "en": "Cadastral parcels",
+          "fr": "Parcelles cadastrales"
+        },
+        "http://inspire.ec.europa.eu/theme/ef": {
+          "en": "Environmental monitoring facilities",
+          "fr": "Installations de suivi environnemental"
+        },
+        "http://inspire.ec.europa.eu/theme/el": {
+          "en": "Elevation",
+          "fr": "Altitude"
+        },
+        "http://inspire.ec.europa.eu/theme/er": {
+          "fr": "Sources d'énergie",
+          "en": "Energy resources"
+        },
+        "http://inspire.ec.europa.eu/theme/ge": {
+          "fr": "Géologie",
+          "en": "Geology"
+        },
+        "http://inspire.ec.europa.eu/theme/gg": {
+          "en": "Geographical grid systems",
+          "fr": "Systèmes de maillage géographique"
+        },
+        "http://inspire.ec.europa.eu/theme/gn": {
+          "en": "Geographical names",
+          "fr": "Dénominations géographiques"
+        },
+        "http://inspire.ec.europa.eu/theme/hb": {
+          "en": "Habitats and biotopes",
+          "fr": "Habitats et biotopes"
+        },
+        "http://inspire.ec.europa.eu/theme/hh": {
+          "fr": "Santé et sécurité des personnes",
+          "en": "Human health and safety"
+        },
+        "http://inspire.ec.europa.eu/theme/hy": {
+          "en": "Hydrography",
+          "fr": "Hydrographie"
+        },
+        "http://inspire.ec.europa.eu/theme/lc": {
+          "fr": "Occupation des terres",
+          "en": "Land cover"
+        },
+        "http://inspire.ec.europa.eu/theme/lu": {
+          "en": "Land use",
+          "fr": "Usage des sols"
+        },
+        "http://inspire.ec.europa.eu/theme/mf": {
+          "fr": "Caractéristiques géographiques météorologiques",
+          "en": "Meteorological geographical features"
+        },
+        "http://inspire.ec.europa.eu/theme/mr": {
+          "en": "Mineral resources",
+          "fr": "Ressources minérales"
+        },
+        "http://inspire.ec.europa.eu/theme/nz": {
+          "en": "Natural risk zones",
+          "fr": "Zones à risque naturel"
+        },
+        "http://inspire.ec.europa.eu/theme/of": {
+          "en": "Oceanographic geographical features",
+          "fr": "Caractéristiques géographiques océanographiques"
+        },
+        "http://inspire.ec.europa.eu/theme/oi": {
+          "en": "Orthoimagery",
+          "fr": "Ortho-imagerie"
+        },
+        "http://inspire.ec.europa.eu/theme/pd": {
+          "fr": "Répartition de la population — démographie",
+          "en": "Population distribution — demography"
+        },
+        "http://inspire.ec.europa.eu/theme/pf": {
+          "en": "Production and industrial facilities",
+          "fr": "Lieux de production et sites industriels"
+        },
+        "http://inspire.ec.europa.eu/theme/ps": {
+          "fr": "Sites protégés",
+          "en": "Protected sites"
+        },
+        "http://inspire.ec.europa.eu/theme/rs": {
+          "en": "Coordinate reference systems",
+          "fr": "Référentiels de coordonnées"
+        },
+        "http://inspire.ec.europa.eu/theme/sd": {
+          "fr": "Répartition des espèces",
+          "en": "Species distribution"
+        },
+        "http://inspire.ec.europa.eu/theme/so": {
+          "en": "Soil",
+          "fr": "Sols"
+        },
+        "http://inspire.ec.europa.eu/theme/sr": {
+          "fr": "Régions maritimes",
+          "en": "Sea regions"
+        },
+        "http://inspire.ec.europa.eu/theme/su": {
+          "en": "Statistical units",
+          "fr": "Unités statistiques"
+        },
+        "http://inspire.ec.europa.eu/theme/tn": {
+          "en": "Transport networks",
+          "fr": "Réseaux de transport"
+        },
+        "http://inspire.ec.europa.eu/theme/us": {
+          "en": "Utility and governmental services",
+          "fr": "Services d'utilité publique et services publics"
+        }
+      }
+    },
+    "http://data.europa.eu/bna/asd487ae75": {
+      "uri": "http://data.europa.eu/bna/asd487ae75",
+      "label": {
+        "en": "High-value dataset categories"
+      },
+      "concepts": {
+        "http://data.europa.eu/bna/c_03ba8d92": {
+          "en": "Regular lock and bridge operating times",
+          "fr": "Horaires réguliers des écluses et des ponts"
+        },
+        "http://data.europa.eu/bna/c_04bf94a3": {
+          "fr": "Pauvreté",
+          "en": "Poverty"
+        },
+        "http://data.europa.eu/bna/c_06b1eec4": {
+          "en": "Hydrography",
+          "fr": "Hydrographie"
+        },
+        "http://data.europa.eu/bna/c_1226dc1a": {
+          "en": "Bank of waterway at mean water level",
+          "fr": "Ligne d’eau (en période de moyennes eaux)"
+        },
+        "http://data.europa.eu/bna/c_13e3cf16": {
+          "en": "NWP model data",
+          "fr": "Modèles de données PNM"
+        },
+        "http://data.europa.eu/bna/c_164e0bf5": {
+          "fr": "Météorologiques",
+          "en": "Meteorological"
+        },
+        "http://data.europa.eu/bna/c_1e787364": {
+          "en": "Reference data for water level gauges relevant to navigation",
+          "fr": "Données de référence concernant les niveaux d’eau utiles à la navigation"
+        },
+        "http://data.europa.eu/bna/c_2037ada4": {
+          "en": "Navigation rules and recommendations",
+          "fr": "Règles et recommandations de navigation"
+        },
+        "http://data.europa.eu/bna/c_20cd11bb": {
+          "en": "EU International trade in goods statistics – exports and imports breakdowns simultaneously by partner, product and flow",
+          "fr": "Statistiques sur le commerce international de biens dans l’UE: exportations et importations ventilées à la fois par partenaire, par produit et par flux"
+        },
+        "http://data.europa.eu/bna/c_23385471": {
+          "fr": "Main-d’œuvre potentielle",
+          "en": "Potential labour force"
+        },
+        "http://data.europa.eu/bna/c_25f43866": {
+          "fr": "Frais d’infrastructure des voies navigables",
+          "en": "Rates of waterway infrastructure charges"
+        },
+        "http://data.europa.eu/bna/c_298ffb73": {
+          "en": "Links to the external xml-files with operation times of restricting structures",
+          "fr": "Liens vers les fichiers XML externes contenant les horaires des structures limitatives"
+        },
+        "http://data.europa.eu/bna/c_2aed31f9": {
+          "en": "Industrial producer price index breakdowns by activity",
+          "fr": "Ventilations de l’indice des prix à la production industrielle par activité"
+        },
+        "http://data.europa.eu/bna/c_315692ad": {
+          "en": "Elevation",
+          "fr": "Altitude"
+        },
+        "http://data.europa.eu/bna/c_317b9493": {
+          "fr": "Population, fécondité et mortalité",
+          "en": "Population, Fertility, Mortality"
+        },
+        "http://data.europa.eu/bna/c_34abf8c1": {
+          "fr": "Production industrielle",
+          "en": "Industrial production"
+        },
+        "http://data.europa.eu/bna/c_36807466": {
+          "fr": "Données climatiques: observations validées",
+          "en": "Climate data: validated observations"
+        },
+        "http://data.europa.eu/bna/c_38933a65": {
+          "fr": "Déchets",
+          "en": "Waste"
+        },
+        "http://data.europa.eu/bna/c_3af3368c": {
+          "fr": "Données d’observation mesurées par les stations météorologiques",
+          "en": "Observations data measured by weather stations"
+        },
+        "http://data.europa.eu/bna/c_3e8e3bf7": {
+          "en": "Location and characteristics of ports and transhipment sites",
+          "fr": "Emplacement et caractéristiques des ports et des sites de transbordement"
+        },
+        "http://data.europa.eu/bna/c_407951ff": {
+          "fr": "Localisation des ports et des sites de transbordement",
+          "en": "Location of ports and transhipment sites"
+        },
+        "http://data.europa.eu/bna/c_424bb0b4": {
+          "en": "Current healthcare expenditure",
+          "fr": "Dépenses de santé courantes"
+        },
+        "http://data.europa.eu/bna/c_43f88346": {
+          "en": "Water",
+          "fr": "Eau"
+        },
+        "http://data.europa.eu/bna/c_4ac557e7": {
+          "en": "Government expenditure and revenue",
+          "fr": "Dépenses et recettes des administrations publiques"
+        },
+        "http://data.europa.eu/bna/c_4acb6bf3": {
+          "en": "Mortality",
+          "fr": "Mortalité"
+        },
+        "http://data.europa.eu/bna/c_4b74ea13": {
+          "fr": "Réseaux de transport",
+          "en": "Transport networks"
+        },
+        "http://data.europa.eu/bna/c_4ba9548e": {
+          "fr": "Émissions",
+          "en": "Emissions"
+        },
+        "http://data.europa.eu/bna/c_4d63300b": {
+          "fr": "Législation horizontale",
+          "en": "Horizontal legislation"
+        },
+        "http://data.europa.eu/bna/c_4dd389c5": {
+          "en": "Mineral resources",
+          "fr": "Ressources minérales"
+        },
+        "http://data.europa.eu/bna/c_56a1bf47": {
+          "fr": "Informations de base sur l’entreprise Attributs clés",
+          "en": "Basic company information: key attributes"
+        },
+        "http://data.europa.eu/bna/c_593bc53d": {
+          "fr": "Changements à court terme des aides à la navigation",
+          "en": "Short term changes of aids to navigation"
+        },
+        "http://data.europa.eu/bna/c_59627af3": {
+          "fr": "Comptes nationaux — indicateurs clés sur les ménages",
+          "en": "National accounts – key indicators on households"
+        },
+        "http://data.europa.eu/bna/c_59c93ba5": {
+          "en": "Production and industrial facilities",
+          "fr": "Lieux de production et sites industriels"
+        },
+        "http://data.europa.eu/bna/c_59e64dd4": {
+          "en": "Climate",
+          "fr": "Climat"
+        },
+        "http://data.europa.eu/bna/c_60182062": {
+          "en": "Buildings",
+          "fr": "Bâtiments"
+        },
+        "http://data.europa.eu/bna/c_63b37dd4": {
+          "en": "Air",
+          "fr": "Air"
+        },
+        "http://data.europa.eu/bna/c_63be22bd": {
+          "fr": "Zones à risque naturel",
+          "en": "Natural risk zones"
+        },
+        "http://data.europa.eu/bna/c_642643e6": {
+          "en": "Agricultural parcels",
+          "fr": "Parcelles agricoles"
+        },
+        "http://data.europa.eu/bna/c_664c9e5a": {
+          "en": "Boundaries of the fairway/navigation channel",
+          "fr": "Limites du chenal navigable"
+        },
+        "http://data.europa.eu/bna/c_66b946cb": {
+          "en": "Short term changes of lock and bridge operating times",
+          "fr": "Changements à court terme des horaires des écluses et des ponts"
+        },
+        "http://data.europa.eu/bna/c_6a3f6896": {
+          "fr": "Parcelles cadastrales",
+          "en": "Cadastral parcels"
+        },
+        "http://data.europa.eu/bna/c_6a7250c1": {
+          "en": "Fertility",
+          "fr": "Fécondité"
+        },
+        "http://data.europa.eu/bna/c_6c2bb82d": {
+          "en": "Geographical names",
+          "fr": "Dénominations géographiques"
+        },
+        "http://data.europa.eu/bna/c_793164b6": {
+          "en": "Species distribution",
+          "fr": "Répartition des espèces"
+        },
+        "http://data.europa.eu/bna/c_7b8fbb64": {
+          "en": "Environmental monitoring facilities",
+          "fr": "Installations de suivi environnemental"
+        },
+        "http://data.europa.eu/bna/c_7e19ef26": {
+          "en": "Other physical limitations on waterways",
+          "fr": "Autres limitations physiques des voies navigables"
+        },
+        "http://data.europa.eu/bna/c_83aa10a6": {
+          "fr": "Sites protégés",
+          "en": "Protected sites"
+        },
+        "http://data.europa.eu/bna/c_87a129d9": {
+          "fr": "Sols",
+          "en": "Soil"
+        },
+        "http://data.europa.eu/bna/c_883d0205": {
+          "fr": "Contours des écluses et des barrages",
+          "en": "Contours of locks and dams"
+        },
+        "http://data.europa.eu/bna/c_8f0fac04": {
+          "fr": "Documents et comptes de l’entreprise",
+          "en": "Company documents and accounts"
+        },
+        "http://data.europa.eu/bna/c_91185a85": {
+          "en": "Orthoimagery",
+          "fr": "Ortho-imagerie"
+        },
+        "http://data.europa.eu/bna/c_92874eb2": {
+          "fr": "Comptes et statistiques de l’environnement",
+          "en": "Environmental accounts and statistics"
+        },
+        "http://data.europa.eu/bna/c_9427236f": {
+          "fr": "Unités administratives",
+          "en": "Administrative units"
+        },
+        "http://data.europa.eu/bna/c_95da87c7": {
+          "en": "National accounts – key indicators on corporations",
+          "fr": "Comptes nationaux — indicateurs clés sur les sociétés"
+        },
+        "http://data.europa.eu/bna/c_99bc517f": {
+          "fr": "Éléments isolés immergés et submergés du chenal navigable présentant un danger",
+          "en": "Isolated dangers in the fairway/navigation channel under and above water"
+        },
+        "http://data.europa.eu/bna/c_9cbe4435": {
+          "en": "List of navigation aids and traffic signs",
+          "fr": "Liste des aides à la navigation et signaux de trafic"
+        },
+        "http://data.europa.eu/bna/c_a2c6dcd8": {
+          "en": "Employment",
+          "fr": "Emploi"
+        },
+        "http://data.europa.eu/bna/c_a3767648": {
+          "en": "Tourism flows in Europe",
+          "fr": "Flux touristique en Europe"
+        },
+        "http://data.europa.eu/bna/c_a49ec591": {
+          "en": "Volume of sales by activity",
+          "fr": "Volume des ventes par activité"
+        },
+        "http://data.europa.eu/bna/c_a8b937c4": {
+          "fr": "Inégalité",
+          "en": "Inequality"
+        },
+        "http://data.europa.eu/bna/c_a9135398": {
+          "en": "Companies and company ownership",
+          "fr": "Entreprises et propriété d'entreprises"
+        },
+        "http://data.europa.eu/bna/c_ac64a52d": {
+          "en": "Geospatial",
+          "fr": "Géospatiales"
+        },
+        "http://data.europa.eu/bna/c_ad9ae929": {
+          "fr": "Usage des sols",
+          "en": "Land use"
+        },
+        "http://data.europa.eu/bna/c_af646f5b": {
+          "fr": "Zones de gestion, de restriction ou de réglementation et unités de déclaration",
+          "en": "Area management / restriction / regulation zones & reporting units"
+        },
+        "http://data.europa.eu/bna/c_b121e2f6": {
+          "fr": "Obstructions temporaires dans le chenal",
+          "en": "Temporary obstructions in the fairway"
+        },
+        "http://data.europa.eu/bna/c_b151a0ba": {
+          "en": "Inland waterways datasets",
+          "fr": "Voies navigables intérieures"
+        },
+        "http://data.europa.eu/bna/c_b21e1296": {
+          "fr": "Occupation des terres",
+          "en": "Land cover"
+        },
+        "http://data.europa.eu/bna/c_b24028d7": {
+          "en": "Official aids-to-navigation (e.g. buoys, beacons, lights, notice marks)",
+          "fr": "Dispositifs officiels d’assistance à la navigation (par ex. bouées, balises, signaux lumineux et panneaux de signalisation)"
+        },
+        "http://data.europa.eu/bna/c_b40e6d46": {
+          "en": "Oceanographic geographical features",
+          "fr": "Caractéristiques géographiques océanographiques"
+        },
+        "http://data.europa.eu/bna/c_b72b721f": {
+          "en": "National accounts – GDP main aggregates",
+          "fr": "Comptes nationaux — principaux agrégats du PIB"
+        },
+        "http://data.europa.eu/bna/c_b79e35eb": {
+          "en": "Mobility",
+          "fr": "Mobilité"
+        },
+        "http://data.europa.eu/bna/c_b7de66cd": {
+          "fr": "Sources d’énergie",
+          "en": "Energy resources"
+        },
+        "http://data.europa.eu/bna/c_b7f6a4f3": {
+          "fr": "Protection de la nature et biodiversité",
+          "en": "Nature preservation and biodiversity"
+        },
+        "http://data.europa.eu/bna/c_bc8941d9": {
+          "fr": "Construction de rivage",
+          "en": "Shoreline construction"
+        },
+        "http://data.europa.eu/bna/c_be47b010": {
+          "en": "Weather alerts",
+          "fr": "Alertes météorologiques"
+        },
+        "http://data.europa.eu/bna/c_c0022235": {
+          "fr": "Indices des prix à la consommation harmonisés",
+          "en": "Harmonised Indices of consumer prices"
+        },
+        "http://data.europa.eu/bna/c_c19af83a": {
+          "fr": "Axe fluvial avec indication kilométrique",
+          "en": "Waterway axis with kilometres indication"
+        },
+        "http://data.europa.eu/bna/c_c3919aec": {
+          "fr": "Habitats et biotopes",
+          "en": "Habitats and biotopes"
+        },
+        "http://data.europa.eu/bna/c_c3de25e4": {
+          "en": "Addresses",
+          "fr": "Adresses"
+        },
+        "http://data.europa.eu/bna/c_c873f344": {
+          "fr": "Régions biogéographiques",
+          "en": "Bio-geographical regions"
+        },
+        "http://data.europa.eu/bna/c_d13a4420": {
+          "fr": "Données radar",
+          "en": "Radar data"
+        },
+        "http://data.europa.eu/bna/c_dd313021": {
+          "en": "Earth observation and environment",
+          "fr": "Observation de la terre et environnement"
+        },
+        "http://data.europa.eu/bna/c_dd8f4797": {
+          "fr": "Dette publique brute consolidée",
+          "en": "Consolidated government gross debt"
+        },
+        "http://data.europa.eu/bna/c_e1da4e07": {
+          "en": "Statistics",
+          "fr": "Statistiques"
+        },
+        "http://data.europa.eu/bna/c_e3f55603": {
+          "en": "Geology",
+          "fr": "Géologie"
+        },
+        "http://data.europa.eu/bna/c_e4358335": {
+          "fr": "Bruit",
+          "en": "Noise"
+        },
+        "http://data.europa.eu/bna/c_e50004c6": {
+          "fr": "État des rivières, des canaux, des écluses et des ponts",
+          "en": "State of the rivers, canals, locks and bridges"
+        },
+        "http://data.europa.eu/bna/c_e5f69a04": {
+          "fr": "Niveaux des eaux actuels et futurs aux points clés",
+          "en": "Present and future water levels at gauges"
+        },
+        "http://data.europa.eu/bna/c_f2b50efd": {
+          "en": "Population",
+          "fr": "Population"
+        },
+        "http://data.europa.eu/bna/c_f399050e": {
+          "fr": "Régions maritimes",
+          "en": "Sea regions"
+        },
+        "http://data.europa.eu/bna/c_f6886b00": {
+          "fr": "Restrictions causées par inondations et glace",
+          "en": "Restrictions caused by flood and ice"
+        },
+        "http://data.europa.eu/bna/c_f76b01e6": {
+          "fr": "Caractéristiques du chenal",
+          "en": "Fairway characteristics"
+        },
+        "http://data.europa.eu/bna/c_fa2a1c3a": {
+          "fr": "Obstructions durables dans le chenal et fiabilité",
+          "en": "Long-time obstructions in the fairway and reliability"
+        },
+        "http://data.europa.eu/bna/c_fbd2fc3f": {
+          "fr": "Parcelles de référence",
+          "en": "Reference parcels"
+        },
+        "http://data.europa.eu/bna/c_fd4e881c": {
+          "fr": "Chômage",
+          "en": "Unemployment"
+        },
+        "http://data.europa.eu/bna/c_fef208ab": {
+          "fr": "Bathymétrie dans le chenal de navigation",
+          "en": "Water depths contours in the navigation channel"
+        }
+      }
+    }
+  }
+}

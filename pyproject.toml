@@ -242,7 +242,7 @@ ignore = [
 packages = ["udata", "udata_search_service"]
 
 [tool.setuptools.package-data]
-udata = ["templates/*", "translations/*", "fixtures/*"]
+udata = ["templates/*", "translations/*", "fixtures/*", "core/themes/data/*"]
 
 [tool.wheel]
 universal = true

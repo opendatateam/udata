@@ -121,7 +121,7 @@
         </dct:spatial>
         <dcterms:identifier>2</dcterms:identifier>
         <dct:conformsTo rdf:nodeID="Ne0189e93917c4f67a412fc44883322e7"/>
-        <dcat:theme rdf:resource="http://bnode.namespace.voc/theme/hy"/>
+        <dcat:theme rdf:resource="http://example.org/voc/theme/hy"/>
       </dcat:Dataset>
     </dcat:dataset>
     <dcat:service>
@@ -197,7 +197,7 @@
     <dct:type rdf:resource="http://inspire.ec.europa.eu/glossary/SpatialReferenceSystem"/>
     <dct:title xml:lang="fr">RGF93 / Lambert-93 (EPSG:2154)</dct:title>
   </rdf:Description>
-  <skos:Concept rdf:about="http://bnode.namespace.voc/theme/hy">
+  <skos:Concept rdf:about="http://example.org/voc/theme/hy">
     <skos:inScheme rdf:resource="http://inspire.ec.europa.eu/theme"/>
     <skos:prefLabel>Hydrographie</skos:prefLabel>
   </skos:Concept>

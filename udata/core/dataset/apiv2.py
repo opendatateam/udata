@@ -18,6 +18,7 @@ from udata.core.spatial.models import GeoZone, SpatialCoverage
 from udata.core.user.models import User
 from udata.geopf.models import GeopfResourceMetadata
 from udata.mongo.queryset import paginate_embedded_list
+from udata.mongo.theme_list_field import Theme, ThemeScheme
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
 from .api_fields import (
@@ -57,6 +58,7 @@ DEFAULT_MASK_APIV2 = ",".join(
         "deleted",
         "private",
         "tags",
+        "themes",
         "badges",
         "resources",
         "community_resources",
@@ -132,6 +134,16 @@ dataset_fields = apiv2.model(
             description="Is the dataset private to the owner or the organization"
         ),
         "tags": fields.List(fields.String),
+        "themes": fields.List(
+            fields.Nested(
+                Theme.__read_fields__,
+                description=(
+                    "Structural themes. Each theme requires a `uri` (an absolute URI); "
+                    "known concepts (INSPIRE/HVD) are enriched with their label and scheme."
+                ),
+            ),
+            description="The dataset themes",
+        ),
         "badges": fields.List(
             fields.Nested(Badge.__read_fields__), description="The dataset badges", readonly=True
         ),
@@ -290,6 +302,8 @@ specific_resource_fields = apiv2.model(
 )
 
 apiv2.inherit("Badge (read)", Badge.__read_fields__)
+apiv2.inherit("Theme (read)", Theme.__read_fields__)
+apiv2.inherit("ThemeScheme (read)", ThemeScheme.__read_fields__)
 apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
 apiv2.inherit("UserReference", User.__ref_fields__)
 apiv2.inherit("MemberUserWithEmail", Member.__read_fields__)

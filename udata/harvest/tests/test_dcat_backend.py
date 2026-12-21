@@ -16,6 +16,7 @@ from udata.core.dataset.constants import DCAT_EXTRAS_KEY, UpdateFrequency
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceSchemaMockData
 from udata.core.dataset.rdf import get_dcat_extra
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.themes import theme_label
 from udata.harvest.backends import dcat as dcat_module
 from udata.harvest.backends import get_backend
 from udata.harvest.models import HarvestItem, HarvestJob
@@ -153,6 +154,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         # First dataset
         dataset = datasets["1"]
         assert dataset.tags == ["tag-1", "tag-2", "tag-3", "tag-4", "theme-1", "theme-2"]
+        assert dataset.themes == []
         assert len(dataset.resources) == 2
 
         # Second dataset
@@ -548,6 +550,12 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert set(datasets["2"].tags).issuperset({"hydrographie", "inspire"})
         assert "inspire" not in datasets["3"].tags
 
+        assert datasets["1"].themes == []  # blank-node concepts are not stored
+        assert [t.uri for t in datasets["2"].themes] == ["http://example.org/voc/theme/hy"]
+        assert datasets["2"].themes[0].label == "Hydrographie"
+        assert datasets["2"].themes[0].scheme.uri == "http://inspire.ec.europa.eu/theme"
+        assert datasets["3"].themes == []
+
     def test_simple_nested_attributes(self, rmock):
         filename = "nested.jsonld"
         url = mock_dcat(rmock, filename)
@@ -682,8 +690,15 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             "Description de la provenance des données du dataset 3"
         ]
 
-        assert "observation-de-la-terre-et-environnement" in dataset.tags
-        assert "hvd" in dataset.tags
+        assert [t.uri for t in dataset.themes] == ["http://data.europa.eu/bna/c_dd313021"]
+        assert dataset.themes[0].label == "Observation de la terre et environnement"
+        assert dataset.themes[0].scheme.uri == "http://data.europa.eu/bna/asd487ae75"
+        assert set(dataset.tags) == {
+            "hvd",
+            "observation-de-la-terre-et-environnement",
+            "tag-1",
+            "tag-2",
+        }
 
         dataset = Dataset.objects.get(harvest__dct_identifier="1")
         # test html abstract description support
@@ -788,6 +803,28 @@ class DcatBackendTest(PytestOnlyDBTestCase):
             "inspire",
             "biodiversity-dynamics",
         }  # The DCAT.theme with rdf:resource don't have labels properly defined
+        assert [t.uri for t in dataset.themes] == [
+            "http://inspire.ec.europa.eu/theme/ef",
+            "http://inspire.ec.europa.eu/theme/hb",
+            "http://www.eionet.europa.eu/gemet/concept/834",
+            "http://www.eionet.europa.eu/gemet/concept/3305",
+            "http://www.eionet.europa.eu/gemet/concept/5218",
+            "http://www.eionet.europa.eu/gemet/concept/5261",
+            "http://www.eionet.europa.eu/gemet/concept/6445",
+            "http://www.eionet.europa.eu/gemet/concept/3138",
+            "http://aims.fao.org/aos/agrovoc/c_910",
+            "http://aims.fao.org/aos/agrovoc/c_4800",
+            "http://aims.fao.org/aos/agrovoc/c_2821",
+            "http://aims.fao.org/aos/agrovoc/c_29036",
+        ]
+        inspire_themes = [
+            t for t in dataset.themes if t.uri.startswith("http://inspire.ec.europa.eu/theme/")
+        ]
+        assert all(t.label == theme_label(t.uri) for t in inspire_themes)
+        assert all(
+            t.scheme is not None and t.scheme.uri == "http://inspire.ec.europa.eu/theme"
+            for t in inspire_themes
+        )
 
     def test_sigoreme_xml_catalog(self, rmock):
         LicenseFactory(id="fr-lo", title="Licence ouverte / Open Licence")
@@ -801,6 +838,8 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert dataset.frequency == UpdateFrequency.IRREGULAR
         assert "gravi" in dataset.tags  # support dcat:keyword
         assert "geodesy" in dataset.tags  # support dcat:theme
+        assert "solid-earth-dynamics" in dataset.tags
+        assert dataset.themes == []
         assert dataset.license.id == "fr-lo"
         assert len(dataset.resources) == 1
         assert dataset.description.startswith("Data from the 'National network")
@@ -1642,13 +1681,26 @@ class CswDcatBackendTest(PytestOnlyDBTestCase):
             "population",
             "insee",
             "donnee-ouverte",
-            "hauts-de-france",
         }
-        topic_category = {"population-et-societe"}
         if geodcatap:
-            assert set(dataset.tags) == keywords | topic_category
+            # hauts-de-france is a dcat:keyword; population-et-societe comes from
+            # the data-theme SOCI label
+            assert set(dataset.tags) == keywords | {"hauts-de-france", "population-et-societe"}
         else:
-            assert set(dataset.tags) == keywords
+            # hauts-de-france comes from the région HAUTS-DE-FRANCE theme label
+            assert set(dataset.tags) == keywords | {"hauts-de-france"}
+
+        if geodcatap:
+            assert {t.uri for t in dataset.themes} == {
+                "http://publications.europa.eu/resource/authority/data-theme/SOCI"
+            }
+            assert dataset.themes[0].label == "Population et société"
+        else:
+            assert {t.uri for t in dataset.themes} == {
+                "https://www.geo2france.fr/geonetwork/srv/resources/registries/vocabularies/R%C3%A9gion/concepts/HAUTS-DE-FRANCE",
+                "https://inspire.ec.europa.eu/metadata-codelist/TopicCategory/society",
+            }
+            assert dataset.themes[0].label == "HAUTS-DE-FRANCE"
 
         assert dataset.harvest.issued_at.date() == date(2020, 9, 22)
         assert dataset.harvest.created_at is None
@@ -2022,6 +2074,7 @@ class CswIso19139DcatBackendTest(PytestOnlyDBTestCase):
             "usage-des-sols",
             "inspire",
         }
+        assert dataset.themes == []  # concepts are blank-node encoded
         assert dataset.harvest.issued_at.date() == date(2017, 10, 7)
         assert dataset.harvest.created_at.date() == date(2013, 3, 8)
         assert dataset.spatial.geom == {
@@ -2121,6 +2174,7 @@ class CswIso19139DcatBackendTest(PytestOnlyDBTestCase):
 
         # Additional INSPIRE tag due to the dataset having a GEMET INSPIRE theme
         assert "inspire" in dataset.tags
+        assert dataset.themes == []  # concepts are blank-node encoded
 
         assert len(dataset.resources) == 6
         # rights also present at the resource level

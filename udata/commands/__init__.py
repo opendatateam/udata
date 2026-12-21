@@ -177,6 +177,7 @@ MODULES_WITH_COMMANDS = [
     "core.metrics",
     "core.organization",
     "core.spatial",
+    "core.themes",
     "core.user",
     "geopf",
     "harvest",

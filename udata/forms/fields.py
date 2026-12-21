@@ -327,6 +327,45 @@ class TagField(Field):
                 raise validators.ValidationError(message)
 
 
+class ThemeListField(Field):
+    """Validates a `themes` payload against the model field's contract."""
+
+    def _value(self):
+        return self.data or []
+
+    def process(self, formdata, data=unset_value, extra_filters=None):
+        # A payload omitting `themes` keeps the existing value: the field is
+        # only processed (and written back) when the payload carries it.
+        self.has_data = bool(formdata and self.name in formdata)
+        if self.has_data:
+            super().process(formdata, data, extra_filters=extra_filters)
+        else:
+            self.data = []
+
+    def validate(self, form, extra_validators=()):
+        """Perform validation only if data has been submitted"""
+        if not self.has_data:
+            return True
+        return super().validate(form, extra_validators)
+
+    def populate_obj(self, obj, name):
+        if not self.has_data:
+            return
+        super().populate_obj(obj, name)
+
+    def process_formdata(self, valuelist):
+        from udata.mongo.errors import FieldValidationError
+        from udata.mongo.theme_list_field import ThemeListField as MongoThemeListField
+
+        if not valuelist:
+            self.data = []
+            return
+        try:
+            self.data = MongoThemeListField.from_input(valuelist)
+        except FieldValidationError as e:
+            raise validators.ValidationError(str(e))
+
+
 def clean_oid(oid, model):
     if isinstance(oid, dict) and "id" in oid:
         return clean_oid(oid["id"], model)

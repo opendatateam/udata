@@ -68,6 +68,7 @@ from udata.mongo.extras_fields import ExtrasField
 from udata.mongo.queryset import paginate_embedded_list
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.taglist_field import TagListField
+from udata.mongo.theme_list_field import ThemeListField
 from udata.mongo.url_field import URLField
 from udata.mongo.uuid_fields import AutoUUIDField
 from udata.search import reindex_model_on_save
@@ -800,6 +801,9 @@ class Dataset(
     license = field(ReferenceField("License"))
 
     tags = field(TagListField())
+
+    themes = field(ThemeListField())
+
     resources = field(ListField(EmbeddedDocumentField(Resource)), auditable=False)
 
     private = field(BooleanField(default=False))
