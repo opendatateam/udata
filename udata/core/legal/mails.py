@@ -7,12 +7,13 @@ from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.models import Discussion, Message
 from udata.core.organization.models import Organization
+from udata.core.post.models import Post
 from udata.core.reuse.models import Reuse
 from udata.core.user.models import User
 from udata.i18n import lazy_gettext as _
 from udata.mail import Link, MailMessage, ParagraphWithLinks
 
-DeletableObject = Dataset | Reuse | Dataservice | Organization | User | Discussion | Message
+DeletableObject = Dataset | Reuse | Dataservice | Post | Organization | User | Discussion | Message
 
 
 def add_send_legal_notice_argument(parser):
@@ -36,7 +37,7 @@ def _get_recipients_for_organization(org: Organization) -> list[User]:
     return [m.user for m in org.by_role("admin")]
 
 
-def _get_recipients_for_owned_object(obj: Dataset | Reuse | Dataservice) -> list[User]:
+def _get_recipients_for_owned_object(obj: Dataset | Reuse | Dataservice | Post) -> list[User]:
     if obj.owner:
         return [obj.owner]
     elif obj.organization:

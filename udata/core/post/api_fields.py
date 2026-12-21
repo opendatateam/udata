@@ -12,3 +12,10 @@ post_ancestor_fields = api.model(
         ),
     },
 )
+
+post_permissions_fields = api.model(
+    "PostPermissions",
+    {
+        "edit": fields.Permission(),
+    },
+)

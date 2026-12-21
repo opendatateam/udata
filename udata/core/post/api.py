@@ -8,6 +8,7 @@ from udata.api import API, api
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
+from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.assignment import Assignment
 from udata.core.organization.models import Organization
 from udata.core.storages.api import (
@@ -32,6 +33,9 @@ parser.add_argument(
     location="args",
     help="Include drafts visible to the current user",
 )
+
+
+post_delete_parser = add_send_legal_notice_argument(api.parser())
 
 
 @ns.route("/", endpoint="posts")
@@ -133,14 +137,17 @@ class PostAPI(API):
 
     @api.secure
     @api.doc("delete_post")
+    @api.expect(post_delete_parser)
     @api.response(204, "Object deleted")
     def delete(self, post):
         """Delete a given post"""
         post.permissions["delete"].test()
+        args = post_delete_parser.parse_args()
         # Checked before anything is deleted: the DENY rule on `parent` only fires on
         # `post.delete()`, after the discussions would already be gone.
         if Post.objects(parent=post).count():
             api.abort(400, _("This page has sub-pages: move or delete them first"))
+        send_legal_notice_on_deletion(post, args)
         Discussion.objects(subject=post).delete()
         Assignment.objects(subject=post).delete()
         post.delete()
