@@ -13,7 +13,7 @@ UDATA_TEST_DATABASE_SUFFIX=scoped_permissions UDATA_SETTINGS=/dev/null uv run --
 | Give Alice `dataset:update` on organization A through her user account | She can list and edit A's drafts without joining A. She cannot publish, archive or delete them. |
 | Give a partial editor the editor role on D and a direct update permission on E | Both are editable. Only D makes the member responsible for notifications by default. |
 | Grant a partial editor `discussion:speak_as_organization` on D | They can speak for D's organization on D independently of metadata changes. |
-| Transfer D to B and back | Dataset grants are removed. A grant on A follows the current catalogue of A. |
+| Transfer D from A to B and back | Platform-issued grants on D follow it. A's members and keys lose their rights on D while B owns it and recover them when D returns, provided their grants still exist. |
 | Remove a member who issued two keys | Their personal key loses membership rights. A's own key continues to work. |
 | Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
 
@@ -121,8 +121,9 @@ that operation.
 - The prototype treats most object actions as sufficient to read a draft, including
   for keys. Review whether service keys need this visibility. Reserved extras
   are grouped per object type, so a service can write other services' reserved keys.
-- External search and exports need separate review. Cleanup after a transfer spans
-  multiple collections.
+- External search and exports need separate review. Transfers require no grant
+  cleanup. Permanent purges remove targeted grants from all former producers,
+  users and keys across multiple collections.
 - Community resources use UUIDs. Their rights are granted at producer or platform
   level. Individual targets currently use ObjectIds.
 - The frontend must handle service actors with a null user and preserve assignments

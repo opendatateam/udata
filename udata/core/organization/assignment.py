@@ -8,12 +8,13 @@ from mongoengine.signals import post_delete, post_save
 from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
 from udata.auth.grants import Grant, Scope
+from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
-from udata.core.owned import Owned
+from udata.core.user.models import User
 from udata.models import (
     ContactPoint,
-    Dataset,
     Dataservice,
+    Dataset,
     Harvest,
     Post,
     Reuse,
@@ -76,25 +77,14 @@ def auto_assign(sender, document, created=False, **kwargs):
         assign(user, document.organization, document)
 
 
-@Owned.on_owner_change.connect
-def revoke_targeted_grants(document, previous, **kwargs):
-    from udata.core.api_token.models import ApiToken
-    from udata.core.user.models import User
-
-    scope = Scope.for_model(type(document))
-    if not scope or scope == Scope.COMMUNITY:
-        return
-    target = {"scope": scope.value, "target": document.id}
-    if isinstance(previous, Organization):
-        Organization.objects(id=previous.id).update_one(
-            __raw__={"$pull": {"members.$[].grants": target}}
-        )
+def revoke_on_purge(sender, document, **kwargs):
+    # A previous producer can still have dormant grants after a transfer.
+    target = {"scope": Scope.of(document).value, "target": document.id}
+    Organization.objects(members__grants__target=document.id).update(
+        __raw__={"$pull": {"members.$[].grants": target}}
+    )
     for model in (ApiToken, User):
         model.objects(grants__target=document.id).update(__raw__={"$pull": {"grants": target}})
-
-
-def revoke_on_purge(sender, document, **kwargs):
-    revoke_targeted_grants(document, document.organization)
 
 
 # A global receiver disables MongoEngine bulk deletion even for unrelated models.

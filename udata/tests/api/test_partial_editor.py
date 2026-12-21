@@ -504,8 +504,7 @@ class AssignmentIntegrityTest(APITestCase):
         self.dataset = DatasetFactory(organization=self.org)
         assign(self.partial_editor, self.org, self.dataset)
 
-    def test_transfer_to_other_org_cleans_assignments(self):
-        """When a dataset is transferred to another org, assignments are removed."""
+    def test_transfer_to_other_org_suspends_assignments(self):
         other_admin = UserFactory()
         other_org = OrganizationFactory(members=[Member(user=other_admin, role="admin")])
         transfer = TransferFactory(owner=self.org, recipient=other_org, subject=self.dataset)
@@ -513,17 +512,23 @@ class AssignmentIntegrityTest(APITestCase):
         login_user(other_admin)
         accept_transfer(transfer)
 
-        assert not self.org.reload().member(self.partial_editor).grants
+        assert not list(assignments_for(self.org.reload(), self.partial_editor))
+        dataset = self.dataset.reload()
+        self.login(self.partial_editor)
+        url = url_for("api.dataset", dataset=dataset)
+        self.assert403(self.put(url, {"description": "Outside the organization"}))
+        dataset.organization = self.org
+        dataset.save()
+        self.assert200(self.put(url, {"description": "Back in the organization"}))
 
-    def test_transfer_to_user_cleans_assignments(self):
-        """When a dataset is transferred to a user, assignments are removed."""
+    def test_transfer_to_user_suspends_assignments(self):
         recipient = UserFactory()
         transfer = TransferFactory(owner=self.org, recipient=recipient, subject=self.dataset)
 
         login_user(recipient)
         accept_transfer(transfer)
 
-        assert not self.org.reload().member(self.partial_editor).grants
+        assert not list(assignments_for(self.org.reload(), self.partial_editor))
 
     def test_role_change_from_partial_editor_cleans_assignments(self):
         """When a partial_editor is promoted to editor, their assignments are removed."""

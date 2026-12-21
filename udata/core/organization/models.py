@@ -357,6 +357,7 @@ class Organization(
     meta = {
         "indexes": [
             "$name",
+            {"fields": ["members.grants.target"], "sparse": True},
             "created_at",
             "slug",
             "metrics.reuses",

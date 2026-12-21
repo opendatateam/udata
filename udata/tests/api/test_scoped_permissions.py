@@ -567,7 +567,7 @@ class ScopedDatasetTest(APITestCase):
             )
             assert response.status_code == expected
 
-    def test_transfer_back_does_not_revive_targeted_rights(self):
+    def test_platform_grants_follow_the_dataset_until_purge(self):
         grant = Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.UPDATE])
         user = UserFactory(grants=[grant])
         self.org.members = [
@@ -583,11 +583,14 @@ class ScopedDatasetTest(APITestCase):
         token, secret = ApiToken.generate(owner_type="platform", grants=[grant])
         headers = {"X-API-KEY": secret}
         self.assert200(self.put(self.url, {"description": "Allowed"}, headers=headers))
-        for owner in (OrganizationFactory(), self.org):
-            self.dataset.reload()
-            self.dataset.organization = owner
-            self.dataset.save()
-            self.assert403(self.put(self.url, {"title": "Denied"}, headers=headers))
+        self.dataset.reload()
+        self.dataset.organization = OrganizationFactory()
+        self.dataset.save()
+        self.assert200(self.put(self.url, {"description": "Transferred"}, headers=headers))
+        self.login(user)
+        self.assert200(self.put(self.url, {"description": "Updated by user"}))
+        self.assert403(self.delete(self.resource))
+        self.dataset.reload().delete()
         assert not self.org.reload().member(user).grants
         assert not user.reload().grants
         assert not token.reload().grants
@@ -639,6 +642,11 @@ class ScopedDatasetTest(APITestCase):
         self.dataset.save()
         self.assert403(
             self.put(self.resource, {"url": "https://example.org/old.csv"}, headers=headers)
+        )
+        self.dataset.organization = self.org
+        self.dataset.save()
+        self.assert200(
+            self.put(self.resource, {"url": "https://example.org/returned.csv"}, headers=headers)
         )
 
     def test_organization_key_is_suspended_only_while_deleted(self):

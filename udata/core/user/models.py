@@ -287,6 +287,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             "slug",
             # Every ProConnect login looks the trusted identity up.
             {"fields": ["proconnect.sub"], "sparse": True},
+            {"fields": ["grants.target"], "sparse": True},
         ],
         "ordering": ["-created_at"],
         "auto_create_index_on_save": True,

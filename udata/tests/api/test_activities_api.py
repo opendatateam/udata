@@ -49,7 +49,7 @@ class FakeTopicActivity(Activity):
 class ActivityAPITest(APITestCase):
     def test_purge_deletes_activities_in_bulk(self):
         dataset = DatasetFactory()
-        for _ in range(3):
+        for _index in range(3):
             FakeDatasetActivity.objects.create(actor=UserFactory(), related_to=dataset)
         collection = type(Activity._get_collection())
         with patch.object(

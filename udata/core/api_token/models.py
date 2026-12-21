@@ -97,6 +97,7 @@ class ApiToken(db.Document):
             "token_hash",
             "user",
             ("user", "-created_at"),
+            {"fields": ["grants.target"], "sparse": True},
         ],
         "ordering": ["-created_at"],
     }
