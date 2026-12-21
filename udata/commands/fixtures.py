@@ -164,15 +164,15 @@ def clean_blocs_for_generate(
     blocs: list[dict], object_ids: set[str], resource_ids: set[str]
 ) -> list[dict]:
     """Remove the blocs the fixtures could not import: those showing an object not exported
-    (the exported ones keep their id), and the explorers of a resource of a dataset not
-    exported."""
+    (the exported ones keep their id, and no visualization is exported), and the explorers of a
+    resource of a dataset not exported."""
 
     def removed(bloc: dict) -> bool:
         if "resource_id" in bloc and bloc["resource_id"] not in resource_ids:
             return True
         return any(
             name in bloc and bloc[name]["id"] not in object_ids
-            for name in ("dataset", "reuse", "dataservice")
+            for name in ("dataset", "reuse", "dataservice", "visualization")
         )
 
     return without_blocs(blocs, removed)

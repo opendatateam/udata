@@ -1630,38 +1630,13 @@ class DatasetAPITest(APITestCase):
         self.assert400(response)
         assert "extras" in response.json["errors"]
 
-    def test_update_spatial_zones_with_an_upper_case_code(self):
+    def test_update_spatial_with_unknown_granularity_is_rejected(self):
         user = self.login()
-        level = GeoLevelFactory(id="fr:commune")
-        zone = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
         dataset = DatasetFactory(owner=user)
         response = self.put(
-            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": [zone.id]}}
+            url_for("api.dataset", dataset=dataset), {"spatial": {"granularity": "unknown-level"}}
         )
-        self.assert200(response)
-        dataset.reload()
-        assert dataset.spatial.zones == [zone]
-
-    def test_update_spatial_zones_by_legacy_geoid(self):
-        user = self.login()
-        level = GeoLevelFactory(id="fr:commune")
-        zone = GeoZoneFactory(id="fr:commune:75056", level=level.id, code="75056")
-        dataset = DatasetFactory(owner=user)
-        response = self.put(
-            url_for("api.dataset", dataset=dataset),
-            {"spatial": {"zones": ["FR/Commune/75056@1942-01-01"], "granularity": level.id}},
-        )
-        self.assert200(response)
-        dataset.reload()
-        assert dataset.spatial.zones == [zone]
-        assert dataset.spatial.granularity == level.id
-
-    def test_update_spatial_with_unknown_zone_or_granularity_is_rejected(self):
-        user = self.login()
-        dataset = DatasetFactory(owner=user)
-        for spatial in ({"zones": ["fr:commune:00000"]}, {"granularity": "unknown-level"}):
-            response = self.put(url_for("api.dataset", dataset=dataset), {"spatial": spatial})
-            self.assert400(response)
+        self.assert400(response)
         dataset.reload()
         assert dataset.spatial is None
 
@@ -1677,6 +1652,55 @@ class DatasetAPITest(APITestCase):
             response = self.put(url_for("api.dataset", dataset=dataset), {"private": value})
             self.assert400(response)
             assert "private" in response.json["errors"]
+
+    def test_update_spatial_zones_by_geoid(self):
+        """Legacy GeoIDs, a comma-separated string, ids that keep the case of their code."""
+        user = self.login()
+        level = GeoLevelFactory(id="fr:commune")
+        paris = GeoZoneFactory(id="fr:commune:75056", level=level.id, code="75056")
+        ajaccio = GeoZoneFactory(id="fr:commune:2A004", level=level.id, code="2A004")
+        dataset = DatasetFactory(owner=user)
+        for zones, expected in (
+            (["FR/Commune/75056@1942-01-01"], [paris]),
+            ("fr:commune:75056,fr:commune:2A004", [paris, ajaccio]),
+            (["fr:commune:2A004"], [ajaccio]),
+            ({"id": "fr:commune:75056"}, [paris]),
+            ([{"id": "fr:commune:2A004"}], [ajaccio]),
+            ([""], []),
+            (["fr:commune:75056"], [paris]),
+            ("", []),
+            (["fr:commune:75056"], [paris]),
+            (None, []),
+            (["fr:commune:75056"], [paris]),
+            # Unlike a topic, whose zones an empty list clears.
+            ([], [paris]),
+        ):
+            response = self.put(
+                url_for("api.dataset", dataset=dataset), {"spatial": {"zones": zones}}
+            )
+            self.assert200(response)
+            dataset.reload()
+            assert dataset.spatial.zones == expected, zones
+
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"spatial": {"zones": [], "granularity": level.id}},
+        )
+        self.assert200(response)
+        dataset.reload()
+        assert dataset.spatial.zones == [paris]
+        assert dataset.spatial.granularity == level.id
+
+    def test_update_spatial_with_an_unknown_zone_is_rejected(self):
+        user = self.login()
+        dataset = DatasetFactory(owner=user)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"spatial": {"zones": ["fr:commune:00000"]}}
+        )
+        self.assert400(response)
+        assert "fr:commune:00000" in json.dumps(response.json)
+        dataset.reload()
+        assert dataset.spatial is None
 
     def test_update_spatial_keeps_the_geometry_it_leaves_out(self):
         """cdata sends the zones and the granularity, never the geometry harvesting writes."""

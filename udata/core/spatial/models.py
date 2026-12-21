@@ -1,3 +1,4 @@
+import json
 import logging
 
 import geojson
@@ -47,11 +48,13 @@ class GeoZoneQuerySet(UDataQuerySet):
         the result will be the resolved GeoID
         instead of the resolved zone.
         """
-        level, code = geoids.parse(geoid)
-        qs = self(level=level, code=code)
-        if id_only:
-            qs = qs.only("id")
-        result = qs.first()
+        # The id first: parsing lowers the GeoID, whose code keeps its case in some ids
+        # (`fr:commune:2A004`).
+        qs = self.only("id") if id_only else self
+        result = qs(id=geoid).first()
+        if result is None:
+            level, code = geoids.parse(geoid)
+            result = qs(level=level, code=code).first()
         return result.id if id_only and result else result
 
 
@@ -171,7 +174,9 @@ def get_zone_bboxes():
 
 
 class GeoZonesField(ListField):
-    """Zones written by their GeoID, legacy forms included (`@validity`, `/`, upper case)."""
+    """Zones written by their GeoID: current (`fr:commune:75056`) or legacy
+    (`FR/Commune/75056@1942-01-01`) ones, in a list, a comma-separated string, or as
+    `{"id": …}` objects."""
 
     def __init__(self, **kwargs):
         super().__init__(ReferenceField(GeoZone), **kwargs)
@@ -180,26 +185,27 @@ class GeoZonesField(ListField):
         if value is None:
             return []
         if isinstance(value, str):
-            value = [geoid for geoid in value.split(",") if geoid]
+            value = value.split(",")
+        elif isinstance(value, dict):
+            value = [value]
         if not isinstance(value, list):
             raise FieldValidationError(_("Expected a list"), field=self.name)
         zones = []
         unknown = []
-        for geoid in value:
-            if isinstance(geoid, dict):
-                geoid = geoid.get("id")
-            zone = None
-            if isinstance(geoid, str):
-                # The id first: `resolve` lowers the code, which keeps its case in some
-                # ids (`fr:commune:2A004`).
-                zone = GeoZone.objects(id=geoid).first()
-                if zone is None:
-                    try:
-                        zone = GeoZone.objects.resolve(geoid)
-                    except geoids.GeoIDError:
-                        pass
+        for item in value:
+            geoid = item.get("id") if isinstance(item, dict) else item
+            if geoid == "":
+                continue
+            if not isinstance(geoid, str):
+                raise FieldValidationError(
+                    f"Unsupported identifier: {json.dumps(item)}", field=self.name
+                )
+            try:
+                zone = GeoZone.objects.resolve(geoid)
+            except geoids.GeoIDError as e:
+                raise FieldValidationError(str(e), field=self.name)
             if zone is None:
-                unknown.append(str(geoid))
+                unknown.append(geoid)
             else:
                 zones.append(zone)
         if unknown:

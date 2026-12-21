@@ -617,6 +617,10 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     # schema and the checksum (see `resource_input`).
     if data.get("temporal_coverage") == {}:
         data = {**data, "temporal_coverage": None}
+    # On datasets only, an empty list leaves the zones untouched. Null clears them.
+    spatial = data.get("spatial")
+    if isinstance(spatial, dict) and spatial.get("zones") == []:
+        data = {**data, "spatial": {key: value for key, value in spatial.items() if key != "zones"}}
     # The dataset form ignored a null or empty owner, and an empty organization: clients send
     # the owner they read, `null` on an organization dataset. A null organization still
     # moves the dataset out of its organization.
