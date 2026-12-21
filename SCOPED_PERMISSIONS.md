@@ -107,11 +107,33 @@ role onto the matching partial editor for each dataset, reuse, dataservice and
 organization page that still belongs to the issuing organization. It preserves
 IDs and creation times. Repeating the copy skips roles already present.
 
-Pause assignment writes and transfers during the switch. New code reads only
-member grants. Old workers read only the legacy collection, which is retained
-and will become stale once writes resume. The assignment API still replaces
-the entire set of assigned objects across types. Individual permissions survive
-that operation.
+### Deployment and rollback
+
+Use a coordinated maintenance window. The previous version cannot read a
+member containing `grants`. Even a request to `/api/1/me/` from another member
+of that organization can fail with `FieldDoesNotExist`. New processes only
+read member grants, so starting them before the copy loses assignment visibility.
+
+1. Prepare the compatible frontend. It must handle service actors without a user
+   and preserve non-dataset assignments when editing the dataset selection.
+   The assignment PUT replaces all assigned subjects across types.
+2. Stop traffic and scheduled jobs, drain workers, then stop all old web,
+   worker and command processes that read or write this database. Prevent
+   automatic restarts. Take a restorable database snapshot including migration
+   records while writes are stopped.
+3. Run `udata db migrate` with the new release. Check `udata db status` and the
+   copied and skipped counts. If interrupted, keep the application stopped
+   and rerun the migration before accepting writes.
+4. Start only the new release with external traffic and background work still
+   paused. Check an existing administrator's profile, a partial editor's
+   assignments and the organization lists against the pre-migration state.
+   Reopen traffic and resume workers and scheduled jobs after verification.
+
+If verification fails, stop the new processes and restore the complete snapshot
+before restarting the old release. The legacy assignment collection alone
+cannot undo the new fields. Once writes resume, the legacy collection is stale
+and restoring the snapshot would discard newer writes. Roll forward or
+reconcile those writes before considering a rollback.
 
 ## What this experiment leaves open
 
@@ -126,6 +148,4 @@ that operation.
   users and keys across multiple collections.
 - Community resources use UUIDs. Their rights are granted at producer or platform
   level. Individual targets currently use ObjectIds.
-- The frontend must handle service actors with a null user and preserve assignments
-  for types outside its dataset selector. No frontend change, mandatory moderator
-  2FA or administration UI for direct grants is included.
+- Mandatory moderator 2FA and an administration UI for direct grants remain open.

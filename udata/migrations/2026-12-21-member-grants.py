@@ -1,6 +1,7 @@
 """Copy editor assignments into the owning organization's membership records.
 
-Run while assignment writes are paused. Keep the legacy collection for rollback.
+Stop old web and worker processes before running this migration. Their Member
+model rejects the new field even on reads. See SCOPED_PERMISSIONS.md for rollback.
 """
 
 import logging

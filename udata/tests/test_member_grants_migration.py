@@ -15,6 +15,11 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         user = UserFactory()
         other = UserFactory()
         org = OrganizationFactory(partial_editors=[user, other])
+        # Existing members predate the embedded field, including those without assignments.
+        result = org._get_collection().update_one(
+            {"_id": org.id}, {"$unset": {"members.$[].grants": ""}}
+        )
+        assert result.modified_count == 1
         dataset = DatasetFactory(organization=org)
         reuse = ReuseFactory(organization=org)
         transferred = DatasetFactory(org=True)
