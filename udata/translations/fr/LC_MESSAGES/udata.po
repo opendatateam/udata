@@ -1422,7 +1422,7 @@ msgstr "Vous pouvez contester cette décision en nous contactant."
 #: udata/core/legal/mails.py:117
 #, python-format
 msgid "Your %(content_type)s has been deleted."
-msgstr "Votre %(content_type)s a été supprimé."
+msgstr "Nous avons supprimé votre %(content_type)s."
 
 #: udata/core/legal/mails.py:120
 msgid "Best regards,"
@@ -1756,7 +1756,11 @@ msgstr "Le slug doit contenir des lettres ou des chiffres"
 msgid "This slug is already used by another post"
 msgstr "Ce slug est déjà utilisé par un autre article"
 
-#: udata/core/post/models.py:203
+#: udata/core/post/models.py:220
+msgid "page"
+msgstr "page"
+
+#: udata/core/post/models.py:220
 msgid "post"
 msgstr "article"
 

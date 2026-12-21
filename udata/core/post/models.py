@@ -1,6 +1,7 @@
 import re
 
 from flask import url_for
+from flask_babel import LazyString
 from flask_storage.mongo import ImageField
 from mongoengine import DENY, PULL
 from mongoengine.errors import ValidationError
@@ -214,7 +215,9 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         "queryset_class": PostQuerySet,
     }
 
-    verbose_name = _("post")
+    @property
+    def verbose_name(self) -> LazyString:
+        return _("page") if self.is_organization_page else _("post")
 
     @property
     def slug_source(self):

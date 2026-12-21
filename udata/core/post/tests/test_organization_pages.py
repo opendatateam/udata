@@ -362,7 +362,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert Report.objects.get().subject.pk == page.id
 
     def test_deleting_a_reported_page_can_mail_the_organization_admins(self):
-        org_admin = UserFactory()
+        org_admin = UserFactory(prefered_language="fr")
         page = PostFactory(
             organization_page=True,
             organization=OrganizationFactory(admins=[org_admin]),
@@ -372,6 +372,8 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             assert204(self.delete(url_for("api.post", post=page, send_legal_notice=True)))
 
         assert [mail.recipients for mail in mails] == [[org_admin.email]]
+        assert mails[0].subject == "Suppression de votre page"
+        assert "Nous avons supprimé votre page." in mails[0].body
 
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())
