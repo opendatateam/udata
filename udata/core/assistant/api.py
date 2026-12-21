@@ -199,13 +199,14 @@ def _check_daily_tokens(user) -> None:
         return
     midnight = datetime.combine(now.date() + timedelta(days=1), time(), UTC)
     delay = math.ceil((midnight - now).total_seconds())
-    raise TooManyRequests(
-        _(
-            "You have reached the assistant's usage limit for today. Try again in %(delay)s.",
-            delay=format_timedelta(timedelta(seconds=delay), threshold=1),
-        ),
-        retry_after=delay,
+    message = _(
+        "You have reached the assistant's usage limit for today. Try again in %(delay)s.",
+        delay=format_timedelta(timedelta(seconds=delay), threshold=1),
     )
+    # The body repeats Retry-After: the AI SDK transport of cdata drops the response headers.
+    error = TooManyRequests(message, retry_after=delay)
+    error.data = {"message": str(message), "retry_after": delay}
+    raise error
 
 
 def _context_hook(context: str) -> Hooks:
@@ -597,7 +598,11 @@ class AssistantChatAPI(API):
     )
     @api.response(413, "Body or user message too long")
     @api.response(415, "The body is not JSON")
-    @api.response(429, "The user reached AI_MAX_TOKENS_PER_USER_PER_DAY, until midnight UTC")
+    @api.response(
+        429,
+        "The user reached AI_MAX_TOKENS_PER_USER_PER_DAY, until midnight UTC:"
+        " `retry_after` in the body gives the seconds left, as the Retry-After header",
+    )
     @api.response(503, "The assistant is disabled or a setting is missing")
     def post(self):
         """Stream an assistant reply as Vercel AI SSE events"""

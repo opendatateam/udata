@@ -1586,6 +1586,7 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
             " Réessayez dans "
         )
         assert earliest <= int(response.headers["Retry-After"]) <= latest + 1
+        assert response.json["retry_after"] == int(response.headers["Retry-After"])
         get_agent.assert_not_called()
         tabular.assert_not_called()
         assert AssistantConversation.tokens_of_the_day(user, today()) == spent
@@ -1605,6 +1606,7 @@ class AssistantChatTokensTest(PytestOnlyAPITestCase):
         assert response.status_code == 429
         assert response.json["message"].endswith("Réessayez dans 21\u00a0heures.")
         assert response.headers["Retry-After"] == "75600"
+        assert response.json["retry_after"] == 75600
 
     def test_the_daily_limit_counts_only_the_user_tokens_of_today(self, mocker):
         self.app.config["AI_MAX_TOKENS_PER_USER_PER_DAY"] = 100
