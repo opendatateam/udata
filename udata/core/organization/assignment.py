@@ -10,6 +10,16 @@ from udata.auth import current_user_or_none
 from udata.auth.grants import Grant, Scope
 from udata.core.organization.models import Organization
 from udata.core.owned import Owned
+from udata.models import (
+    ContactPoint,
+    Dataset,
+    Dataservice,
+    Harvest,
+    Post,
+    Reuse,
+    Topic,
+    Visualization,
+)
 from udata.mongo import db
 
 from .constants import ASSIGNABLE_OBJECT_TYPES
@@ -83,7 +93,10 @@ def revoke_targeted_grants(document, previous, **kwargs):
         model.objects(grants__target=document.id).update(__raw__={"$pull": {"grants": target}})
 
 
-@post_delete.connect
 def revoke_on_purge(sender, document, **kwargs):
-    if isinstance(document, Owned):
-        revoke_targeted_grants(document, document.organization)
+    revoke_targeted_grants(document, document.organization)
+
+
+# A global receiver disables MongoEngine bulk deletion even for unrelated models.
+for model in (ContactPoint, Dataset, Dataservice, Harvest, Post, Reuse, Topic, Visualization):
+    post_delete.connect(revoke_on_purge, sender=model)

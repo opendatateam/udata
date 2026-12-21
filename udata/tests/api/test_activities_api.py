@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 from bson import ObjectId
 from flask import url_for
@@ -46,6 +47,18 @@ class FakeTopicActivity(Activity):
 
 
 class ActivityAPITest(APITestCase):
+    def test_purge_deletes_activities_in_bulk(self):
+        dataset = DatasetFactory()
+        for _ in range(3):
+            FakeDatasetActivity.objects.create(actor=UserFactory(), related_to=dataset)
+        collection = type(Activity._get_collection())
+        with patch.object(
+            collection, "delete_many", autospec=True, side_effect=collection.delete_many
+        ) as delete:
+            Activity.objects(related_to=dataset).delete()
+        assert not Activity.objects(related_to=dataset).count()
+        delete.assert_called_once()
+
     def test_activity_api_list(self) -> None:
         """It should fetch an activity list from the API"""
         activities: list[Activity] = [
