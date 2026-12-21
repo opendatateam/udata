@@ -641,7 +641,7 @@ class ScopedDatasetTest(APITestCase):
             self.put(self.resource, {"url": "https://example.org/old.csv"}, headers=headers)
         )
 
-    def test_restoring_an_organization_does_not_restore_its_keys(self):
+    def test_organization_key_is_suspended_only_while_deleted(self):
         token, secret = ApiToken.generate(
             owner_type="organization",
             organization=self.org,
@@ -651,10 +651,17 @@ class ScopedDatasetTest(APITestCase):
         )
         self.org.deleted = token.created_at
         self.org.save()
+        headers = {"X-API-KEY": secret}
+        self.assert401(self.put(self.url, {"title": "Denied"}, headers=headers))
         self.org.deleted = None
         self.org.save()
-        assert token.reload().revoked_at
-        self.assert401(self.put(self.url, {"title": "Denied"}, headers={"X-API-KEY": secret}))
+        self.assert200(self.put(self.url, {"description": "Restored"}, headers=headers))
+        token.revoke()
+        self.org.deleted = token.created_at
+        self.org.save()
+        self.org.deleted = None
+        self.org.save()
+        self.assert401(self.put(self.url, {"title": "Revoked"}, headers=headers))
 
     def test_legacy_key_does_not_inherit_platform_grants(self):
         user = UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])

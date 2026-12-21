@@ -706,12 +706,3 @@ class Organization(
 pre_save.connect(Organization.pre_save, sender=Organization)
 post_save.connect(Organization.post_save, sender=Organization)
 post_save.connect(SpamMixin.post_save, sender=Organization)
-
-
-@Organization.on_delete.connect
-def revoke_organization_keys(organization, **kwargs):
-    from udata.core.api_token.models import ApiToken
-
-    ApiToken.objects(organization=organization, revoked_at=None).update(
-        set__revoked_at=organization.deleted
-    )

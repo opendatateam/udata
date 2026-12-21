@@ -15,7 +15,7 @@ UDATA_TEST_DATABASE_SUFFIX=scoped_permissions UDATA_SETTINGS=/dev/null uv run --
 | Grant a partial editor `discussion:speak_as_organization` on D | They can speak for D's organization on D independently of metadata changes. |
 | Transfer D to B and back | Dataset grants are removed. A grant on A follows the current catalogue of A. |
 | Remove a member who issued two keys | Their personal key loses membership rights. A's own key continues to work. |
-| Delete and restore A | Its keys stay revoked. |
+| Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
 
 Roles live in [grants.py](udata/auth/grants.py). The moderator role covers metadata
 on datasets, reuses, dataservices and topics, membership management and harvest
