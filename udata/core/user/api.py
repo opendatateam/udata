@@ -8,7 +8,7 @@ from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
-from udata.auth.access import Access
+from udata.auth.access import Access, legal_notice_permission
 from udata.auth.grants import Action, Scope
 from udata.core.api_token.api import apitoken_created_fields, managed_token_fields, parse_grants
 from udata.core.api_token.models import ApiToken, parse_future_datetime
@@ -496,8 +496,10 @@ class UserAPI(API):
     def delete(self, user):
         """Delete a user given its identifier"""
         args = delete_parser.parse_args()
-        if args["delete_comments"] or args["no_mail"] or args["send_legal_notice"]:
+        if args["delete_comments"] or args["no_mail"]:
             admin_permission.test()
+        if args["send_legal_notice"]:
+            legal_notice_permission.test()
         if user.deleted:
             api.abort(410, "User has already been deleted")
         if user == current_user():

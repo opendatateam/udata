@@ -1,7 +1,9 @@
+from functools import cached_property
+
 from flask import g
 
-from udata.auth.access import authorizes
-from udata.auth.grants import Action
+from udata.auth.access import Access, authorizes
+from udata.auth.grants import Action, Scope
 from udata.core.access_type.constants import (
     AccessAudienceCondition,
     AccessAudienceType,
@@ -63,6 +65,24 @@ class SchemaForm(ModelForm):
         return validation
 
 
+class DatasetExtrasField(fields.ExtrasField):
+    @cached_property
+    def reserved_access(self):
+        # Both parsing and saving must use the producer from before the update.
+        form = self._form
+        action = Action.DATASET_EXTRAS
+        if form.model_class is Resource:
+            action = Action.RESOURCE_EXTRAS
+            form = form._parent_form
+        if form and form.instance is not None:
+            return Access(form.instance, action).can()
+        organization = form.organization.data if form else None
+        return Access(organization or Scope.PLATFORM, action).can()
+
+    def can_write_reserved(self):
+        return self.reserved_access
+
+
 class BaseResourceForm(ModelForm):
     title = fields.StringField(
         _("Title"), [validators.DataRequired(), validators.Length(max=TITLE_SIZE_LIMIT)]
@@ -96,7 +116,7 @@ class BaseResourceForm(ModelForm):
     filesize = fields.IntegerField(
         _("Size"), [validators.optional()], description=_("The file size in bytes")
     )
-    extras = fields.ExtrasField()
+    extras = DatasetExtrasField()
     schema = fields.FormField(SchemaForm)
 
     def validate_filetype(self, field):
@@ -234,6 +254,6 @@ class DatasetForm(ModelForm):
 
     owner = DatasetOwnerField()
     organization = DatasetOrganizationField(_("Publish as"))
-    extras = fields.ExtrasField()
+    extras = DatasetExtrasField()
     resources = fields.NestedModelList(ResourceForm)
     contact_points = fields.ContactPointListField()

@@ -37,7 +37,6 @@ from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
-from udata.core.checks import only_creation
 from udata.core.constants import HVD
 from udata.core.contact_point.models import (
     ContactPoint,  # noqa: F401 — must be registered before Dataset
@@ -55,6 +54,7 @@ from udata.core.owned import (
     OwnedQuerySet,
     check_organization_is_valid_for_current_user,
     check_owner_is_current_user,
+    check_producer_change,
 )
 from udata.core.spam.models import SpamMixin
 from udata.core.spatial.models import SpatialCoverage
@@ -1511,7 +1511,7 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
         stored = type(obj).objects.only("organization").get(pk=obj.pk)
         if stored.organization is None:
             return
-    only_creation(value, is_update=is_update, field=field, **kwargs)
+    check_producer_change(value, is_update=is_update, field=field, **kwargs)
 
 
 # Here rather than in `api_fields.py`, which imports this module, because

@@ -2,7 +2,8 @@ from flask import current_app
 from flask_babel import LazyString
 from flask_restx.inputs import boolean
 
-from udata.auth import admin_permission, current_user
+from udata.auth import current_user
+from udata.auth.access import legal_notice_permission
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.models import Discussion, Message
@@ -19,7 +20,7 @@ DeletableObject = Dataset | Reuse | Dataservice | Post | Organization | User | D
 def add_send_legal_notice_argument(parser):
     """Add the send_legal_notice argument to a parser.
 
-    When send_legal_notice=true is passed by an admin, a formal legal notice email
+    When send_legal_notice=true is passed by an authorized user, a formal legal notice email
     is sent to the content owner. This email includes terms of use references and
     information about how to contest the deletion (administrative appeal).
     """
@@ -28,7 +29,7 @@ def add_send_legal_notice_argument(parser):
         type=boolean,
         default=False,
         location="args",
-        help="Send formal legal notice with appeal information to owner (admin only)",
+        help="Send formal legal notice with appeal information to owner (requires legal:send_notice)",
     )
     return parser
 
@@ -46,13 +47,8 @@ def _get_recipients_for_owned_object(obj: Dataset | Reuse | Dataservice | Post) 
 
 
 def send_legal_notice_on_deletion(obj: DeletableObject, args: dict):
-    """Send a formal legal notice email when content is deleted by an admin.
-
-    The email is only sent if:
-    - send_legal_notice=true was passed in args
-    - The current user is a sysadmin
-    """
-    if not args.get("send_legal_notice") or not admin_permission.can():
+    """Deletion alone does not authorize sending a legal notice."""
+    if not args.get("send_legal_notice") or not legal_notice_permission.can():
         return
 
     if isinstance(obj, Organization):

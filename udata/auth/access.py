@@ -30,7 +30,15 @@ def readable(right, scope, deleted):
         return f"{scope}:restore" in right.actions
     return any(
         scope.accepts(a)
-        for a in right.actions - CREATE - {Action.SPEAK, Action.TRANSFER, Action.CLOSE}
+        for a in right.actions
+        - CREATE
+        - {
+            Action.SPEAK,
+            Action.TRANSFER,
+            Action.CLOSE,
+            Action.DELETE_DISCUSSION,
+            Action.DELETE_MESSAGE,
+        }
     )
 
 
@@ -73,7 +81,10 @@ class Access(Permission):
             return authorizes(identity, self.action, self.organization.id, subject)
         organization = org.id if org else None
         owner = obj.owner.id if not org and obj.owner else None
-        if scope == Scope.POST:
+        if scope == Scope.POST and self.action not in (
+            Action.DELETE_DISCUSSION,
+            Action.DELETE_MESSAGE,
+        ):
             if self.action is None and obj.is_visible:
                 return True
             if not obj.is_organization_page:
@@ -98,6 +109,10 @@ class Access(Permission):
         )
 
 
+reassign_permission = Access(Scope.PLATFORM, Action.REASSIGN)
+legal_notice_permission = Access(Scope.PLATFORM, Action.SEND_NOTICE)
+
+
 def content_permissions(obj):
     scope = Scope.of(obj)
     return {
@@ -109,6 +124,11 @@ def content_permissions(obj):
 
 def check_content_changes(obj, changes):
     """Authorize each operation in a mixed update, ignoring unchanged fields."""
+    target = obj
+    if changes & {"owner", "organization"}:
+        reassign_permission.test()
+        # A new owner must not supply the rights used to authorize the same request.
+        target = type(obj).objects.only("owner", "organization").get(pk=obj.pk)
     scope = Scope.of(obj)
     verbs = set()
     for name in changes:
@@ -121,7 +141,8 @@ def check_content_changes(obj, changes):
         else:
             verbs.add("update")
     for verb in verbs:
-        Access(obj, Action(f"{scope}:{verb}")).test()
+        Access(target, Action(f"{scope}:{verb}")).test()
+    return target
 
 
 def visible_query_for(model, public):

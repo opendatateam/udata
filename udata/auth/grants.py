@@ -24,6 +24,12 @@ class Action(StrEnum):
     DATASET_EXTRAS = "dataset:write_reserved_extras"
     SPEAK = "discussion:speak_as_organization"
     CLOSE = "discussion:close"
+    DELETE_DISCUSSION = "discussion:delete"
+    DELETE_MESSAGE = "discussion:delete_message"
+    SEND_NOTICE = "legal:send_notice"
+    READ_EMAIL = "user:read_email"
+    REASSIGN = "ownership:reassign"
+    COMMUNITY_EXTRAS = "communityresource:write_reserved_extras"
     CREATE_REUSE = "reuse:create"
     UPDATE_REUSE = "reuse:update"
     DELETE_REUSE = "reuse:delete"
@@ -133,6 +139,8 @@ class Scope(StrEnum):
         return (prefix == self and verb != "create") or action in {
             Action.SPEAK,
             Action.CLOSE,
+            Action.DELETE_DISCUSSION,
+            Action.DELETE_MESSAGE,
             Action.TRANSFER,
         }
 

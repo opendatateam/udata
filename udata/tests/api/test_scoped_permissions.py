@@ -6,6 +6,7 @@ from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
+from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
 from udata.core.post.factories import PostFactory
@@ -14,11 +15,56 @@ from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.visualizations.factories import VisualizationFactory
 from udata.models import Dataset
+from udata.tests.helpers import capture_mails
 
 from . import APITestCase
 
 
 class ScopedContentTest(APITestCase):
+    def test_email_access_is_independent_of_moderation_and_account_management(self):
+        target = UserFactory()
+        url = url_for("api.user", user=target)
+        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        assert self.get(url).json["email"] is None
+        grant = Grant(scope=Scope.PLATFORM, permissions=[Action.READ_EMAIL])
+        self.login(UserFactory(grants=[grant]))
+        assert self.get(url).json["email"] == target.email
+        self.assert403(self.put(url, {"first_name": "Bob"}))
+        self.assert403(self.get(url_for("api.users")))
+
+    def test_message_moderation_is_scoped_and_does_not_allow_edit_or_notice(self):
+        author = UserFactory()
+        dataset = DatasetFactory()
+        grant = Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.DELETE_MESSAGE])
+        self.login(UserFactory(grants=[grant]))
+        for subject in (DatasetFactory(), dataset):
+            discussion = DiscussionFactory(
+                subject=subject,
+                user=author,
+                discussion=[MessageDiscussionFactory(posted_by=author) for _ in range(2)],
+            )
+            url = url_for("api.discussion_comment", id=discussion.id, cidx=1)
+            self.assert403(self.put(url, {"content": "Edited"}))
+            self.assert403(self.delete(url_for("api.discussion", id=discussion.id)))
+            with capture_mails() as mails:
+                response = self.delete(url + "?send_legal_notice=true")
+            self.assertStatus(response, 204 if subject == dataset else 403)
+            assert not mails
+
+    def test_discussion_deletion_with_legal_notice(self):
+        author = UserFactory()
+        discussion = DiscussionFactory(user=author)
+        grant = Grant(
+            scope=Scope.PLATFORM, permissions=[Action.DELETE_DISCUSSION, Action.SEND_NOTICE]
+        )
+        self.login(UserFactory(grants=[grant]))
+        with capture_mails() as mails:
+            self.assert204(
+                self.delete(url_for("api.discussion", id=discussion.id, send_legal_notice="true"))
+            )
+        assert len(mails) == 1
+        assert mails[0].recipients[0] == author.email
+
     def test_feature_one_dataset_only(self):
         dataset = DatasetFactory(featured=False)
         other = DatasetFactory(featured=False)
@@ -245,6 +291,54 @@ class ScopedDatasetTest(APITestCase):
         self.url = url_for("api.dataset", dataset=self.dataset)
         self.rid = self.dataset.resources[0].id
         self.resource = url_for("api.resource", dataset=self.dataset, rid=self.rid)
+
+    def test_reassign_requires_rights_on_the_original_producer(self):
+        destination = OrganizationFactory()
+        self.login(
+            UserFactory(
+                grants=[
+                    Grant(scope=Scope.PLATFORM, permissions=[Action.REASSIGN]),
+                    Grant(
+                        scope=Scope.ORGANIZATION,
+                        target=self.org.id,
+                        permissions=[Action.UPDATE, Action.UPDATE_REUSE],
+                    ),
+                ]
+            )
+        )
+        reuse = ReuseFactory(organization=self.org)
+        data = {"organization": {"id": str(destination.id)}}
+        self.assert200(self.put(self.url, data))
+        self.assert200(self.put(url_for("api.reuse", reuse=reuse), data))
+        assert self.dataset.reload().organization == destination
+        assert reuse.reload().organization == destination
+        self.assert403(self.put(self.url, {"organization": str(self.org.id)}))
+
+    def test_reserved_extras_in_full_dataset_and_resource_updates(self):
+        grant = Grant(
+            scope=Scope.DATASET,
+            target=self.dataset.id,
+            permissions=[
+                Action.UPDATE,
+                Action.UPDATE_RESOURCE,
+                Action.DATASET_EXTRAS,
+                Action.RESOURCE_EXTRAS,
+            ],
+        )
+        self.login(UserFactory(grants=[grant]))
+        self.assert200(self.put(self.resource, {"extras": {"check:status": "201"}}))
+        assert self.dataset.reload().resources[0].extras["check:status"] == 201
+        self.assert200(
+            self.put(
+                self.url,
+                {
+                    "extras": {"recommendations:sources": ["source"]},
+                    "resources": [{"id": str(self.rid), "extras": {"check:status": "202"}}],
+                },
+            )
+        )
+        assert self.dataset.reload().extras["recommendations:sources"] == ["source"]
+        assert self.dataset.resources[0].extras["check:status"] == 202
 
     def test_personal_key_creation_checks_current_rights(self):
         self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))

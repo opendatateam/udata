@@ -25,7 +25,9 @@ from werkzeug.utils import cached_property
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth.grants import Grant
+from udata.auth import current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grants import Action, Grant, Scope
 from udata.auth.helpers import current_user_is_admin_or_self
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
@@ -62,14 +64,20 @@ def _is_org_private_context():
     return org is not None and org.permissions["private"].can()
 
 
+def _can_read_email(_user):
+    return current_user_or_none() is not None and (
+        request.endpoint == "api.me" or Access(Scope.PLATFORM, Action.READ_EMAIL).can()
+    )
+
+
 def _visible_email(user):
     """Return user email with appropriate visibility level.
 
-    - sysadmin or /me endpoint → full email
+    - explicit email access or /me endpoint → full email
     - org member context with private access → partially obfuscated
     - otherwise → domain only
     """
-    if current_user_is_admin_or_self():
+    if _can_read_email(user):
         return user.email
     if not user.email:
         return None
@@ -131,10 +139,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     )
     email = field(
         StringField(max_length=255, required=True, unique=True),
-        # Stricter than `_visible_email`, which always yields at least a domain: the user
-        # API (`/me`, `/users/`, `/users/<id>`) never hands a third party anything at all,
-        # whereas `_visible_email` serves the org contexts where members may reach out.
-        visible_if=_admin_or_self,
+        # Only organization contexts expose a masked fallback.
+        visible_if=_can_read_email,
         # The address is an identity: `Organization.create_invitation` resolves one into
         # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
         # the `/change-email` flow carries that proof over, by mailing a token to the new

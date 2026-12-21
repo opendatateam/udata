@@ -99,7 +99,12 @@ class Message(SpamMixin, EmbeddedDocument):
             if self.posted_by_organization
             else Access(self.posted_by)
         )
-        return {"delete": author, "edit": author}
+        return {
+            "delete": Access(
+                getattr(self._instance, "subject", None), Action.DELETE_MESSAGE, alternative=author
+            ),
+            "edit": author,
+        }
 
     @property
     def posted_by_name(self):
@@ -352,7 +357,7 @@ class Discussion(SpamMixin, Linkable, Document):
             else Access(self.user)
         )
         return {
-            "delete": author,
+            "delete": Access(self.subject, Action.DELETE_DISCUSSION, alternative=author),
             "edit": author,
             "close": Access(self.subject, Action.CLOSE, alternative=author),
         }

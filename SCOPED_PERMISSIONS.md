@@ -52,7 +52,24 @@ pages use `post:update`. Updating an account's active status requires
 `user:change_status` in addition to the creation or update right. Assigning
 platform roles and creating platform keys still require a super-admin. Delegated
 account deletion keeps comments and sends the standard notification. Only
-super-admins can override these defaults.
+super-admins can suppress the notification or remove all comments on deletion.
+
+The following privileges are opt-in. The moderator role includes none of them.
+
+- `user:read_email` grants platform-wide access to full email addresses without
+  granting account management or user listing. Keep it unassigned pending DPO review.
+- `discussion:delete_message` removes replies. `discussion:delete` removes the
+  whole thread. Both can be limited to a subject or organization, and neither
+  allows editing someone else's words.
+- `legal:send_notice` allows a formal notice on an authorized deletion. It
+  replaces the standard notification when deleting a user account.
+- `ownership:reassign` allows changing the producer outside the transfer workflow.
+  The caller must also be able to edit the original object.
+
+The v1 full-object routes require the usual editing rights. They preserve reserved
+extras unless the caller also holds `dataset:write_reserved_extras`,
+`resource:write_reserved_extras` or `communityresource:write_reserved_extras`
+for the relevant object. A service writing only reserved extras should use v2.
 
 ## Key management
 

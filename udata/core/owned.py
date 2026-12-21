@@ -7,7 +7,7 @@ from mongoengine.fields import ReferenceField
 
 from udata.api_fields import field, patch
 from udata.auth import admin_permission, current_user_or_none
-from udata.auth.access import Access, check_content_changes, visible_query_for
+from udata.auth.access import Access, check_content_changes, reassign_permission, visible_query_for
 from udata.auth.grants import CREATE, Action, Scope
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
@@ -47,8 +47,13 @@ def ownership_filter(owner: Organization | User) -> dict:
     }
 
 
-def check_owner_is_current_user(owner, **_kwargs):
-    if not owner or admin_permission:
+def check_producer_change(value, is_update, field, **kwargs):
+    if is_update and not reassign_permission.can():
+        only_creation(value, is_update=True, field=field, **kwargs)
+
+
+def check_owner_is_current_user(owner, is_update=False, **_kwargs):
+    if not owner or admin_permission or (is_update and reassign_permission.can()):
         return
     key = getattr(g, "scoped_key", None)
     user = key.user if key else current_user_or_none()
@@ -70,6 +75,8 @@ def check_organization_is_valid_for_current_user(
     if org is None:
         raise FieldValidationError(_("Unknown organization"), field="organization")
 
+    if not is_creation and isinstance(obj, Owned) and reassign_permission.can():
+        return
     if is_creation and obj is not None and isinstance(obj, Owned):
         create = f"{Scope.for_model(type(obj))}:create"
         if create in CREATE and Access(org, Action(create)).can():
@@ -100,8 +107,12 @@ def patch_content(obj, data):
     verbs = ("update", "change_visibility", "archive", "restore")
     if not any(Access(obj, f"{scope}:{verb}").can() for verb in verbs):
         abort(403)
+    producer = obj.owner, obj.organization
     patch(obj, data)
     changes = {name.split(".")[0] for name in obj._get_changed_fields()}
+    # MongoEngine marks an echoed reference as changed when patch replaces a document with a DBRef.
+    if producer == (obj.owner, obj.organization):
+        changes -= {"owner", "organization"}
     check_content_changes(obj, changes)
 
 
@@ -113,14 +124,14 @@ class Owned:
     owner = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),
         description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation],
+        checks=[check_owner_is_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )
     organization = field(
         ReferenceField(Organization, reverse_delete_rule=NULLIFY),
         description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation],
+        checks=[check_organization_is_valid_for_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )

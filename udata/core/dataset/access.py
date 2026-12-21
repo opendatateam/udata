@@ -1,6 +1,5 @@
 from flask import abort
 
-from udata.auth import admin_permission
 from udata.auth.access import check_content_changes
 from udata.auth.grants import Action
 
@@ -40,9 +39,7 @@ def check_resource_change(dataset, before, after):
 def check_dataset_change(dataset, before):
     after = dataset.to_mongo()
     changed = changed_fields(before, after)
-    if changed & {"owner", "organization"}:
-        admin_permission.test()
-    check_content_changes(dataset, changed - {"resources"})
+    target = check_content_changes(dataset, changed - {"resources"})
     if "deleted" in changed and dataset.deleted and dataset.doi:
         abort(409)
     if "resources" not in changed:
@@ -52,10 +49,10 @@ def check_dataset_change(dataset, before):
     if len(new) != len(dataset.resources):
         abort(400, "Duplicate resource ids")
     if old.keys() - new.keys():
-        dataset.permissions["delete_resource"].test()
+        target.permissions["delete_resource"].test()
     if new.keys() - old.keys():
-        dataset.permissions["create_resource"].test()
+        target.permissions["create_resource"].test()
     if [i for i in old if i in new] != [i for i in new if i in old]:
-        dataset.permissions["reorder_resources"].test()
+        target.permissions["reorder_resources"].test()
     for rid in old.keys() & new.keys():
-        check_resource_change(dataset, old[rid], new[rid])
+        check_resource_change(target, old[rid], new[rid])

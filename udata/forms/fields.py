@@ -19,6 +19,7 @@ from wtforms_json import flatten_json
 
 from udata import tags, uris
 from udata.auth import admin_permission, current_user_or_none
+from udata.auth.access import reassign_permission
 from udata.flask_mongoengine.fields import ModelSelectField as BaseModelSelectField
 from udata.forms import ModelForm
 from udata.i18n import lazy_gettext as _
@@ -652,7 +653,7 @@ class CurrentUserField(ModelFieldMixin, Field):
         # one would let `PublishAsField` move the object out of its organization.
         if (
             form.instance
-            and not admin_permission
+            and not reassign_permission.can()
             and getattr(form.instance, self.name) != self.data
         ):
             raise validators.ValidationError(
@@ -663,7 +664,9 @@ class CurrentUserField(ModelFieldMixin, Field):
             user = current_user_or_none()
             if user is None:
                 raise validators.ValidationError(_("You must be authenticated"))
-            elif not admin_permission and user.id != self.data.id:
+            elif user.id != self.data.id and not (
+                reassign_permission.can() if form.instance else admin_permission.can()
+            ):
                 raise validators.ValidationError(_("You can only set yourself as owner"))
         return True
 
@@ -677,15 +680,13 @@ class PublishAsField(ModelFieldMixin, Field):
         super().__init__(*args, **kwargs)
 
     def pre_validate(self, form):
-        # Some forms (like DiscussionCommentForm) are not model forms.
-        # Unlike the owner, an unset organization stays settable: moving one's own object to an
-        # organization one can publish for is allowed, the permission check below guarding it.
+        reassigning = isinstance(form, ModelForm) and form.instance and reassign_permission.can()
         if (
             isinstance(form, ModelForm)
             and form.instance
             and self.name in form.instance
             and getattr(form.instance, self.name) != self.data
-            and not admin_permission
+            and not reassigning
         ):
             raise validators.ValidationError(
                 _("Cannot change owner after creation. Please use transfer feature.")
@@ -694,7 +695,7 @@ class PublishAsField(ModelFieldMixin, Field):
         if self.data:
             if current_user_or_none() is None:
                 raise validators.ValidationError(_("You must be authenticated"))
-            elif not self.data.permissions["private"].can():
+            elif not reassigning and not self.data.permissions["private"].can():
                 raise validators.ValidationError(_("Permission denied for this organization"))
 
             if self.owner_field:
@@ -764,8 +765,8 @@ class ExtrasField(Field):
         else:
             return value
 
-    def can_write(self, key) -> bool:
-        return not self.extras.is_reserved(key) or admin_permission.can()
+    def can_write_reserved(self) -> bool:
+        return admin_permission.can()
 
     def process_formdata(self, valuelist):
         if valuelist:
@@ -778,7 +779,7 @@ class ExtrasField(Field):
         # key it reads: a reserved key carrying a bad value would fail the whole
         # payload with a 400 naming a key the caller may not write anyway, while
         # the same key with a valid value is silently dropped.
-        self.data = self.parse({key: value for key, value in data.items() if self.can_write(key)})
+        self.data = self.parse(self.extras.merge_input({}, data, self.can_write_reserved))
 
     def populate_obj(self, obj, name):
         # Unlike the apiv2 extras endpoints, where every key is an explicit write intent
@@ -787,7 +788,7 @@ class ExtrasField(Field):
         setattr(
             obj,
             name,
-            self.extras.merge_input(stored, self.data or {}, admin_permission.can),
+            self.extras.merge_input(stored, self.data or {}, self.can_write_reserved),
         )
 
     def validate(self, form, extra_validators=()):

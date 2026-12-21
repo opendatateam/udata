@@ -36,7 +36,7 @@ from wtforms import validators
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
-from udata.auth import admin_permission, current_user, current_user_or_none
+from udata.auth import current_user, current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core import storages
@@ -588,7 +588,7 @@ class ResourceRedirectAPI(API):
         return redirect(resource.url.strip()) if resource else abort(404, "Resource not found")
 
 
-def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
+def resource_input(resource: Resource | CommunityResource, data: dict, *, dataset=None) -> dict:
     """The part of a client payload that may be written on `resource`.
 
     Clients send back the resource they read: the upload-computed fields of a hosted
@@ -613,9 +613,12 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
     # A null `extras` clears the extras the client may write, not the reserved ones.
     if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
         payload = data["extras"] or {}
-        merged = type(resource).extras.merge_input(
-            resource.extras or {}, payload, admin_permission.can
+        permission = (
+            Access(dataset, Action.RESOURCE_EXTRAS)
+            if dataset is not None
+            else Access(resource, Action.COMMUNITY_EXTRAS)
         )
+        merged = type(resource).extras.merge_input(resource.extras or {}, payload, permission.can)
         # Only the values the caller sent are parsed: the stored ones are already typed.
         sent = {key: value for key, value in merged.items() if value is payload.get(key)}
         data = {**data, "extras": merged | parse_extras(type(resource).extras, sent)}
@@ -675,7 +678,7 @@ class ResourcesAPI(API):
         # Resources created through the API are of type "other" unless told otherwise,
         # unlike the "main" default of the model that harvesters rely on.
         resource = Resource(type="other")
-        patch(resource, resource_input(resource, api.json_payload()))
+        patch(resource, resource_input(resource, api.json_payload(), dataset=dataset))
         check_created_without_upload(resource)
         dataset.add_resource(resource)
         return resource, 201
@@ -705,7 +708,7 @@ class ResourcesAPI(API):
                 resource = existing[item["id"]]
                 try:
                     before = resource.to_mongo()
-                    patch(resource, resource_input(resource, item))
+                    patch(resource, resource_input(resource, item, dataset=dataset))
                     check_resource_change(dataset, before, resource.to_mongo())
                     resource.validate()
                 except mongoengine.errors.ValidationError as error:
@@ -828,7 +831,7 @@ class UploadNewDatasetResource(UploadMixin, API):
         with self.dropping_file_on_error(infos["fs_filename"]):
             resource = Resource(id=resource_id, **infos)
             if metadata is not None:
-                patch(resource, resource_input(resource, metadata))
+                patch(resource, resource_input(resource, metadata, dataset=dataset))
             resource.validate()
         dataset.add_resource(resource)
         return resource, 201
@@ -904,7 +907,7 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
             for k, v in infos.items():
                 resource[k] = v
             if metadata is not None:
-                patch(resource, resource_input(resource, metadata))
+                patch(resource, resource_input(resource, metadata, dataset=dataset))
             resource.validate()
         dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
@@ -976,7 +979,7 @@ class ResourceAPI(ResourceMixin, API):
         """Update a given resource on a given dataset"""
         resource = self.get_resource_or_404(dataset, rid)
         before = resource.to_mongo()
-        patch(resource, resource_input(resource, api.json_payload()))
+        patch(resource, resource_input(resource, api.json_payload(), dataset=dataset))
         check_resource_change(dataset, before, resource.to_mongo())
         resource.last_modified_internal = datetime.now(UTC)
         resource.validate()
