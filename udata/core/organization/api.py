@@ -40,7 +40,7 @@ from .api_fields import (
     refuse_membership_fields,
     request_fields,
 )
-from .assignment import Assignment
+from .assignment import Assignment, assign, assignments_for
 from .constants import (
     ASSIGNABLE_OBJECT_TYPES,
     BANNER_MAX_SIZE,
@@ -535,6 +535,8 @@ class MemberAPI(API):
             api.abort(404)
         old_role = member.role
         patch(member, request)
+        if old_role == "partial_editor" and member.role != "partial_editor":
+            member.grants = [grant for grant in member.grants if not grant.is_dataset_assignment]
         org.save()
 
         if old_role == "partial_editor" and member.role != "partial_editor":
@@ -566,7 +568,7 @@ class AssignmentListAPI(API):
     def get(self, org):
         """List assignments for this organization"""
         org.permissions["members"].test()
-        return list(Assignment.objects(organization=org))
+        return assignments_for(org)
 
 
 @ns.route(
@@ -590,6 +592,15 @@ class MemberAssignmentsAPI(API):
             api.abort(400, "User must be a partial_editor member of this organization")
 
         desired_subjects = resolve_assignment_subjects(request.json or [], org)
+        desired_datasets = {s.id for s in desired_subjects if isinstance(s, Dataset)}
+        existing_datasets = {grant.target for grant in member.grants if grant.is_dataset_assignment}
+        if existing_datasets - desired_datasets:
+            member.grants = [
+                grant
+                for grant in member.grants
+                if not grant.is_dataset_assignment or grant.target in desired_datasets
+            ]
+            org.save()
 
         current = list(Assignment.objects(user=user, organization=org))
         current_by_subject = {(a.subject.__class__.__name__, str(a.subject.id)): a for a in current}
@@ -602,11 +613,13 @@ class MemberAssignmentsAPI(API):
 
         # Create new
         for subject in desired_subjects:
+            if isinstance(subject, Dataset) and subject.id in existing_datasets:
+                continue
             key = (subject.__class__.__name__, str(subject.id))
             if key not in current_by_subject:
-                Assignment(user=user, organization=org, subject=subject).save()
+                assign(user, org, subject)
 
-        return list(Assignment.objects(user=user, organization=org))
+        return assignments_for(org.reload(), user)
 
 
 @ns.route("/<id>/followers/", endpoint="organization_followers")

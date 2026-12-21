@@ -25,6 +25,7 @@ from werkzeug.utils import cached_property
 from udata.api import api
 from udata.api import fields as api_fields
 from udata.api_fields import field, generate_fields, required_if
+from udata.auth.grants import Grant, resolve
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import check_is_email
@@ -109,6 +110,7 @@ class Team(EmbeddedDocument):
 
 @generate_fields()
 class Member(EmbeddedDocument):
+    grants = EmbeddedDocumentListField(Grant)
     user = field(
         ReferenceField(User),
         nested_fields=user_with_email_ref_fields,
@@ -419,6 +421,19 @@ class Organization(
     def fields_to_check_for_spam(self):
         return {"name": self.name, "description": self.description}
 
+    def clean(self):
+        super().clean()
+        for member in self.members:
+            if member.grants:
+                if any(
+                    grant.is_dataset_assignment and (grant.permissions or len(grant.roles) > 1)
+                    for grant in member.grants
+                ):
+                    raise ValidationError(
+                        "Keep dataset assignments separate from individual permissions"
+                    )
+                resolve(member.grants, self.id)
+
     def spam_is_whitelisted(self) -> bool:
         return self.certified
 
@@ -679,3 +694,12 @@ class Organization(
 pre_save.connect(Organization.pre_save, sender=Organization)
 post_save.connect(Organization.post_save, sender=Organization)
 post_save.connect(SpamMixin.post_save, sender=Organization)
+
+
+@Organization.on_delete.connect
+def revoke_organization_keys(organization, **kwargs):
+    from udata.core.api_token.models import ApiToken
+
+    ApiToken.objects(organization=organization, revoked_at=None).update(
+        set__revoked_at=organization.deleted
+    )

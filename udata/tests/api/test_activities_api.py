@@ -7,6 +7,7 @@ from werkzeug.test import TestResponse
 
 from udata.api.factories import OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.activity.models import Activity
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.activities import UserUpdatedDataset
@@ -183,6 +184,30 @@ class ActivityAPITest(APITestCase):
             token
         ]
 
+    def test_an_organization_key_is_the_actor_even_without_a_user(self) -> None:
+        org = OrganizationFactory()
+        dataset = DatasetFactory(organization=org)
+        token, secret = ApiToken.generate(
+            owner_type="organization",
+            organization=org,
+            name="CI prod",
+            grants=[Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.UPDATE])],
+        )
+        assert200(
+            self.put(
+                url_for("api.dataset", dataset=dataset),
+                {"title": "Correction"},
+                headers={"X-API-KEY": secret},
+            )
+        )
+        assert UserUpdatedDataset.objects.get(related_to=dataset).actor == token
+        response = self.get(url_for("api.activity"))
+        assert200(response)
+        actor = response.json["data"][0]["actor"]
+        assert actor["owner_type"] == "organization"
+        assert actor["organization"]["id"] == str(org.id)
+        assert actor["owner"] is None and actor["name"] is None
+
     def test_an_api_token_actor_shows_its_owner_but_hides_its_name_from_the_public(self) -> None:
         owner = UserFactory()
         token, _plaintext = ApiToken.generate(owner, name="CI prod")
@@ -193,6 +218,8 @@ class ActivityAPITest(APITestCase):
         assert response.json["data"][0]["actor"] == {
             "id": str(token.id),
             "class": "ApiToken",
+            "owner_type": "user",
+            "organization": None,
             "name": None,
             "owner": {
                 "id": str(owner.id),

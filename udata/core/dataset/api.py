@@ -28,7 +28,7 @@ import mongoengine
 import requests
 from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
-from flask import abort, current_app, make_response, redirect, request, url_for
+from flask import abort, current_app, g, make_response, redirect, request, url_for
 from flask_restx.inputs import boolean
 from mongoengine.queryset.visitor import Q
 from wtforms import validators
@@ -37,11 +37,13 @@ from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
 from udata.auth import admin_permission, current_user, current_user_or_none
+from udata.auth.grants import Action
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
+from udata.core.dataset.access import DatasetPermission, check_dataset_change, check_resource_change
 from udata.core.followers.api import FollowAPI
 from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
@@ -270,21 +272,21 @@ class DatasetApiParser(ModelApiParser):
             else:
                 datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
         if args.get("archived") is not None:
-            if current_user_or_none() is None:
+            if current_user_or_none() is None and not hasattr(g, "scoped_key"):
                 abort(401)
             if args["archived"] is True:
                 datasets = datasets.filter(archived__exists=True)
             else:
                 datasets = datasets.filter(archived=None)
         if args.get("deleted") is not None:
-            if current_user_or_none() is None:
+            if current_user_or_none() is None and not hasattr(g, "scoped_key"):
                 abort(401)
             if args["deleted"] is True:
                 datasets = datasets.filter(deleted__exists=True)
             else:
                 datasets = datasets.filter(deleted=None)
         if args.get("private") is not None:
-            if current_user_or_none() is None:
+            if current_user_or_none() is None and not hasattr(g, "scoped_key"):
                 abort(401)
             datasets = datasets.filter(private=args["private"])
         return datasets
@@ -340,14 +342,20 @@ class DatasetListAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return datasets.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @api.secure
+    @api.require_dataset()
     @api.doc("create_dataset", responses={400: "Validation error"})
     @api.expect(dataset_fields)
     @api.marshal_with(dataset_fields, code=201)
     def post(self):
         """Create a new dataset"""
         form = api.validate(DatasetForm)
-        dataset = form.save()
+        dataset = form.save(commit=False)
+        if not dataset.organization and not dataset.owner:
+            api.abort(403)
+        DatasetPermission(dataset, Action.CREATE).test()
+        if dataset.resources and hasattr(g, "scoped_key"):
+            DatasetPermission(dataset, Action.CREATE_RESOURCE).test()
+        dataset.save()
         return dataset, 201
 
 
@@ -432,23 +440,26 @@ class DatasetAPI(API):
             api.abort(404)
         return dataset
 
-    @api.secure
+    @api.require_dataset(Action.UPDATE, Action.ARCHIVE, Action.VISIBILITY, Action.RESTORE)
     @api.doc("update_dataset")
     @api.expect(dataset_fields)
     @api.marshal_with(dataset_fields)
     @api.response(400, errors.VALIDATION_ERROR)
     def put(self, dataset: Dataset):
         """Update a dataset given its identifier"""
-        request_deleted = api.json_payload().get("deleted", True)
-        if dataset.deleted and request_deleted is not None:
+        payload = api.json_payload()
+        if dataset.deleted and payload.get("deleted", True) is not None:
             api.abort(410, "Dataset has been deleted")
-        dataset.permissions["edit"].test()
-        dataset.last_modified_internal = datetime.now(UTC)
+        before = dataset.to_mongo()
+        if dataset.resources and payload.get("resources") == []:
+            dataset.permissions["delete_resource"].test()
         form = api.validate(DatasetForm, dataset)
+        form.save(commit=False)
+        check_dataset_change(dataset, before)
+        dataset.last_modified_internal = datetime.now(UTC)
+        return dataset.save()
 
-        return form.save()
-
-    @api.secure
+    @api.require_dataset(Action.DELETE)
     @api.doc("delete_dataset")
     @api.expect(dataset_delete_parser)
     @api.response(204, "Dataset deleted")
@@ -457,7 +468,6 @@ class DatasetAPI(API):
         args = dataset_delete_parser.parse_args()
         if dataset.deleted:
             api.abort(410, "Dataset has been deleted")
-        dataset.permissions["delete"].test()
         if dataset.doi:
             # A DOI is permanent and has to keep resolving, so the dataset page must survive.
             api.abort(409, "Dataset has a DOI and can only be archived, not deleted")
@@ -655,13 +665,12 @@ def check_created_without_upload(resource: Resource | CommunityResource) -> None
 
 @ns.route("/<dataset:dataset>/resources/", endpoint="resources")
 class ResourcesAPI(API):
-    @api.secure
+    @api.require_dataset(Action.CREATE_RESOURCE)
     @api.doc("create_resource", **common_doc, responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__, code=201)
     def post(self, dataset):
         """Create a new resource for a given dataset"""
-        dataset.permissions["edit_resources"].test()
         # Resources created through the API are of type "other" unless told otherwise,
         # unlike the "main" default of the model that harvesters rely on.
         resource = Resource(type="other")
@@ -670,14 +679,13 @@ class ResourcesAPI(API):
         dataset.add_resource(resource)
         return resource, 201
 
-    @api.secure
+    @api.require_dataset(Action.REORDER)
     @api.doc("update_resources", **common_doc, responses={400: "Validation error"})
     # The read model documents the `id` each resource must carry to be reordered.
     @api.expect([Resource.__read_fields__])
     @api.marshal_list_with(Resource.__read_fields__)
     def put(self, dataset):
         """Reorder resources"""
-        dataset.permissions["edit_resources"].test()
         resources = request.json
         if len(dataset.resources) != len(resources):
             api.abort(
@@ -695,7 +703,9 @@ class ResourcesAPI(API):
             if isinstance(item, dict):
                 resource = existing[item["id"]]
                 try:
+                    before = resource.to_mongo()
                     patch(resource, resource_input(resource, item))
+                    check_resource_change(dataset, before, resource.to_mongo())
                     resource.validate()
                 except mongoengine.errors.ValidationError as error:
                     # Says which resource of the payload is invalid.
@@ -802,7 +812,7 @@ class UploadMixin:
 @ns.route("/<dataset:dataset>/upload/", endpoint="upload_new_dataset_resource")
 @api.doc(**common_doc)
 class UploadNewDatasetResource(UploadMixin, API):
-    @api.secure
+    @api.require_dataset(Action.CREATE_RESOURCE)
     @api.doc(
         "upload_new_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -811,7 +821,6 @@ class UploadNewDatasetResource(UploadMixin, API):
     @api.marshal_with(upload_fields, code=201)
     def post(self, dataset):
         """Upload a file for a new dataset resource"""
-        dataset.permissions["edit_resources"].test()
         metadata = self.parse_metadata()
         resource_id = uuid4()
         infos = self.handle_upload(dataset, resource_id)
@@ -870,7 +879,7 @@ class ResourceMixin:
 )
 @api.param("rid", "The resource unique identifier")
 class UploadDatasetResource(ResourceMixin, UploadMixin, API):
-    @api.secure
+    @api.require_dataset(Action.REPLACE)
     @api.doc(
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -879,9 +888,10 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
     @api.marshal_with(upload_fields)
     def post(self, dataset, rid):
         """Upload a file related to a given resource on a given dataset"""
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
         metadata = self.parse_metadata()
+        if metadata:
+            dataset.permissions["update_resource_metadata"].test()
         fs_filename_to_remove = resource.fs_filename
         infos = self.handle_upload(dataset, resource.id)
         if metadata is not None:
@@ -957,25 +967,25 @@ class ResourceAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         return resource
 
-    @api.secure
+    @api.require_dataset(Action.UPDATE_RESOURCE, Action.REPLACE)
     @api.doc("update_resource", responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__)
     def put(self, dataset, rid):
         """Update a given resource on a given dataset"""
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
+        before = resource.to_mongo()
         patch(resource, resource_input(resource, api.json_payload()))
+        check_resource_change(dataset, before, resource.to_mongo())
         resource.last_modified_internal = datetime.now(UTC)
         resource.validate()
         dataset.update_resource(resource)
         return resource
 
-    @api.secure
+    @api.require_dataset(Action.DELETE_RESOURCE)
     @api.doc("delete_resource")
     def delete(self, dataset, rid):
         """Delete a given resource on a given dataset"""
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
         dataset.remove_resource(resource)
         return "", 204

@@ -88,15 +88,34 @@ class UDataApi(Api):
 
         return wrapper
 
-    def _apply_secure(self, func, permission=None):
+    def require_dataset(self, *actions):
+        """Only migrated operations may run as a scoped key without a login."""
+
+        def decorate(func):
+            @wraps(func)
+            def check(*args, **kwargs):
+                from udata.core.dataset.access import DatasetPermission
+
+                if actions and not any(
+                    DatasetPermission(kwargs["dataset"], action).can() for action in actions
+                ):
+                    self.abort(403)
+                return func(*args, **kwargs)
+
+            return self._apply_secure(check, scoped=True)
+
+        return decorate
+
+    def _apply_secure(self, func, permission=None, *, scoped=False):
         """Enforce authentication on a given method/verb"""
         self._build_doc(func, {"security": "apikey"})
 
         @wraps(func)
         def wrapper(*args, **kwargs):
             user = current_user_or_none()
+            key = getattr(g, "scoped_key", None)
             if (
-                user is not None
+                (user is not None or key is not None)
                 and not admin_permission.can()
                 and current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
@@ -106,7 +125,9 @@ class UDataApi(Api):
                     "Due to security reasons, the creation of new content is currently disabled.",
                 )
 
-            if user is None or user.deleted:
+            if key is not None and not scoped:
+                self.abort(403)
+            if key is None and (user is None or user.deleted):
                 self.abort(401)
 
             if permission is not None:
@@ -124,7 +145,9 @@ class UDataApi(Api):
         def wrapper(*args, **kwargs):
             from udata.api.oauth2 import check_credentials
 
-            if current_user_or_none() is not None:
+            g.pop("scoped_key", None)
+            g.pop("legacy_key", None)
+            if current_user_or_none() is not None and not request.headers.get(HEADER_API_KEY):
                 return func(*args, **kwargs)
 
             apikey = request.headers.get(HEADER_API_KEY)
@@ -139,13 +162,21 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                drop_sysadmin_permission = "sysadmin" not in api_token.scopes
-                if not authenticate_request(
-                    api_token.user, drop_sysadmin_permission=drop_sysadmin_permission
-                ):
-                    self.abort(401, "Inactive user")
-                # Authenticating the owner is what grants the token their rights; the
-                # token itself is kept so that what it does is attributed to it.
+                if api_token.restricted:
+                    if current_user_or_none() is not None:
+                        self.abort(400, "Use a scoped key without a login session")
+                    if api_token.user and (not api_token.user.active or api_token.user.deleted):
+                        self.abort(401)
+                    if api_token.organization and api_token.organization.deleted:
+                        self.abort(401)
+                    g.scoped_key = api_token
+                    g.identity.provides = api_token.effective_rights()
+                else:
+                    g.legacy_key = True
+                    if not authenticate_request(
+                        api_token.user, drop_sysadmin_permission="sysadmin" not in api_token.scopes
+                    ):
+                        self.abort(401, "Inactive user")
                 g.api_credential = api_token
                 api_token.update_usage(request.headers.get("User-Agent"))
             else:

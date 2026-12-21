@@ -3,6 +3,7 @@ from udata.core.organization.permissions import (
     AssignmentNeed,
     OrganizationAdminNeed,
     OrganizationEditorNeed,
+    VoiceNeed,
 )
 from udata.core.owned import Owned
 
@@ -16,9 +17,15 @@ def organization_voice_needs(organization, subject) -> list:
     writing to a producer being the common case. A partial editor only edits the objects
     assigned to them, so they only speak for the organization on those.
     """
-    needs = [OrganizationAdminNeed(organization.id), OrganizationEditorNeed(organization.id)]
+    needs = [
+        OrganizationAdminNeed(organization.id),
+        OrganizationEditorNeed(organization.id),
+        VoiceNeed(organization.id, None),
+    ]
     if isinstance(subject, Owned) and subject.organization == organization:
         needs.append(AssignmentNeed(subject.__class__.__name__, subject.id))
+        if subject.__class__.__name__ == "Dataset":
+            needs.append(VoiceNeed(organization.id, subject.id))
     return needs
 
 

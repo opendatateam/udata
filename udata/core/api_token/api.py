@@ -1,10 +1,39 @@
-from udata.api import api, fields
+from bson import ObjectId
+from flask import g
 
-from .models import ApiToken
+from udata.api import API, api, fields
+from udata.auth import admin_permission, current_user, fresh_session_required
+from udata.auth.grants import Action, Grant, Scope
+from udata.core.dataset.access import DatasetPermission, authorizes
+from udata.core.dataset.models import Dataset
+
+from .models import ApiToken, parse_future_datetime
+
+
+def describe_grants(token):
+    return [
+        {
+            "scope": f"{grant.scope}:{grant.target}" if grant.target else grant.scope,
+            "permission": permission,
+        }
+        for grant in token.grants
+        for permission in grant.permissions
+    ]
+
+
+managed_token_fields = api.model(
+    "ManagedApiToken",
+    {
+        **ApiToken.__read_fields__,
+        "name": fields.String(),
+        "restricted": fields.Boolean(),
+        "grants": fields.Raw(attribute=describe_grants),
+    },
+)
 
 apitoken_created_fields = api.inherit(
     "ApiTokenCreated",
-    ApiToken.__read_fields__,
+    managed_token_fields,
     {
         "token": fields.String(
             attribute="_plaintext",
@@ -13,3 +42,98 @@ apitoken_created_fields = api.inherit(
         ),
     },
 )
+
+
+def parse_grants(data, *, organization=None, personal=False):
+    items = data.get("grants")
+    if not isinstance(items, list) or not items or data.get("scopes"):
+        api.abort(400, "Provide explicit grants without legacy scopes")
+    grants = []
+    for item in items:
+        if not isinstance(item, dict) or item.keys() != {"permission", "scope"}:
+            api.abort(400, "Each grant requires a permission and a scope")
+        if not isinstance(item["scope"], str):
+            api.abort(400, "Expected a scope string")
+        kind, separator, identifier = item["scope"].partition(":")
+        try:
+            scope = Scope(kind)
+            action = Action(item["permission"])
+        except ValueError:
+            api.abort(400, "Unknown permission or scope")
+        if scope == Scope.PLATFORM:
+            if separator:
+                api.abort(400, "A platform scope has no target")
+            target = None
+        elif ObjectId.is_valid(identifier):
+            target = ObjectId(identifier)
+        else:
+            api.abort(400, "Expected a target id")
+        if scope == Scope.DATASET:
+            dataset = Dataset.objects(id=target).first()
+            if not dataset or (organization and dataset.organization != organization):
+                api.abort(400, "Invalid dataset target")
+            if personal:
+                DatasetPermission(dataset, action).test()
+        elif personal and not authorizes(g.identity, action, organization=target):
+            api.abort(403)
+        grants.append(Grant(scope=scope, target=target, permissions=[action]))
+    return grants
+
+
+ns = api.namespace("api_tokens", "Organization and platform API keys")
+
+
+def check_manager(org):
+    if org is None:
+        admin_permission.test()
+    else:
+        org.permissions["members"].test()
+        if org.deleted:
+            api.abort(410)
+
+
+@ns.route("/platform/", endpoint="platform_tokens")
+@ns.route("/organizations/<org:org>/", endpoint="organization_tokens")
+class ServiceTokens(API):
+    @api.secure
+    @api.marshal_list_with(managed_token_fields)
+    def get(self, org=None):
+        check_manager(org)
+        return list(
+            ApiToken.objects(
+                owner_type="organization" if org else "platform", organization=org, revoked_at=None
+            )
+        )
+
+    @api.secure
+    @fresh_session_required
+    @api.marshal_with(apitoken_created_fields, code=201)
+    def post(self, org=None):
+        check_manager(org)
+        data = api.json_payload()
+        token, secret = ApiToken.generate(
+            name=data.get("name"),
+            owner_type="organization" if org else "platform",
+            organization=org,
+            created_by=current_user(),
+            expires_at=parse_future_datetime(data["expires_at"])
+            if data.get("expires_at")
+            else None,
+            grants=parse_grants(data, organization=org),
+        )
+        token._plaintext = secret
+        return token, 201
+
+
+@ns.route("/platform/<api_token:api_token>/", endpoint="platform_token")
+@ns.route("/organizations/<org:org>/<api_token:api_token>/", endpoint="organization_token")
+class ServiceToken(API):
+    @api.secure
+    def delete(self, api_token, org=None):
+        check_manager(org)
+        if api_token.user or api_token.organization != org:
+            api.abort(404)
+        if api_token.revoked_at:
+            api.abort(410)
+        api_token.revoke()
+        return "", 204

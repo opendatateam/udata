@@ -104,6 +104,15 @@ def responsible_recipients(subject) -> list[Recipient]:
     organization = getattr(subject, "organization", None)
     if organization:
         assigned = {assignment.user.id for assignment in Assignment.objects(subject=subject)}
+        if subject.__class__.__name__ == "Dataset":
+            assigned.update(
+                member.user.id
+                for member in organization.members
+                if any(
+                    grant.is_dataset_assignment and grant.target == subject.id
+                    for grant in member.grants
+                )
+            )
         return [
             Recipient.from_member(member)
             for member in organization.members

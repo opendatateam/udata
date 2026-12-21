@@ -7,6 +7,7 @@ from udata.core.organization.models import Organization
 from udata.core.spatial.models import SpatialCoverage
 from udata.core.user.models import User
 
+from .access import CAPABILITIES
 from .constants import DEFAULT_LICENSE, UpdateFrequency
 from .models import (
     CommunityResource,
@@ -189,9 +190,7 @@ dataset_internal_fields = api.model(
 dataset_permissions_fields = api.model(
     "DatasetPermissions",
     {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-        "edit_resources": fields.Permission(),
+        **{name: fields.Permission() for name in CAPABILITIES},
     },
 )
 

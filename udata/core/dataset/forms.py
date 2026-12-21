@@ -1,3 +1,6 @@
+from flask import g
+
+from udata.auth.grants import Action
 from udata.core.access_type.constants import (
     AccessAudienceCondition,
     AccessAudienceType,
@@ -10,6 +13,7 @@ from udata.forms import ModelForm, fields, validators
 from udata.i18n import lazy_gettext as _
 from udata.mongo.errors import FieldValidationError
 
+from .access import authorizes
 from .constants import (
     CHECKSUM_TYPES,
     DESCRIPTION_SHORT_SIZE_LIMIT,
@@ -143,6 +147,32 @@ class AccessAudienceForm(ModelForm):
     condition = fields.SelectField(choices=[e.value for e in AccessAudienceCondition])
 
 
+class DatasetOwnerField(fields.CurrentUserField):
+    def pre_validate(self, form):
+        if form.instance and self.data == form.instance.owner:
+            return
+        if not form.instance and (key := getattr(g, "scoped_key", None)):
+            if self.data and self.data != key.user:
+                raise validators.ValidationError(_("You can only set yourself as owner"))
+            self.data = key.user
+            return
+        super().pre_validate(form)
+
+
+class DatasetOrganizationField(fields.PublishAsField):
+    def pre_validate(self, form):
+        if form.instance and self.data == form.instance.organization:
+            return
+        if not form.instance:
+            key = getattr(g, "scoped_key", None)
+            if key and key.organization and not self.data:
+                self.data = key.organization
+            if self.data and authorizes(g.identity, Action.CREATE, self.data.id):
+                form.owner.data = None
+                return
+        super().pre_validate(form)
+
+
 class DatasetForm(ModelForm):
     model_class = Dataset
 
@@ -202,8 +232,8 @@ class DatasetForm(ModelForm):
         description=_("Restrict the dataset visibility to you or your organization only."),
     )
 
-    owner = fields.CurrentUserField()
-    organization = fields.PublishAsField(_("Publish as"))
+    owner = DatasetOwnerField()
+    organization = DatasetOrganizationField(_("Publish as"))
     extras = fields.ExtrasField()
     resources = fields.NestedModelList(ResourceForm)
     contact_points = fields.ContactPointListField()

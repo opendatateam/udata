@@ -8,7 +8,7 @@ from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
-from udata.core.api_token.api import apitoken_created_fields
+from udata.core.api_token.api import apitoken_created_fields, managed_token_fields, parse_grants
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.discussions.actions import discussions_for
@@ -16,7 +16,7 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
-from udata.core.organization.assignment import Assignment
+from udata.core.organization.assignment import assign
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import (
     image_parser,
@@ -248,7 +248,7 @@ class SessionFreshnessAPI(API):
 class ApiTokenListAPI(API):
     @api.secure
     @api.doc("list_api_tokens")
-    @api.marshal_list_with(ApiToken.__read_fields__)
+    @api.marshal_list_with(managed_token_fields)
     def get(self):
         """List all my active API tokens"""
         return list(ApiToken.objects(user=current_user().id, revoked_at=None))
@@ -278,6 +278,7 @@ class ApiTokenListAPI(API):
             name=data.get("name"),
             expires_at=expires_at,
             scopes=scopes,
+            grants=parse_grants(data, personal=True) if "grants" in data else None,
         )
         token._plaintext = plaintext
         # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
@@ -355,11 +356,7 @@ class AcceptOrgInvitationAPI(API):
                                 continue
                             if not hasattr(subject, "organization") or subject.organization != org:
                                 continue
-                            Assignment(
-                                user=user,
-                                organization=org,
-                                subject=subject,
-                            ).save()
+                            assign(user, org, subject)
 
                     notify_membership_invitation_response.delay(str(org.id), str(req.id))
 

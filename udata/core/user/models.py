@@ -25,6 +25,7 @@ from werkzeug.utils import cached_property
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
+from udata.auth.grants import Grant
 from udata.auth.helpers import current_user_is_admin_or_self
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
@@ -147,6 +148,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     fs_uniquifier = StringField(max_length=64, unique=True, sparse=True)
     # Admin-only writable, handled manually in the admin endpoints.
     roles = field(ListField(ReferenceField(Role), default=list), readonly=True)
+    grants = ListField(EmbeddedDocumentField(Grant))
 
     first_name = field(
         StringField(max_length=255, required=True),

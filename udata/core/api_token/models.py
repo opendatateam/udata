@@ -2,9 +2,12 @@ import secrets
 from datetime import UTC, datetime
 
 from flask import current_app
+from mongoengine import ValidationError
+from mongoengine.fields import EmbeddedDocumentListField
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
+from udata.auth.grants import Action, Entitlement, Grant, intersect, resolve
 from udata.core.api_token.hashing import hash_token
 from udata.core.user.permissions import UserEditPermission
 from udata.models import db
@@ -39,17 +42,18 @@ class ApiToken(db.Document):
     # Exposed as `owner` rather than `user`: the API does not promise that a token
     # always belongs to a person.
     user = field(
-        db.ReferenceField("User", required=True, reverse_delete_rule=db.CASCADE),
+        db.ReferenceField("User", reverse_delete_rule=db.CASCADE),
         readonly=True,
         show_as_ref=True,
         rename="owner",
+        allow_null=True,
         description="On whose behalf the token acts",
     )
     name = field(
         db.StringField(max_length=255),
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
-        visible_if=lambda token: UserEditPermission(token.user).can(),
+        visible_if=lambda token: bool(token.user and UserEditPermission(token.user).can()),
         show_as_ref=True,
         description="User-given label for this token, only visible to its owner and sysadmins",
     )
@@ -97,8 +101,51 @@ class ApiToken(db.Document):
         "ordering": ["-created_at"],
     }
 
+    owner_type = field(
+        db.StringField(choices=("user", "organization", "platform"), default="user", required=True),
+        readonly=True,
+        show_as_ref=True,
+    )
+    organization = field(
+        db.ReferenceField("Organization", reverse_delete_rule=db.CASCADE),
+        readonly=True,
+        show_as_ref=True,
+        allow_null=True,
+    )
+    created_by = db.ReferenceField("User", reverse_delete_rule=db.NULLIFY)
+    grants = EmbeddedDocumentListField(Grant)
+    restricted = db.BooleanField(default=False)
+
+    def clean(self):
+        if (self.owner_type == "user") != bool(self.user) or (
+            self.owner_type == "organization"
+        ) != bool(self.organization):
+            raise ValidationError("Token owner does not match its type")
+        if self.restricted:
+            if self.scopes or any(grant.roles for grant in self.grants):
+                raise ValidationError("Restricted tokens accept explicit permissions only")
+            if any(
+                Action.SPEAK in grant.permissions or Action.CLOSE in grant.permissions
+                for grant in self.grants
+            ):
+                raise ValidationError("Discussion endpoints require a user session")
+            resolve(self.grants, self.organization.id if self.organization else None)
+        elif self.owner_type != "user" or self.grants:
+            raise ValidationError("Only legacy personal keys can use scopes")
+
     @classmethod
-    def generate(cls, user, name=None, expires_at=None, scopes=None):
+    def generate(
+        cls,
+        user=None,
+        name=None,
+        expires_at=None,
+        scopes=None,
+        *,
+        grants=None,
+        organization=None,
+        owner_type="user",
+        created_by=None,
+    ):
         """Create a new token. Returns (ApiToken, plaintext_token)."""
         prefix = current_app.config.get("API_TOKEN_PREFIX", "udata_")
         raw = secrets.token_urlsafe(TOKEN_BYTE_LENGTH)
@@ -109,6 +156,11 @@ class ApiToken(db.Document):
             token_hash=token_hash,
             token_prefix=display_prefix,
             user=user,
+            organization=organization,
+            owner_type=owner_type,
+            created_by=created_by,
+            restricted=grants is not None,
+            grants=grants or [],
             name=name,
             expires_at=expires_at,
             scopes=scopes or [],
@@ -136,6 +188,16 @@ class ApiToken(db.Document):
             if expires_at < datetime.now(UTC):
                 return None, "expired"
         return token, None
+
+    def effective_rights(self):
+        from udata.core.organization.permissions import organization_needs
+
+        self.clean()
+        requested = resolve(self.grants, self.organization.id if self.organization else None)
+        if self.user and not self.user.sysadmin:
+            available = {r for r in organization_needs(self.user) if isinstance(r, Entitlement)}
+            return set(intersect(requested, available))
+        return requested
 
     def revoke(self):
         self.revoked_at = datetime.now(UTC)

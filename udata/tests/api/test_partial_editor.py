@@ -5,6 +5,7 @@ from udata.auth import login_user
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import (  # noqa: F401
     Assignment,
+    assignments_for,
     clean_assignments_on_owner_change,
 )
 from udata.core.organization.factories import OrganizationFactory
@@ -110,8 +111,9 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.assertEqual(Dataset.objects.count(), 3)
 
         created_dataset = Dataset.objects.get(id=response.json["id"])
-        self.assertTrue(
-            Assignment.objects(user=self.partial_editor_user, subject=created_dataset).count() > 0
+        self.assertEqual(
+            [a.subject for a in assignments_for(self.org.reload(), self.partial_editor_user)],
+            [created_dataset],
         )
 
         # Verify the partial editor can edit the dataset they just created
@@ -351,8 +353,8 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         self.assert200(response)
 
         # Verify assignments were created
-        assignments = Assignment.objects(user=invited_user, organization=self.org)
-        self.assertEqual(assignments.count(), 2)
+        assignments = assignments_for(self.org.reload(), invited_user)
+        self.assertEqual({a.subject for a in assignments}, {self.dataset1, self.dataset2})
 
         # Verify partial_editor can edit assigned datasets
         data = self.dataset1.to_dict()
@@ -446,9 +448,8 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         self.assert200(response)
 
         # Only dataset2 should have an assignment
-        assignments = Assignment.objects(user=invited_user, organization=self.org)
-        self.assertEqual(assignments.count(), 1)
-        self.assertEqual(assignments.first().subject, self.dataset2)
+        assignments = assignments_for(self.org.reload(), invited_user)
+        self.assertEqual([a.subject for a in assignments], [self.dataset2])
 
     def test_accept_invitation_skips_transferred_subjects(self):
         """If a dataset is transferred to another org between invitation and acceptance,
@@ -472,9 +473,8 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert200(response)
 
-        assignments = Assignment.objects(user=invited_user, organization=self.org)
-        self.assertEqual(assignments.count(), 1)
-        self.assertEqual(assignments.first().subject, self.dataset2)
+        assignments = assignments_for(self.org.reload(), invited_user)
+        self.assertEqual([a.subject for a in assignments], [self.dataset2])
 
 
 class AssignmentIntegrityTest(APITestCase):

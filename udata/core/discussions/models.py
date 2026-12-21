@@ -346,13 +346,17 @@ class Discussion(SpamMixin, Linkable, Document):
     @property
     @field(nested_fields=discussion_permissions_fields)
     def permissions(self):
+        from udata.core.dataset.access import CloseDiscussionPermission
+        from udata.core.dataset.models import Dataset
         from udata.core.discussions.permissions import DiscussionAuthorPermission
 
         author = DiscussionAuthorPermission(self)
         return {
             "delete": author,
             "edit": author,
-            "close": self.subject.permissions["edit"].union(author),
+            "close": CloseDiscussionPermission(self.subject, author)
+            if isinstance(self.subject, Dataset)
+            else self.subject.permissions["edit"].union(author),
         }
 
     @property

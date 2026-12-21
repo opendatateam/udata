@@ -42,6 +42,7 @@ from udata.core.contact_point.models import (
     ContactPoint,  # noqa: F401 — must be registered before Dataset
     validate_contact_points_ownership,
 )
+from udata.core.dataset.access import CAPABILITIES, DatasetPermission, visible_datasets
 from udata.core.dataset.preview import TabularAPIPreview
 from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
@@ -417,6 +418,9 @@ class License(Document):
 
 
 class DatasetQuerySet(OwnedQuerySet):
+    def visible_by_current_user(self, visible_query):
+        return self(visible_datasets(visible_query))
+
     def visible(self):
         return self(private=False, deleted=None, archived=None)
 
@@ -1045,17 +1049,9 @@ class Dataset(
 
     @property
     def permissions(self):
-        from .permissions import (
-            DatasetEditPermission,
-            OwnableReadPermission,
-            ResourceEditPermission,
-        )
-
         return {
-            "delete": DatasetEditPermission(self),
-            "edit": DatasetEditPermission(self),
-            "edit_resources": ResourceEditPermission(self),
-            "read": OwnableReadPermission(self),
+            **{name: DatasetPermission(self, action) for name, action in CAPABILITIES.items()},
+            "read": DatasetPermission(self),
         }
 
     def self_web_url(self, **kwargs):

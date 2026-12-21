@@ -59,10 +59,6 @@ class OwnableReadPermission(BasePermission):
         super().__init__(*needs)
 
 
-class DatasetEditPermission(OwnablePermission):
-    """Permissions to edit a Dataset"""
-
-
 class ResourceEditPermission(OwnablePermission):
     """Permissions to edit a Resource (aka. its dataset) or community resource"""
 
