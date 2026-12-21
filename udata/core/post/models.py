@@ -217,7 +217,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
 
     @property
     def verbose_name(self) -> LazyString:
-        return _("page") if self.is_organization_page else _("post")
+        return _("page") if self.kind == "page" else _("post")
 
     @property
     def slug_source(self):
