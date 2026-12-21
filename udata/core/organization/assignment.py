@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from flask import g, has_request_context
 from mongoengine.signals import post_delete, post_save
 
 from udata.api_fields import field, generate_fields
@@ -59,7 +60,8 @@ def assignments_for(organization, user=None):
 def auto_assign(sender, document, created=False, **kwargs):
     if not created or sender.__name__ not in ASSIGNABLE_OBJECT_TYPES or not document.organization:
         return
-    user = current_user_or_none()
+    key = getattr(g, "scoped_key", None) if has_request_context() else None
+    user = key.user if key else current_user_or_none()
     if user and (member := document.organization.member(user)) and member.role == "partial_editor":
         assign(user, document.organization, document)
 

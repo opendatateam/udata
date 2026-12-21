@@ -2,6 +2,8 @@ from flask import url_for
 
 import udata.models  # noqa: F401
 from udata.auth import login_user
+from udata.auth.grants import Action, Grant, Scope
+from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assign, assignments_for
 from udata.core.organization.factories import OrganizationFactory
@@ -96,6 +98,21 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.assert200(response)
         self.logout()
         return response
+
+    def test_personal_key_assigns_the_new_dataset_to_its_holder(self):
+        _, secret = ApiToken.generate(
+            self.partial_editor_user,
+            grants=[
+                Grant(scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.CREATE])
+            ],
+        )
+        data = DatasetFactory.as_dict()
+        data.update(organization=str(self.org.id), private=True, resources=[])
+        response = self.post(url_for("api.datasets"), data, headers={"X-API-KEY": secret})
+        self.assert201(response)
+        self.login(self.partial_editor_user)
+        url = url_for("api.dataset", dataset=response.json["id"])
+        self.assert200(self.put(url, {"title": "Updated in session"}))
 
     def test_partial_editor_can_create_dataset_and_is_auto_assigned(self):
         """A partial_editor can create a dataset and gets auto-assigned to it."""
