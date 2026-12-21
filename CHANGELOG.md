@@ -1,5 +1,20 @@
 # Changelog
 
+## 17.35.0 (2026-12-21)
+
+- chore(deps): update rustfs/rustfs docker tag to v1.1.0 ([#4194](https://github.com/opendatateam/udata/pull/4194))
+- feat(assistant): give the delay of the daily limit in the 429 body ([#4193](https://github.com/opendatateam/udata/pull/4193))
+- feat: expose post edit permissions and support deletion notices for organization pages ([#4197](https://github.com/opendatateam/udata/pull/4197))
+- feat: let organizations publish pages under their own URLs ([#4190](https://github.com/opendatateam/udata/pull/4190))
+- feat(pages): show a chart or a key figure in an edito page ([#4169](https://github.com/opendatateam/udata/pull/4169))
+- feat(spatial): write the zones of a spatial coverage by their GeoID, as the dataset form read them ([#4186](https://github.com/opendatateam/udata/pull/4186))
+- fix: clean up replaced post covers and remove the redundant image PUT ([#4191](https://github.com/opendatateam/udata/pull/4191))
+- fix(deps): update dependency bcrypt to v5 ([#3815](https://github.com/opendatateam/udata/pull/3815))
+- fix(deps): update dependency cryptography to v51 ([#4152](https://github.com/opendatateam/udata/pull/4152))
+- fix: keep harvest API keys out of API responses and CSV exports ([#4196](https://github.com/opendatateam/udata/pull/4196))
+- refactor(api): generate the search page models, so the post search leaves out the blocs like the listing ([#4192](https://github.com/opendatateam/udata/pull/4192))
+
+
 ## 17.34.0 (2026-12-15)
 
 - chore(deps): update redis:alpine docker digest to 7c001f9 ([#4172](https://github.com/opendatateam/udata/pull/4172))
