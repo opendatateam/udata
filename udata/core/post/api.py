@@ -136,7 +136,7 @@ class PostAPI(API):
     @api.response(204, "Object deleted")
     def delete(self, post):
         """Delete a given post"""
-        post.permissions["edit"].test()
+        post.permissions["delete"].test()
         # Checked before anything is deleted: the DENY rule on `parent` only fires on
         # `post.delete()`, after the discussions would already be gone.
         if Post.objects(parent=post).count():

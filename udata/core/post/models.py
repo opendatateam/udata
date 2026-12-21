@@ -243,7 +243,8 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
 
     @property
     def permissions(self):
-        return {"read": PostReadPermission(self), "edit": PostEditPermission(self)}
+        edit = PostEditPermission(self)
+        return {"read": PostReadPermission(self), "edit": edit, "delete": edit}
 
     def fields_to_check_for_spam(self):
         fields = {"name": self.name, "headline": self.headline}
