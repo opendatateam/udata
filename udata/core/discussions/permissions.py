@@ -1,5 +1,4 @@
 from udata.auth import Permission, UserNeed
-from udata.core.dataset.permissions import OwnablePermission
 from udata.core.organization.permissions import (
     AssignmentNeed,
     OrganizationAdminNeed,
@@ -21,22 +20,6 @@ def organization_voice_needs(organization, subject) -> list:
     if isinstance(subject, Owned) and subject.organization == organization:
         needs.append(AssignmentNeed(subject.__class__.__name__, subject.id))
     return needs
-
-
-def subject_edit_permission(subject):
-    from udata.core.post.models import Post
-
-    # `OwnablePermission` would let the owner of a site post moderate it, even once no longer
-    # a sysadmin: a post is moderated by whoever may edit it.
-    if isinstance(subject, Post):
-        return subject.permissions["edit"]
-    return OwnablePermission(subject)
-
-
-# A function named like a class: it keeps the constructor API of the other permissions while
-# returning the `.union()` of two of them, which a subclass cannot express.
-def DiscussionAuthorOrSubjectOwnerPermission(discussion: Discussion):
-    return subject_edit_permission(discussion.subject).union(DiscussionAuthorPermission(discussion))
 
 
 class DiscussionAuthorPermission(Permission):

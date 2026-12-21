@@ -722,9 +722,7 @@ class DiscussionsTest(APITestCase):
         self.assertEqual(len(response.json["data"]), len(open_discussions + closed_discussions))
 
     def test_list_discussions_on_every_subject_class(self):
-        """Marshalling `permissions.close` reads the subject's ownership, which a `Post`
-        has no notion of: a single discussion on one used to 500 the whole listing.
-        """
+        """A missing edit permission breaks the whole listing when marshalling permissions.close."""
         factories = {
             "Dataset": DatasetFactory,
             "Dataservice": DataserviceFactory,
@@ -735,9 +733,11 @@ class DiscussionsTest(APITestCase):
         assert set(factories) == set(DISCUSSION_SUBJECTS)
 
         user = UserFactory()
-        for subject_factory in factories.values():
+        for class_name, subject_factory in factories.items():
+            subject = subject_factory()
+            assert "edit" in subject.permissions, class_name
             DiscussionFactory(
-                subject=subject_factory(),
+                subject=subject,
                 user=user,
                 discussion=[Message(content=faker.sentence(), posted_by=user)],
             )

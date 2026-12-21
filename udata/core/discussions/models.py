@@ -346,16 +346,13 @@ class Discussion(SpamMixin, Linkable, Document):
     @property
     @field(nested_fields=discussion_permissions_fields)
     def permissions(self):
-        from udata.core.discussions.permissions import (
-            DiscussionAuthorOrSubjectOwnerPermission,
-            DiscussionAuthorPermission,
-        )
+        from udata.core.discussions.permissions import DiscussionAuthorPermission
 
+        author = DiscussionAuthorPermission(self)
         return {
-            "delete": DiscussionAuthorPermission(self),
-            # To edit the title of a discussion we need to be the owner of the first message
-            "edit": DiscussionAuthorPermission(self),
-            "close": DiscussionAuthorOrSubjectOwnerPermission(self),
+            "delete": author,
+            "edit": author,
+            "close": self.subject.permissions["edit"].union(author),
         }
 
     @property
@@ -390,18 +387,12 @@ class Discussion(SpamMixin, Linkable, Document):
         return self.discussion[1:]
 
     def spam_is_whitelisted(self) -> bool:
-        from .permissions import subject_edit_permission
-
         if current_user_or_none() is None or not hasattr(g, "identity"):
             return False
 
-        # When creating a new Discussion the `subject` is an empty model
-        # with only `id`. We need to fetch it from the database to have
-        # all the required information
-        if not self.subject.owner or not self.subject.organization:
-            self.subject.reload()
-
-        return subject_edit_permission(self.subject).can()
+        # On creation the subject may only carry its id.
+        self.subject.reload()
+        return self.subject.permissions["edit"].can()
 
     def __str__(self):
         return self.title or ""
