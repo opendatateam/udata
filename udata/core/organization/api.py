@@ -565,7 +565,12 @@ class MemberAPI(API):
         if member:
             if member.role == "admin":
                 Access(org, Action.ROLES).test()
-            Organization.objects(id=org.id).update_one(pull__members=member)
+            removed = Organization.objects(id=org.id).update_one(
+                __raw__={"$pull": {"members": {"user": user.id, "role": member.role}}},
+                full_result=True,
+            )
+            if not removed.modified_count:
+                api.abort(409, "Membership changed. Reload the organization and try again.")
             org.reload()
             org.count_members()
             return "", 204
