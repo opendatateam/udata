@@ -751,11 +751,11 @@ class OrgDatasetsAPI(API):
     @api.expect(dataset_parser.parser)
     @api.marshal_with(dataset_page_fields)
     def get(self, org):
-        """List organization datasets (including private ones when member)"""
+        """List organization datasets visible to the caller."""
         args = dataset_parser.parse()
-        qs = Dataset.objects.owned_by(org)
-        if not org.permissions["private"].can():
-            qs = qs(private__ne=True)
+        qs = Dataset.objects.owned_by(org).visible_by_current_user(
+            Q(private__ne=True, deleted=None)
+        )
         return qs.order_by(args["sort"]).paginate(args["page"], args["page_size"])
 
 
@@ -764,10 +764,8 @@ class OrgReusesAPI(API):
     @api.doc("list_organization_reuses")
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self, org):
-        """List organization reuses (including private ones when member)"""
-        qs = Reuse.objects.owned_by(org)
-        if not org.permissions["private"].can():
-            qs = qs(private__ne=True)
+        """List organization reuses visible to the caller."""
+        qs = Reuse.objects.owned_by(org).visible_by_current_user(Q(private__ne=True, deleted=None))
         return list(qs)
 
 

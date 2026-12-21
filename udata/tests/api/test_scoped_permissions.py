@@ -420,6 +420,23 @@ class ScopedDatasetTest(APITestCase):
         assert self.get(url).json[0]["grants"] == payload["grants"]
         self.assert204(self.delete(url_for("api.platform_token", api_token=result.json["id"])))
 
+    def test_org_lists_include_only_accessible_drafts(self):
+        reuse = ReuseFactory(organization=self.org, private=True)
+        ReuseFactory(organization=self.org, private=True)
+        DatasetFactory(organization=self.org, private=True)
+        self.login(
+            UserFactory(
+                grants=[
+                    Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.UPDATE]),
+                    Grant(scope=Scope.REUSE, target=reuse.id, permissions=[Action.UPDATE_REUSE]),
+                ]
+            )
+        )
+        datasets = self.get(url_for("api.org_datasets", org=self.org)).json["data"]
+        reuses = self.get(url_for("api.org_reuses", org=self.org)).json
+        assert [d["id"] for d in datasets] == [str(self.dataset.id)]
+        assert [r["id"] for r in reuses] == [str(reuse.id)]
+
     def test_external_editor_sees_only_drafts_in_scope(self):
         other = DatasetFactory(org=True, private=True)
         self.login(
