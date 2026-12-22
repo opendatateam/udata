@@ -111,6 +111,13 @@ resources_parser.add_argument(
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
 
 
+def get_parent_reference(dataset: Dataset) -> Dataset | None:
+    """The parent with only what `dataset_ref_fields` renders, as it can have thousands of resources."""
+    if not dataset.parent:
+        return None
+    return Dataset.objects(id=dataset.parent.id).only("title", "acronym", "slug").first()
+
+
 dataset_fields = apiv2.model(
     "Dataset",
     {
@@ -261,6 +268,7 @@ dataset_fields = apiv2.model(
         "permissions": fields.Nested(dataset_permissions_fields),
         "parent": fields.Nested(
             dataset_ref_fields,
+            attribute=get_parent_reference,
             readonly=True,
             allow_null=True,
             description="The parent dataset, if any",

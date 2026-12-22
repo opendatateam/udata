@@ -1191,6 +1191,40 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
 
         assert r.json["parent"] == _parent_ref(parent)
 
+    @pytest.mark.parametrize(
+        "endpoint, mask, expected_reads",
+        [
+            ("apiv2.dataset", None, 1),
+            ("apiv2.datasets", None, 1),
+            ("apiv2.datasets", "data{id}", 0),
+            ("apiv2.dataset_search", None, 1),
+            ("api.datasets", "data{id}", 0),
+        ],
+    )
+    def test_parent_resources_are_not_loaded(self, endpoint, mask, expected_reads):
+        """A parent can have thousands of resources, and only its reference is rendered."""
+        # Private so that the parent is not itself a row of the lists.
+        parent = DatasetFactory(private=True, resources=[ResourceFactory()])
+        child = DatasetFactory(parent=parent)
+        url = (
+            url_for(endpoint, dataset=child.id)
+            if endpoint == "apiv2.dataset"
+            else url_for(endpoint)
+        )
+
+        with query_counter() as counter:
+            r = self.get(url, headers={"X-Fields": mask} if mask else {})
+            commands = [op["command"] for op in counter.db.system.profile.find({"op": "query"})]
+        self.assert200(r)
+
+        parent_reads = [
+            c for c in commands if c.get("find") == "dataset" and str(parent.id) in str(c["filter"])
+        ]
+        assert len(parent_reads) == expected_reads
+        for read in parent_reads:
+            assert read.get("projection"), "the whole parent is loaded"
+            assert "resources" not in read["projection"]
+
     def test_get_dataset_with_children(self):
         parent = DatasetFactory()
         DatasetFactory(parent=parent)

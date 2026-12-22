@@ -20,6 +20,7 @@ from mongoengine.fields import (
     EnumField,
     GenericEmbeddedDocumentField,
     IntField,
+    LazyReferenceField,
     ListField,
     MapField,
     ReferenceField,
@@ -885,7 +886,9 @@ class Dataset(
     )
 
     parent = field(
-        ReferenceField("Dataset", reverse_delete_rule=NULLIFY),
+        # Lazy because listing datasets dereferences every `ReferenceField` of the page,
+        # which would load the parents with all their resources.
+        LazyReferenceField("Dataset", reverse_delete_rule=NULLIFY),
         readonly=True,
         allow_null=True,
         auditable=False,
