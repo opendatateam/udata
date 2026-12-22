@@ -1399,6 +1399,26 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert _get_dataset(id=child1.id).parent.id == new_parent.id
         assert _get_dataset(id=child2.id).parent.id == new_parent.id
 
+    def test_resolve_parents_prefers_active_parent(self):
+        """An archived dataset with the same record id is not chosen over the active one."""
+        active = DatasetFactory(record_id="parent-record")
+        # Created last, so it comes first in the default order.
+        archived = DatasetFactory(record_id="parent-record", archived=datetime.now(UTC))
+        child = DatasetFactory()
+
+        _backend_with_items(
+            HarvestItem(remote_id="active", status="done", dataset=active),
+            HarvestItem(remote_id="archived", status="done", dataset=archived),
+            HarvestItem(
+                remote_id="child",
+                status="done",
+                dataset=child,
+                kwargs={"parent_record_id": "parent-record"},
+            ),
+        ).resolve_parents()
+
+        assert _get_dataset(id=child.id).parent.id == active.id
+
     PARENT_AND_CHILD_CATALOG = """\
         @prefix dcat: <http://www.w3.org/ns/dcat#> .
         @prefix dct: <http://purl.org/dc/terms/> .

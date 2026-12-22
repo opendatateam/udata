@@ -301,6 +301,9 @@ class DcatBackend(BaseBackend):
                             harvest__source_id=str(self.source.id),
                             deleted=None,
                         )
+                        # Datasets share a record id when the identifier of the record changed:
+                        # the ones that are not archived come first.
+                        .order_by("archived", "-created_at_internal")
                         .only("id")
                         .first()
                     )
