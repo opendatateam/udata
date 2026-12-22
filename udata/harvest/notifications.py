@@ -70,7 +70,7 @@ class HarvestSourcePending(HarvestSourceEvent):
         return [
             Recipient(user)
             for user in User.objects(candidates, active=True)
-            if user.sysadmin or validate.allows(user_identity(user))
+            if validate.allows(user_identity(user))
         ]
 
 

@@ -7,7 +7,7 @@ from udata.auth.grant_api import describe_grants, load_target, parse_grants, par
 from udata.auth.grants import (
     DATASET_EXTRAS,
     KEY_ACTIONS,
-    KEY_SCOPES,
+    KEY_TARGETS,
     ORGANIZATION_ACTIONS,
     RESOURCE_EXTRAS,
     ROLES,
@@ -16,6 +16,7 @@ from udata.auth.grants import (
 )
 from udata.core.organization.api import member_save_condition, save_member
 from udata.core.organization.permissions import user_identity
+from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
 
 ns = api.namespace("permissions", "Permission catalogue and direct grants")
 grant_fields = api.model(
@@ -62,7 +63,7 @@ class Catalogue(API):
             },
             "member_permissions": sorted(ORGANIZATION_ACTIONS),
             "key_permissions": sorted(KEY_ACTIONS),
-            "key_scopes": sorted(KEY_SCOPES | {Scope.ORGANIZATION, Scope.PLATFORM}),
+            "key_scopes": sorted(KEY_TARGETS | {Scope.ORGANIZATION, Scope.PLATFORM}),
             "reserved_extras": {"dataset": DATASET_EXTRAS, "resource": RESOURCE_EXTRAS},
         }
 
@@ -84,7 +85,9 @@ class UserGrants(API):
         if user.deleted:
             api.abort(410)
         grants = parse_grants(api.json_payload())
-        user.update(set__grants=grants)
+        if describe_grants(user.grants) != describe_grants(grants):
+            user.update(set__grants=grants)
+            UserPermissionsChanged.emit(user)
         return {"grants": describe_grants(grants)}
 
 
@@ -139,6 +142,10 @@ class MemberGrants(API):
         member = managed_member(org, user)
         condition = member_save_condition(org, member)
         grants = parse_grants(api.json_payload(), organization=org)
-        member.grants = [g for g in member.grants if g.is_assignment] + grants
-        save_member(org, condition)
+        if describe_grants(g for g in member.grants if not g.is_assignment) != describe_grants(
+            grants
+        ):
+            member.grants = [g for g in member.grants if g.is_assignment] + grants
+            save_member(org, condition)
+            MemberPermissionsChanged.emit(user, org)
         return {"grants": describe_grants(grants)}

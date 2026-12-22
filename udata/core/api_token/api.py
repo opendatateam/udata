@@ -75,6 +75,7 @@ class ServiceTokens(API):
     @api.secure
     @api.marshal_list_with(managed_token_fields)
     def get(self, org=None):
+        """List active API keys for the organization or platform."""
         check_manager(org)
         return list(
             ApiToken.objects(
@@ -87,17 +88,19 @@ class ServiceTokens(API):
     @api.expect(service_token_input)
     @api.marshal_with(apitoken_created_fields, code=201)
     def post(self, org=None):
+        """Create an organization or platform API key and return its secret once."""
         check_manager(org)
         data = api.json_payload()
+        owner_type = "organization" if org else "platform"
         token, secret = ApiToken.generate(
             name=data.get("name"),
-            owner_type="organization" if org else "platform",
+            owner_type=owner_type,
             organization=org,
             created_by=current_user(),
             expires_at=parse_future_datetime(data["expires_at"])
             if data.get("expires_at")
             else None,
-            grants=parse_grants(data, organization=org, key=True),
+            grants=parse_grants(data, organization=org, key_owner=owner_type),
         )
         token._plaintext = secret
         notify_api_token_created.delay(str(token.id))
@@ -109,6 +112,7 @@ class ServiceTokens(API):
 class ServiceToken(API):
     @api.secure
     def delete(self, api_token, org=None):
+        """Revoke an organization or platform API key."""
         check_manager(org)
         if api_token.user or api_token.organization != org:
             api.abort(404)

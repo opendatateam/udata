@@ -7,11 +7,11 @@
 | Give Alice `dataset:update` on organization A through her user account | She can list and edit A's drafts without joining A. She cannot publish, archive or delete them. |
 | Give a partial editor the editor role on D and a direct update permission on E | Both are editable. Only D makes the member responsible for notifications by default. |
 | Grant a partial editor `discussion:speak_as_organization` on D | They can speak for D's organization on D independently of metadata changes. |
-| Transfer D from A to B and back | Platform-issued grants on D follow it. A's members and keys lose their rights on D while B owns it and recover them when D returns, provided their grants still exist. |
+| Transfer D from A to B and back | Platform-issued grants follow D. A's assignments and object-specific grants on members and organization keys are removed when D leaves A. Organization-wide rights apply again if D returns. |
 | Remove a member who issued two keys | Their personal key loses membership rights. A's own key continues to work. |
 | Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
 
-Roles live in [grants.py](udata/auth/grants.py). The moderator role covers metadata
+Roles live in `udata/auth/grants.py`. The moderator role covers metadata
 on datasets, reuses, dataservices and topics. Moderators can review harvest
 sources outside their own accounts and organizations. The role grants no
 membership, role or key management. Existing ownership and membership rights
@@ -27,6 +27,11 @@ draft, including for keys. Topic drafts can be shared by link and discussed.
 Public organization lists exclude deleted content.
 
 ## Permission management
+
+The activity feed records the actor and affected user for changes to member
+permissions and assignments. Only that organization's administrators and
+sysadmins see those entries. Direct user grant changes are visible to sysadmins only.
+Moderators cannot manage membership through the moderator role.
 
 All paths below are relative to `/api/1/permissions/`.
 
@@ -148,7 +153,7 @@ issuer and, for organization keys, the organization's administrators.
 
 ## Existing assignments
 
-The [migration](udata/migrations/2026-12-21-member-grants.py) copies the editor
+The migration `2026-12-21-member-grants.py` copies the editor
 role onto the matching partial editor for each dataset, reuse, dataservice and
 organization page that still belongs to the issuing organization. It preserves
 IDs and creation times. Repeating the copy skips roles already present.
@@ -162,6 +167,8 @@ read member grants, so starting them before the copy loses assignment visibility
 
 1. Prepare the compatible frontend. It must handle service actors without a user
    and preserve non-dataset assignments when editing the dataset selection.
+   The key creation emails link to the organization profile and the platform
+   key management page at `/admin/site/api-tokens`. Deploy both screens before issuing keys.
    The assignment PUT replaces all assigned subjects across types.
 2. Stop traffic and scheduled jobs, drain workers, then stop all old web,
    worker and command processes that read or write this database. Prevent
@@ -190,8 +197,7 @@ reconcile those writes before considering a rollback.
   grants on users, organization members and keys before removing the old values.
   An unchanged stored grant with unknown values is ignored as a whole. A key
   containing one is rejected but can still be revoked.
-- External search and exports need separate review. Transfers require no grant
-  cleanup. Permanent purges remove targeted grants from all former producers,
+- External search and exports need separate review. Permanent purges remove targeted grants from all former producers,
   users and keys across multiple collections.
 - Community resources use UUIDs. Their rights are granted at producer or platform
   level. Individual targets currently use ObjectIds.

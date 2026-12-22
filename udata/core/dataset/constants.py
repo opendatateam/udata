@@ -5,8 +5,9 @@ from enum import StrEnum, auto
 
 from flask_babel import LazyString
 
-from udata.auth.grants import DCAT_EXTRAS_KEY  # noqa: F401
 from udata.i18n import lazy_gettext as _
+
+DCAT_EXTRAS_KEY = "dcat"
 
 
 class UpdateFrequency(StrEnum):

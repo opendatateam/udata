@@ -15,6 +15,19 @@ from udata.tests.api import PytestOnlyAPITestCase
 
 
 class OrganizationTest(PytestOnlyAPITestCase):
+    def test_manager_can_see_the_email_they_invited(self):
+        manager = self.login()
+        org = OrganizationFactory(editors=[manager])
+        org.member(manager).grants = [
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.MEMBERS])
+        ]
+        org.save()
+        response = self.post(
+            url_for("api.invite_member", org=org), {"email": "invitee@example.org"}
+        )
+        self.assert201(response)
+        assert response.json["email"] == "invitee@example.org"
+
     def test_member_manager_can_only_invite_within_their_rights(self):
         manager = self.login()
         org = OrganizationFactory(partial_editors=[manager])

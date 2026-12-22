@@ -26,9 +26,11 @@ A configurable prefix (default: `udata_`) is prepended to every generated token.
 
 Since the plaintext is never stored, we also save a `token_prefix`: the global prefix followed by the first 8 characters of the random part (e.g. `udata_abc123xy`). This lets users match the beginning of their token as they see it with what's displayed in the UI.
 
-### The `sysadmin` scope
+### Scoped keys
 
-Scoped personal keys are limited to the intersection of explicit grants and the holder's current rights. Organization and platform keys have independent grants and survive the departure of their creator. See [Scoped permissions](../SCOPED_PERMISSIONS.md) for examples.
+Scoped personal keys are limited to the intersection of explicit grants and the holder's current rights. A promotion to sysadmin cannot expand a previously issued key. Organization and platform keys have independent grants and survive the departure of their creator. See [Scoped permissions](scoped-permissions.md) for examples.
+
+### The `sysadmin` scope
 
 Legacy personal keys have ownership and membership rights. They do not inherit direct user grants. Sysadmin rights require the `sysadmin` scope, which is absent by default.
 

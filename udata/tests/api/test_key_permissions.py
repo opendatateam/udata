@@ -11,6 +11,7 @@ from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.user.models import datastore
 from udata.models import Dataset, User
 from udata.tests.api import PytestOnlyAPITestCase
 
@@ -18,6 +19,40 @@ from .permission_helpers import grantee, org_key
 
 
 class KeysTest(PytestOnlyAPITestCase):
+    def test_promotion_does_not_expand_existing_key(self):
+        user = self.login()
+        grant = {"scope": "platform", "permission": "dataset:delete"}
+        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        self.assert201(response)
+        headers = {"X-API-KEY": response.json["token"]}
+        self.logout()
+        url = url_for("api.dataset", dataset=DatasetFactory().id)
+        self.assert403(self.delete(url, headers=headers))
+        datastore.add_role_to_user(user, datastore.find_or_create_role("admin"))
+        assert user.reload().sysadmin
+        self.assert403(self.delete(url, headers=headers))
+        self.assert204(
+            self.delete(
+                url_for("api.dataset", dataset=DatasetFactory(owner=user).id), headers=headers
+            )
+        )
+
+    def test_last_target_purge_does_not_restore_personal_key_rights(self):
+        user = UserFactory()
+        dataset = DatasetFactory(owner=user)
+        token, secret = ApiToken.generate(
+            user,
+            grants=[Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.UPDATE])],
+        )
+        dataset.delete()
+        assert token.reload().restricted and not token.grants
+        self.assert403(
+            self.delete(
+                url_for("api.dataset", dataset=DatasetFactory(owner=user).id),
+                headers={"X-API-KEY": secret},
+            )
+        )
+
     def test_unknown_stored_permission_denies_key_without_preventing_revocation(self):
         org = OrganizationFactory()
         token, headers = org_key(org, Action.UPDATE)
@@ -56,7 +91,7 @@ class KeysTest(PytestOnlyAPITestCase):
             grant = {"scope": f"dataset:{target}", "permission": "dataset:update"}
             response = self.post(url, {"grants": [grant]})
             self.assert400(response)
-            assert response.json["message"] == "Invalid target"
+            assert response.json["message"] == f"Invalid target dataset:{target}"
 
     def test_sysadmin_key_keeps_its_explicit_limits(self):
         self.login(AdminFactory())

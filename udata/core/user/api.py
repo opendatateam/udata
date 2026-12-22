@@ -43,7 +43,7 @@ from .api_fields import (
 DEFAULT_SORTING = "-created_at"
 
 
-def _apply_admin_only_fields(user: User, data: dict) -> None:
+def _apply_roles_and_status(user: User, data: dict) -> None:
     """Clients may echo unchanged roles and account status in a full update."""
     if "roles" in data and (data["roles"] or []) != [role.name for role in user.roles]:
         admin_permission.test()
@@ -274,7 +274,7 @@ class ApiTokenListAPI(API):
             name=data.get("name"),
             expires_at=expires_at,
             scopes=scopes,
-            grants=parse_grants(data, key=True, personal=True) if "grants" in data else None,
+            grants=parse_grants(data, key_owner="user") if "grants" in data else None,
         )
         token._plaintext = plaintext
         # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
@@ -394,7 +394,10 @@ class UserListAPI(API):
         """List all users"""
         args = user_parser.parse()
         users = User.objects(deleted=None)
-        if args["q"]:
+        if args["q"] and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
+            # The full-text index includes email. Restrict delegates to public names.
+            users = users.filter(slug__icontains=slugify(args["q"], separator="-", to_lower=True))
+        elif args["q"]:
             search_users = users.search_text(args["q"])
             if args["sort"]:
                 return search_users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
@@ -415,7 +418,7 @@ class UserListAPI(API):
         """Create a new user"""
         data = api.json_payload()
         user = patch(User(), data)
-        _apply_admin_only_fields(user, data)
+        _apply_roles_and_status(user, data)
         user.save()
         return user, 201
 
@@ -428,6 +431,8 @@ class UserAvatarAPI(API):
     @api.marshal_with(uploaded_image_fields)
     def post(self, user):
         """Upload a new avatar for a given user"""
+        if user.sysadmin:
+            admin_permission.test()
         parse_uploaded_image(user.avatar)
         user.save()
         return {"image": user.avatar}
@@ -479,7 +484,7 @@ class UserAPI(API):
             admin_permission.test()
         data = api.json_payload()
         user = patch(user, data)
-        _apply_admin_only_fields(user, data)
+        _apply_roles_and_status(user, data)
         user.save()
         return user
 

@@ -20,6 +20,24 @@ __all__ = (
 )
 
 
+class UserPermissionsChanged(Activity):
+    key = "user:permissions"
+    label = _("changed a user's permissions")
+    related_to = ReferenceField(User)
+
+
+class MemberPermissionsChanged(Activity):
+    key = "organization:member_permissions"
+    label = _("changed a member's permissions")
+    related_to = ReferenceField(User)
+
+
+class MemberAssignmentsChanged(Activity):
+    key = "organization:assignments"
+    label = _("changed a member's assignments")
+    related_to = ReferenceField(User)
+
+
 class FollowActivity:
     icon = "fa fa-eye"
     badge_type = "warning"

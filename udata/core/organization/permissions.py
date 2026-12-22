@@ -1,12 +1,12 @@
 from flask import g
 from flask_principal import Identity, RoleNeed
 
-from udata.auth import admin_permission, current_user_or_none, identity_loaded
+from udata.auth import current_user_or_none, identity_loaded
 from udata.auth.access import Access
 from udata.auth.grants import (
     ADMIN,
+    CONTENT_ACTIONS,
     CREATE,
-    EDITOR,
     PRODUCER,
     ROLES,
     Entitlement,
@@ -25,9 +25,7 @@ def membership_actions(role):
 
 
 def check_delegation(org, role, assignments=()):
-    if admin_permission.can() or org.is_admin(current_user_or_none()):
-        return
-    # Membership also grants access to all organization drafts.
+    # Use the request identity throughout. The member being edited may be the caller.
     Access(org).test()
     for action in membership_actions(role):
         Access(org, action).test()
@@ -39,11 +37,11 @@ def check_delegation(org, role, assignments=()):
 
 
 def user_rights(user, *, include_direct=True) -> set[Entitlement]:
-    rights = resolve(user.grants) if include_direct else set()
-    rights.add(Entitlement(EDITOR | CREATE | PRODUCER, owner=user.id, producer=True))
+    rights = resolve(user.grants, user_id=user.id) if include_direct else set()
+    rights.add(Entitlement(CONTENT_ACTIONS | CREATE | PRODUCER, owner=user.id, producer=True))
     for org in Organization.objects(members__user=user.id).only("members"):
         membership = get_by(org.members, user=user)
-        rights.update(resolve(membership.grants, org.id))
+        rights.update(resolve(membership.grants, org.id, user_id=user.id))
         actions = membership_actions(membership.role)
         rights.add(Entitlement(actions, organization=org.id, producer=True))
     return rights

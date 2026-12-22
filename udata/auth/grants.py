@@ -3,10 +3,13 @@
 import logging
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 
 from bson import ObjectId
 from mongoengine import EmbeddedDocument, ValidationError
 from mongoengine.fields import DateTimeField, EnumField, ListField, ObjectIdField
+
+from udata.core.dataset.constants import DCAT_EXTRAS_KEY
 
 log = logging.getLogger(__name__)
 
@@ -169,7 +172,7 @@ class Scope(StrEnum):
         return (prefix == self and verb != "create") or action in SUBJECT_ACTIONS
 
 
-EDITOR = frozenset(
+CONTENT_ACTIONS = frozenset(
     {
         Action.UPDATE,
         Action.VISIBILITY,
@@ -229,7 +232,7 @@ ADMIN = PRODUCER | {
     Action.CREATE_SOURCE,
 }
 ROLES = {
-    Role.EDITOR: EDITOR | CREATE | {Action.SPEAK},
+    Role.EDITOR: CONTENT_ACTIONS | CREATE | {Action.SPEAK},
     Role.MODERATOR: frozenset(
         {
             Action.UPDATE,
@@ -243,8 +246,7 @@ ROLES = {
 ORGANIZATION_PREFIXES = set(Scope) | {"resource", "transfer", "discussion"}
 ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
 ASSIGNABLE = {Scope.DATASET, Scope.REUSE, Scope.DATASERVICE, Scope.POST}
-KEY_SCOPES = ASSIGNABLE | {Scope.VISUALIZATION, Scope.TOPIC}
-DCAT_EXTRAS_KEY = "dcat"
+KEY_TARGETS = ASSIGNABLE | {Scope.VISUALIZATION, Scope.TOPIC}
 RESOURCE_EXTRAS = {
     "analysis:*": Action.RESOURCE_ANALYSIS,
     "check:*": Action.RESOURCE_CHECKS,
@@ -261,8 +263,8 @@ DATASET_EXTRAS = {
 }
 KEY_ACTIONS = frozenset(
     a
-    for a in EDITOR | CREATE | {*DATASET_EXTRAS.values(), *RESOURCE_EXTRAS.values()}
-    if a.split(":")[0] in KEY_SCOPES | {"resource"}
+    for a in CONTENT_ACTIONS | CREATE | {*DATASET_EXTRAS.values(), *RESOURCE_EXTRAS.values()}
+    if a.split(":")[0] in KEY_TARGETS | {"resource"}
 )
 
 
@@ -341,11 +343,29 @@ class Entitlement:
         )
 
 
-def resolve(grants, organization=None):
+@lru_cache(maxsize=256)
+def warn_retired_grant(holder, grant_id, scope, roles, permissions):
+    log.warning(
+        "Ignoring grant %s on %s for %s (roles %s, permissions %s)",
+        grant_id,
+        scope,
+        holder,
+        roles,
+        permissions,
+    )
+
+
+def resolve(grants, organization=None, *, user_id=None):
     rights = set()
     for grant in grants:
         if grant.has_retired_values:
-            log.warning("Ignoring grant %s with retired values on scope %s", grant.id, grant.scope)
+            warn_retired_grant(
+                f"user {user_id}, organization {organization}",
+                grant.id,
+                grant.scope,
+                tuple(grant.roles),
+                tuple(grant.permissions),
+            )
             continue
         grant.clean()
         actions = grant.actions

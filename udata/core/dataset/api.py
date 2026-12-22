@@ -36,7 +36,7 @@ from wtforms import validators
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
-from udata.auth import acting_user, current_user, current_user_or_none
+from udata.auth import acting_user, current_user, require_user_or_key
 from udata.auth.access import Access
 from udata.auth.grants import RESOURCE_EXTRAS, Action, resolve
 from udata.core import storages
@@ -273,22 +273,19 @@ class DatasetApiParser(ModelApiParser):
             else:
                 datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
         if args.get("archived") is not None:
-            if current_user_or_none() is None and not hasattr(g, "scoped_key"):
-                abort(401)
+            require_user_or_key()
             if args["archived"] is True:
                 datasets = datasets.filter(archived__exists=True)
             else:
                 datasets = datasets.filter(archived=None)
         if args.get("deleted") is not None:
-            if current_user_or_none() is None and not hasattr(g, "scoped_key"):
-                abort(401)
+            require_user_or_key()
             if args["deleted"] is True:
                 datasets = datasets.filter(deleted__exists=True)
             else:
                 datasets = datasets.filter(deleted=None)
         if args.get("private") is not None:
-            if current_user_or_none() is None and not hasattr(g, "scoped_key"):
-                abort(401)
+            require_user_or_key()
             datasets = datasets.filter(private=args["private"])
         return datasets
 

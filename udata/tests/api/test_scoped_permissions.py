@@ -698,6 +698,7 @@ class ScopedDatasetTest(APITestCase):
         self.dataset.reload()
         self.dataset.organization = OrganizationFactory()
         self.dataset.save()
+        assert not self.org.reload().member(user).grants
         self.assert200(self.put(self.url, {"description": "Transferred"}, headers=headers))
         self.login(user)
         self.assert200(self.put(self.url, {"description": "Updated by user"}))
@@ -757,7 +758,7 @@ class ScopedDatasetTest(APITestCase):
         )
         self.dataset.organization = self.org
         self.dataset.save()
-        self.assert200(
+        self.assert403(
             self.put(self.resource, {"url": "https://example.org/returned.csv"}, headers=headers)
         )
 

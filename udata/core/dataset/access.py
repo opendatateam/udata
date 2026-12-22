@@ -30,6 +30,7 @@ def changed_fields(before, after):
 
 def check_resource_change(dataset, before, after):
     changed = changed_fields(before, after)
+    # The form normalizes an empty stored description to an absent value.
     if not before.get("description") and not after.get("description"):
         changed.discard("description")
     if "url" in changed:
@@ -41,8 +42,9 @@ def check_resource_change(dataset, before, after):
 def check_dataset_change(dataset, before):
     after = dataset.to_mongo()
     changed = changed_fields(before, after)
-    if same_timestamp(before.get("archived"), after.get("archived")):
-        changed.discard("archived")
+    for name in ("archived", "frequency_date"):
+        if name in changed and same_timestamp(before.get(name), after.get(name)):
+            changed.remove(name)
     target = check_content_changes(dataset, changed - {"resources"})
     if "resources" not in changed:
         return

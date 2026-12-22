@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 import requests_mock
 from flask import url_for
@@ -8,10 +10,12 @@ from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactor
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.jobs.models import PeriodicTask
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.organization.tasks import purge_organizations
 from udata.core.reports.models import Report
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.visualizations.factories import VisualizationFactory
 from udata.harvest.models import HarvestError
 from udata.harvest.notifications import HarvestSourcePending
 from udata.harvest.tests.factories import (
@@ -25,6 +29,54 @@ from .permission_helpers import grantee
 
 
 class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
+    def test_purge_org_revokes_grants(self):
+        org = OrganizationFactory(deleted=datetime.now(UTC))
+        user = grantee(Action.UPDATE, scope=Scope.ORGANIZATION, target=org.id)
+        purge_organizations()
+        assert not user.reload().grants
+
+    def test_user_listing_cannot_search_email(self):
+        target = UserFactory(first_name="Olivia", email="secretalias@secret-domain.fr")
+        self.login(grantee(Action.LIST_USERS))
+        for query in ("secretalias@secret-domain.fr", "secret-domain.fr"):
+            assert self.get(url_for("api.users", q=query)).json["total"] == 0
+        assert self.get(url_for("api.users", q="Olivia")).json["data"][0]["id"] == str(target.id)
+
+    def test_cannot_change_sysadmin_avatar(self):
+        self.login(grantee(Action.UPDATE_USER))
+        self.assert403(self.post(url_for("api.user_avatar", user=AdminFactory())))
+
+    def test_disable_obsolete_job(self):
+        task = PeriodicTask(
+            name="old", task="removed", enabled=True, crontab=PeriodicTask.Crontab()
+        ).save()
+        self.login(grantee(Action.MANAGE_JOBS))
+        url = url_for("api.job", id=task.id)
+        self.assert200(self.put(url, {"enabled": False}))
+        assert not task.reload().enabled
+        self.assert400(self.put(url, {"enabled": True}))
+
+    def test_visualization_visibility_can_echo_content(self):
+        chart = VisualizationFactory(organization=OrganizationFactory())
+        self.login(grantee(Action.VISUALIZATION_VISIBILITY))
+        url = url_for("api.visualization", visualization=chart.id)
+        data = self.get(url).json
+        data["private"] = True
+        self.assert200(self.patch(url, data))
+        assert chart.reload().private
+        self.assert403(self.patch(url, {"title": "Denied"}))
+
+    def test_direct_harvest_creation(self):
+        org = OrganizationFactory()
+        self.login(grantee(Action.CREATE_SOURCE, scope=Scope.ORGANIZATION, target=org.id))
+        data = {
+            "name": "S",
+            "url": "https://example.org",
+            "backend": "factory",
+            "organization": str(org.id),
+        }
+        self.assert201(self.post(url_for("api.harvest_sources"), data))
+
     def test_pending_source_reaches_eligible_reviewers(self):
         moderator = UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
         owner = grantee(Action.VALIDATE)

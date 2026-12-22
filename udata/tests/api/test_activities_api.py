@@ -220,6 +220,8 @@ class ActivityAPITest(APITestCase):
         assert actor["owner_type"] == "organization"
         assert actor["organization"]["id"] == str(org.id)
         assert actor["owner"] is None and actor["name"] is None
+        self.login(AdminFactory())
+        assert self.get(url_for("api.activity")).json["data"][0]["actor"]["name"] == "CI prod"
 
     def test_an_api_token_actor_shows_its_owner_but_hides_its_name_from_the_public(self) -> None:
         owner = UserFactory()

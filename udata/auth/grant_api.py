@@ -7,7 +7,7 @@ from mongoengine import ValidationError
 from udata.api import api
 from udata.auth import current_user
 from udata.auth.access import Access, authorizes
-from udata.auth.grants import KEY_ACTIONS, KEY_SCOPES, Action, Grant, Role, Scope, resolve
+from udata.auth.grants import KEY_ACTIONS, KEY_TARGETS, Action, Grant, Role, Scope, resolve
 from udata.mongo import db
 
 
@@ -43,11 +43,13 @@ def load_target(scope, target):
         return scope
     obj = db.resolve_model(scope.model_name).objects(id=target).first()
     if obj is None:
-        api.abort(400, "Invalid target")
+        api.abort(400, f"Invalid target {scope}:{target}")
     return obj
 
 
-def parse_grants(data, *, organization=None, key=False, personal=False):
+def parse_grants(data, *, organization=None, key_owner=None):
+    key = key_owner is not None
+    personal = key_owner == "user"
     items = data.get("grants")
     if not isinstance(items, list) or (key and (not items or data.get("scopes"))):
         api.abort(400, "Provide explicit grants without legacy scopes")
@@ -58,8 +60,8 @@ def parse_grants(data, *, organization=None, key=False, personal=False):
         if not isinstance(item, dict):
             api.abort(400, "Expected a grant")
         scope, target = parse_scope(item.get("scope"))
-        if key and scope.targeted and scope not in KEY_SCOPES:
-            api.abort(400, "Unsupported API key target")
+        if key and scope.targeted and scope not in KEY_TARGETS:
+            api.abort(400, f"Unsupported API key target {scope}")
         grant = Grant(scope=scope, target=target)
         try:
             if item.keys() == {"permission", "scope"}:
@@ -91,9 +93,9 @@ def parse_grants(data, *, organization=None, key=False, personal=False):
         if target and (scope, target) not in targets:
             targets[scope, target] = load_target(scope, target)
             if personal and scope.targeted and not Access(targets[scope, target]).can():
-                api.abort(400, "Invalid target")
+                api.abort(400, f"Invalid target {scope}:{target}")
         if organization and scope.targeted and targets[scope, target].organization != organization:
-            api.abort(400, "Invalid target")
+            api.abort(400, f"Invalid target {scope}:{target}")
         if personal or organization is not None:
             # A partial editor receives the assignment when the new dataset is saved.
             if (

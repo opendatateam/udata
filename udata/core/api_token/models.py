@@ -7,8 +7,9 @@ from mongoengine.fields import EmbeddedDocumentListField
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
+from udata.auth import admin_permission
 from udata.auth.access import Access
-from udata.auth.grants import KEY_ACTIONS, Grant, intersect, resolve
+from udata.auth.grants import KEY_ACTIONS, Grant, intersect, resolve, warn_retired_grant
 from udata.core.api_token.hashing import hash_token
 from udata.models import db
 
@@ -53,7 +54,9 @@ class ApiToken(db.Document):
         db.StringField(max_length=255),
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
-        visible_if=lambda token: bool(token.user and Access(token.user).can()),
+        visible_if=lambda token: (
+            admin_permission.can() or bool(token.user and Access(token.user).can())
+        ),
         show_as_ref=True,
         description="User-given label for this token, only visible to its owner and sysadmins",
     )
@@ -115,7 +118,9 @@ class ApiToken(db.Document):
     )
     created_by = db.ReferenceField("User", reverse_delete_rule=db.NULLIFY)
     grants = EmbeddedDocumentListField(Grant)
+    # Purging the last target must never turn a restricted key into a legacy key.
     restricted = db.BooleanField(default=False)
+    issued_as_sysadmin = db.BooleanField(default=False)
 
     def clean(self):
         if (self.owner_type == "user") != bool(self.user) or (
@@ -123,8 +128,16 @@ class ApiToken(db.Document):
         ) != bool(self.organization):
             raise ValidationError("Token owner does not match its type")
         if self.restricted:
-            if any(grant.has_retired_values for grant in self.grants):
-                raise ValidationError("API key contains retired permissions")
+            for grant in self.grants:
+                if grant.has_retired_values:
+                    warn_retired_grant(
+                        f"API key {self.id}",
+                        grant.id,
+                        grant.scope,
+                        tuple(grant.roles),
+                        tuple(grant.permissions),
+                    )
+                    raise ValidationError("API key contains retired permissions")
             if self.scopes or any(grant.roles for grant in self.grants):
                 raise ValidationError("Restricted tokens accept explicit permissions only")
             if any(not KEY_ACTIONS.issuperset(grant.permissions) for grant in self.grants):
@@ -160,6 +173,7 @@ class ApiToken(db.Document):
             owner_type=owner_type,
             created_by=created_by,
             restricted=grants is not None,
+            issued_as_sysadmin=bool(grants and user and user.sysadmin),
             grants=grants or [],
             name=name,
             expires_at=expires_at,
@@ -194,7 +208,8 @@ class ApiToken(db.Document):
 
         self.clean()
         requested = resolve(self.grants, self.organization.id if self.organization else None)
-        if self.user and not self.user.sysadmin:
+        # A later promotion must not elevate an existing personal key.
+        if self.user and not (self.issued_as_sysadmin and self.user.sysadmin):
             return set(intersect(requested, user_rights(self.user)))
         return requested
 

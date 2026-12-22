@@ -16,7 +16,7 @@ from udata.auth.access import (
     same_timestamp,
     visible_query_for,
 )
-from udata.auth.grants import CREATE, Action, Scope
+from udata.auth.grants import Action, Scope
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -86,7 +86,7 @@ def check_organization_is_valid_for_current_user(
         return
     if is_creation and obj is not None and isinstance(obj, Owned):
         create = f"{Scope.for_model(type(obj))}:create"
-        if create in CREATE and Access(org, Action(create)).can():
+        if create in Action and Access(org, Action(create)).can():
             return
     if not org.permissions["private"].can():
         raise FieldValidationError(
@@ -95,6 +95,7 @@ def check_organization_is_valid_for_current_user(
 
 
 def new_content(obj, data):
+    """Populate a new object and authorize creation for its resolved producer."""
     patch(obj, data)
     if not obj.owner and not obj.organization:
         key = getattr(g, "scoped_key", None)
@@ -109,12 +110,13 @@ def new_content(obj, data):
 
 
 def patch_content(obj, data):
-    """A full client payload may echo unchanged lifecycle fields."""
+    """Apply a patch and authorize each effective change before the caller saves it."""
     scope = Scope.of(obj)
     verbs = ("update", "change_visibility", "archive", "restore")
     if not any(Access(obj, f"{scope}:{verb}").can() for verb in verbs):
         abort(403)
     producer = obj.owner, obj.organization
+    content = obj.content.to_mongo() if scope == Scope.VISUALIZATION else None
     data = api.json_payload() if isinstance(data, Request) else data.copy()
     for name in ("archived", "archived_at"):
         if name in data and same_timestamp(getattr(obj, name, None), data[name]):
@@ -123,6 +125,8 @@ def patch_content(obj, data):
         data.pop("private")
     patch(obj, data)
     changes = {name.split(".")[0] for name in obj._get_changed_fields()}
+    if content is not None and obj.content and obj.content.to_mongo() == content:
+        changes.discard("content")
     # MongoEngine marks an echoed reference as changed when patch replaces a document with a DBRef.
     if producer == (obj.owner, obj.organization):
         changes -= {"owner", "organization"}

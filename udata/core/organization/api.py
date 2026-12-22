@@ -32,6 +32,7 @@ from udata.core.storages.api import (
     parse_uploaded_image,
     uploaded_image_fields,
 )
+from udata.core.user.activities import MemberAssignmentsChanged
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
@@ -575,6 +576,7 @@ class MemberAPI(API):
             api.abort(404)
         condition = member_save_condition(org, member)
         old_role = member.role
+        check_delegation(org, old_role)
         patch(member, request)
         check_delegation(org, member.role)
         if old_role == "partial_editor" and member.role != "partial_editor":
@@ -592,6 +594,7 @@ class MemberAPI(API):
         if member:
             if member.role == "admin":
                 Access(org, Action.ROLES).test()
+            check_delegation(org, member.role)
             removed = Organization.objects(id=org.id).update_one(
                 __raw__={"$pull": {"members": {"user": user.id, "role": member.role}}},
                 full_result=True,
@@ -639,8 +642,11 @@ class MemberAssignmentsAPI(API):
         subjects = resolve_assignment_subjects(request.json or [], org)
         check_delegation(org, member.role, subjects)
         condition = member_save_condition(org, member)
+        before = list(member.grants)
         member.set_assignments(subjects)
-        save_member(org, condition)
+        if member.grants != before:
+            save_member(org, condition)
+            MemberAssignmentsChanged.emit(user, org)
         return list(assignments_for(org, user))
 
 

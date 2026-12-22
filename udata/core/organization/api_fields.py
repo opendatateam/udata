@@ -20,8 +20,11 @@ generic_reference_fields = api.model(
 
 def invitation_email(invitation):
     org = (request.view_args or {}).get("org")
-    if Access(Scope.PLATFORM, Action.READ_EMAIL).can() or (
-        org and org.is_admin(current_user_or_none())
+    user = current_user_or_none()
+    if user and (
+        invitation.created_by == user
+        or (org and org.is_admin(user))
+        or Access(Scope.PLATFORM, Action.READ_EMAIL).can()
     ):
         return invitation.email
 

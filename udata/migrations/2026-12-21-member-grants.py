@@ -1,7 +1,7 @@
 """Copy editor assignments into the owning organization's membership records.
 
 Stop old web and worker processes before running this migration. Their Member
-model rejects the new field even on reads. See SCOPED_PERMISSIONS.md for rollback.
+model rejects the new field even on reads. See docs/scoped-permissions.md for rollback.
 """
 
 import logging

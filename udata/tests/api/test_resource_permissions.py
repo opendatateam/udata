@@ -18,7 +18,7 @@ from .permission_helpers import org_key
 
 class DatasetPutTest(PytestOnlyAPITestCase):
     def test_replace_only_key_on_full_dataset(self):
-        dataset = self.dataset(1)
+        dataset = self.dataset(1, frequency_date=datetime.now(UTC))
         url = url_for("api.dataset", dataset=dataset)
         headers = org_key(dataset.organization, Action.REPLACE)[1]
         body = self.get(url, headers=headers).json

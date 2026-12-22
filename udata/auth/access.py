@@ -36,12 +36,27 @@ def readable(right, scope, deleted):
 class Access(Permission):
     """The target can be a producer itself or one of its objects."""
 
-    def __init__(self, obj, action=None, *, organization=None, alternative=None):
+    def __init__(
+        self,
+        obj,
+        action: Action | str | tuple[Action, ...] | None = None,
+        *,
+        organization=None,
+        alternative=None,
+    ):
         super().__init__()
         self.obj = obj
         self.action = action
         self.organization = organization
         self.alternative = alternative
+
+    def union(self, other):
+        raise TypeError("Access cannot be combined as Flask-Principal needs")
+
+    difference = union
+
+    def reverse(self):
+        raise TypeError("Access cannot be inverted as Flask-Principal needs")
 
     def allows(self, identity):
         if RoleNeed("admin") in identity.provides:
@@ -160,7 +175,11 @@ def visible_query_for(model, public):
         return Q()
     scope = Scope.for_model(model)
     deleted = next((name for name in ("deleted", "deleted_at") if name in model._fields), None)
-    for right in rights(identity):
+    available = list(rights(identity))
+    memberships = {r.organization for r in available if r.producer and r.organization}
+    for right in available:
+        if right.subject and right.organization in memberships:
+            continue
         if not readable(right, scope, False):
             continue
         filters = Q()
