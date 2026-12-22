@@ -59,6 +59,7 @@ DCT = DCTERMS  # More common usage
 DQV = Namespace("http://www.w3.org/ns/dqv#")
 EUFORMAT = Namespace("http://publications.europa.eu/resource/authority/file-type/")
 EUFREQ = Namespace("http://publications.europa.eu/resource/authority/frequency/")
+EUSTATUS = Namespace("http://publications.europa.eu/resource/authority/dataset-status/")
 FREQ = Namespace("http://purl.org/cld/freq/")
 GEODCAT = Namespace("http://data.europa.eu/930/")
 GEOSPARQL = Namespace("http://www.opengis.net/ont/geosparql#")
