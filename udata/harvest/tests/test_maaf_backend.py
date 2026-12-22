@@ -1,10 +1,13 @@
 import pytest
 from lxml import etree
 
+from udata.core.dataset.factories import LicenseFactory, ResourceFactory
 from udata.harvest.backends.maaf import XML_PARSER, MaafBackend
 from udata.harvest.exceptions import HarvestValidationError
+from udata.models import Dataset
 from udata.tests.api import PytestOnlyDBTestCase
 
+from .. import actions
 from .factories import HarvestSourceFactory
 
 MAAF_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -26,12 +29,7 @@ MAAF_XML = """<?xml version="1.0" encoding="UTF-8"?>
         <notes>{notes}</notes>
         <organization>Ministère de l’Agriculture</organization>
         <private>0</private>
-        <resources>
-            <description>Données brutes</description>
-            <format>csv</format>
-            <name>Test</name>
-            <url>https://fichiers-publics.agriculture.gouv.fr/etalab/test.csv</url>
-        </resources>
+        {resources}
         <state>active</state>
         <supplier>Ministère de l’Agriculture</supplier>
         <tags>test</tags>
@@ -46,12 +44,36 @@ MAAF_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </ETALAB>
 """
 
+RESOURCE_XML = """<resources>
+            <description>Données brutes</description>
+            <format>{format}</format>
+            <name>{name}</name>
+            <url>{url}</url>
+        </resources>"""
+
+SOURCE_URL = "https://fichiers-publics.agriculture.gouv.fr/etalab/"
+CSV_URL = f"{SOURCE_URL}test.csv"
+PDF_URL = f"{SOURCE_URL}test.pdf"
+
 SECRET = "s3cr3t-content-that-must-not-leak"
 
 
-def build_xml(doctype="", notes="A description"):
+def build_xml(doctype="", notes="A description", urls=(CSV_URL,)):
     """Build a MAAF descriptor as bytes, the way the backend receives it over HTTP."""
-    return MAAF_XML.format(doctype=doctype, notes=notes).encode("utf-8")
+    resources = "\n".join(
+        RESOURCE_XML.format(format=url.rsplit(".", 1)[1], name=url.rsplit("/", 1)[1], url=url)
+        for url in urls
+    )
+    return MAAF_XML.format(doctype=doctype, notes=notes, resources=resources).encode("utf-8")
+
+
+def mock_source(rmock, urls):
+    """Serve the source index, listing a single descriptor that publishes `urls`."""
+    rmock.get(
+        SOURCE_URL,
+        text='<ul><li><a href="../">Parent</a></li><li><a href="test.xml">test.xml</a></li></ul>',
+    )
+    rmock.get(f"{SOURCE_URL}test.xml", content=build_xml(urls=urls))
 
 
 @pytest.fixture
@@ -96,6 +118,42 @@ class MaafBackendTest(PytestOnlyDBTestCase):
             backend.parse_xml(build_xml(doctype=doctype, notes="&leak;"))
 
         assert SECRET not in str(excinfo.value)
+
+
+@pytest.mark.options(HARVESTER_BACKENDS=["maaf"])
+class MaafResourcesTest(PytestOnlyDBTestCase):
+    @pytest.fixture(autouse=True)
+    def license(self):
+        return LicenseFactory(id="fr-lo")
+
+    def test_reharvest_keeps_the_resources(self, rmock):
+        source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
+        mock_source(rmock, [CSV_URL, PDF_URL])
+        actions.run(source)
+        ids = [resource.id for resource in Dataset.objects.get().resources]
+        assert len(ids) == 2
+
+        actions.run(source)
+
+        resources = Dataset.objects.get().resources
+        assert [resource.id for resource in resources] == ids
+        assert all(resource.harvest for resource in resources)
+
+    def test_reharvest_drops_the_resources_the_source_no_longer_publishes(self, rmock):
+        source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
+        mock_source(rmock, [CSV_URL])
+        actions.run(source)
+        dataset = Dataset.objects.get()
+        added = ResourceFactory()
+        dataset.resources.append(added)
+        dataset.save()
+
+        mock_source(rmock, [PDF_URL])
+        actions.run(source)
+
+        resources = Dataset.objects.get().resources
+        assert [resource.url for resource in resources] == [added.url, PDF_URL]
+        assert resources[0].id == added.id
 
 
 class XmlParserTest:
