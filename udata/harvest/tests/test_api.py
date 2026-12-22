@@ -806,6 +806,10 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         )
 
         url = url_for("api.run_harvest_source", source=source)
+        assert (
+            self.get(url_for("api.harvest_source", source=source)).json["permissions"]["run"]
+            is False
+        )
         response = self.post(url)
         assert400(response)
 
@@ -1311,6 +1315,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert permissions["validate"] is False
         assert permissions["schedule"] is False
 
+    @pytest.mark.options(HARVEST_ENABLE_MANUAL_RUN=True)
     def test_get_source_permissions_as_owner(self):
         """It should return owner permissions as True for source owner"""
         user = self.login()
@@ -1328,6 +1333,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert permissions["validate"] is False
         assert permissions["schedule"] is False
 
+    @pytest.mark.options(HARVEST_ENABLE_MANUAL_RUN=True)
     def test_get_source_permissions_as_org_admin(self):
         """It should return owner permissions as True for org admins"""
         user = self.login()

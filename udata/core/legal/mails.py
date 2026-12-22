@@ -29,7 +29,7 @@ def add_send_legal_notice_argument(parser):
         type=boolean,
         default=False,
         location="args",
-        help="Send formal legal notice with appeal information to owner (requires legal:send_notice)",
+        help="Send formal legal notice with appeal information to owner (ignored without legal:send_notice)",
     )
     return parser
 

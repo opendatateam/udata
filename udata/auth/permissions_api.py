@@ -17,6 +17,7 @@ from udata.auth.grants import (
 from udata.core.organization.api import member_save_condition, save_member
 from udata.core.organization.permissions import user_identity
 from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
+from udata.core.user.models import User
 
 ns = api.namespace("permissions", "Permission catalogue and direct grants")
 grant_fields = api.model(
@@ -33,6 +34,25 @@ grant_list = api.model(
         "grants": fields.List(fields.Nested(grant_fields, skip_none=True), required=True),
     },
 )
+grant_update = api.inherit(
+    "DirectGrantUpdate",
+    grant_list,
+    {
+        "previous_grants": fields.List(
+            fields.Nested(grant_fields),
+            description="Reject stale edits with 409 when the original list has changed.",
+        ),
+    },
+)
+
+
+def grant_payload(previous):
+    data = api.json_payload()
+    if "previous_grants" in data and data["previous_grants"] != describe_grants(previous):
+        api.abort(409, "Permissions changed. Reload before editing.")
+    return data
+
+
 catalogue = api.model(
     "PermissionCatalogue",
     {
@@ -78,16 +98,22 @@ class UserGrants(API):
 
     @api.secure(admin_permission)
     @fresh_session_required
-    @api.expect(grant_list)
+    @api.expect(grant_update)
     @api.marshal_with(grant_list)
     def put(self, user):
         """Replace direct grants, keeping account roles and memberships intact."""
         if user.deleted:
             api.abort(410)
-        grants = parse_grants(api.json_payload())
+        grants = parse_grants(grant_payload(user.grants))
         if describe_grants(user.grants) != describe_grants(grants):
-            user.update(set__grants=grants)
-            UserPermissionsChanged.emit(user)
+            snapshot = (
+                {"grants": [grant.to_mongo() for grant in user.grants]}
+                if user.grants
+                else {"grants.0": {"$exists": False}}
+            )
+            if not User.objects(id=user.id, __raw__=snapshot).update_one(set__grants=grants):
+                api.abort(409, "Permissions changed. Reload before editing.")
+            UserPermissionsChanged.record(user, user.grants, grants)
         return {"grants": describe_grants(grants)}
 
 
@@ -135,16 +161,16 @@ class MemberGrants(API):
 
     @api.secure
     @fresh_session_required
-    @api.expect(grant_list)
+    @api.expect(grant_update)
     @api.marshal_with(grant_list)
     def put(self, org, user):
         """Replace additional permissions without changing assignments or membership role."""
         member = managed_member(org, user)
         condition = member_save_condition(org, member)
         previous = [g for g in member.grants if not g.is_assignment]
-        grants = parse_grants(api.json_payload(), organization=org, previous=previous)
+        grants = parse_grants(grant_payload(previous), organization=org, previous=previous)
         if describe_grants(previous) != describe_grants(grants):
             member.grants = [g for g in member.grants if g.is_assignment] + grants
             save_member(org, condition)
-            MemberPermissionsChanged.emit(user, org)
+            MemberPermissionsChanged.record(user, previous, grants, org)
         return {"grants": describe_grants(grants)}

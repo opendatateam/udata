@@ -1,6 +1,6 @@
 # Scoped permissions
 
-## What to try
+## Permission examples
 
 | Scenario | Expected result |
 | --- | --- |
@@ -33,9 +33,11 @@ Public organization lists exclude deleted content.
 
 ## Permission management
 
-The activity feed records the actor and affected user for changes to member
-permissions and assignments. Only that organization's administrators and
-sysadmins see those entries. Direct user grant changes are visible to sysadmins only.
+The activity feed records who changed a member's rights and which grants were added
+or removed. This includes assignments accepted by invitation and cleared on role change.
+Organization administrators and sysadmins can see these events and service key
+creation and revocation for that organization. Only sysadmins can see direct
+user grant changes and platform key events. Key events include the key ID, never its secret.
 Moderators cannot manage membership through the moderator role.
 
 All paths below are relative to `/api/1/permissions/`.
@@ -48,9 +50,14 @@ All paths below are relative to `/api/1/permissions/`.
 | `organizations/<org>/members/<user>/` | GET, PUT | Callers with `organization:manage_roles` manage additional permissions within this organization. |
 
 PUT requires a fresh session and replaces the complete list returned by GET.
+Send the original list as `previous_grants` alongside the new `grants` to
+detect concurrent edits. A 409 means the client must reload before retrying.
+Omitting `previous_grants` allows unconditional replacement.
 An empty list clears direct grants. Membership roles and assignments have their
 own endpoints and are preserved. Each grant specifies exactly one permission
 or role. Only user grants accept roles. Moderation is platform-wide.
+`GET /api/1/me/` returns `platform_permissions` for the current credential.
+This list excludes ownership, membership and the implicit sysadmin bypass.
 Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, direct user grants trigger
 the same second-factor policy at sign-in as super-admin accounts.
 
@@ -79,12 +86,17 @@ use platform grants. For example, `report:read` allows listing and inspecting
 reports while `report:handle` allows updating and dismissing them.
 Scheduled jobs must use a registered schedulable task. A job whose task has
 been removed can still be disabled.
-`article:update` includes publishing and unpublishing site articles. Organization
+`article:create` includes reading the author's own drafts, including in lists with
+`with_drafts=true`. `article:update` includes publishing and unpublishing site articles. Organization
 pages use `post:update`. Updating an account's active status requires
 `user:change_status` in addition to the creation or update right. Assigning
 platform roles and creating platform keys still require a super-admin. Delegated
 account deletion keeps comments and sends the standard notification. Only
 super-admins can suppress the notification or remove all comments on deletion.
+
+For validated harvest sources, `harvestsource:run` allows manual runs when
+`HARVEST_ENABLE_MANUAL_RUN` is enabled. `harvestsource:force_run` alone works
+with either setting. The source's `permissions.run` reflects this setting.
 
 The following privileges are opt-in. The moderator role includes none of them.
 
@@ -95,10 +107,13 @@ The following privileges are opt-in. The moderator role includes none of them.
   allows editing someone else's words.
 - `legal:send_notice` allows a formal notice on an authorized deletion. It
   replaces the standard notification when deleting a user account.
-- Assigning an existing personal dataset to an organization requires a transfer,
-  even for organization admins and editors. Only `ownership:reassign` allows
-  changing the producer outside the transfer workflow.
-  The caller must also be able to edit the original object.
+- Restoring an organization requires `organization:restore`. Send only
+  `{"deleted": null}` to restore without editing the profile.
+- A transfer gives the receiving organization the opportunity to accept or
+  decline ownership. An editor can request a transfer but cannot bypass that
+  approval by setting `organization` on an existing personal dataset via PUT.
+  An administrator can accept for the organization. Reassignment outside the
+  transfer workflow requires `ownership:reassign` and access to the original object.
 
 The v1 full-object routes require the usual editing rights. They preserve reserved
 extras outside the caller's permitted families. The v2 extras endpoints reject
@@ -132,7 +147,7 @@ Use it as `X-API-KEY` without a session cookie.
 | Collection | Manager |
 | --- | --- |
 | `/api/1/me/api_tokens/` | Account holder |
-| `/api/1/api_tokens/organizations/<org>/` | Organization administrator or sysadmin |
+| `/api/1/api_tokens/organizations/<org>/` | Anyone with `organization:manage_tokens` on this organization, including its administrators and sysadmins |
 | `/api/1/api_tokens/platform/` | Sysadmin |
 
 Example request body for an organization key, substituting an existing dataset ID.
@@ -152,7 +167,13 @@ their explicit permissions with the holder's current rights on each request.
 Omitting `grants` on the personal endpoint creates an unrestricted key. An empty
 list or an unknown field such as `permissions` returns 400. Service keys require
 explicit permissions. Organization keys cannot write reserved extras.
-Unrestricted keys and OAuth clients do not inherit direct user grants. An invalid,
+The existing `scopes` array controls sysadmin access for unrestricted personal keys.
+Each `grants[].scope` identifies where a restricted key may act.
+
+Unrestricted keys and OAuth clients do not inherit direct user grants. A moderator
+can correct the catalogue in a data.gouv.fr session. A vertical using OAuth
+cannot use that role to edit another producer's topics. Check this workflow
+before replacing a vertical's sysadmin access with moderator access. An invalid,
 expired or revoked key returns 401 even with an active session. A scoped key
 combined with a session returns 400.
 

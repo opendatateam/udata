@@ -8,6 +8,7 @@ from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assign, assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
+from udata.core.user.activities import MemberAssignmentsChanged
 from udata.core.user.factories import UserFactory
 from udata.features.transfer.actions import accept_transfer
 from udata.features.transfer.factories import TransferFactory
@@ -370,6 +371,11 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         # Verify assignments were created
         assignments = assignments_for(self.org.reload(), invited_user)
         self.assertEqual({a.subject for a in assignments}, {self.dataset1, self.dataset2})
+        event = MemberAssignmentsChanged.objects.get(related_to=invited_user)
+        assert {item["scope"] for item in event.extras["added"]} == {
+            f"dataset:{self.dataset1.id}",
+            f"dataset:{self.dataset2.id}",
+        }
 
         # Verify partial_editor can edit assigned datasets
         data = self.dataset1.to_dict()
@@ -546,6 +552,11 @@ class AssignmentIntegrityTest(APITestCase):
         self.assert200(response)
 
         assert not self.org.reload().member(self.partial_editor).grants
+
+        event = MemberAssignmentsChanged.objects.get(related_to=self.partial_editor)
+        assert event.extras["removed"] == [
+            {"scope": f"dataset:{self.dataset.id}", "role": "editor"}
+        ]
 
     def test_role_change_to_partial_editor_keeps_no_assignments(self):
         """When an editor becomes partial_editor, they start with no assignments."""

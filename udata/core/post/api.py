@@ -7,6 +7,7 @@ from mongoengine import Q
 
 from udata.api import API, api
 from udata.api_fields import patch_and_save
+from udata.auth import current_user
 from udata.auth.access import Access
 from udata.auth.grants import Action, Scope
 from udata.core.discussions.models import Discussion
@@ -61,8 +62,13 @@ class PostsAPI(API):
                 posts = posts.visible()
         else:
             posts = posts.site()
-            if not (args["with_drafts"] and Access(Scope.PLATFORM, Action.UPDATE_ARTICLE).can()):
+            if not args["with_drafts"]:
                 posts = posts.visible()
+            elif not Access(Scope.PLATFORM, Action.UPDATE_ARTICLE).can():
+                if Access(Scope.PLATFORM, Action.CREATE_ARTICLE).can():
+                    posts = posts(Q(published__ne=None) | Q(owner=current_user()))
+                else:
+                    posts = posts.visible()
 
         return Post.apply_pagination(posts)
 

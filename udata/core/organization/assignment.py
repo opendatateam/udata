@@ -28,6 +28,8 @@ from .constants import ASSIGNABLE_OBJECT_TYPES
 
 @generate_fields()
 class Assignment(db.EmbeddedDocument):
+    """API representation of a member's editor grant, never persisted separately."""
+
     id = field(db.ObjectIdField(), readonly=True)
     user = field(db.ReferenceField("User", required=True))
     organization = field(db.ReferenceField("Organization", required=True), readonly=True)

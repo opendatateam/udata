@@ -12,6 +12,8 @@ from udata.core.owned import Owned
 from udata.core.user.activities import (
     MemberAssignmentsChanged,
     MemberPermissionsChanged,
+    ServiceKeyCreated,
+    ServiceKeyRevoked,
     UserPermissionsChanged,
 )
 from udata.models import Activity
@@ -31,6 +33,8 @@ class SiteActivityAPI(API):
             member_events = [
                 MemberPermissionsChanged._class_name,
                 MemberAssignmentsChanged._class_name,
+                ServiceKeyCreated._class_name,
+                ServiceKeyRevoked._class_name,
             ]
             visible = Q(_cls__nin=[UserPermissionsChanged._class_name, *member_events])
             admin_orgs = [

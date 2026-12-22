@@ -1,0 +1,353 @@
+from datetime import UTC, datetime
+
+import pytest
+from flask import url_for
+
+from udata.auth.grants import Action, Grant, Scope
+from udata.core.activity.models import Activity
+from udata.core.api_token.models import ApiToken
+from udata.core.contact_point.factories import ContactPointFactory
+from udata.core.dataset.factories import DatasetFactory
+from udata.core.organization.factories import OrganizationFactory
+from udata.core.organization.models import MembershipRequest
+from udata.core.reuse.factories import ReuseFactory
+from udata.core.topic.factories import TopicFactory
+from udata.core.user.activities import MemberPermissionsChanged
+from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.visualizations.factories import VisualizationFactory
+from udata.features.notifications.constants import MailCadence
+from udata.features.transfer.factories import TransferFactory
+from udata.harvest.models import VALIDATION_ACCEPTED, HarvestSourceValidation
+from udata.harvest.tests.factories import HarvestSourceFactory, MockBackendsMixin
+from udata.models import Dataset
+from udata.tests.api import PytestOnlyAPITestCase
+
+from .permission_helpers import grantee, org_key
+
+REMOTE = {
+    "title": "r",
+    "url": "https://example.org/a.csv",
+    "filetype": "remote",
+    "type": "main",
+    "format": "csv",
+}
+
+
+def personal_key(user, *grants):
+    _, secret = ApiToken.generate(user, grants=list(grants))
+    return {"X-API-KEY": secret}
+
+
+def on_org(org, *actions):
+    return Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=list(actions))
+
+
+def platform(*actions):
+    return Grant(scope=Scope.PLATFORM, permissions=list(actions))
+
+
+def visualization_payload():
+    data = VisualizationFactory.build().to_dict()
+    data["content"]["class"] = data["content"].pop("_cls")
+    return data
+
+
+CREATIONS = {
+    "reuse": ("api.reuses", ReuseFactory.as_dict),
+    "dataservice": (
+        "api.dataservices",
+        lambda: {"title": "API", "base_api_url": "https://example.org"},
+    ),
+    "topic": ("apiv2.topics_list", lambda: {"name": "T", "description": "d", "tags": ["tag-a"]}),
+    "visualization": ("api.visualizations", visualization_payload),
+    "post": (
+        "api.posts",
+        lambda: {
+            "name": "Page",
+            "headline": "News",
+            "kind": "page",
+            "body_type": "blocs",
+            "blocs": [],
+        },
+    ),
+}
+
+
+class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
+    def test_dataset_update_key_cannot_create_a_dataset(self):
+        headers = personal_key(UserFactory(), platform(Action.UPDATE_DATASET))
+        response = self.post(url_for("api.datasets"), DatasetFactory.as_dict(), headers=headers)
+        assert (response.status_code, Dataset.objects.count()) == (403, 0)
+
+    @pytest.mark.parametrize("verb,status", [("update", 403), ("create", 201)])
+    @pytest.mark.parametrize("kind", list(CREATIONS))
+    def test_org_key_needs_create(self, kind, verb, status):
+        endpoint, payload = CREATIONS[kind]
+        headers = org_key(OrganizationFactory(), Action(f"{kind}:{verb}"))[1]
+        response = self.post(url_for(endpoint), payload(), headers=headers)
+        assert response.status_code == status, response.json
+
+    def test_member_manager_cannot_change_roles(self):
+        manager, target = self.login(), UserFactory()
+        org = OrganizationFactory(editors=[manager], partial_editors=[target])
+        org.member(manager).grants = [on_org(org, Action.MEMBERS)]
+        org.save()
+        response = self.put(url_for("api.member", org=org, user=target), {"role": "editor"})
+        assert (response.status_code, org.reload().member(target).role) == (403, "partial_editor")
+
+    def test_discussion_right_does_not_open_drafts(self):
+        dataset = DatasetFactory(organization=OrganizationFactory(), private=True)
+        self.login(grantee(Action.CLOSE))
+        one = self.get(url_for("api.dataset", dataset=dataset)).status_code
+        total = self.get(url_for("api.datasets")).json["total"]
+        assert (one, total) == (404, 0)
+
+    def test_restore_does_not_delete(self):
+        reuse = ReuseFactory(organization=OrganizationFactory())
+        self.login(grantee(Action.RESTORE_REUSE))
+        response = self.put(url_for("api.reuse", reuse=reuse), {"deleted": "2025-01-01T00:00:00"})
+        assert (response.status_code, reuse.reload().deleted) == (403, None)
+
+    def test_resource_right_on_another_org(self):
+        user = UserFactory()
+        a = OrganizationFactory(partial_editors=[user])
+        b = OrganizationFactory(editors=[user])
+        headers = personal_key(
+            user, on_org(a, Action.CREATE_DATASET), on_org(b, Action.CREATE_RESOURCE)
+        )
+        data = DatasetFactory.as_dict()
+        data["organization"] = str(a.id)
+        data["resources"] = [REMOTE]
+        response = self.post(url_for("api.datasets"), data, headers=headers)
+        assert (response.status_code, Dataset.objects.count()) == (403, 0)
+
+    def test_key_cannot_set_another_owner(self):
+        user, other = UserFactory(), UserFactory()
+        data = DatasetFactory.as_dict()
+        data["owner"] = str(other.id)
+        response = self.post(
+            url_for("api.datasets"),
+            data,
+            headers=personal_key(user, platform(Action.CREATE_DATASET)),
+        )
+        assert (response.status_code, Dataset.objects.count()) == (400, 0)
+
+    def test_moderator_is_a_platform_role(self):
+        self.login(AdminFactory())
+        org, user = OrganizationFactory(), UserFactory()
+        response = self.put(
+            url_for("api.user_grants", user=user),
+            {"grants": [{"scope": f"organization:{org.id}", "role": "moderator"}]},
+        )
+        assert (response.status_code, len(user.reload().grants)) == (400, 0)
+
+    def test_duplicate_grants(self):
+        self.login(AdminFactory())
+        user = UserFactory()
+        grant = {"scope": "platform", "permission": "dataset:update"}
+        response = self.put(url_for("api.user_grants", user=user), {"grants": [grant, grant]})
+        assert (response.status_code, len(user.reload().grants)) == (400, 0)
+
+    def test_contact_update_does_not_delete(self):
+        contact = ContactPointFactory(organization=OrganizationFactory())
+        self.login(grantee(Action.UPDATE_CONTACT))
+        assert self.delete(url_for("api.contact_point", contact_point=contact)).status_code == 403
+
+    def test_source_update_does_not_delete(self):
+        source = HarvestSourceFactory(organization=OrganizationFactory())
+        self.login(grantee(Action.UPDATE_SOURCE))
+        assert self.delete(url_for("api.harvest_source", source=source)).status_code == 403
+
+    def test_user_update_does_not_create(self):
+        self.login(grantee(Action.UPDATE_USER))
+        data = {"first_name": "A", "last_name": "B", "email": "a@example.org"}
+        assert self.post(url_for("api.users"), data).status_code == 403
+
+    def test_stranger_cannot_refuse_a_transfer(self):
+        owner, recipient = UserFactory(), UserFactory()
+        transfer = TransferFactory(
+            user=owner,
+            owner=owner,
+            recipient=recipient,
+            subject=DatasetFactory(owner=owner),
+            comment="c",
+        )
+        self.login()
+        response = self.post(url_for("api.transfer", id=transfer.id), {"response": "refuse"})
+        assert (response.status_code, transfer.reload().status) == (403, "pending")
+
+    def test_article_creation(self):
+        self.login(grantee(Action.CREATE_ARTICLE))
+        data = {"name": "Article", "headline": "h", "kind": "news", "content": "c"}
+        response = self.post(url_for("api.posts"), data)
+        self.assert201(response)
+        self.assert200(self.get(url_for("api.post", post=response.json["id"])))
+        listed = self.get(url_for("api.posts", with_drafts=True)).json["data"]
+        assert [post["id"] for post in listed] == [response.json["id"]]
+        denied = self.put(url_for("api.post", post=response.json["id"]), {"name": "Changed"})
+        self.assert403(denied)
+        assert "article:update" in denied.json["message"]
+
+    def test_unset_private_is_public(self):
+        # Topic.private has no default, unlike the other models.
+        topic = TopicFactory(organization=OrganizationFactory(), private=None)
+        assert topic.reload().private is None
+        self.login(grantee(Action.UPDATE_TOPIC))
+        response = self.put(
+            url_for("apiv2.topic", topic=topic), {"name": "Corrected", "private": False}
+        )
+        assert response.status_code == 200
+
+    def test_grant_change_is_not_a_public_update(self):
+        admin, user = self.login(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[user])
+        data = {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]}
+        self.assert200(self.put(url_for("api.member_grants", org=org, user=user), data))
+        keys = {a.key for a in Activity.objects}
+        assert "organization:member_permissions" in keys
+        assert MemberPermissionsChanged.objects.get().extras["added"] == data["grants"]
+        assert "organization:updated" not in keys
+
+    def test_org_admin_sees_invitation_email(self):
+        admin = self.login()
+        invitation = MembershipRequest(
+            email="invited@example.org", kind="invitation", created_by=UserFactory()
+        )
+        org = OrganizationFactory(admins=[admin], requests=[invitation])
+        response = self.get(url_for("api.request_membership", org=org))
+        assert response.json[0]["email"] == "invited@example.org"
+
+    @pytest.mark.parametrize("email", ["hidden", "omitted", "visible"])
+    def test_hidden_preferences_survive_update(self, email):
+        actions = [Action.UPDATE_USER]
+        if email == "visible":
+            actions.append(Action.READ_EMAIL)
+        self.login(grantee(*actions))
+        target = UserFactory(mail_cadence=MailCadence.WEEKLY, notifications_paused=True)
+        url = url_for("api.user", user=target)
+        data = self.get(url).json
+        if email == "omitted":
+            del data["email"]
+        self.assert200(self.put(url, data))
+        assert target.reload().mail_cadence == MailCadence.WEEKLY
+        assert target.notifications_paused
+        self.assert403(self.put(url, {"notifications_paused": False}))
+
+    def test_search_public_names(self):
+        self.login(grantee(Action.LIST_USERS))
+        UserFactory(first_name="Zoé", last_name="Martin")
+        url = url_for("api.users")
+        assert self.get(url, query_string={"q": "@@"}).json["total"] == 0
+        assert self.get(url, query_string={"q": "Martin Zoé"}).json["total"] == 1
+
+    @pytest.mark.options(HARVEST_ENABLE_MANUAL_RUN=False)
+    def test_force_run_alone(self, mocker):
+        launch = mocker.patch("udata.harvest.actions.launch")
+        self.login(grantee(Action.FORCE_RUN))
+        source = HarvestSourceFactory(
+            backend="factory",
+            owner=UserFactory(),
+            validation=HarvestSourceValidation(state=VALIDATION_ACCEPTED),
+        )
+        response = self.post(url_for("api.run_harvest_source", source=source))
+        self.assert200(response)
+        assert response.json["permissions"]["run"]
+        launch.assert_called_once()
+        pending = HarvestSourceFactory(backend="factory", owner=UserFactory())
+        self.assert400(self.post(url_for("api.run_harvest_source", source=pending)))
+        launch.assert_called_once()
+
+    def test_reuse_delete_only(self):
+        self.login(grantee(Action.DELETE_REUSE))
+        reuse = ReuseFactory(organization=OrganizationFactory())
+        url = url_for("api.reuse", reuse=reuse)
+        self.assert200(self.put(url, {"deleted": "2025-01-01T00:00:00"}))
+        assert reuse.reload().deleted
+
+    def test_reuse_permissions(self):
+        self.login(grantee(Action.UPDATE_REUSE))
+        reuse = ReuseFactory(organization=OrganizationFactory())
+        flags = self.get(url_for("api.reuse", reuse=reuse)).json["permissions"]
+        assert flags["edit"]
+        for action in ("archive", "change_visibility", "delete", "restore", "transfer"):
+            assert flags[action] is False
+
+    def test_restore_organization_only(self):
+        self.login(grantee("organization:restore"))
+        org = OrganizationFactory(deleted=datetime.now(UTC))
+        url = url_for("api.organization", org=org)
+        assert self.get(url).json["permissions"]["restore"]
+        self.assert403(self.put(url, {"deleted": None, "name": "Other"}))
+        self.assert200(self.put(url, {"deleted": None}))
+        assert org.reload().deleted is None
+
+    def test_expiry_typo(self):
+        self.login(AdminFactory())
+        data = {
+            "grants": [{"scope": "platform", "permission": "resource:write_checks"}],
+            "expire_at": "2027-01-01",
+        }
+        self.assert400(self.post(url_for("api.platform_tokens"), data))
+        assert ApiToken.objects.count() == 0
+
+    def test_my_platform_permissions_exclude_memberships(self):
+        user = self.login(grantee(Action.UPDATE_TOPIC))
+        OrganizationFactory(admins=[user])
+        assert self.get(url_for("api.me")).json["platform_permissions"] == ["topic:update"]
+        assert "platform_permissions" not in self.get(url_for("api.user", user=user)).json
+
+    @pytest.mark.parametrize("member", [False, True])
+    def test_stale_grants(self, member):
+        admin = self.login(AdminFactory())
+        user = UserFactory()
+        org = OrganizationFactory(admins=[admin], editors=[user])
+        url = (
+            url_for("api.member_grants", org=org, user=user)
+            if member
+            else url_for("api.user_grants", user=user)
+        )
+        grants = [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]
+        self.assert200(self.put(url, {"grants": grants}))
+        self.assert200(self.put(url, {"grants": []}))
+        assert self.put(url, {"grants": grants, "previous_grants": grants}).status_code == 409
+        assert self.get(url).json["grants"] == []
+
+    def test_refused_request(self):
+        admin = self.login()
+        refused = MembershipRequest(user=UserFactory(), status="refused")
+        org = OrganizationFactory(admins=[admin], requests=[refused])
+        self.assert400(self.post(url_for("api.accept_membership", org=org, id=refused.id)))
+
+    @pytest.mark.parametrize("reason", ["transfer", "retired"])
+    def test_removed_target_does_not_block_member_removal(self, reason):
+        manager = self.login()
+        user = UserFactory()
+        org = OrganizationFactory(admins=[manager], editors=[user])
+        target = DatasetFactory(organization=org)
+        org.member(user).grants = [
+            Grant(scope=Scope.DATASET, target=target.id, permissions=[Action.UPDATE_DATASET])
+        ]
+        org.save()
+        if reason == "transfer":
+            target.update(set__organization=OrganizationFactory())
+        else:
+            org._get_collection().update_one(
+                {"_id": org.id}, {"$set": {"members.1.grants.0.permissions": ["dataset:retired"]}}
+            )
+        self.assert204(self.delete(url_for("api.member", org=org, user=user)))
+
+    def test_service_key_activity(self):
+        manager = self.login()
+        org = OrganizationFactory(admins=[manager])
+        grants = [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]
+        token = self.post(url_for("api.organization_tokens", org=org), {"grants": grants}).json
+        self.assert204(
+            self.delete(url_for("api.organization_token", org=org, api_token=token["id"]))
+        )
+        feed = url_for("api.activity", organization=org.id)
+        items = self.get(feed).json["data"]
+        keys = {"api_token:created", "api_token:revoked"}
+        assert keys <= {item["key"] for item in items}
+        assert token["token"] not in str(items)
+        self.logout()
+        assert not keys.intersection(item["key"] for item in self.get(feed).json["data"])

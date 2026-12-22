@@ -388,7 +388,11 @@ def check_extra_permissions(dataset, extras_field, keys) -> None:
     }
     if denied:
         reserved = [key for key, pattern in patterns.items() if pattern in denied]
-        apiv2.abort(400, f"Extras keys reserved to platform services: {', '.join(reserved)}")
+        missing = sorted({extras_field.reserved[p] for p in denied})
+        apiv2.abort(
+            400,
+            f"Extras keys reserved to platform services: {', '.join(reserved)[:200]}. Requires {', '.join(missing)}",
+        )
 
 
 @ns.route("/<dataset:dataset>/extras/", endpoint="dataset_extras", doc=common_doc)

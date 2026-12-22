@@ -231,6 +231,7 @@ org_permissions_fields = api.model(
     {
         "edit": api_fields.Permission(),
         "delete": api_fields.Permission(),
+        "restore": api_fields.Permission(),
         "members": api_fields.Permission(),
         "roles": api_fields.Permission(),
         "manage_tokens": api_fields.Permission(),
@@ -397,6 +398,7 @@ class Organization(
         return {
             "edit": Access(self, Action.UPDATE_ORGANIZATION),
             "delete": Access(self, Action.DELETE_ORGANIZATION),
+            "restore": Access(self, Action.RESTORE_ORGANIZATION),
             "members": Access(self, Action.MEMBERS),
             "roles": Access(self, Action.ROLES),
             "manage_tokens": Access(self, Action.MANAGE_KEYS),

@@ -82,6 +82,7 @@ class Action(StrEnum):
     ROLES = "organization:manage_roles"
     UPDATE_ORGANIZATION = "organization:update"
     DELETE_ORGANIZATION = "organization:delete"
+    RESTORE_ORGANIZATION = "organization:restore"
     MANAGE_KEYS = "organization:manage_tokens"
     CREATE_SOURCE = "harvestsource:create"
     SCHEDULE = "harvestsource:schedule"
@@ -237,6 +238,7 @@ ADMIN = PRODUCER | {
     Action.MANAGE_KEYS,
     Action.UPDATE_ORGANIZATION,
     Action.DELETE_ORGANIZATION,
+    Action.RESTORE_ORGANIZATION,
     Action.CREATE_SOURCE,
 }
 ROLES = {
@@ -365,8 +367,11 @@ def resolve(grants, organization=None, *, user_id=None):
     rights = set()
     for grant in grants:
         if grant.has_retired_values:
+            holder = f"user {user_id}" if user_id else f"organization {organization}"
+            if user_id and organization:
+                holder += f" in organization {organization}"
             warn_retired_grant(
-                f"user {user_id}" if user_id else f"organization {organization}",
+                holder,
                 grant.id,
                 grant.scope,
                 tuple(grant.roles),

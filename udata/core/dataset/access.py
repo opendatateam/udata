@@ -8,6 +8,7 @@ CAPABILITIES = {
     "delete": Action.DELETE_DATASET,
     "archive": Action.ARCHIVE_DATASET,
     "restore": Action.RESTORE_DATASET,
+    "transfer": Action.TRANSFER,
     "change_visibility": Action.DATASET_VISIBILITY,
     "reorder_resources": Action.REORDER_RESOURCES,
     "edit_resources": (

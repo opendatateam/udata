@@ -1,7 +1,7 @@
 import logging
 
 from blinker import signal
-from flask import abort, g
+from flask import g
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
 from werkzeug.wrappers import Request
@@ -105,7 +105,7 @@ def new_content(obj, data):
         else:
             obj.owner = acting_user()
     if not obj.owner and not obj.organization:
-        abort(403)
+        api.abort(403, f"Creating a {Scope.of(obj)} requires a user or organization as producer")
     Access(obj, Action(f"{Scope.of(obj)}:create")).test()
     return obj
 
@@ -113,11 +113,10 @@ def new_content(obj, data):
 def patch_content(obj, data):
     """Apply a patch and authorize each effective change before the caller saves it."""
     scope = Scope.of(obj)
-    verbs = ("update", "change_visibility", "archive", "restore")
-    if not any(
-        Access(obj, action).can() for verb in verbs if (action := Action.for_scope(scope, verb))
-    ):
-        abort(403)
+    verbs = ("update", "change_visibility", "archive", "restore", "delete")
+    actions = [action for verb in verbs if (action := Action.for_scope(scope, verb))]
+    if not any(Access(obj, action).can() for action in actions):
+        api.abort(403, f"Requires one of {', '.join(actions)}")
     # Compare persisted values: patch() may replace a document with its DBRef
     # or rebuild an identical embedded document from the submitted JSON.
     before = obj.to_mongo()

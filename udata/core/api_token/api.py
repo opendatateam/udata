@@ -3,6 +3,7 @@ from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.auth.access import Access
 from udata.auth.grant_api import describe_grants, parse_grants
 from udata.auth.grants import Action
+from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
 from udata.core.user.models import User
 from udata.core.user.tasks import notify_api_token_created
 
@@ -60,6 +61,13 @@ apitoken_created_fields = api.inherit(
 ns = api.namespace("api_tokens", "Organization and platform API keys")
 
 
+def token_payload(schema):
+    data = api.json_payload()
+    if unknown := data.keys() - schema.keys():
+        api.abort(400, f"Unknown API key field {min(unknown)[:80]}")
+    return data
+
+
 def check_manager(org):
     if org is None:
         admin_permission.test()
@@ -90,7 +98,7 @@ class ServiceTokens(API):
     def post(self, org=None):
         """Create an organization or platform API key and return its secret once."""
         check_manager(org)
-        data = api.json_payload()
+        data = token_payload(service_token_input)
         owner_type = "organization" if org else "platform"
         token, secret = ApiToken.generate(
             name=data.get("name"),
@@ -103,6 +111,11 @@ class ServiceTokens(API):
             grants=parse_grants(data, organization=org, key_owner=owner_type),
         )
         token._plaintext = secret
+        ServiceKeyCreated.emit(
+            current_user(),
+            org,
+            extras={"token_id": str(token.id), "grants": describe_grants(token.grants)},
+        )
         notify_api_token_created.delay(str(token.id))
         return token, 201
 
@@ -119,4 +132,5 @@ class ServiceToken(API):
         if api_token.revoked_at:
             api.abort(410)
         api_token.revoke()
+        ServiceKeyRevoked.emit(current_user(), org, extras={"token_id": str(api_token.id)})
         return "", 204

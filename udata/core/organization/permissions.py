@@ -29,9 +29,12 @@ def check_delegation(org, role, assignments=()):
     # Use the request identity throughout. The member being edited may be the caller.
     if not Access(org).can():
         api.abort(403, "Delegation requires organization membership")
-    for action in sorted(membership_actions(role)):
-        if not Access(org, action).can():
-            api.abort(403, f"Delegating {role} requires {action}")
+    missing = sorted(action for action in membership_actions(role) if not Access(org, action).can())
+    if missing:
+        api.abort(
+            403,
+            f"Managing the {role} role requires these missing permissions: {', '.join(missing)}",
+        )
     for subject in assignments:
         scope = Scope.of(subject)
         for action in ROLES[Role.EDITOR]:

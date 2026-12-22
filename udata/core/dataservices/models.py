@@ -54,6 +54,10 @@ dataservice_permissions_fields = api.model(
     "DataservicePermissions",
     {
         "delete": fields.Permission(),
+        "archive": fields.Permission(),
+        "change_visibility": fields.Permission(),
+        "restore": fields.Permission(),
+        "transfer": fields.Permission(),
         "edit": fields.Permission(),
     },
 )

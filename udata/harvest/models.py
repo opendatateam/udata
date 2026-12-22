@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from flask import url_for
+from flask import current_app, url_for
 from mongoengine import CASCADE, NULLIFY, EmbeddedDocument
 from mongoengine.fields import (
     BooleanField,
@@ -355,7 +355,13 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
         return {
             "edit": Access(self, Action.UPDATE_SOURCE),
             "delete": Access(self, Action.DELETE_SOURCE),
-            "run": Access(self, Action.RUN),
+            "run": Access(
+                self,
+                Action.FORCE_RUN,
+                alternative=Access(self, Action.RUN)
+                if current_app.config.get("HARVEST_ENABLE_MANUAL_RUN")
+                else None,
+            ),
             "preview": Access(self, Action.PREVIEW),
             "validate": Access(self, Action.VALIDATE),
             "schedule": Access(self, Action.SCHEDULE),

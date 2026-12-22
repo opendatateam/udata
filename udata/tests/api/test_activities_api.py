@@ -198,7 +198,8 @@ class ActivityAPITest(APITestCase):
         ]
 
     def test_an_organization_key_is_the_actor_even_without_a_user(self) -> None:
-        org = OrganizationFactory()
+        manager = UserFactory()
+        org = OrganizationFactory(admins=[manager])
         dataset = DatasetFactory(organization=org)
         token, secret = ApiToken.generate(
             owner_type="organization",
@@ -222,6 +223,8 @@ class ActivityAPITest(APITestCase):
         assert actor["owner_type"] == "organization"
         assert actor["organization"]["id"] == str(org.id)
         assert actor["owner"] is None and actor["name"] is None
+        self.login(manager)
+        assert self.get(url_for("api.activity")).json["data"][0]["actor"]["name"] == "CI prod"
         self.login(AdminFactory())
         assert self.get(url_for("api.activity")).json["data"][0]["actor"]["name"] == "CI prod"
 

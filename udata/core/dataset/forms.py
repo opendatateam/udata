@@ -1,7 +1,8 @@
 from functools import cached_property
 
-from flask import abort, g
+from flask import g
 
+from udata.api import api
 from udata.auth.access import Access, authorizes
 from udata.auth.grants import Action, Scope
 from udata.core.access_type.constants import (
@@ -71,6 +72,7 @@ class DatasetExtrasField(fields.ExtrasField):
         # Both parsing and saving must use the producer from before the update.
         form = self._form
         if form.model_class is Resource:
+            # A nested resource inherits the scope of the dataset being edited.
             form = form._parent_form
         if form and form.instance is not None:
             obj = form.instance
@@ -192,7 +194,9 @@ class DatasetOrganizationField(fields.PublishAsField):
                 form.owner.data = None
                 return
             if key and self.data:
-                abort(403)
+                api.abort(
+                    403, f"API key requires {Action.CREATE_DATASET} on organization:{self.data.id}"
+                )
         super().pre_validate(form)
 
 

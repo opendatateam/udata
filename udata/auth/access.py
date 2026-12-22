@@ -8,6 +8,12 @@ from mongoengine import Q
 
 from udata.auth.grants import CREATE, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
+ARTICLE_ACTIONS = {
+    Action.CREATE_POST: Action.CREATE_ARTICLE,
+    Action.UPDATE_POST: Action.UPDATE_ARTICLE,
+    Action.DELETE_POST: Action.DELETE_ARTICLE,
+}
+
 
 def rights(identity):
     return (right for right in identity.provides if isinstance(right, Entitlement))
@@ -38,6 +44,7 @@ class Access(Permission):
 
     For a user this requires acting as that user, for an organization membership.
     Explicit grants alone do not confer either identity.
+    A tuple requires every action. Use alternative for an independent way to qualify.
     """
 
     def __init__(
@@ -51,6 +58,12 @@ class Access(Permission):
         super().__init__()
         self.obj = obj
         self.action = Action(action) if isinstance(action, str) else action
+        if (
+            self.action in ARTICLE_ACTIONS
+            and Scope.for_model(type(obj)) == Scope.POST
+            and not obj.is_organization_page
+        ):
+            self.action = ARTICLE_ACTIONS[self.action]
         self.organization = organization
         self.alternative = alternative
 
@@ -98,15 +111,16 @@ class Access(Permission):
                 return True
             if not obj.is_organization_page:
                 # Site article ownership alone carries no moderation rights.
+                if (
+                    self.action is None
+                    and Access(obj.owner).allows(identity)
+                    and authorizes(identity, Action.CREATE_ARTICLE)
+                ):
+                    return True
                 if self.action in SUBJECT_ACTIONS:
                     return authorizes(identity, self.action, subject=subject)
-                action = {
-                    None: Action.UPDATE_ARTICLE,
-                    Action.CREATE_POST: Action.CREATE_ARTICLE,
-                    Action.UPDATE_POST: Action.UPDATE_ARTICLE,
-                    Action.DELETE_POST: Action.DELETE_ARTICLE,
-                }.get(self.action)
-                return action is not None and authorizes(identity, action)
+                action = Action.UPDATE_ARTICLE if self.action is None else self.action
+                return action in ARTICLE_ACTIONS.values() and authorizes(identity, action)
             if not obj.has_active_organization:
                 return False
         if self.action:
@@ -129,11 +143,16 @@ legal_notice_permission = Access(Scope.PLATFORM, Action.SEND_NOTICE)
 
 def content_permissions(obj):
     scope = Scope.of(obj)
-    return {
+    permissions = {
         "read": Access(obj),
         "edit": Access(obj, Action(f"{scope}:update")),
         "delete": Access(obj, Action(f"{scope}:delete")),
     }
+    if scope in {Scope.REUSE, Scope.DATASERVICE}:
+        for verb in ("archive", "change_visibility", "restore"):
+            permissions[verb] = Access(obj, Action(f"{scope}:{verb}"))
+        permissions["transfer"] = Access(obj, Action.TRANSFER)
+    return permissions
 
 
 def same_timestamp(before, after):

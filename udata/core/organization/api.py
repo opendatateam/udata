@@ -33,7 +33,7 @@ from udata.core.storages.api import (
     parse_uploaded_image,
     uploaded_image_fields,
 )
-from udata.core.user.activities import MemberAssignmentsChanged
+from udata.core.user.activities import MemberAssignmentsChanged, MemberPermissionsChanged
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
@@ -140,7 +140,9 @@ class OrganizationAPI(API):
     @api.marshal_with(Organization.__read_fields__)
     def get(self, org):
         """Get a organization given its identifier"""
-        if org.deleted and not org.permissions["private"].can():
+        if org.deleted and not (
+            org.permissions["private"].can() or org.permissions["restore"].can()
+        ):
             api.abort(410, "Organization has been deleted")
         return org
 
@@ -156,12 +158,16 @@ class OrganizationAPI(API):
 
         :raises PermissionDenied:
         """
-        request_deleted = api.json_payload().get("deleted", True)
-        if org.deleted and request_deleted is not None:
-            api.abort(410, "Organization has been deleted")
-        org.permissions["edit"].test()
+        data = api.json_payload()
+        restoring = bool(org.deleted)
+        if restoring:
+            if data.get("deleted", True) is not None:
+                api.abort(410, "Organization has been deleted")
+            org.permissions["restore"].test()
+        if not restoring or data.keys() - {"deleted"}:
+            org.permissions["edit"].test()
         patch(org, request)
-        if "deleted" in org._get_changed_fields():
+        if not restoring and "deleted" in org._get_changed_fields():
             org.permissions["delete"].test()
         return org.save()
 
@@ -427,6 +433,8 @@ class MembershipAcceptAPI(MembershipAPI):
             Access(org, Action.ROLES).test()
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
+        if membership_request.status != "pending":
+            api.abort(400, f"Membership request is {membership_request.status}, not pending")
 
         check_delegation(org, membership_request.role)
         member = org.accept_membership_request(membership_request, handled_by=current_user())
@@ -577,6 +585,7 @@ class MemberAPI(API):
             api.abort(404)
         condition = member_save_condition(org, member)
         old_role = member.role
+        before = list(member.grants)
         check_delegation(org, old_role)
         patch(member, request)
         check_delegation(org, member.role)
@@ -584,6 +593,7 @@ class MemberAPI(API):
             check_delegation(org, old_role, (a.subject for a in assignments_for(org, user)))
             member.set_assignments([])
         save_member(org, condition)
+        MemberAssignmentsChanged.record(user, before, member.grants, org)
 
         return member
 
@@ -608,6 +618,12 @@ class MemberAPI(API):
                 api.abort(409, "Membership changed. Reload the organization and try again.")
             org.reload()
             org.count_members()
+            MemberAssignmentsChanged.record(
+                user, [g for g in member.grants if g.is_assignment], [], org
+            )
+            MemberPermissionsChanged.record(
+                user, [g for g in member.grants if not g.is_assignment], [], org
+            )
             return "", 204
         else:
             api.abort(404)
@@ -652,7 +668,7 @@ class MemberAssignmentsAPI(API):
         member.set_assignments(subjects)
         if member.grants != before:
             save_member(org, condition)
-            MemberAssignmentsChanged.emit(user, org)
+            MemberAssignmentsChanged.record(user, before, member.grants, org)
         return list(assignments_for(org, user))
 
 

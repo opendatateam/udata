@@ -2080,6 +2080,12 @@ msgstr "a modifié les permissions d’un membre"
 msgid "changed a member's assignments"
 msgstr "a modifié les affectations d’un membre"
 
+msgid "created a service API key"
+msgstr "a créé une clé d’API de service"
+
+msgid "revoked a service API key"
+msgstr "a révoqué une clé d’API de service"
+
 #: udata/core/user/activities.py:35
 msgid "followed a user"
 msgstr "a suivi un utilisateur"

@@ -18,6 +18,7 @@ def describe_grants(grants):
             kind: value,
         }
         for grant in grants
+        if not grant.has_retired_values
         for kind, values in (("role", grant.roles), ("permission", grant.permissions))
         for value in values
     ]
@@ -38,11 +39,11 @@ def parse_scope(value):
     return scope, ObjectId(identifier)
 
 
-def load_target(scope, target):
+def load_target(scope, target, *, allow_missing=False):
     if scope == Scope.PLATFORM:
         return scope
     obj = db.resolve_model(scope.model_name).objects(id=target).first()
-    if obj is None:
+    if obj is None and not allow_missing:
         api.abort(400, f"Invalid target {scope}:{target}")
     return obj
 
@@ -99,13 +100,27 @@ def parse_grants(data, *, organization=None, key_owner=None, previous=()):
 def check_grant_changes(previous, requested, organization, *, personal=False):
     """Check only the rights being added or removed, including on member removal."""
     targets = {}
-    existing = {(g.scope, g.target, action) for g in previous for action in g.permissions}
+    existing = {
+        (g.scope, g.target, action)
+        for g in previous
+        if not g.has_retired_values
+        for action in g.permissions
+    }
     for scope, target, action in requested ^ existing:
         if target and (scope, target) not in targets:
-            targets[scope, target] = load_target(scope, target)
-            if personal and scope.targeted and not Access(targets[scope, target]).can():
-                api.abort(400, f"Invalid target {scope}:{target}")
-        if organization and scope.targeted and targets[scope, target].organization != organization:
+            targets[scope, target] = load_target(scope, target, allow_missing=True)
+        if target and (
+            targets[scope, target] is None
+            or (
+                organization
+                and scope.targeted
+                and targets[scope, target].organization != organization
+            )
+        ):
+            if (scope, target, action) in existing:
+                continue
+            api.abort(400, f"Invalid target {scope}:{target}")
+        if personal and scope.targeted and not Access(targets[scope, target]).can():
             api.abort(400, f"Invalid target {scope}:{target}")
         if personal or organization is not None:
             # A partial editor receives the assignment when the new dataset is saved.

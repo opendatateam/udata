@@ -1,10 +1,9 @@
-from flask import current_app, request
+from flask import request
 from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save
 from udata.auth import current_user
-from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_fields
@@ -235,17 +234,14 @@ class ValidateSourceAPI(API):
 @ns.route("/source/<harvest_source:source>/run/", endpoint="run_harvest_source")
 class RunSourceAPI(API):
     @api.doc("run_harvest_source")
-    @api.secure
+    @api.require("source", Action.RUN, Action.FORCE_RUN)
     @api.marshal_with(HarvestSource.__read_fields__)
     def post(self, source: HarvestSource):
-        enabled = current_app.config.get("HARVEST_ENABLE_MANUAL_RUN")
-        if not enabled and not Access(source, Action.FORCE_RUN).can():
+        if not source.permissions["run"].can():
             api.abort(
                 400,
                 "Cannot run source manually. Please contact the platform if you need to reschedule the harvester.",
             )
-
-        source.permissions["run"].test()
 
         if source.validation.state != VALIDATION_ACCEPTED:
             api.abort(400, "Source is not validated. Please validate the source before running.")

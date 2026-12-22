@@ -107,8 +107,13 @@ class UDataApi(Api):
                 from udata.auth.access import Access
 
                 obj = kwargs[target] if target else Scope.PLATFORM
-                if not any(Access(obj, candidate).can() for candidate in actions):
-                    self.abort(403, f"Requires one of {', '.join(actions)}")
+                checks = [Access(obj, candidate) for candidate in actions]
+                if not any(check.can() for check in checks):
+                    missing = ", ".join(check.action for check in checks)
+                    self.abort(
+                        403,
+                        f"Requires {missing}" if len(checks) == 1 else f"Requires one of {missing}",
+                    )
                 return func(*args, **kwargs)
 
             return self._apply_secure(check, scoped=bool(target))

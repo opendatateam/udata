@@ -8,6 +8,10 @@ reuse_permissions_fields = api.model(
     "ReusePermissions",
     {
         "delete": fields.Permission(),
+        "archive": fields.Permission(),
+        "change_visibility": fields.Permission(),
+        "restore": fields.Permission(),
+        "transfer": fields.Permission(),
         "edit": fields.Permission(),
     },
 )

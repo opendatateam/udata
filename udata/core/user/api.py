@@ -15,6 +15,7 @@ from udata.core.api_token.api import (
     apitoken_created_fields,
     managed_token_fields,
     personal_token_input,
+    token_payload,
 )
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import dataset_fields
@@ -35,6 +36,7 @@ from udata.models import CommunityResource, Dataset, MembershipRequest, Organiza
 from udata.mongo.errors import FieldValidationError
 
 from .api_fields import (
+    me_fields,
     me_metrics_fields,
     user_role_fields,
     user_suggestion_fields,
@@ -91,7 +93,7 @@ filter_parser.add_argument(
 class MeAPI(API):
     @api.secure
     @api.doc("get_me")
-    @api.marshal_with(User.__read_fields__)
+    @api.marshal_with(me_fields)
     def get(self):
         """Fetch the current user (me) identity"""
         return current_user()
@@ -99,7 +101,7 @@ class MeAPI(API):
     @api.secure
     @api.doc("update_me")
     @api.expect(User.__write_fields__)
-    @api.marshal_with(User.__read_fields__)
+    @api.marshal_with(me_fields)
     @api.response(400, "Validation error")
     def put(self, **kwargs):
         """Update my profile"""
@@ -263,9 +265,7 @@ class ApiTokenListAPI(API):
     @api.response(403, "Only a sysadmin can create a token with the sysadmin scope")
     def post(self):
         """Create a new API token. The plaintext token is returned only once."""
-        data = api.json_payload()
-        if unknown := data.keys() - personal_token_input.keys():
-            api.abort(400, f"Unknown API key field {min(unknown)[:80]}")
+        data = token_payload(personal_token_input)
         scopes = data.get("scopes") or []
         ApiToken.scopes.validate(scopes)
         # The scope would hand the token the sysadmin rights on a later promotion of its
@@ -401,7 +401,12 @@ class UserListAPI(API):
         users = User.objects(deleted=None)
         if args["q"] and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
             # The full-text index includes email. Restrict delegates to public names.
-            users = users.filter(slug__icontains=slugify(args["q"], separator="-", to_lower=True))
+            query = slugify(args["q"], separator="-", to_lower=True)
+            if not query:
+                users = users.none()
+            else:
+                for word in query.split("-"):
+                    users = users.filter(slug__icontains=word)
         elif args["q"]:
             search_users = users.search_text(args["q"])
             if args["sort"]:
@@ -487,7 +492,14 @@ class UserAPI(API):
         """Update a user given its identifier"""
         if user.sysadmin:
             admin_permission.test()
-        data = api.json_payload()
+        data = api.json_payload().copy()
+        if not admin_permission.can():
+            # A delegate receives null placeholders for private preferences on GET.
+            for name in ("mail_cadence", "notifications_paused"):
+                if data.pop(name, None) is not None:
+                    api.abort(403, f"Cannot change another user's {name}")
+            if data.get("email") is None and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
+                data.pop("email", None)
         user = patch(user, data)
         _apply_roles_and_status(user, data)
         user.save()

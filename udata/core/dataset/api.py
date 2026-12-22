@@ -349,21 +349,23 @@ class DatasetListAPI(API):
         form = api.validate(DatasetForm)
         dataset = form.save(commit=False)
         if not dataset.organization and not dataset.owner:
-            api.abort(403)
+            api.abort(403, "Creating a dataset requires a user or organization as producer")
         Access(dataset, Action.CREATE_DATASET).test()
         if dataset.resources and not Access(dataset, Action.CREATE_RESOURCE).can():
-            # Keep in sync with personal key issuance in parse_grants: partial editors
+            # Keep in sync with personal key issuance in check_grant_changes: partial editors
             # acquire rights on this dataset at the first save.
             key = getattr(g, "scoped_key", None)
             user = acting_user()
             org = dataset.organization
             if not (org and user and org.is_partial_editor(user)):
-                api.abort(403)
+                api.abort(403, f"Requires {Action.CREATE_RESOURCE}")
             if key and not any(
                 Action.CREATE_RESOURCE in right.actions and right.covers(org.id)
                 for right in resolve(key.grants)
             ):
-                api.abort(403)
+                api.abort(
+                    403, f"API key requires {Action.CREATE_RESOURCE} on organization:{org.id}"
+                )
         dataset.save()
         return dataset, 201
 
