@@ -48,10 +48,11 @@ from udata.core.assistant.indicators import (
     to_indicator_output,
     validate_indicator,
 )
-from udata.core.assistant.observability import mark_tool_warning
+from udata.core.assistant.observability import Refusal, mark_tool_warning
 from udata.core.assistant.tabular import (
     TabularClient,
     TabularError,
+    TabularNotConfigured,
     TabularPage,
     TabularProfile,
     TabularRequestRefused,
@@ -208,9 +209,9 @@ class IndicatorToolOutput(BaseModel):
     )
 
 
-def _refused(*errors: str) -> ToolError:
-    """The errors for the model to fix, the call flagged as refused in its trace."""
-    mark_tool_warning(" ".join(errors))
+def _refused(*errors: str, reason: Refusal) -> ToolError:
+    """The errors for the model to fix; `reason`, a code, says why the call was refused."""
+    mark_tool_warning(" ".join(errors), reason)
     return ToolError(errors=list(errors))
 
 
@@ -230,7 +231,8 @@ def _render_result(page: TabularPage) -> QueryOutput | ToolError:
         # Too many columns for even the header: nothing useful fits.
         return _refused(
             f"Result not shown: its {len(columns)} columns exceed the allowed size. "
-            "Run it again with `columns` to keep only a few of them."
+            "Run it again with `columns` to keep only a few of them.",
+            reason=Refusal.RESULT_TOO_WIDE,
         )
     shown = 0
     for row in rows:
@@ -269,6 +271,20 @@ def _tabular_error_message(error: TabularError) -> str:
     return TABULAR_UNAVAILABLE
 
 
+def _profile_refusal(error: TabularError) -> Refusal:
+    """Why a profile fetch failed: the active resource is the user's choice, never the model's."""
+    if isinstance(error, TabularNotConfigured):
+        return Refusal.TABULAR_NOT_CONFIGURED
+    return Refusal.TABULAR_ERROR
+
+
+def _query_refusal(error: TabularError) -> Refusal:
+    """Why a data query failed: refused (4xx), it is the query the model built."""
+    if isinstance(error, TabularRequestRefused) and error.status < 500:
+        return Refusal.TABULAR_REFUSED
+    return _profile_refusal(error)
+
+
 def _active_columns(ctx: RunContext[AssistantDeps]) -> tuple[UUID, dict[str, str]]:
     """Active resource id and its profile columns, or raise `_ToolRefusal`.
 
@@ -278,21 +294,27 @@ def _active_columns(ctx: RunContext[AssistantDeps]) -> tuple[UUID, dict[str, str
     """
     deps = ctx.deps
     if not deps.resource_id:
-        raise _ToolRefusal(NO_ACTIVE_RESOURCE)
+        raise _ToolRefusal(NO_ACTIVE_RESOURCE, Refusal.NO_ACTIVE_RESOURCE)
     if deps.profile_error:
-        raise _ToolRefusal(_tabular_error_message(deps.profile_error))
+        raise _ToolRefusal(
+            _tabular_error_message(deps.profile_error), _profile_refusal(deps.profile_error)
+        )
     if deps.columns is None:
         try:
             deps.columns = deps.tabular.get_profile(deps.resource_id).columns()
         except TabularError as error:
             if _repeats(error):
                 deps.profile_error = error
-            raise _ToolRefusal(_tabular_error_message(error)) from error
+            raise _ToolRefusal(_tabular_error_message(error), _profile_refusal(error)) from error
     return deps.resource_id, deps.columns
 
 
 class _ToolRefusal(Exception):
     """Internal: a refusal message to hand back to the model, never escapes a tool."""
+
+    def __init__(self, message: str, reason: Refusal):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _chart_has_more_groups(
@@ -441,39 +463,45 @@ def register_tools(agent: Agent) -> None:
         columns: list[str] | None = None,
     ) -> QueryOutput | ToolError:
         if refusal := _consume_tool_budget(ctx):
-            return _refused(refusal)
+            return _refused(refusal, reason=Refusal.TOOL_BUDGET)
         if bool(aggregate_column) != bool(aggregate):
-            return _refused("Invalid query: aggregate_column and aggregate go together.")
+            return _refused(
+                "Invalid query: aggregate_column and aggregate go together.",
+                reason=Refusal.INVALID_QUERY,
+            )
         if groupby and not aggregate:
             return _refused(
-                "Invalid query: groupby needs an aggregate (aggregate_column and aggregate)."
+                "Invalid query: groupby needs an aggregate (aggregate_column and aggregate).",
+                reason=Refusal.INVALID_QUERY,
             )
         if aggregate and columns:
             return _refused(
-                "Invalid query: columns cannot be combined with an aggregate; remove columns."
+                "Invalid query: columns cannot be combined with an aggregate; remove columns.",
+                reason=Refusal.INVALID_QUERY,
             )
         if aggregate and sort_column and sort_column != groupby:
             return _refused(
                 "Invalid query: sorting is only possible on the groupby column; "
                 "the service does not sort on an aggregated value. "
-                "Sort in the chart with sort_x_by=axis_y."
+                "Sort in the chart with sort_x_by=axis_y.",
+                reason=Refusal.INVALID_QUERY,
             )
         try:
             resource_id, known = _active_columns(ctx)
         except _ToolRefusal as refusal:
-            return _refused(str(refusal))
+            return _refused(str(refusal), reason=refusal.reason)
         used = [groupby, aggregate_column, sort_column, *(columns or []), *filter_columns(filters)]
         if unknown := unknown_column_errors(used, known):
-            return _refused(*unknown)
+            return _refused(*unknown, reason=Refusal.UNKNOWN_COLUMN)
         refusals = filter_errors(filters)
         if aggregate and (
             error := query_aggregate_error(aggregate_column, aggregate, known[aggregate_column])
         ):
             refusals.append(error)
         if refusals:
-            return _refused(*refusals)
+            return _refused(*refusals, reason=Refusal.INVALID_QUERY)
         if refusal := _consume_query_budget(ctx):
-            return _refused(refusal)
+            return _refused(refusal, reason=Refusal.QUERY_BUDGET)
         sort = Sort(sort_column, sort_direction) if sort_column else None
         if sort is None and groupby:
             sort = Sort(groupby, "asc")
@@ -487,7 +515,7 @@ def register_tools(agent: Agent) -> None:
         try:
             result = ctx.deps.tabular.get_data(resource_id, with_page(query))
         except TabularError as error:
-            return _refused(_tabular_error_message(error))
+            return _refused(_tabular_error_message(error), reason=_query_refusal(error))
         output = _render_result(result)
         if isinstance(output, QueryOutput) and groupby:
             output.more_groups = has_more_rows(result)
@@ -498,17 +526,17 @@ def register_tools(agent: Agent) -> None:
         ctx: RunContext[AssistantDeps], config: CreateChartInput
     ) -> ChartToolOutput | ToolError:
         if refusal := _consume_tool_budget(ctx):
-            return _refused(refusal)
+            return _refused(refusal, reason=Refusal.TOOL_BUDGET)
         try:
             resource_id, known = _active_columns(ctx)
         except _ToolRefusal as refusal:
-            return _refused(str(refusal))
+            return _refused(str(refusal), reason=refusal.reason)
         if errors := validate_create(config, known):
-            return _refused(*errors)
+            return _refused(*errors, reason=Refusal.INVALID_CONFIG)
         try:
             more_groups = _chart_has_more_groups(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
-            return _refused(_tabular_error_message(refusal))
+            return _refused(_tabular_error_message(refusal), reason=Refusal.TABULAR_REFUSED)
         ctx.deps.visualization_class = CHART_CLASS
         return ChartToolOutput(
             visualization=to_chart_output(config, str(resource_id)), more_groups=more_groups
@@ -519,17 +547,17 @@ def register_tools(agent: Agent) -> None:
         ctx: RunContext[AssistantDeps], config: CreateIndicatorInput
     ) -> IndicatorToolOutput | ToolError:
         if refusal := _consume_tool_budget(ctx):
-            return _refused(refusal)
+            return _refused(refusal, reason=Refusal.TOOL_BUDGET)
         try:
             resource_id, known = _active_columns(ctx)
         except _ToolRefusal as refusal:
-            return _refused(str(refusal))
+            return _refused(str(refusal), reason=refusal.reason)
         if errors := validate_indicator(config, known):
-            return _refused(*errors)
+            return _refused(*errors, reason=Refusal.INVALID_CONFIG)
         try:
             value = _read_indicator_value(ctx.deps.tabular, resource_id, config)
         except TabularRequestRefused as refusal:
-            return _refused(_tabular_error_message(refusal))
+            return _refused(_tabular_error_message(refusal), reason=Refusal.TABULAR_REFUSED)
         ctx.deps.visualization_class = INDICATOR_CLASS
         return IndicatorToolOutput(
             visualization=to_indicator_output(config, str(resource_id)), value=value
@@ -545,11 +573,11 @@ def register_tools(agent: Agent) -> None:
         use `create_chart` for that. It cannot change an indicator.
         """
         if refusal := _consume_tool_budget(ctx):
-            return _refused(refusal)
+            return _refused(refusal, reason=Refusal.TOOL_BUDGET)
         if ctx.deps.visualization_class is None:
-            return _refused(NO_VISUALIZATION_TO_UPDATE)
+            return _refused(NO_VISUALIZATION_TO_UPDATE, reason=Refusal.NO_CHART_TO_UPDATE)
         if ctx.deps.visualization_class != CHART_CLASS:
-            return _refused(NO_CHART_TO_UPDATE)
+            return _refused(NO_CHART_TO_UPDATE, reason=Refusal.NO_CHART_TO_UPDATE)
         if not (changes := to_update_output(patch)):
-            return _refused("At least one change is required.")
+            return _refused("At least one change is required.", reason=Refusal.NO_CHANGE)
         return UpdateToolOutput(patch=changes)

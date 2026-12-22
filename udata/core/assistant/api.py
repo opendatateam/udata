@@ -497,7 +497,7 @@ class AssistantEventStream(VercelAIEventStream):
         operational = isinstance(error, AgentRunError) and not misconfigured
         level = logging.WARNING if operational else logging.ERROR
         log.log(level, "Assistant agent run failed: %s", error, exc_info=error)
-        record_turn_end(outcome=Outcome.ERROR)
+        record_turn_end(outcome=Outcome.ERROR, error=error)
         async for chunk in super().on_error(error):
             if isinstance(chunk, ErrorChunk):
                 # After the interrupted tool calls are closed, so the client links the error.
@@ -510,7 +510,7 @@ class AssistantEventStream(VercelAIEventStream):
         # The user must see a timeout; any other cancellation is the user leaving.
         if isinstance(cancelled, RunTimedOut):
             log.warning("Assistant turn timed out after %s s", AI_TURN_TIMEOUT)
-            record_turn_end(outcome=Outcome.ERROR)
+            record_turn_end(outcome=Outcome.ERROR, error=cancelled)
             if trace_id := turn_trace_id():
                 yield MessageMetadataChunk(message_metadata={"traceId": trace_id})
             yield ErrorChunk(error_text=_("The response took too long and was interrupted."))
@@ -579,9 +579,9 @@ def _stream_in_thread(
                         chunks.put(chunk)
             finally:
                 await agent.__aexit__(None, None, None)
-        except Exception:
+        except Exception as error:
             log.exception("Assistant chat stream failed")
-            record_turn_end(outcome=Outcome.ERROR)
+            record_turn_end(outcome=Outcome.ERROR, error=error)
             chunks.put(_STREAM_FAILED)
         finally:
             chunks.put(_STREAM_END)

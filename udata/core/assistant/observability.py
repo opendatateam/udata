@@ -7,9 +7,10 @@ settings are all set.
 
 What a turn sends depends on its capture (see :func:`resolve_capture`):
 ``MINIMAL`` keeps the shape of the turn (spans, durations, tokens, counts,
-outcome, refused tool calls) without any text, ``FULL`` adds the content (messages,
-tool arguments and results, error messages). :class:`TurnTrace` lists the data
-the assistant adds to pydantic-ai's spans, and at which capture.
+outcome, errors and refused tool calls by type and category) without any text,
+``FULL`` adds the content (messages, tool arguments and results, error messages).
+:class:`TurnTrace` lists the data the assistant adds to pydantic-ai's spans, and at
+which capture.
 
 The tracer provider is private to the assistant, so enabling tracing never
 changes the process-wide OpenTelemetry provider. It is created lazily, on
@@ -19,6 +20,7 @@ the first chat turn of each worker process, after any fork.
 import dataclasses
 import hashlib
 import hmac
+import json
 import logging
 import threading
 from contextlib import contextmanager
@@ -35,6 +37,21 @@ from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+from pydantic_ai.exceptions import (
+    ContentFilterError,
+    IncompleteToolCall,
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelContextWindowExceededError,
+    ModelFeatureUnsupportedError,
+    ModelNotFoundError,
+    ModelQuotaExceededError,
+    ModelRequestRejectedError,
+    ModelSchemaTooComplexError,
+    RunTimedOut,
+    UnexpectedModelBehavior,
+    UsageLimitExceeded,
+)
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart
 from pydantic_ai.models.instrumented import InstrumentationSettings
 
@@ -66,6 +83,95 @@ class Outcome(StrEnum):
     INDICATOR = "indicator"
     ERROR = "error"
     CANCELLED = "cancelled"
+
+
+class ErrorCategory(StrEnum):
+    """Where a failure comes from, to sort the failed turns and refused tool calls."""
+
+    # A service the agent depends on failed: api-tabular or the model provider.
+    EXTERNAL = "external"
+    # The model asked for something wrong: a malformed tool call, an unknown column,
+    # a query api-tabular refuses, a chart to update that does not exist.
+    AGENT_INPUT = "agent_input"
+    # The turn reached one of the assistant's bounds: tools, queries, requests, time,
+    # context window or output length.
+    AGENT_LIMIT = "agent_limit"
+    # The instance is misconfigured: an API key, a model, a service URL, a quota.
+    CONFIG = "config"
+    # Anything else: a bug.
+    INTERNAL = "internal"
+
+
+class Refusal(StrEnum):
+    """Why a tool refused a call: recorded on the tool's span, whatever the capture."""
+
+    # Arguments that do not match the tool's schema: refused by pydantic-ai before the tool.
+    INVALID_ARGUMENTS = "invalid_arguments"
+    NO_ACTIVE_RESOURCE = "no_active_resource"
+    UNKNOWN_COLUMN = "unknown_column"
+    INVALID_QUERY = "invalid_query"
+    INVALID_CONFIG = "invalid_config"
+    RESULT_TOO_WIDE = "result_too_wide"
+    NO_CHART_TO_UPDATE = "no_chart_to_update"
+    NO_CHANGE = "no_change"
+    # api-tabular refused a data query (4xx): the query the model built is wrong.
+    TABULAR_REFUSED = "tabular_refused"
+    # api-tabular is down, answered 5xx or in an unreadable form, or has no profile of
+    # the active resource.
+    TABULAR_ERROR = "tabular_error"
+    TABULAR_NOT_CONFIGURED = "tabular_not_configured"
+    TOOL_BUDGET = "tool_budget"
+    QUERY_BUDGET = "query_budget"
+
+    @property
+    def category(self) -> ErrorCategory:
+        return REFUSAL_CATEGORIES[self]
+
+
+REFUSAL_CATEGORIES = {
+    Refusal.INVALID_ARGUMENTS: ErrorCategory.AGENT_INPUT,
+    Refusal.NO_ACTIVE_RESOURCE: ErrorCategory.AGENT_INPUT,
+    Refusal.UNKNOWN_COLUMN: ErrorCategory.AGENT_INPUT,
+    Refusal.INVALID_QUERY: ErrorCategory.AGENT_INPUT,
+    Refusal.INVALID_CONFIG: ErrorCategory.AGENT_INPUT,
+    Refusal.RESULT_TOO_WIDE: ErrorCategory.AGENT_INPUT,
+    Refusal.NO_CHART_TO_UPDATE: ErrorCategory.AGENT_INPUT,
+    Refusal.NO_CHANGE: ErrorCategory.AGENT_INPUT,
+    Refusal.TABULAR_REFUSED: ErrorCategory.AGENT_INPUT,
+    Refusal.TABULAR_ERROR: ErrorCategory.EXTERNAL,
+    Refusal.TABULAR_NOT_CONFIGURED: ErrorCategory.CONFIG,
+    Refusal.TOOL_BUDGET: ErrorCategory.AGENT_LIMIT,
+    Refusal.QUERY_BUDGET: ErrorCategory.AGENT_LIMIT,
+}
+
+
+def error_category(error: BaseException) -> ErrorCategory:
+    """The category of the error that ended a turn. The order of the checks matters:
+    several provider errors are also `UnexpectedModelBehavior`."""
+    if isinstance(
+        error,
+        ModelAuthenticationError
+        | ModelNotFoundError
+        | ModelQuotaExceededError
+        | ModelSchemaTooComplexError
+        | ModelFeatureUnsupportedError,
+    ):
+        return ErrorCategory.CONFIG
+    if isinstance(
+        error,
+        UsageLimitExceeded | RunTimedOut | ModelContextWindowExceededError | IncompleteToolCall,
+    ):
+        return ErrorCategory.AGENT_LIMIT
+    if isinstance(error, ModelRequestRejectedError):
+        # Any other 4xx of the provider: the request udata built is invalid.
+        return ErrorCategory.INTERNAL
+    if isinstance(error, ModelAPIError | ContentFilterError):
+        # Rate limits, outages, 5xx, timeouts, empty or unreadable responses.
+        return ErrorCategory.EXTERNAL
+    if isinstance(error, UnexpectedModelBehavior):
+        # Mostly tool calls still invalid once pydantic-ai's retries are spent.
+        return ErrorCategory.AGENT_INPUT
+    return ErrorCategory.INTERNAL
 
 
 # The tools whose success the user sees, and the outcome each gives the turn.
@@ -195,8 +301,13 @@ _PARENT_PROPAGATOR = CompositePropagator([TraceContextTextMapPropagator(), W3CBa
 _turn: ContextVar[_TurnState | None] = ContextVar("assistant_turn", default=None)
 
 
+# Set by pydantic-ai on the span of a tool call whose arguments fail validation.
+_TOOL_FAILURE_STAGE = "pydantic_ai.tool.failure_stage"
+
+
 class _TurnRecorder(SpanProcessor):
-    """Remember the trace and span ids of the first span started in a turn."""
+    """Remember the trace and span ids of the first span started in a turn, and flag
+    the tool calls with invalid arguments as refused."""
 
     def on_start(self, span, parent_context=None) -> None:
         turn = _turn.get()
@@ -204,6 +315,11 @@ class _TurnRecorder(SpanProcessor):
             span_context = span.get_span_context()
             turn.trace_id = otel_trace.format_trace_id(span_context.trace_id)
             turn.span_id = otel_trace.format_span_id(span_context.span_id)
+        # pydantic-ai rejects such a call before the tool runs, and asks the model to retry.
+        # It opens the span after every capability has seen the error: only its start can
+        # be marked. pydantic-ai records the validation errors itself, in full capture.
+        if (span.attributes or {}).get(_TOOL_FAILURE_STAGE) == "validation":
+            _mark_refused(span, Refusal.INVALID_ARGUMENTS)
 
 
 def init_tracing() -> Langfuse | None:
@@ -325,11 +441,12 @@ def turn_trace_id() -> str | None:
     return turn.trace_id if turn else None
 
 
-def record_turn_end(*, outcome: Outcome) -> None:
+def record_turn_end(*, outcome: Outcome, error: BaseException | None = None) -> None:
     """Record how the turn ended and its budget use, only known once the run is over.
 
     Emitted once per turn, as a ``turn-summary`` event under the turn's root span,
-    with the same metadata also propagated to the trace.
+    with the same metadata also propagated to the trace. An ``error`` is recorded by
+    its type and category only: its message is on the failed span, in full capture.
     """
     turn = _turn.get()
     if _client is None or turn is None or turn.trace_id is None or turn.ended:
@@ -340,6 +457,9 @@ def record_turn_end(*, outcome: Outcome) -> None:
         "tool_count": str(turn.counters.tool_count),
         "query_count": str(turn.counters.query_count),
     }
+    if error is not None:
+        summary["error_type"] = type(error).__name__
+        summary["error_category"] = error_category(error).value
     root = otel_trace.NonRecordingSpan(
         otel_trace.SpanContext(
             trace_id=int(turn.trace_id, 16),
@@ -354,19 +474,29 @@ def record_turn_end(*, outcome: Outcome) -> None:
         _client.create_event(name=TURN_SUMMARY_NAME, metadata=summary)
 
 
-def mark_tool_warning(message: str) -> None:
+def mark_tool_warning(message: str, reason: Refusal) -> None:
     """Flag the current tool span as a WARNING (refused or failed tool call).
 
-    The ``message`` may quote columns and values of the data, so it is only recorded
-    with ``Capture.FULL``.
+    The ``reason`` and its category are codes, always recorded; the ``message`` may
+    quote columns and values of the data, so it is only recorded with ``Capture.FULL``.
     """
     span = otel_trace.get_current_span()
     if not span.is_recording():
         return
-    span.set_attribute(LangfuseOtelSpanAttributes.OBSERVATION_LEVEL, "WARNING")
+    _mark_refused(span, reason)
     turn = _turn.get()
     if turn is not None and turn.capture is Capture.FULL:
         span.set_attribute(LangfuseOtelSpanAttributes.OBSERVATION_STATUS_MESSAGE, message)
+
+
+def _mark_refused(span: otel_trace.Span, reason: Refusal) -> None:
+    """Flag a tool span as a WARNING, with its refusal code and category."""
+    span.set_attribute(LangfuseOtelSpanAttributes.OBSERVATION_LEVEL, "WARNING")
+    for key, value in (("refusal_reason", reason), ("error_category", reason.category)):
+        # Observation metadata is JSON, as the Langfuse SDK writes it.
+        span.set_attribute(
+            f"{LangfuseOtelSpanAttributes.OBSERVATION_METADATA}.{key}", json.dumps(value.value)
+        )
 
 
 def reset_tracing() -> None:
