@@ -2,11 +2,10 @@
 
 from collections import defaultdict
 
-from flask import g, has_request_context
 from mongoengine.signals import post_delete, post_save
 
 from udata.api_fields import field, generate_fields
-from udata.auth import current_user_or_none
+from udata.auth import acting_user
 from udata.auth.grants import Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
@@ -52,7 +51,7 @@ def assignments_for(organization, user=None):
     for scope, entries in by_type.items():
         subjects = {
             s.id: s
-            for s in db.resolve_model(scope.capitalize()).objects(
+            for s in db.resolve_model(scope.model_name).objects(
                 organization=organization, id__in=[grant.target for _, grant in entries]
             )
         }
@@ -71,9 +70,8 @@ def assignments_for(organization, user=None):
 def auto_assign(sender, document, created=False, **kwargs):
     if not created or sender.__name__ not in ASSIGNABLE_OBJECT_TYPES or not document.organization:
         return
-    key = getattr(g, "scoped_key", None) if has_request_context() else None
-    user = key.user if key else current_user_or_none()
-    if user and (member := document.organization.member(user)) and member.role == "partial_editor":
+    user = acting_user()
+    if user and document.organization.is_partial_editor(user):
         assign(user, document.organization, document)
 
 

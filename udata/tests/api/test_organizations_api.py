@@ -2452,6 +2452,8 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert permissions["edit"] is False
         assert permissions["delete"] is False
         assert permissions["members"] is False
+        assert permissions["roles"] is False
+        assert permissions["manage_tokens"] is False
         assert permissions["harvest"] is False
         assert permissions["private"] is False
 
@@ -2469,6 +2471,8 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert permissions["edit"] is True
         assert permissions["delete"] is True
         assert permissions["members"] is True
+        assert permissions["roles"] is True
+        assert permissions["manage_tokens"] is True
         assert permissions["harvest"] is True
         assert permissions["private"] is True
 

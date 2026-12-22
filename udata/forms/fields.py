@@ -765,7 +765,7 @@ class ExtrasField(Field):
         else:
             return value
 
-    def can_write_reserved(self) -> bool:
+    def can_write_reserved(self, pattern: str) -> bool:
         return admin_permission.can()
 
     def process_formdata(self, valuelist):

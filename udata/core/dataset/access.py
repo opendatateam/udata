@@ -1,6 +1,6 @@
 from flask import abort
 
-from udata.auth.access import check_content_changes
+from udata.auth.access import check_content_changes, same_timestamp
 from udata.auth.grants import Action
 
 CAPABILITIES = {
@@ -30,6 +30,8 @@ def changed_fields(before, after):
 
 def check_resource_change(dataset, before, after):
     changed = changed_fields(before, after)
+    if not before.get("description") and not after.get("description"):
+        changed.discard("description")
     if "url" in changed:
         dataset.permissions["replace_resource"].test()
     if changed - {"url"}:
@@ -39,9 +41,9 @@ def check_resource_change(dataset, before, after):
 def check_dataset_change(dataset, before):
     after = dataset.to_mongo()
     changed = changed_fields(before, after)
+    if same_timestamp(before.get("archived"), after.get("archived")):
+        changed.discard("archived")
     target = check_content_changes(dataset, changed - {"resources"})
-    if "deleted" in changed and dataset.deleted and dataset.doi:
-        abort(409)
     if "resources" not in changed:
         return
     old = {item["_id"]: item for item in before.get("resources", [])}

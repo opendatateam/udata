@@ -1,8 +1,8 @@
 from functools import cached_property
 
-from flask import g
+from flask import abort, g
 
-from udata.auth.access import Access, authorizes
+from udata.auth.access import Access, authorizes, can_attach_dataset
 from udata.auth.grants import Action, Scope
 from udata.core.access_type.constants import (
     AccessAudienceCondition,
@@ -70,17 +70,18 @@ class DatasetExtrasField(fields.ExtrasField):
     def reserved_access(self):
         # Both parsing and saving must use the producer from before the update.
         form = self._form
-        action = Action.DATASET_EXTRAS
         if form.model_class is Resource:
-            action = Action.RESOURCE_EXTRAS
             form = form._parent_form
         if form and form.instance is not None:
-            return Access(form.instance, action).can()
-        organization = form.organization.data if form else None
-        return Access(organization or Scope.PLATFORM, action).can()
+            obj = form.instance
+        else:
+            obj = (form.organization.data if form else None) or Scope.PLATFORM
+        return {
+            pattern for pattern, action in self.extras.reserved.items() if Access(obj, action).can()
+        }
 
-    def can_write_reserved(self):
-        return self.reserved_access
+    def can_write_reserved(self, pattern):
+        return pattern in self.reserved_access
 
 
 class BaseResourceForm(ModelForm):
@@ -183,6 +184,9 @@ class DatasetOrganizationField(fields.PublishAsField):
     def pre_validate(self, form):
         if form.instance and self.data == form.instance.organization:
             return
+        if form.instance and can_attach_dataset(form.instance, self.data):
+            form.owner.data = None
+            return
         if not form.instance:
             key = getattr(g, "scoped_key", None)
             if key and key.organization and not self.data:
@@ -190,6 +194,8 @@ class DatasetOrganizationField(fields.PublishAsField):
             if self.data and authorizes(g.identity, Action.CREATE, self.data.id):
                 form.owner.data = None
                 return
+            if key and self.data:
+                abort(403)
         super().pre_validate(form)
 
 

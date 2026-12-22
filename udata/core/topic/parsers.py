@@ -1,5 +1,5 @@
 from bson.objectid import ObjectId
-from flask import abort
+from flask import abort, g
 from flask_restx.inputs import boolean
 from mongoengine import Q
 
@@ -101,7 +101,7 @@ class TopicApiParser(ModelApiParser):
         if args.get("tag"):
             topics = topics.filter(tags__all=args["tag"])
         if args.get("private") is not None:
-            if args["private"] and current_user_or_none() is None:
+            if args["private"] and current_user_or_none() is None and not hasattr(g, "scoped_key"):
                 abort(401)
             topics = topics.filter(private=args["private"])
         if args.get("geozone"):

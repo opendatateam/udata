@@ -93,7 +93,7 @@ class HarvestError(EmbeddedDocument):
         StringField(),
         readonly=True,
         visible_if=lambda _error: Access(Scope.PLATFORM, Action.READ_ERRORS).can(),
-        description="Optional details (only for super-admins)",
+        description="Optional details requiring harvest:read_errors",
     )
 
 

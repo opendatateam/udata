@@ -1,10 +1,13 @@
 """Evaluate the same grants for request identities and notification recipients."""
 
+from datetime import UTC, datetime
+
 from flask import g
 from flask_principal import Permission, RoleNeed
 from mongoengine import Q
 
-from udata.auth.grants import CREATE, Action, Entitlement, Scope
+from udata.auth import current_user_or_none
+from udata.auth.grants import CREATE, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
 
 def rights(identity):
@@ -28,18 +31,7 @@ def readable(right, scope, deleted):
         return False
     if deleted:
         return f"{scope}:restore" in right.actions
-    return any(
-        scope.accepts(a)
-        for a in right.actions
-        - CREATE
-        - {
-            Action.SPEAK,
-            Action.TRANSFER,
-            Action.CLOSE,
-            Action.DELETE_DISCUSSION,
-            Action.DELETE_MESSAGE,
-        }
-    )
+    return any(scope.accepts(a) for a in right.actions - CREATE - SUBJECT_ACTIONS)
 
 
 class Access(Permission):
@@ -72,6 +64,8 @@ class Access(Permission):
                 return any(r.producer and r.organization == obj.id for r in rights(identity))
             return authorizes(identity, self.action, obj.id)
         org = obj.organization
+        if self.action == Action.VALIDATE and Access(org or obj.owner).allows(identity):
+            return False
         scope = Scope.for_model(type(obj))
         subject = (scope, obj.id)
         if self.organization is not None:
@@ -122,13 +116,46 @@ def content_permissions(obj):
     }
 
 
+def can_attach_dataset(dataset, organization):
+    user = current_user_or_none()
+    return bool(
+        user
+        and dataset.owner == user
+        and not dataset.organization
+        and organization
+        and (member := organization.member(user))
+        and member.role in {"admin", "editor"}
+    )
+
+
+def same_timestamp(before, after):
+    if not before or not after:
+        return before == after
+    if isinstance(after, str):
+        try:
+            after = datetime.fromisoformat(after)
+        except ValueError:
+            return False
+    if not isinstance(after, datetime):
+        return False
+    # MongoDB returns UTC dates without a timezone.
+    return (before if before.tzinfo else before.replace(tzinfo=UTC)) == (
+        after if after.tzinfo else after.replace(tzinfo=UTC)
+    )
+
+
 def check_content_changes(obj, changes):
     """Authorize each operation in a mixed update, ignoring unchanged fields."""
     target = obj
     if changes & {"owner", "organization"}:
-        reassign_permission.test()
         # A new owner must not supply the rights used to authorize the same request.
         target = type(obj).objects.only("owner", "organization").get(pk=obj.pk)
+        if (
+            Scope.of(obj) != Scope.DATASET
+            or obj.owner
+            or not can_attach_dataset(target, obj.organization)
+        ):
+            reassign_permission.test()
     scope = Scope.of(obj)
     verbs = set()
     for name in changes:

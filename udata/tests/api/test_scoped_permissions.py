@@ -21,6 +21,100 @@ from udata.tests.helpers import capture_mails
 from . import APITestCase
 
 
+class GrantManagementTest(APITestCase):
+    def test_catalogue(self):
+        url = url_for("api.permission_catalogue")
+        self.assert401(self.get(url))
+        self.login()
+        catalogue = self.get(url).json
+        assert "dataset:update" in catalogue["roles"]["moderator"]
+        assert "dataset:delete" not in catalogue["roles"]["moderator"]
+        assert catalogue["reserved_extras"]["resource"]["check:*"] == "resource:write_checks"
+        assert "resource:write_checks" in catalogue["key_permissions"]
+        assert "resource:write_checks" not in catalogue["member_permissions"]
+
+    @pytest.mark.options(
+        SECURITY_TWO_FACTOR_REQUIRED=False, SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN=True
+    )
+    def test_platform_grants_and_effective_permissions(self):
+        user = self.login()
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        url = url_for("api.user_grants", user=user)
+        effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{dataset.id}")
+        data = {
+            "grants": [
+                {"scope": "platform", "role": "moderator"},
+                {
+                    "scope": f"organization:{dataset.organization.id}",
+                    "permission": "dataset:archive",
+                },
+            ]
+        }
+        self.assert403(self.put(url, data))
+        self.assert403(self.get(url))
+        self.assert403(self.get(url_for("api.effective_permissions", user=UserFactory())))
+        assert self.get(effective).json["permissions"] == []
+        self.login(AdminFactory())
+        response = self.put(url, data)
+        self.assert200(response)
+        assert response.json == self.get(url).json == data
+        assert user.reload().two_factor_required_by_policy
+        assert self.get(effective).json["permissions"] == ["dataset:archive", "dataset:update"]
+        self.assert200(self.put(url, {"grants": []}))
+        assert not user.reload().two_factor_required_by_policy
+        assert self.get(effective).json["permissions"] == []
+
+    def test_invalid_user_grants_do_not_clear_access(self):
+        self.login(AdminFactory())
+        user = UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
+        url = url_for("api.user_grants", user=user)
+        for item in (
+            {"scope": "platform", "role": "admin"},
+            {"scope": "platform", "permission": "discussion:speak_as_organization"},
+            {"scope": "platform", "permission": "dataset:update", "role": "moderator"},
+            {"scope": "dataset:bad", "permission": "dataset:update"},
+            {"scope": f"dataset:{DatasetFactory().id}", "permission": "reuse:update"},
+        ):
+            self.assert400(self.put(url, {"grants": [item]}))
+        assert user.reload().grants[0].roles == [Role.MODERATOR]
+
+    def test_member_grants_are_bounded_and_keep_assignments(self):
+        admin = UserFactory()
+        user = UserFactory()
+        org = OrganizationFactory()
+        assigned = DatasetFactory(organization=org)
+        other = DatasetFactory(organization=org)
+        assignment = Grant.editor(assigned)
+        org.members = [
+            Member(user=admin, role="admin"),
+            Member(user=user, role="partial_editor", grants=[assignment]),
+        ]
+        org.save()
+        url = url_for("api.member_grants", org=org, user=user)
+        data = {"grants": [{"scope": f"dataset:{other.id}", "permission": "dataset:update"}]}
+        self.login(user)
+        self.assert403(self.put(url, data))
+        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        self.assert403(self.put(url, data))
+        self.login(admin)
+        for scope, permission in (
+            ("platform", "dataset:update"),
+            (f"organization:{OrganizationFactory().id}", "dataset:update"),
+            (f"dataset:{DatasetFactory().id}", "dataset:update"),
+            (f"dataset:{other.id}", "resource:write_analysis"),
+        ):
+            self.assert400(self.put(url, {"grants": [{"scope": scope, "permission": permission}]}))
+        response = self.put(url, data)
+        self.assert200(response)
+        assert response.json == self.get(url).json == data
+        self.login(user)
+        effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{other.id}")
+        assert self.get(effective).json["permissions"] == ["dataset:update"]
+        self.login(admin)
+        self.assert200(self.put(url, {"grants": []}))
+        assert org.reload().member(user).grants == [assignment]
+
+
 class ScopedContentTest(APITestCase):
     def test_email_access_is_independent_of_moderation_and_account_management(self):
         target = UserFactory()
@@ -115,13 +209,13 @@ class ScopedContentTest(APITestCase):
         self.assert200(self.get(url_for("api.reports")))
         self.assert403(self.get(url_for("api.users")))
 
-    def test_topic_and_elements_share_draft_visibility(self):
+    def test_topic_drafts_remain_accessible_by_link(self):
         topic = TopicFactory(private=True)
         urls = [
             url_for(endpoint, topic=topic) for endpoint in ("apiv2.topic", "apiv2.topic_elements")
         ]
         for url in urls:
-            self.assert404(self.get(url))
+            self.assert200(self.get(url))
         self.login(
             UserFactory(
                 grants=[
@@ -152,7 +246,7 @@ class ScopedContentTest(APITestCase):
         payload["organization"] = OrganizationFactory().id
         self.assert400(self.post(url, payload, headers=headers))
 
-    def test_moderator_can_review_membership_without_managing_roles_or_keys(self):
+    def test_moderator_cannot_manage_members_or_keys(self):
         moderator = self.login(
             UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
         )
@@ -161,7 +255,7 @@ class ScopedContentTest(APITestCase):
         own = MembershipRequest(user=moderator, comment="Self")
         pending = MembershipRequest(user=applicant, comment="Join")
         org = OrganizationFactory(admins=[admin], requests=[pending, own])
-        self.assert200(self.post(url_for("api.accept_membership", org=org, id=pending.id)))
+        self.assert403(self.post(url_for("api.accept_membership", org=org, id=pending.id)))
         self.assert403(self.post(url_for("api.accept_membership", org=org, id=own.id)))
         self.assert403(self.put(url_for("api.member", org=org, user=applicant), {"role": "admin"}))
         self.assert403(self.delete(url_for("api.member", org=org, user=admin)))
@@ -169,7 +263,7 @@ class ScopedContentTest(APITestCase):
             self.post(url_for("api.invite_member", org=org), {"email": moderator.email.upper()})
         )
         self.assert403(self.get(url_for("api.organization_tokens", org=org)))
-        assert org.reload().member(applicant).role == "editor"
+        assert not org.reload().member(applicant)
         assert org.member(admin).role == "admin"
         assert not org.member(moderator)
 
@@ -343,19 +437,27 @@ class ScopedDatasetTest(APITestCase):
         self.assert403(self.put(self.url, {"organization": str(self.org.id)}))
 
     def test_reserved_extras_in_full_dataset_and_resource_updates(self):
+        self.dataset.resources[0].extras["analysis:checksum"] = "original"
+        self.dataset.extras["transport:url"] = "https://example.org/"
+        self.dataset.save()
         grant = Grant(
             scope=Scope.DATASET,
             target=self.dataset.id,
             permissions=[
                 Action.UPDATE,
                 Action.UPDATE_RESOURCE,
-                Action.DATASET_EXTRAS,
-                Action.RESOURCE_EXTRAS,
+                Action.DATASET_RECOMMENDATIONS,
+                Action.RESOURCE_CHECKS,
             ],
         )
         self.login(UserFactory(grants=[grant]))
-        self.assert200(self.put(self.resource, {"extras": {"check:status": "201"}}))
+        self.assert200(
+            self.put(
+                self.resource, {"extras": {"check:status": "201", "analysis:checksum": "ignored"}}
+            )
+        )
         assert self.dataset.reload().resources[0].extras["check:status"] == 201
+        assert self.dataset.resources[0].extras["analysis:checksum"] == "original"
         self.assert200(
             self.put(
                 self.url,
@@ -366,6 +468,8 @@ class ScopedDatasetTest(APITestCase):
             )
         )
         assert self.dataset.reload().extras["recommendations:sources"] == ["source"]
+        assert self.dataset.extras["transport:url"] == "https://example.org/"
+        assert self.dataset.resources[0].extras["analysis:checksum"] == "original"
         assert self.dataset.resources[0].extras["check:status"] == 202
 
     def test_personal_key_creation_checks_current_rights(self):
@@ -383,7 +487,12 @@ class ScopedDatasetTest(APITestCase):
 
     def test_organization_key_management_is_local(self):
         user = self.login()
-        self.org.members = [Member(user=user, role="admin")]
+        other_admin = UserFactory()
+        self.org.members = [
+            Member(user=user, role="admin"),
+            Member(user=other_admin, role="admin"),
+            Member(user=UserFactory(), role="editor"),
+        ]
         self.org.save()
         url = url_for("api.organization_tokens", org=self.org)
         self.assert403(self.get(url_for("api.platform_tokens")))
@@ -391,12 +500,17 @@ class ScopedDatasetTest(APITestCase):
         grant = {"scope": "platform", "permission": "dataset:update"}
         self.assert400(self.post(url, {"grants": [grant]}))
         grant["scope"] = f"organization:{self.org.id}"
-        result = self.post(url, {"name": "Publisher", "grants": [grant]})
+        with capture_mails() as mails:
+            result = self.post(url, {"name": "Publisher", "grants": [grant]})
         self.assert201(result)
+        assert len(mails) == 2
+        assert {mail.recipients[0] for mail in mails} == {user.email, other_admin.email}
+        assert all(result.json["token"] not in mail.body for mail in mails)
         assert result.json["token"]
         listed = self.get(url).json
         assert len(listed) == 1 and "token" not in listed[0]
         assert listed[0]["name"] == "Publisher"
+        assert listed[0]["created_by"]["id"] == str(user.id)
         assert self.get(url_for("api.my_api_tokens")).json == []
         token = ApiToken.objects.get(id=result.json["id"])
         assert token.created_by == user and token.user is None
@@ -407,9 +521,7 @@ class ScopedDatasetTest(APITestCase):
 
     def test_platform_key_requires_a_platform_admin(self):
         url = url_for("api.platform_tokens")
-        payload = {
-            "grants": [{"scope": "platform", "permission": "resource:write_reserved_extras"}]
-        }
+        payload = {"grants": [{"scope": "platform", "permission": "resource:write_checks"}]}
         self.login()
         self.assert403(self.post(url, payload))
         self.logout()
@@ -464,16 +576,16 @@ class ScopedDatasetTest(APITestCase):
         self.assert200(result)
         assert result.json["permissions"]["edit"]
         assert not result.json["permissions"]["delete"]
-        nested = self.dataset.to_dict()["resources"]
+        nested = self.get(self.url).json["resources"]
         nested[0]["url"] = "https://example.org/replaced.csv"
         for changes in (
-            {"resources": []},
             {"resources": nested},
             {"archived": "2025-01-01T00:00:00"},
             {"private": False},
         ):
             self.assert403(self.put(self.url, {"description": "Rejected", **changes}))
         self.assert403(self.delete(self.resource))
+        self.assert200(self.put(self.url, {"resources": []}))
         self.dataset.reload()
         assert self.dataset.description == "Edited"
         assert len(self.dataset.resources) == 1
@@ -676,17 +788,43 @@ class ScopedDatasetTest(APITestCase):
         _, secret = ApiToken.generate(user)
         self.assert403(self.put(self.url, {"title": "Denied"}, headers={"X-API-KEY": secret}))
 
+    def test_service_key_only_writes_its_dataset_namespace(self):
+        _, secret = ApiToken.generate(
+            owner_type="platform",
+            grants=[Grant(scope=Scope.PLATFORM, permissions=[Action.DATASET_RECOMMENDATIONS])],
+        )
+        headers = {"X-API-KEY": secret}
+        url = url_for("apiv2.dataset_extras", dataset=self.dataset)
+        self.assert200(self.put(url, {"recommendations:sources": ["source"]}, headers=headers))
+        self.assert400(
+            self.put(url, {"recommendations:sources": None, "ecologie:test": 1}, headers=headers)
+        )
+        assert self.dataset.reload().extras["recommendations:sources"] == ["source"]
+        self.assert204(self.delete(url, ["recommendations:sources"], headers=headers))
+
     def test_service_key_only_writes_reserved_extras(self):
         token, secret = ApiToken.generate(
             owner_type="platform",
-            grants=[Grant(scope=Scope.PLATFORM, permissions=[Action.RESOURCE_EXTRAS])],
+            grants=[
+                Grant(
+                    scope=Scope.PLATFORM,
+                    permissions=[Action.RESOURCE_CHECKS, Action.RESOURCE_ANALYSIS],
+                )
+            ],
         )
         headers = {"X-API-KEY": secret}
         url = url_for("apiv2.resource_extras", dataset=self.dataset, rid=self.rid)
-        self.assert200(self.put(url, {"check:status": 200}, headers=headers))
+        self.assert200(
+            self.put(url, {"check:status": 200, "analysis:checksum": "abc"}, headers=headers)
+        )
+        for key in ("csv-export:model", "validation-report:valid", "dcat"):
+            self.assert400(self.put(url, {"check:status": 400, key: None}, headers=headers))
+            self.assert400(self.delete(url, [key], headers=headers))
         self.assert403(self.put(url, {"check:status": 400, "other": "x"}, headers=headers))
         self.assert403(self.delete(self.url, headers=headers))
         assert self.dataset.reload().resources[0].extras["check:status"] == 200
+        assert self.dataset.resources[0].extras["analysis:checksum"] == "abc"
+        self.assert204(self.delete(url, ["analysis:checksum"], headers=headers))
         token.revoke()
         self.assert401(self.put(url, {"check:status": 400}, headers=headers))
 
@@ -711,7 +849,7 @@ class ScopedDatasetTest(APITestCase):
             Grant(scope=Scope.ORGANIZATION, target=self.org.id, roles=[Role.EDITOR]),
             Grant(scope=Scope.PLATFORM, permissions=[Action.UPDATE]),
             Grant(
-                scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.RESOURCE_EXTRAS]
+                scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.RESOURCE_CHECKS]
             ),
         ):
             with pytest.raises(ValidationError):
@@ -722,7 +860,7 @@ class ScopedDatasetTest(APITestCase):
             scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.FEATURE_DATASET]
         )
         self.org.members = [Member(user=UserFactory(), role="partial_editor", grants=[grant])]
-        with pytest.raises(ValidationError, match="outside the issuing organization"):
+        with pytest.raises(ValidationError, match=f"cannot grant {Action.FEATURE_DATASET}"):
             self.org.save()
         with pytest.raises(ValidationError):
             ApiToken.generate(owner_type="platform", grants=[grant])
@@ -731,5 +869,5 @@ class ScopedDatasetTest(APITestCase):
         grant = Grant(
             scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.UPDATE_SITE]
         )
-        with pytest.raises(ValidationError, match="Invalid permission for this scope"):
+        with pytest.raises(ValidationError, match=f"{Action.UPDATE_SITE}.*{Scope.ORGANIZATION}"):
             grant.validate()

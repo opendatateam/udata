@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from bson import ObjectId
 from mongoengine.connection import get_db
 
@@ -26,6 +28,7 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         rows = [
             {
                 "_id": ObjectId(),
+                "created_at": datetime(2025, 6, 12),
                 "user": recipient.id,
                 "organization": org.id,
                 "subject": {"_cls": subject._class_name, "_ref": subject.to_dbref()},
@@ -43,6 +46,7 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         migration.migrate(get_db())
         assignments = list(assignments_for(org.reload()))
         assert len(assignments) == 2
+        assert all(a.created_at == datetime(2025, 6, 12) for a in assignments)
         assert {a.id: a.subject for a in assignments} == {
             rows[0]["_id"]: dataset,
             rows[1]["_id"]: reuse,

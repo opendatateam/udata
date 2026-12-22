@@ -46,7 +46,7 @@ class VisualizationsAPI(API):
 
         return Visualization.apply_pagination(Visualization.apply_sort_filters(query))
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("create_visualization", responses={400: "Validation error"})
     @api.expect(*expected_models, validate=False)
     @api.marshal_with(Visualization.__read_fields__, code=201)
@@ -107,7 +107,7 @@ class VisualizationAPI(API):
             api.abort(404)
         return visualization
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("update_visualization", responses={400: "Validation error"})
     @api.expect(*expected_models, validate=False)
     @api.marshal_with(Visualization.__read_fields__)
@@ -127,7 +127,7 @@ class VisualizationAPI(API):
         delete_image_files(dropped)
         return visualization
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("delete_visualization")
     @api.response(204, "Visualization deleted")
     def delete(self, visualization):

@@ -1,10 +1,4 @@
-# Scoped permissions experiment
-
-Run the API scenarios against a dedicated local test database from this worktree.
-
-```sh
-UDATA_TEST_DATABASE_SUFFIX=scoped_permissions UDATA_SETTINGS=/dev/null uv run --frozen pytest -q udata/tests/api/test_scoped_permissions.py
-```
+# Scoped permissions
 
 ## What to try
 
@@ -18,24 +12,50 @@ UDATA_TEST_DATABASE_SUFFIX=scoped_permissions UDATA_SETTINGS=/dev/null uv run --
 | Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
 
 Roles live in [grants.py](udata/auth/grants.py). The moderator role covers metadata
-on datasets, reuses, dataservices and topics, membership management and harvest
-validation. It excludes role changes, self-approval, admin invitations, admin
-removal and key management. Existing ownership and membership rights still apply.
-Direct grants on users and members are provisioned through the model. For example,
-with existing local objects `alice` and `organization` in a shell:
+on datasets, reuses, dataservices and topics. Moderators can review harvest
+sources outside their own accounts and organizations. The role grants no
+membership, role or key management. Existing ownership and membership rights
+still apply.
 
-```python
-from udata.auth.grants import Action, Grant, Scope
+Invitations, membership approvals, role changes, assignments and organization
+keys require the issuer to hold the rights they delegate on the same targets.
+Membership includes access to organization drafts. Direct grants on a user's
+account do not make that user a member.
 
-alice.grants.append(
-    Grant(
-        scope=Scope.ORGANIZATION,
-        target=organization.id,
-        permissions=[Action.UPDATE],
-    )
-)
-alice.save()
+Drafts are unpublished work. Most actions on a dataset include access to its
+draft, including for keys. Topic drafts can be shared by link and discussed.
+Public organization lists exclude deleted content.
+
+## Permission management
+
+All paths below are relative to `/api/1/permissions/`.
+
+| Path | Methods | Access |
+| --- | --- | --- |
+| `/` | GET | Signed-in users can list roles, actions, scopes, key and membership restrictions, and reserved extras. |
+| `users/<user>/` | GET, PUT | Super-admins manage direct grants, including for non-members. |
+| `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a super-admin can inspect combined actions for a scope. The default is `platform`. |
+| `organizations/<org>/members/<user>/` | GET, PUT | Callers with `organization:manage_roles` manage additional permissions within this organization. |
+
+PUT requires a fresh session and replaces the complete list returned by GET.
+An empty list clears direct grants. Membership roles and assignments have their
+own endpoints and are preserved. Each grant specifies exactly one permission
+or role. Only user grants accept roles. Moderation is platform-wide.
+Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, direct user grants trigger
+the same second-factor policy at sign-in as super-admin accounts.
+
+Example user grant for Alice, substituting the actual organization ID.
+
+```json
+{
+  "grants": [
+    {"scope": "organization:507f1f77bcf86cd799439011", "permission": "dataset:update"}
+  ]
+}
 ```
+
+For platform moderation, use `{"grants":[{"scope":"platform","role":"moderator"}]}`.
+Only memberships confer the right to speak for an organization.
 
 ## Delegated administration
 
@@ -57,7 +77,7 @@ super-admins can suppress the notification or remove all comments on deletion.
 The following privileges are opt-in. The moderator role includes none of them.
 
 - `user:read_email` grants platform-wide access to full email addresses without
-  granting account management or user listing. Keep it unassigned pending DPO review.
+  granting account management or user listing.
 - `discussion:delete_message` removes replies. `discussion:delete` removes the
   whole thread. Both can be limited to a subject or organization, and neither
   allows editing someone else's words.
@@ -67,9 +87,27 @@ The following privileges are opt-in. The moderator role includes none of them.
   The caller must also be able to edit the original object.
 
 The v1 full-object routes require the usual editing rights. They preserve reserved
-extras unless the caller also holds `dataset:write_reserved_extras`,
-`resource:write_reserved_extras` or `communityresource:write_reserved_extras`
-for the relevant object. A service writing only reserved extras should use v2.
+extras outside the caller's permitted families. The v2 extras endpoints reject
+the entire PUT or DELETE if any key is unauthorized, including null values.
+Community resources retain their separate `communityresource:write_reserved_extras`
+permission, unavailable to scoped keys.
+
+Create a platform key for Hydra with the following body. It can write
+`check:*` and `analysis:*` on dataset resources, including removals. CSV exports,
+validation reports, DCAT, dataset extras and ordinary edits remain out of scope.
+
+```json
+{
+  "name": "Hydra",
+  "grants": [
+    {"scope": "platform", "permission": "resource:write_checks"},
+    {"scope": "platform", "permission": "resource:write_analysis"}
+  ]
+}
+```
+
+Switch Hydra to the new key and verify its callbacks before revoking the legacy
+key. Existing sysadmin keys keep their previous privileges until revoked.
 
 ## Key management
 
@@ -99,6 +137,12 @@ page by type and ID, or use `organization:<id>` or `platform`. Personal keys int
 their explicit permissions with the holder's current rights on each request.
 Omitting `grants` on the personal endpoint creates a legacy key. Service keys
 require explicit permissions. Organization keys cannot write reserved extras.
+Legacy keys and OAuth clients do not inherit direct user grants. An invalid,
+expired or revoked key returns 401 even with an active session. A scoped key
+combined with a session returns 400.
+
+Key managers can see who issued a key. Creating a service key notifies the
+issuer and, for organization keys, the organization's administrators.
 
 ## Existing assignments
 
@@ -135,17 +179,17 @@ cannot undo the new fields. Once writes resume, the legacy collection is stale
 and restoring the snapshot would discard newer writes. Roll forward or
 reconcile those writes before considering a rollback.
 
-## What this experiment leaves open
+## Maintenance
 
-- The dataset PUT can also change resources, publication and archival state. The
-  prototype checks the resulting changes before saving. Measure serialization
-  overhead on large datasets before adopting this approach.
-- The prototype treats most object actions as sufficient to read a draft, including
-  for keys. Review whether service keys need this visibility. Reserved extras
-  are grouped per object type, so a service can write other services' reserved keys.
+- The dataset PUT checks resource and lifecycle changes before saving. A partial
+  editor can create resources with a new dataset because creation assigns it
+  to them. A scoped key must explicitly include both creation permissions.
+- Renaming or removing stored roles, scopes or permissions requires migrating
+  grants on users, organization members and keys before removing the old values.
+  An unchanged stored grant with unknown values is ignored as a whole. A key
+  containing one is rejected but can still be revoked.
 - External search and exports need separate review. Transfers require no grant
   cleanup. Permanent purges remove targeted grants from all former producers,
   users and keys across multiple collections.
 - Community resources use UUIDs. Their rights are granted at producer or platform
   level. Individual targets currently use ObjectIds.
-- Mandatory moderator 2FA and an administration UI for direct grants remain open.

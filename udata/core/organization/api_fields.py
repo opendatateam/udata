@@ -1,4 +1,9 @@
+from flask import request
+
 from udata.api import api, fields
+from udata.auth import current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.user.models import user_with_email_ref_fields
 
 from .constants import BIGGEST_LOGO_SIZE, DEFAULT_ROLE, MEMBERSHIP_STATUS, ORG_ROLES, REQUEST_TYPES
@@ -12,12 +17,23 @@ generic_reference_fields = api.model(
     },
 )
 
+
+def invitation_email(invitation):
+    org = (request.view_args or {}).get("org")
+    if Access(Scope.PLATFORM, Action.READ_EMAIL).can() or (
+        org and org.is_admin(current_user_or_none())
+    ):
+        return invitation.email
+
+
 request_fields = api.model(
     "MembershipRequest",
     {
         "id": fields.String(readonly=True),
         "user": fields.Nested(user_with_email_ref_fields, allow_null=True),
-        "email": fields.String(description="Email for non-registered user invitations"),
+        "email": fields.String(
+            attribute=invitation_email, description="Email for non-registered user invitations"
+        ),
         "kind": fields.String(
             description="The request kind (request or invitation)",
             enum=list(REQUEST_TYPES),

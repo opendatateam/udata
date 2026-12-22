@@ -94,15 +94,14 @@ class Message(SpamMixin, EmbeddedDocument):
     @property
     @field(nested_fields=message_permissions_fields)
     def permissions(self):
+        subject = getattr(self._instance, "subject", None)
         author = (
-            Access(self._instance.subject, Action.SPEAK, organization=self.posted_by_organization)
+            Access(subject, Action.SPEAK, organization=self.posted_by_organization)
             if self.posted_by_organization
             else Access(self.posted_by)
         )
         return {
-            "delete": Access(
-                getattr(self._instance, "subject", None), Action.DELETE_MESSAGE, alternative=author
-            ),
+            "delete": Access(subject, Action.DELETE_MESSAGE, alternative=author),
             "edit": author,
         }
 

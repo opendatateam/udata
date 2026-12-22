@@ -2,7 +2,7 @@
 
 ## Overview
 
-Opaque, randomly generated tokens that authenticate API requests via the `X-API-KEY` header. Each user can have multiple active tokens. The plaintext is returned only once at creation.
+Users, organizations and the platform can own API keys. Send a key in the `X-API-KEY` header. The plaintext is returned only once at creation.
 
 Tokens are stored as HMAC-SHA256 hashes in a dedicated `api_token` MongoDB collection. Revoked tokens are kept for audit (soft-delete via `revoked_at`).
 
@@ -28,7 +28,9 @@ Since the plaintext is never stored, we also save a `token_prefix`: the global p
 
 ### The `sysadmin` scope
 
-A token grants its owner's rights, except the sysadmin ones: those come only with the `sysadmin` scope, held by a sysadmin. Without it, a sysadmin's token does what its owner could do as a plain user, so that a script can be handed a key that cannot act on behalf of the platform. Tokens have no scope by default.
+Scoped personal keys are limited to the intersection of explicit grants and the holder's current rights. Organization and platform keys have independent grants and survive the departure of their creator. See [Scoped permissions](../SCOPED_PERMISSIONS.md) for examples.
+
+Legacy personal keys have ownership and membership rights. They do not inherit direct user grants. Sysadmin rights require the `sysadmin` scope, which is absent by default.
 
 Only a sysadmin can create a token with the `sysadmin` scope. Anyone else holding it would get the sysadmin rights on a later promotion, rights nobody granted the token then.
 

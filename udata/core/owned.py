@@ -4,10 +4,18 @@ from blinker import signal
 from flask import abort, g
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
+from werkzeug.wrappers import Request
 
+from udata.api import api
 from udata.api_fields import field, patch
-from udata.auth import admin_permission, current_user_or_none
-from udata.auth.access import Access, check_content_changes, reassign_permission, visible_query_for
+from udata.auth import acting_user, admin_permission
+from udata.auth.access import (
+    Access,
+    check_content_changes,
+    reassign_permission,
+    same_timestamp,
+    visible_query_for,
+)
 from udata.auth.grants import CREATE, Action, Scope
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
@@ -55,8 +63,7 @@ def check_producer_change(value, is_update, field, **kwargs):
 def check_owner_is_current_user(owner, is_update=False, **_kwargs):
     if not owner or admin_permission or (is_update and reassign_permission.can()):
         return
-    key = getattr(g, "scoped_key", None)
-    user = key.user if key else current_user_or_none()
+    user = acting_user()
     if user is None or user.id != owner.id:
         raise FieldValidationError(_("You can only set yourself as owner"), field="owner")
 
@@ -94,7 +101,7 @@ def new_content(obj, data):
         if key and key.organization:
             obj.organization = key.organization
         else:
-            obj.owner = key.user if key else current_user_or_none()
+            obj.owner = acting_user()
     if not obj.owner and not obj.organization:
         abort(403)
     Access(obj, Action(f"{Scope.of(obj)}:create")).test()
@@ -108,6 +115,12 @@ def patch_content(obj, data):
     if not any(Access(obj, f"{scope}:{verb}").can() for verb in verbs):
         abort(403)
     producer = obj.owner, obj.organization
+    data = api.json_payload() if isinstance(data, Request) else data.copy()
+    for name in ("archived", "archived_at"):
+        if name in data and same_timestamp(getattr(obj, name, None), data[name]):
+            data.pop(name)
+    if data.get("private") is False and getattr(obj, "private", False) is None:
+        data.pop("private")
     patch(obj, data)
     changes = {name.split(".")[0] for name in obj._get_changed_fields()}
     # MongoEngine marks an echoed reference as changed when patch replaces a document with a DBRef.
@@ -123,14 +136,14 @@ class Owned:
 
     owner = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
+        description="Individual producer when no organization is set. Changing producer requires transfer or reassignment rights.",
         checks=[check_owner_is_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )
     organization = field(
         ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
+        description="Organization publishing this object. Creation requires permission to publish for it.",
         checks=[check_organization_is_valid_for_current_user, check_producer_change],
         allow_null=True,
         filterable={},

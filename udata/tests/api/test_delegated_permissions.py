@@ -1,0 +1,278 @@
+import pytest
+import requests_mock
+from flask import url_for
+
+from udata.auth.grants import Action, Grant, Role, Scope
+from udata.core.dataservices.factories import DataserviceFactory
+from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory, ResourceFactory
+from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
+from udata.core.jobs.models import PeriodicTask
+from udata.core.organization.factories import OrganizationFactory
+from udata.core.reports.models import Report
+from udata.core.reuse.factories import ReuseFactory
+from udata.core.topic.factories import TopicFactory
+from udata.core.user.factories import AdminFactory, UserFactory
+from udata.harvest.models import HarvestError
+from udata.harvest.notifications import HarvestSourcePending
+from udata.harvest.tests.factories import (
+    HarvestJobFactory,
+    HarvestSourceFactory,
+    MockBackendsMixin,
+)
+from udata.tests.api import PytestOnlyAPITestCase
+
+from .permission_helpers import grantee
+
+
+class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
+    def test_pending_source_reaches_eligible_reviewers(self):
+        moderator = UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
+        owner = grantee(Action.VALIDATE)
+        source = HarvestSourceFactory(organization=OrganizationFactory(admins=[owner]))
+        recipients = {r.user.id for r in HarvestSourcePending(source).recipients()}
+        assert moderator.id in recipients
+        assert owner.id not in recipients
+
+    def test_delegated_admin_cannot_modify_sysadmin(self):
+        target = AdminFactory()
+        self.login(
+            grantee(
+                Action.UPDATE_USER, Action.CHANGE_STATUS, Action.DELETE_USER, Action.ROTATE_PASSWORD
+            )
+        )
+        url = url_for("api.user", user=target)
+        self.assert403(self.put(url, {"active": False}))
+        self.assert403(self.post(url_for("api.rotate_user_password", user=target)))
+        self.assert403(self.delete(url))
+        assert target.reload().active and not target.deleted
+
+    def test_account_update_ignores_unchanged_status_and_roles(self):
+        target = UserFactory()
+        self.login(grantee(Action.UPDATE_USER))
+        url = url_for("api.user", user=target)
+        self.assert200(self.put(url, {"first_name": "Alice", "active": target.active, "roles": []}))
+        assert target.reload().first_name == "Alice"
+        self.assert403(self.put(url, {"active": False}))
+
+    def test_job_manager_only_schedules_registered_jobs(self):
+        self.login(grantee(Action.MANAGE_JOBS))
+        self.assert400(
+            self.post(
+                url_for("api.jobs"),
+                {"name": "unlisted", "task": "unlisted", "crontab": {"minute": "0", "hour": "0"}},
+            )
+        )
+        assert PeriodicTask.objects.count() == 0
+
+    def test_moderator_cannot_validate_own_harvester(self):
+        user = self.login(grantee(Action.VALIDATE))
+        source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
+        self.assert403(
+            self.post(url_for("api.validate_harvest_source", source=source), {"state": "accepted"})
+        )
+
+    def test_moderator_validates_harvester(self):
+        source = HarvestSourceFactory(organization=OrganizationFactory())
+        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        response = self.post(
+            url_for("api.validate_harvest_source", source=source), {"state": "accepted"}
+        )
+        assert (response.status_code, source.reload().validation.state) == (200, "accepted")
+
+    def test_report_reader_cannot_handle(self):
+        report = Report(subject=DatasetFactory(), reason="spam").save()
+        url = url_for("api.dismiss_report", report=report)
+        statuses = []
+        for action in (Action.READ_REPORTS, Action.HANDLE_REPORTS):
+            self.login(grantee(action))
+            statuses.append(self.patch(url_for("api.report", report=report), {}).status_code)
+            statuses.append(self.post(url).status_code)
+        assert statuses == [403, 403, 200, 200]
+
+    def test_job_reader_cannot_manage(self):
+        statuses = []
+        for action in (Action.READ_JOBS, Action.MANAGE_JOBS):
+            task = PeriodicTask.objects.create(
+                name=f"job {action}",
+                task="test-job",
+                crontab=PeriodicTask.Crontab(minute="0", hour="0"),
+            )
+            self.login(grantee(action))
+            statuses.append(self.delete(url_for("api.job", id=task.id)).status_code)
+        assert statuses == [403, 204]
+
+    def test_report_reader_cannot_update_site(self):
+        statuses = []
+        for action in (Action.READ_REPORTS, Action.UPDATE_SITE):
+            self.login(grantee(action))
+            statuses.append(self.patch(url_for("api.site"), {"title": "New"}).status_code)
+        assert statuses == [403, 200]
+
+    def test_user_updater_cannot_rotate_password(self):
+        target, statuses = UserFactory(), []
+        for action in (Action.UPDATE_USER, Action.ROTATE_PASSWORD):
+            self.login(grantee(action))
+            statuses.append(self.post(url_for("api.rotate_user_password", user=target)).status_code)
+        assert statuses == [403, 204]
+
+    def test_harvest_errors_need_their_own_right(self):
+        job = HarvestJobFactory(errors=[HarvestError(message="oops", details="trace")])
+        details = []
+        for action in (Action.UPDATE, Action.READ_ERRORS):
+            self.login(grantee(action))
+            job_json = self.get(url_for("api.harvest_job", job=job)).json
+            details.append(job_json["errors"][0]["details"])
+        assert details == [None, "trace"]
+
+    def test_community_reserved_extras(self):
+        extras = []
+        for actions in (
+            [Action.UPDATE_COMMUNITY],
+            [Action.UPDATE_COMMUNITY, Action.COMMUNITY_EXTRAS],
+        ):
+            resource = CommunityResourceFactory(
+                organization=OrganizationFactory(), dataset=DatasetFactory()
+            )
+            self.login(grantee(*actions))
+            self.put(
+                url_for("api.community_resource", community=resource),
+                {"extras": {"check:status": 200}},
+            )
+            extras.append(resource.reload().extras.get("check:status"))
+        assert extras == [None, 200]
+
+    def test_direct_grant_does_not_speak_for_an_organization(self):
+        org, author = OrganizationFactory(), UserFactory()
+        discussion = DiscussionFactory(
+            subject=DatasetFactory(organization=org),
+            user=author,
+            organization=org,
+            discussion=[
+                MessageDiscussionFactory(posted_by=author, posted_by_organization=org)
+                for _ in range(2)
+            ],
+        )
+        self.login(grantee(Action.SPEAK))
+        response = self.put(
+            url_for("api.discussion_comment", id=discussion.id, cidx=1), {"comment": "Edited"}
+        )
+        assert response.status_code == 403
+        assert discussion.reload().discussion[1].content != "Edited"
+
+    def test_schedule_is_not_run(self):
+        source = HarvestSourceFactory(organization=OrganizationFactory())
+        statuses = []
+        for action in (Action.RUN, Action.SCHEDULE):
+            self.login(grantee(action))
+            statuses.append(
+                self.post(
+                    url_for("api.schedule_harvest_source", source=source), "0 0 * * *"
+                ).status_code
+            )
+        assert statuses == [403, 200]
+
+    @pytest.mark.options(
+        PUBLISH_ON_RESOURCE_EVENTS=True,
+        RESOURCES_ANALYSER_URI="http://hydra.test",
+        RESOURCES_ANALYSER_API_KEY="key",
+    )
+    def test_analyze_is_not_resource_update(self):
+        resource = ResourceFactory()
+        dataset = DatasetFactory(organization=OrganizationFactory(), resources=[resource])
+        statuses = []
+        with requests_mock.Mocker() as rmock:
+            rmock.post("http://hydra.test/api/checks", json={"timeout": False, "error": None})
+            for action in (Action.UPDATE_RESOURCE, Action.ANALYZE):
+                self.login(grantee(action))
+                statuses.append(
+                    self.post(
+                        url_for("api.resource_analysis", dataset=dataset, rid=resource.id)
+                    ).status_code
+                )
+        assert statuses == [403, 202]
+
+    def test_feature_is_not_update(self):
+        statuses = {}
+        for factory, endpoint, name, update, feature in (
+            (
+                ReuseFactory,
+                "api.reuse_featured",
+                "reuse",
+                Action.UPDATE_REUSE,
+                Action.FEATURE_REUSE,
+            ),
+            (
+                DataserviceFactory,
+                "api.dataservice_featured",
+                "dataservice",
+                Action.UPDATE_DATASERVICE,
+                Action.FEATURE_DATASERVICE,
+            ),
+            (
+                TopicFactory,
+                "apiv2.topic_featured",
+                "topic",
+                Action.UPDATE_TOPIC,
+                Action.FEATURE_TOPIC,
+            ),
+        ):
+            url = url_for(endpoint, **{name: factory(organization=OrganizationFactory())})
+            statuses[name] = []
+            for action in (update, feature):
+                self.login(grantee(action))
+                statuses[name].append(self.post(url).status_code)
+        assert statuses == {k: [403, 200] for k in ("reuse", "dataservice", "topic")}
+
+    def test_badges_are_not_update(self, mocker):
+        mocker.patch.dict("udata.core.dataset.models.BADGES", {"test-1": "Test"})
+        mocker.patch.dict("udata.core.reuse.models.BADGES", {"test-1": "Test"})
+        statuses = {}
+        for factory, endpoint, name, update, badge, kind in (
+            (
+                DatasetFactory,
+                "api.dataset_badges",
+                "dataset",
+                Action.UPDATE,
+                Action.DATASET_BADGES,
+                "test-1",
+            ),
+            (
+                ReuseFactory,
+                "api.reuse_badges",
+                "reuse",
+                Action.UPDATE_REUSE,
+                Action.REUSE_BADGES,
+                "test-1",
+            ),
+            (
+                OrganizationFactory,
+                "api.organization_badges",
+                "org",
+                Action.UPDATE_ORGANIZATION,
+                Action.ORGANIZATION_BADGES,
+                "certified",
+            ),
+        ):
+            url = url_for(endpoint, **{name: factory()})
+            statuses[name] = []
+            for action in (update, badge):
+                self.login(grantee(action))
+                statuses[name].append(self.post(url, {"kind": kind}).status_code)
+        assert statuses == {k: [403, 201] for k in ("dataset", "reuse", "org")}
+
+
+@pytest.mark.options(
+    DOI_PREFIX="10.1234",
+    DOI_REPO_USER="user",
+    DOI_REPO_PASSWORD="pwd",
+    DOI_PLATFORM_URI="https://api.test.datacite.org",
+    CDATA_BASE_URL="https://www.data.gouv.fr",
+)
+class MintTest(PytestOnlyAPITestCase):
+    def test_mint_doi_is_not_update(self, datacite):
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        statuses = []
+        for action in (Action.UPDATE, Action.MINT_DOI):
+            self.login(grantee(action))
+            statuses.append(self.post(url_for("api.dataset_doi", dataset=dataset)).status_code)
+        assert statuses == [403, 200]

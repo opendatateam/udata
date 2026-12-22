@@ -89,7 +89,7 @@ class ReuseListAPI(API):
         query = Reuse.objects.visible_by_current_user(mongoengine.Q(private__ne=True, deleted=None))
         return Reuse.apply_pagination(Reuse.apply_sort_filters(query))
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("create_reuse")
     @api.expect(Reuse.__write_fields__)
     @api.response(400, "Validation error")
@@ -152,7 +152,7 @@ class ReuseAPI(API):
             api.abort(404)
         return reuse
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("update_reuse")
     @api.expect(Reuse.__write_fields__)
     @api.marshal_with(Reuse.__read_fields__)
@@ -165,7 +165,7 @@ class ReuseAPI(API):
         patch_content(reuse, request)
         return reuse.save()
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("delete_reuse")
     @api.expect(reuse_delete_parser)
     @api.response(204, "Reuse deleted")

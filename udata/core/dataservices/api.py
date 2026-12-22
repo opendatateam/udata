@@ -58,7 +58,7 @@ class DataservicesAPI(API):
 
         return Dataservice.apply_pagination(Dataservice.apply_sort_filters(query))
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("create_dataservice", responses={400: "Validation error"})
     @api.expect(Dataservice.__write_fields__)
     @api.marshal_with(Dataservice.__read_fields__, code=201)
@@ -141,7 +141,7 @@ class DataserviceAPI(API):
             api.abort(404)
         return dataservice
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("update_dataservice", responses={400: "Validation error"})
     @api.expect(Dataservice.__write_fields__)
     @api.marshal_with(Dataservice.__read_fields__)
@@ -161,7 +161,7 @@ class DataserviceAPI(API):
         dataservice.save()
         return dataservice
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("delete_dataservice")
     @api.expect(dataservice_delete_parser)
     @api.response(204, "dataservice deleted")

@@ -20,6 +20,7 @@ from mongoengine.fields import (
     StringField,
 )
 from mongoengine.signals import post_save, pre_save
+from werkzeug.exceptions import Conflict
 from werkzeug.utils import cached_property
 
 from udata.api import api
@@ -231,6 +232,8 @@ org_permissions_fields = api.model(
         "edit": api_fields.Permission(),
         "delete": api_fields.Permission(),
         "members": api_fields.Permission(),
+        "roles": api_fields.Permission(),
+        "manage_tokens": api_fields.Permission(),
         "harvest": api_fields.Permission(),
         "private": api_fields.Permission(),
     },
@@ -395,6 +398,8 @@ class Organization(
             "edit": Access(self, Action.UPDATE_ORGANIZATION),
             "delete": Access(self, Action.DELETE_ORGANIZATION),
             "members": Access(self, Action.MEMBERS),
+            "roles": Access(self, Action.ROLES),
+            "manage_tokens": Access(self, Action.MANAGE_KEYS),
             "harvest": Access(self, Action.CREATE_SOURCE),
             "private": Access(self),
         }
@@ -502,6 +507,10 @@ class Organization(
         member = self.member(user)
         return member is not None and member.role == "admin"
 
+    def is_partial_editor(self, user):
+        member = self.member(user)
+        return member is not None and member.role == "partial_editor"
+
     def pending_request(self, user):
         for request in self.requests:
             if request.user == user and request.status == "pending":
@@ -574,9 +583,19 @@ class Organization(
                 for subject in membership_request.assignments
                 if getattr(subject, "organization", None) == self
             )
-        self.members.append(member)
-        self.count_members()
-        self.save()
+        accepted = Organization.objects(
+            id=self.id,
+            members__user__ne=member.user,
+            requests__match={"id": membership_request.id, "status": "pending"},
+        ).update_one(
+            push__members=member,
+            set__requests__S__status="accepted",
+            set__requests__S__handled_by=handled_by,
+            set__requests__S__handled_on=membership_request.handled_on,
+        )
+        if not accepted:
+            raise Conflict("Membership changed. Reload the organization and try again.")
+        self.reload().count_members()
         MembershipRequest.after_handle.send(membership_request, org=self)
         return member
 

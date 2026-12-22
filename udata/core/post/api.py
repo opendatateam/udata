@@ -67,7 +67,7 @@ class PostsAPI(API):
         return Post.apply_pagination(posts)
 
     @api.doc("create_post")
-    @api.require()
+    @api.authenticated_or_scoped
     @api.expect(Post.__write_fields__)
     @api.marshal_with(Post.__read_fields__)
     @api.response(400, "Validation error")

@@ -7,6 +7,7 @@ from bson import ObjectId
 from flask_babel import LazyString
 from mongoengine import Document, EmbeddedDocument
 
+from udata.auth.grants import Scope
 from udata.core.discussions.models import Discussion
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -102,14 +103,13 @@ def responsible_recipients(subject) -> list[Recipient]:
 
     organization = getattr(subject, "organization", None)
     if organization:
+        scope = Scope.for_model(type(subject))
         return [
             Recipient.from_member(member)
             for member in organization.members
             if member.role != "partial_editor"
             or any(
-                grant.is_assignment
-                and grant.scope == type(subject).__name__.lower()
-                and grant.target == subject.id
+                grant.is_assignment and grant.scope == scope and grant.target == subject.id
                 for grant in member.grants
             )
         ]

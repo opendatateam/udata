@@ -9,11 +9,11 @@ from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
+from udata.auth.grant_api import parse_grants
 from udata.auth.grants import Action, Scope
 from udata.core.api_token.api import (
     apitoken_created_fields,
     managed_token_fields,
-    parse_grants,
     personal_token_input,
 )
 from udata.core.api_token.models import ApiToken, parse_future_datetime
@@ -44,20 +44,8 @@ DEFAULT_SORTING = "-created_at"
 
 
 def _apply_admin_only_fields(user: User, data: dict) -> None:
-    """Apply admin-only fields (roles, active) that aren't in __write_fields__.
-
-    `roles` cannot be a regular write field: the API exposes role names, but `patch()`
-    resolves references through their primary key (`wrap_primary_key`) and `Role._id`
-    is an ObjectId. Making `Role.name` the primary key — as `License.id` does — would
-    turn `roles` into a plain write field. Two things have to come with it: a
-    `checks=[…]` rejecting non-admins on the field itself, since it would then be
-    writable through `/me`, and an `is_value_modified` able to compare lists of
-    references, or an unchanged `roles` payload would start answering 400.
-
-    `active` has no such type constraint: the same `checks=[…]` is all it would take to
-    make it a regular write field, no primary key change involved.
-    """
-    if "roles" in data:
+    """Clients may echo unchanged roles and account status in a full update."""
+    if "roles" in data and (data["roles"] or []) != [role.name for role in user.roles]:
         admin_permission.test()
         roles = []
         for name in data["roles"] or []:
@@ -66,7 +54,7 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
                 raise FieldValidationError(field="roles", message=f"The role {name} does not exist")
             roles.append(role)
         user.roles = roles
-    if "active" in data:
+    if "active" in data and data["active"] is not user.active:
         Access(Scope.PLATFORM, Action.CHANGE_STATUS).test()
         # No `bool()` coercion: it would turn the string "false" into True and silently
         # keep the account enabled. Let mongoengine reject non-booleans with a 400.
@@ -286,7 +274,7 @@ class ApiTokenListAPI(API):
             name=data.get("name"),
             expires_at=expires_at,
             scopes=scopes,
-            grants=parse_grants(data, personal=True) if "grants" in data else None,
+            grants=parse_grants(data, key=True, personal=True) if "grants" in data else None,
         )
         token._plaintext = plaintext
         # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
@@ -487,6 +475,8 @@ class UserAPI(API):
     @api.response(400, "Validation error")
     def put(self, user):
         """Update a user given its identifier"""
+        if user.sysadmin:
+            admin_permission.test()
         data = api.json_payload()
         user = patch(user, data)
         _apply_admin_only_fields(user, data)
@@ -500,6 +490,8 @@ class UserAPI(API):
     @api.response(403, "When trying to delete yourself")
     def delete(self, user):
         """Delete a user given its identifier"""
+        if user.sysadmin:
+            admin_permission.test()
         args = delete_parser.parse_args()
         if args["delete_comments"] or args["no_mail"]:
             admin_permission.test()
@@ -527,6 +519,8 @@ class UserRotatePasswordAPI(API):
     @api.response(204, "Password rotation requested")
     def post(self, user):
         """Force a password rotation on the user's next login and reset their current sessions."""
+        if user.sysadmin:
+            admin_permission.test()
         user.request_password_rotation()
         return "", 204
 

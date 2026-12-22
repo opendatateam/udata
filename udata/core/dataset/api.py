@@ -36,15 +36,15 @@ from wtforms import validators
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
-from udata.auth import current_user, current_user_or_none
+from udata.auth import acting_user, current_user, current_user_or_none
 from udata.auth.access import Access
-from udata.auth.grants import Action
+from udata.auth.grants import RESOURCE_EXTRAS, Action, resolve
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.access import check_dataset_change, check_resource_change
+from udata.core.dataset.access import CAPABILITIES, check_dataset_change, check_resource_change
 from udata.core.followers.api import FollowAPI
 from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
@@ -343,7 +343,7 @@ class DatasetListAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return datasets.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @api.require()
+    @api.authenticated_or_scoped
     @api.doc("create_dataset", responses={400: "Validation error"})
     @api.expect(dataset_fields)
     @api.marshal_with(dataset_fields, code=201)
@@ -354,8 +354,18 @@ class DatasetListAPI(API):
         if not dataset.organization and not dataset.owner:
             api.abort(403)
         Access(dataset, Action.CREATE).test()
-        if dataset.resources and hasattr(g, "scoped_key"):
-            Access(dataset, Action.CREATE_RESOURCE).test()
+        if dataset.resources and not Access(dataset, Action.CREATE_RESOURCE).can():
+            # Partial editors acquire rights on this dataset at the first save.
+            key = getattr(g, "scoped_key", None)
+            user = acting_user()
+            org = dataset.organization
+            if not (org and user and org.is_partial_editor(user)):
+                api.abort(403)
+            if key and not any(
+                Action.CREATE_RESOURCE in right.actions and right.covers(org.id)
+                for right in resolve(key.grants)
+            ):
+                api.abort(403)
         dataset.save()
         return dataset, 201
 
@@ -441,7 +451,15 @@ class DatasetAPI(API):
             api.abort(404)
         return dataset
 
-    @api.require("dataset", Action.UPDATE, Action.ARCHIVE, Action.VISIBILITY, Action.RESTORE)
+    @api.require(
+        "dataset",
+        Action.UPDATE,
+        Action.ARCHIVE,
+        Action.VISIBILITY,
+        Action.RESTORE,
+        Action.DELETE,
+        *CAPABILITIES["edit_resources"],
+    )
     @api.doc("update_dataset")
     @api.expect(dataset_fields)
     @api.marshal_with(dataset_fields)
@@ -452,15 +470,13 @@ class DatasetAPI(API):
         if dataset.deleted and payload.get("deleted", True) is not None:
             api.abort(410, "Dataset has been deleted")
         before = dataset.to_mongo()
-        if dataset.resources and payload.get("resources") == []:
-            dataset.permissions["delete_resource"].test()
         form = api.validate(DatasetForm, dataset)
         form.save(commit=False)
         check_dataset_change(dataset, before)
         dataset.last_modified_internal = datetime.now(UTC)
         return dataset.save()
 
-    @api.require("dataset", Action.DELETE)
+    @api.authenticated_or_scoped
     @api.doc("delete_dataset")
     @api.expect(dataset_delete_parser)
     @api.response(204, "Dataset deleted")
@@ -469,6 +485,7 @@ class DatasetAPI(API):
         args = dataset_delete_parser.parse_args()
         if dataset.deleted:
             api.abort(410, "Dataset has been deleted")
+        dataset.permissions["delete"].test()
         if dataset.doi:
             # A DOI is permanent and has to keep resolving, so the dataset page must survive.
             api.abort(409, "Dataset has a DOI and can only be archived, not deleted")
@@ -588,7 +605,9 @@ class ResourceRedirectAPI(API):
         return redirect(resource.url.strip()) if resource else abort(404, "Resource not found")
 
 
-def resource_input(resource: Resource | CommunityResource, data: dict, *, dataset=None) -> dict:
+def resource_input(
+    resource: Resource | CommunityResource, data: dict, *, dataset: Dataset | None
+) -> dict:
     """The part of a client payload that may be written on `resource`.
 
     Clients send back the resource they read: the upload-computed fields of a hosted
@@ -613,12 +632,13 @@ def resource_input(resource: Resource | CommunityResource, data: dict, *, datase
     # A null `extras` clears the extras the client may write, not the reserved ones.
     if "extras" in data and (data["extras"] is None or isinstance(data["extras"], dict)):
         payload = data["extras"] or {}
-        permission = (
-            Access(dataset, Action.RESOURCE_EXTRAS)
-            if dataset is not None
-            else Access(resource, Action.COMMUNITY_EXTRAS)
-        )
-        merged = type(resource).extras.merge_input(resource.extras or {}, payload, permission.can)
+
+        def can_write(pattern):
+            if dataset is None:
+                return Access(resource, Action.COMMUNITY_EXTRAS).can()
+            return Access(dataset, RESOURCE_EXTRAS[pattern]).can()
+
+        merged = type(resource).extras.merge_input(resource.extras or {}, payload, can_write)
         # Only the values the caller sent are parsed: the stored ones are already typed.
         sent = {key: value for key, value in merged.items() if value is payload.get(key)}
         data = {**data, "extras": merged | parse_extras(type(resource).extras, sent)}
@@ -857,7 +877,9 @@ class UploadNewCommunityResources(UploadMixin, API):
         with self.dropping_file_on_error(infos["fs_filename"]):
             community_resource = CommunityResource(id=community_resource_id, **infos)
             if metadata is not None:
-                patch(community_resource, resource_input(community_resource, metadata))
+                patch(
+                    community_resource, resource_input(community_resource, metadata, dataset=None)
+                )
                 if community_resource.dataset != dataset:
                     api.abort(
                         400, errors={"dataset": _("The dataset must be the one of the upload URL")}
@@ -942,7 +964,7 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
             for k, v in infos.items():
                 community[k] = v
             if metadata is not None:
-                patch(community, resource_input(community, metadata))
+                patch(community, resource_input(community, metadata, dataset=None))
                 assign_community_owner(community)
             community.validate()
         try:
@@ -1063,7 +1085,7 @@ class CommunityResourcesAPI(API):
         """Create a new community resource"""
         # Same "other" default as the resources of a dataset created through the API.
         resource = CommunityResource(type="other")
-        patch(resource, resource_input(resource, api.json_payload()))
+        patch(resource, resource_input(resource, api.json_payload(), dataset=None))
         check_created_without_upload(resource)
         if not resource.organization:
             resource.owner = current_user()
@@ -1088,7 +1110,7 @@ class CommunityResourceAPI(API):
     def put(self, community):
         """Update a given community resource"""
         community.permissions["edit"].test()
-        patch(community, resource_input(community, api.json_payload()))
+        patch(community, resource_input(community, api.json_payload(), dataset=None))
         assign_community_owner(community)
         community.last_modified_internal = datetime.now(UTC)
         community.save()

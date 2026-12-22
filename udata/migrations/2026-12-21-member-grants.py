@@ -6,8 +6,6 @@ model rejects the new field even on reads. See SCOPED_PERMISSIONS.md for rollbac
 
 import logging
 
-from mongoengine.connection import get_db
-
 from udata.auth.grants import Grant, Role, Scope
 from udata.core.organization.constants import ASSIGNABLE_OBJECT_TYPES
 from udata.core.organization.models import Organization
@@ -17,8 +15,8 @@ log = logging.getLogger(__name__)
 
 
 def migrate(db):
-    copied = skipped = 0
-    for row in get_db().assignment.find():
+    copied = stale = existing = 0
+    for row in db.assignment.find():
         subject = row["subject"]
         kind = subject["_cls"]
         target = subject["_ref"].id
@@ -29,7 +27,7 @@ def migrate(db):
             .only("id")
             .first()
         ):
-            skipped += 1
+            stale += 1
             continue
         grant = Grant(
             id=row["_id"],
@@ -60,5 +58,12 @@ def migrate(db):
             {"$push": {"members.$.grants": grant.to_mongo()}},
         )
         copied += result.modified_count
-        skipped += 1 - result.modified_count
-    log.info("Copied %d assignments, skipped %d stale or existing assignments", copied, skipped)
+        if not result.modified_count:
+            if Organization.objects(
+                id=row["organization"],
+                members__match={"user": row["user"], "role": "partial_editor"},
+            ).first():
+                existing += 1
+            else:
+                stale += 1
+    log.info("Assignments copied %d, already present %d, stale %d", copied, existing, stale)

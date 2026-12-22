@@ -123,6 +123,8 @@ class ApiToken(db.Document):
         ) != bool(self.organization):
             raise ValidationError("Token owner does not match its type")
         if self.restricted:
+            if any(grant.has_retired_values for grant in self.grants):
+                raise ValidationError("API key contains retired permissions")
             if self.scopes or any(grant.roles for grant in self.grants):
                 raise ValidationError("Restricted tokens accept explicit permissions only")
             if any(not KEY_ACTIONS.issuperset(grant.permissions) for grant in self.grants):
@@ -188,17 +190,17 @@ class ApiToken(db.Document):
         return token, None
 
     def effective_rights(self):
-        from udata.core.organization.permissions import organization_needs
+        from udata.core.organization.permissions import user_rights
 
         self.clean()
         requested = resolve(self.grants, self.organization.id if self.organization else None)
         if self.user and not self.user.sysadmin:
-            return set(intersect(requested, organization_needs(self.user)))
+            return set(intersect(requested, user_rights(self.user)))
         return requested
 
     def revoke(self):
         self.revoked_at = datetime.now(UTC)
-        self.save()
+        self.update(set__revoked_at=self.revoked_at)
 
     def update_usage(self, user_agent=None):
         update_kwargs = {"set__last_used_at": datetime.now(UTC)}

@@ -88,8 +88,13 @@ class UDataApi(Api):
 
         return wrapper
 
-    def require(self, target=None, *actions):
-        """Only migrated operations may run as a scoped key without a login."""
+    def authenticated_or_scoped(self, func):
+        """The endpoint checks actions itself after parsing the request."""
+        return self._apply_secure(func, scoped=True)
+
+    def require(self, target, action, *alternatives):
+        """Require one of the listed actions on the route target or platform."""
+        actions = (action, *alternatives)
 
         def decorate(func):
             @wraps(func)
@@ -98,11 +103,11 @@ class UDataApi(Api):
                 from udata.auth.grants import Scope
 
                 obj = kwargs[target] if target else Scope.PLATFORM
-                if actions and not any(Access(obj, action).can() for action in actions):
-                    self.abort(403)
+                if not any(Access(obj, candidate).can() for candidate in actions):
+                    self.abort(403, f"Requires one of {', '.join(actions)}")
                 return func(*args, **kwargs)
 
-            return self._apply_secure(check, scoped=bool(target) or not actions)
+            return self._apply_secure(check, scoped=bool(target))
 
         return decorate
 
@@ -126,7 +131,7 @@ class UDataApi(Api):
                 )
 
             if key is not None and not scoped:
-                self.abort(403)
+                self.abort(403, "This operation does not accept scoped API keys")
             if key is None and (user is None or user.deleted):
                 self.abort(401)
 
@@ -146,7 +151,7 @@ class UDataApi(Api):
             from udata.api.oauth2 import check_credentials
 
             g.pop("scoped_key", None)
-            g.pop("legacy_key", None)
+            g.pop("external_credential", None)
             if current_user_or_none() is not None and not request.headers.get(HEADER_API_KEY):
                 return func(*args, **kwargs)
 
@@ -168,13 +173,15 @@ class UDataApi(Api):
                     return func(*args, **kwargs)
                 if api_token.restricted:
                     if api_token.user and (not api_token.user.active or api_token.user.deleted):
-                        self.abort(401)
+                        self.abort(401, "Inactive API key holder")
                     if api_token.organization and api_token.organization.deleted:
-                        self.abort(401)
+                        self.abort(401, "Inactive API key organization")
+                    try:
+                        g.identity.provides = api_token.effective_rights()
+                    except mongoengine.ValidationError:
+                        self.abort(401, "Invalid API key permissions")
                     g.scoped_key = api_token
-                    g.identity.provides = api_token.effective_rights()
                 else:
-                    g.legacy_key = True
                     if not authenticate_request(
                         api_token.user, drop_sysadmin_permission="sysadmin" not in api_token.scopes
                     ):
@@ -451,6 +458,7 @@ def init_app(app):
     import udata.core.spatial.api  # noqa
     import udata.core.user.api  # noqa
     import udata.core.user.apiv2  # noqa
+    import udata.auth.permissions_api  # noqa
     import udata.core.dataset.api  # noqa
     import udata.core.dataset.apiv2  # noqa
     import udata.core.dataservices.api  # noqa

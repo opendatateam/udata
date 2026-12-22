@@ -14,6 +14,7 @@ from udata.api import API, api
 from udata.api.factories import CLIENT_SECRET, OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client, OAuth2Token
 from udata.auth import PermissionDenied
+from udata.auth.grants import Grant, Role, Scope
 from udata.core.api_token.hashing import hash_token
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
@@ -133,6 +134,18 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert200(response)
         assert response.content_type == "application/json"
         assert response.json == {"success": True}
+
+    def test_oauth_does_not_inherit_later_moderation_rights(self, oauth):
+        user = UserFactory()
+        OAuth2TokenFactory(client=oauth, user=user, access="access-token", refresh="refresh-token")
+        user.update(set__grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"title": "Changed"},
+            headers={"Authorization": "Bearer access-token"},
+        )
+        assert response.status_code == 403
 
     def test_oauth_auth_refuses_the_stored_tokens(self, oauth):
         # What a dump of the database gives.

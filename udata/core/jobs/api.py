@@ -5,7 +5,7 @@ from flask import request
 from kombu.utils.encoding import safe_repr
 
 from udata.api import API, api, fields
-from udata.api_fields import patch_and_save
+from udata.api_fields import patch
 from udata.auth.grants import Action
 from udata.tasks import celery, schedulables
 from udata.utils import id_or_404
@@ -13,6 +13,14 @@ from udata.utils import id_or_404
 from .models import PeriodicTask
 
 ns = api.namespace("workers", "Asynchronous workers related operations", path="")
+
+
+def save_job(task, data):
+    patch(task, data)
+    if task.task not in {job.name for job in schedulables()}:
+        api.abort(400, "Only schedulable tasks can be scheduled")
+    return task.save()
+
 
 task_fields = api.model(
     "Task",
@@ -42,7 +50,7 @@ class JobsAPI(API):
     @api.marshal_with(PeriodicTask.__read_fields__)
     def post(self):
         """Create a new scheduled job"""
-        return patch_and_save(PeriodicTask(), request), 201
+        return save_job(PeriodicTask(), request), 201
 
 
 @ns.route("/jobs/<string:id>/", endpoint="job")
@@ -72,7 +80,7 @@ class JobAPI(API):
             task.interval = None
         if "interval" in data:
             task.crontab = None
-        return patch_and_save(task, data)
+        return save_job(task, data)
 
     @api.require(None, Action.MANAGE_JOBS)
     @api.response(204, "Successfuly deleted")

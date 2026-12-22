@@ -51,6 +51,7 @@ from .constants import (
     ORG_ROLES,
 )
 from .models import Member, MembershipRequest, Organization
+from .permissions import check_delegation
 from .rdf import build_org_catalog
 from .tasks import (
     notify_membership_invitation_canceled,
@@ -425,6 +426,7 @@ class MembershipAcceptAPI(MembershipAPI):
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
 
+        check_delegation(org, membership_request.role)
         member = org.accept_membership_request(membership_request, handled_by=current_user())
 
         notify_membership_response.delay(str(org.id), str(membership_request.id))
@@ -524,6 +526,7 @@ class MemberInviteAPI(API):
             Access(org, Action.ROLES).test()
         raw_assignments = data.get("assignments") or []
         assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
+        check_delegation(org, data.get("role") or DEFAULT_ROLE, assignment_subjects)
 
         invitation = org.create_invitation(
             invited_by=current_user(),
@@ -573,6 +576,7 @@ class MemberAPI(API):
         condition = member_save_condition(org, member)
         old_role = member.role
         patch(member, request)
+        check_delegation(org, member.role)
         if old_role == "partial_editor" and member.role != "partial_editor":
             member.set_assignments([])
         save_member(org, condition)
@@ -633,6 +637,7 @@ class MemberAssignmentsAPI(API):
             api.abort(400, "User must be a partial_editor member of this organization")
 
         subjects = resolve_assignment_subjects(request.json or [], org)
+        check_delegation(org, member.role, subjects)
         condition = member_save_condition(org, member)
         member.set_assignments(subjects)
         save_member(org, condition)

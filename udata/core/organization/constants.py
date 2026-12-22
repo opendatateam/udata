@@ -65,7 +65,7 @@ PRODUCER_TYPES = frozenset(
 )
 
 
-ASSIGNABLE_OBJECT_TYPES = {scope.capitalize() for scope in ASSIGNABLE}
+ASSIGNABLE_OBJECT_TYPES = {scope.model_name for scope in ASSIGNABLE}
 
 TITLE_SIZE_LIMIT = 350
 DESCRIPTION_SIZE_LIMIT = 100000

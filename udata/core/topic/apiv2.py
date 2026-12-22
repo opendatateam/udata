@@ -102,7 +102,7 @@ class TopicsAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return topics.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @apiv2.require()
+    @apiv2.authenticated_or_scoped
     @apiv2.doc("create_topic")
     @apiv2.expect(topic_input_fields)
     @apiv2.marshal_with(topic_fields)
@@ -138,11 +138,9 @@ class TopicAPI(API):
     @apiv2.marshal_with(topic_fields)
     def get(self, topic):
         """Get a given topic"""
-        if not topic.permissions["read"].can():
-            apiv2.abort(404)
         return topic
 
-    @apiv2.require()
+    @apiv2.authenticated_or_scoped
     @apiv2.doc("update_topic")
     @apiv2.expect(topic_input_fields)
     @apiv2.marshal_with(topic_fields)
@@ -191,8 +189,6 @@ class TopicElementsAPI(API):
     @apiv2.marshal_with(TopicElement.__page_fields__)
     def get(self, topic):
         """Get a given topic's elements with pagination."""
-        if not topic.permissions["read"].can():
-            apiv2.abort(404)
         args = elements_parser.parse()
         elements = elements_parser.parse_filters(
             topic.elements,

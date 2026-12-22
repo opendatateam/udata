@@ -149,7 +149,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         checks=[check_is_email, only_creation],
     )
     password = StringField()
-    # Admin-only writable, handled manually in the admin endpoints.
+    # Changing account status requires a separate permission from editing a profile.
     active = field(BooleanField(), readonly=True)
     fs_uniquifier = StringField(max_length=64, unique=True, sparse=True)
     # Admin-only writable, handled manually in the admin endpoints.
@@ -331,7 +331,10 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         config = current_app.config
         return (
             config["SECURITY_TWO_FACTOR_REQUIRED"]
-            or (config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin)
+            or (
+                config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"]
+                and (self.sysadmin or bool(self.grants))
+            )
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]
                 and self.organizations.filter(badges__kind=CERTIFIED).first() is not None
@@ -395,7 +398,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         :return: Whether TFA is required for this user and a possibly augmented
             list of allowable methods
 
-        Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
+        Apply the configured second-factor policy to sysadmins and direct grant holders.
         This is called AFTER the user has successfully authenticated.
         """
         if (self.two_factor_required_by_policy or len(tf_setup_methods) > 0) and (
@@ -411,7 +414,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         N.B. this is only called from tf-setup - not from webauthn and
         is only used to improve UX - the above method check_tf_required is the
         definitive answer in the authentication path.
-        Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
+        Apply the configured second-factor policy to sysadmins and direct grant holders.
         """
         return self.two_factor_required_by_policy
 
@@ -556,10 +559,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             revoke_token(geopf_token)
             geopf_token.delete()
         for organization in self.organizations:
-            organization.members = [
-                member for member in organization.members if member.user != self
-            ]
-            organization.save()
+            organization.update(pull__members__user=self)
+            organization.reload().count_members()
         # A deleted account must not leave pending requests or invitations behind in organizations.
         from udata.core.organization.models import Organization
 

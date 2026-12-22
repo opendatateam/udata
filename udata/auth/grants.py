@@ -1,11 +1,14 @@
 """Stored grants are never generic API write fields."""
 
+import logging
 from dataclasses import dataclass
 from enum import StrEnum
 
 from bson import ObjectId
 from mongoengine import EmbeddedDocument, ValidationError
 from mongoengine.fields import DateTimeField, EnumField, ListField, ObjectIdField
+
+log = logging.getLogger(__name__)
 
 
 class Action(StrEnum):
@@ -20,8 +23,16 @@ class Action(StrEnum):
     UPDATE_RESOURCE = "resource:update_metadata"
     REPLACE = "resource:replace"
     DELETE_RESOURCE = "resource:delete"
-    RESOURCE_EXTRAS = "resource:write_reserved_extras"
-    DATASET_EXTRAS = "dataset:write_reserved_extras"
+    RESOURCE_CHECKS = "resource:write_checks"
+    RESOURCE_ANALYSIS = "resource:write_analysis"
+    RESOURCE_EXPORT = "resource:write_csv_export"
+    RESOURCE_VALIDATION = "resource:write_validation_report"
+    RESOURCE_DCAT = "resource:write_dcat"
+    DATASET_SPATIAL = "dataset:write_spatial_analysis"
+    DATASET_TRANSPORT = "dataset:write_transport"
+    DATASET_ECOLOGIE = "dataset:write_ecologie"
+    DATASET_RECOMMENDATIONS = "dataset:write_recommendations"
+    DATASET_DCAT = "dataset:write_dcat"
     SPEAK = "discussion:speak_as_organization"
     CLOSE = "discussion:close"
     DELETE_DISCUSSION = "discussion:delete"
@@ -98,6 +109,17 @@ class Action(StrEnum):
     CHANGE_STATUS = "user:change_status"
 
 
+SUBJECT_ACTIONS = frozenset(
+    {
+        Action.SPEAK,
+        Action.CLOSE,
+        Action.DELETE_DISCUSSION,
+        Action.DELETE_MESSAGE,
+        Action.TRANSFER,
+    }
+)
+
+
 class Role(StrEnum):
     EDITOR = "editor"
     MODERATOR = "moderator"
@@ -125,6 +147,14 @@ class Scope(StrEnum):
         return next((scope for scope in cls if scope == model.__name__.lower()), None)
 
     @property
+    def model_name(self):
+        return {
+            Scope.CONTACT: "ContactPoint",
+            Scope.HARVEST: "HarvestSource",
+            Scope.COMMUNITY: "CommunityResource",
+        }.get(self, self.capitalize())
+
+    @property
     def targeted(self):
         return self not in (Scope.PLATFORM, Scope.ORGANIZATION)
 
@@ -136,13 +166,7 @@ class Scope(StrEnum):
             return prefix in ORGANIZATION_PREFIXES
         if prefix == "resource":
             return self == Scope.DATASET
-        return (prefix == self and verb != "create") or action in {
-            Action.SPEAK,
-            Action.CLOSE,
-            Action.DELETE_DISCUSSION,
-            Action.DELETE_MESSAGE,
-            Action.TRANSFER,
-        }
+        return (prefix == self and verb != "create") or action in SUBJECT_ACTIONS
 
 
 EDITOR = frozenset(
@@ -212,7 +236,6 @@ ROLES = {
             Action.UPDATE_REUSE,
             Action.UPDATE_DATASERVICE,
             Action.UPDATE_TOPIC,
-            Action.MEMBERS,
             Action.VALIDATE,
         }
     ),
@@ -221,9 +244,24 @@ ORGANIZATION_PREFIXES = set(Scope) | {"resource", "transfer", "discussion"}
 ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
 ASSIGNABLE = {Scope.DATASET, Scope.REUSE, Scope.DATASERVICE, Scope.POST}
 KEY_SCOPES = ASSIGNABLE | {Scope.VISUALIZATION, Scope.TOPIC}
+DCAT_EXTRAS_KEY = "dcat"
+RESOURCE_EXTRAS = {
+    "analysis:*": Action.RESOURCE_ANALYSIS,
+    "check:*": Action.RESOURCE_CHECKS,
+    "csv-export:*": Action.RESOURCE_EXPORT,
+    "validation-report:*": Action.RESOURCE_VALIDATION,
+    DCAT_EXTRAS_KEY: Action.RESOURCE_DCAT,
+}
+DATASET_EXTRAS = {
+    "analysis:spatial:*": Action.DATASET_SPATIAL,
+    "transport:*": Action.DATASET_TRANSPORT,
+    "ecologie:*": Action.DATASET_ECOLOGIE,
+    "recommendations*": Action.DATASET_RECOMMENDATIONS,
+    DCAT_EXTRAS_KEY: Action.DATASET_DCAT,
+}
 KEY_ACTIONS = frozenset(
     a
-    for a in EDITOR | CREATE | {Action.DATASET_EXTRAS, Action.RESOURCE_EXTRAS}
+    for a in EDITOR | CREATE | {*DATASET_EXTRAS.values(), *RESOURCE_EXTRAS.values()}
     if a.split(":")[0] in KEY_SCOPES | {"resource"}
 )
 
@@ -236,6 +274,24 @@ class Grant(EmbeddedDocument):
     roles = ListField(EnumField(Role))
     permissions = ListField(EnumField(Action))
 
+    @property
+    def has_retired_values(self):
+        # MongoEngine leaves unknown enum values as strings. Preserve existing
+        # records for migration without making an unrelated save (e.g. login) fail.
+        return (
+            (
+                not isinstance(self.scope, Scope)
+                or any(not isinstance(role, Role) for role in self.roles)
+                or any(not isinstance(action, Action) for action in self.permissions)
+            )
+            and not self._created
+            and not self._get_changed_fields()
+        )
+
+    def validate(self, clean=True):
+        if not self.has_retired_values:
+            super().validate(clean=clean)
+
     def clean(self):
         if self.scope == Scope.COMMUNITY:
             raise ValidationError("Community resources use producer scopes only")
@@ -243,11 +299,14 @@ class Grant(EmbeddedDocument):
             raise ValidationError("Only platform grants have no target")
         if not self.roles and not self.permissions:
             raise ValidationError("A grant needs at least one role or permission")
-        if not isinstance(self.scope, Scope) or any(
-            not isinstance(action, Action) or not self.scope.accepts(action)
-            for action in self.permissions
-        ):
-            raise ValidationError("Invalid permission for this scope")
+        if not isinstance(self.scope, Scope):
+            raise ValidationError(f"Unknown scope {self.scope}")
+        for role in self.roles:
+            if not isinstance(role, Role):
+                raise ValidationError(f"Unknown role {role}")
+        for action in self.permissions:
+            if not isinstance(action, Action) or not self.scope.accepts(action):
+                raise ValidationError(f"Invalid permission {action} for scope {self.scope}")
 
     @property
     def actions(self):
@@ -255,7 +314,9 @@ class Grant(EmbeddedDocument):
 
     @property
     def is_assignment(self):
-        return self.scope in ASSIGNABLE and Role.EDITOR in self.roles
+        return (
+            self.scope in ASSIGNABLE and Role.EDITOR in self.roles and not self.has_retired_values
+        )
 
     @classmethod
     def editor(cls, subject):
@@ -283,14 +344,20 @@ class Entitlement:
 def resolve(grants, organization=None):
     rights = set()
     for grant in grants:
+        if grant.has_retired_values:
+            log.warning("Ignoring grant %s with retired values on scope %s", grant.id, grant.scope)
+            continue
         grant.clean()
-        if organization is not None and (
-            grant.scope == Scope.PLATFORM
-            or (grant.scope == Scope.ORGANIZATION and grant.target != organization)
-            or not grant.actions <= ORGANIZATION_ACTIONS
-        ):
-            raise ValidationError("Grant outside the issuing organization")
         actions = grant.actions
+        if organization is not None:
+            if grant.scope == Scope.PLATFORM or (
+                grant.scope == Scope.ORGANIZATION and grant.target != organization
+            ):
+                raise ValidationError(f"Grant outside the issuing organization {organization}")
+            if forbidden := actions - ORGANIZATION_ACTIONS:
+                raise ValidationError(
+                    f"Organization {organization} cannot grant {', '.join(sorted(forbidden))}"
+                )
         if grant.scope.targeted:
             actions = frozenset(a for a in actions if grant.scope.accepts(a))
         if organization is None:

@@ -2,7 +2,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from bson import ObjectId
-from flask_principal import Identity, RoleNeed
 from flask_restx.inputs import boolean
 from mongoengine import CASCADE, Document, Q, ValidationError
 from mongoengine.fields import (
@@ -18,7 +17,7 @@ from udata.api_fields import field, generate_fields
 from udata.core.discussions.constants import DISCUSSION_SUBJECTS
 from udata.core.discussions.models import Discussion
 from udata.core.organization.models import Organization
-from udata.core.organization.permissions import organization_needs
+from udata.core.organization.permissions import user_identity
 from udata.core.user.models import User
 from udata.features.notifications.constants import (
     ORGANIZATION_BADGES,
@@ -373,7 +372,4 @@ def readable_by(user: User, scope) -> bool:
     read = read_permission(scope)
     if read is None:
         return True
-    identity = Identity(user.id)
-    identity.provides.update(RoleNeed(role.name) for role in user.roles)
-    identity.provides.update(organization_needs(user))
-    return read.allows(identity)
+    return read.allows(user_identity(user))

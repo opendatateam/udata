@@ -1,25 +1,12 @@
-from bson import ObjectId
-from flask import g
-
 from udata.api import API, api, fields
 from udata.auth import admin_permission, current_user, fresh_session_required
-from udata.auth.access import Access, authorizes
-from udata.auth.grants import KEY_SCOPES, Action, Grant, Scope
-from udata.mongo import db
+from udata.auth.access import Access
+from udata.auth.grant_api import describe_grants, parse_grants
+from udata.auth.grants import Action
+from udata.core.user.models import User
+from udata.core.user.tasks import notify_api_token_created
 
 from .models import ApiToken, parse_future_datetime
-
-
-def describe_grants(token):
-    return [
-        {
-            "scope": f"{grant.scope}:{grant.target}" if grant.target else grant.scope,
-            "permission": permission,
-        }
-        for grant in token.grants
-        for permission in grant.permissions
-    ]
-
 
 grant_fields = api.model(
     "TokenGrant",
@@ -50,7 +37,10 @@ managed_token_fields = api.model(
         **ApiToken.__read_fields__,
         "name": fields.String(),
         "restricted": fields.Boolean(),
-        "grants": fields.List(fields.Nested(grant_fields), attribute=describe_grants),
+        "created_by": fields.Nested(User.__ref_fields__, allow_null=True),
+        "grants": fields.List(
+            fields.Nested(grant_fields), attribute=lambda token: describe_grants(token.grants)
+        ),
     },
 )
 
@@ -65,44 +55,6 @@ apitoken_created_fields = api.inherit(
         ),
     },
 )
-
-
-def parse_grants(data, *, organization=None, personal=False):
-    items = data.get("grants")
-    if not isinstance(items, list) or not items or data.get("scopes"):
-        api.abort(400, "Provide explicit grants without legacy scopes")
-    grants = []
-    for item in items:
-        if not isinstance(item, dict) or item.keys() != {"permission", "scope"}:
-            api.abort(400, "Each grant requires a permission and a scope")
-        if not isinstance(item["scope"], str):
-            api.abort(400, "Expected a scope string")
-        kind, separator, identifier = item["scope"].partition(":")
-        try:
-            scope = Scope(kind)
-            action = Action(item["permission"])
-        except ValueError:
-            api.abort(400, "Unknown permission or scope")
-        if scope == Scope.PLATFORM:
-            if separator:
-                api.abort(400, "A platform scope has no target")
-            target = None
-        elif ObjectId.is_valid(identifier):
-            target = ObjectId(identifier)
-        else:
-            api.abort(400, "Expected a target id")
-        if scope.targeted:
-            if scope not in KEY_SCOPES:
-                api.abort(400, "Unsupported API key target")
-            subject = db.resolve_model(scope.capitalize()).objects(id=target).first()
-            if not subject or (organization and subject.organization != organization):
-                api.abort(400, "Invalid target")
-            if personal:
-                Access(subject, action).test()
-        elif personal and not authorizes(g.identity, action, organization=target):
-            api.abort(403)
-        grants.append(Grant(scope=scope, target=target, permissions=[action]))
-    return grants
 
 
 ns = api.namespace("api_tokens", "Organization and platform API keys")
@@ -145,9 +97,10 @@ class ServiceTokens(API):
             expires_at=parse_future_datetime(data["expires_at"])
             if data.get("expires_at")
             else None,
-            grants=parse_grants(data, organization=org),
+            grants=parse_grants(data, organization=org, key=True),
         )
         token._plaintext = secret
+        notify_api_token_created.delay(str(token.id))
         return token, 201
 
 

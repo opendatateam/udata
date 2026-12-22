@@ -32,6 +32,7 @@ from udata.api import api, base_reference, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
 from udata.auth.access import Access, content_permissions
+from udata.auth.grants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
@@ -80,7 +81,6 @@ from udata.utils import hash_url, to_naive_datetime
 from .constants import (
     CHECKSUM_TYPES,
     CLOSED_FORMATS,
-    DCAT_EXTRAS_KEY,
     DEFAULT_LICENSE,
     DESCRIPTION_SHORT_SIZE_LIMIT,
     DESCRIPTION_SIZE_LIMIT,
@@ -566,13 +566,7 @@ class ResourceMixin:
             # rendered but resolves which resource the export job overwrites, so a forged
             # one redirects that write. `apidocUrl` and `datafairOrigin` stay user
             # writable, hence their URL type above.
-            reserved=(
-                "analysis:*",
-                "check:*",
-                "csv-export:*",
-                "validation-report:*",
-                DCAT_EXTRAS_KEY,
-            ),
+            reserved=RESOURCE_EXTRAS,
         ),
         description="Extra attributes as key-value pairs",
     )
@@ -828,13 +822,7 @@ class Dataset(
     extras = field(
         ExtrasField(
             {"datafairOrigin": URLField, "transport:url": URLField},
-            reserved=(
-                "analysis:spatial:*",
-                "transport:*",
-                "ecologie:*",
-                "recommendations*",
-                DCAT_EXTRAS_KEY,
-            ),
+            reserved=DATASET_EXTRAS,
         ),
         auditable=False,
     )

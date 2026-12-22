@@ -8,7 +8,7 @@ from flask_restx import marshal
 from udata import search
 from udata.api import API, add_pagination_arguments, apiv2, fields, geojson
 from udata.auth.access import Access
-from udata.auth.grants import Action
+from udata.auth.grants import DATASET_EXTRAS, RESOURCE_EXTRAS, Action
 from udata.core.access_type.models import AccessAudience
 from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
@@ -368,8 +368,8 @@ class DatasetAPI(API):
         return dataset
 
 
-def check_extras_are_writable(dataset, extras_field, keys) -> None:
-    """Reject a payload carrying a platform-reserved extra, never ignore it.
+def check_extra_permissions(dataset, extras_field, keys) -> None:
+    """Require editing rights for ordinary keys and a specific grant for each reserved namespace.
 
     These endpoints write exactly the keys they are given — a partial merge for the
     PUTs, a list of keys to drop for the DELETEs — so every key is an explicit write
@@ -378,11 +378,16 @@ def check_extras_are_writable(dataset, extras_field, keys) -> None:
     """
     resource = extras_field is Resource.extras
     regular = Action.UPDATE_RESOURCE if resource else Action.UPDATE
-    service = Action.RESOURCE_EXTRAS if resource else Action.DATASET_EXTRAS
-    reserved = [key for key in keys if extras_field.is_reserved(key)]
-    if not keys or len(reserved) != len(keys):
+    patterns = {key: extras_field.reserved_pattern(key) for key in keys}
+    if not keys or None in patterns.values():
         Access(dataset, regular).test()
-    if reserved and not Access(dataset, service).can():
+    denied = {
+        p
+        for p in set(patterns.values())
+        if p and not Access(dataset, extras_field.reserved[p]).can()
+    }
+    if denied:
+        reserved = [key for key, pattern in patterns.items() if pattern in denied]
         apiv2.abort(400, f"Extras keys reserved to platform services: {', '.join(reserved)}")
 
 
@@ -401,7 +406,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(404)
         return dataset.extras
 
-    @apiv2.require("dataset", Action.UPDATE, Action.DATASET_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE, *DATASET_EXTRAS.values())
     @apiv2.doc("update_dataset_extras")
     def put(self, dataset):
         """Update a given dataset extras"""
@@ -410,7 +415,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(400, "Wrong payload format, dict expected")
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
-        check_extras_are_writable(dataset, Dataset.extras, data)
+        check_extra_permissions(dataset, Dataset.extras, data)
         # first remove extras key associated to a None value in payload
         for key in [k for k in data if data[k] is None]:
             dataset.extras.pop(key, None)
@@ -427,7 +432,7 @@ class DatasetExtrasAPI(API):
         dataset.save(signal_kwargs={"ignores": ["post_save"]})
         return dataset.extras
 
-    @apiv2.require("dataset", Action.UPDATE, Action.DATASET_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE, *DATASET_EXTRAS.values())
     @apiv2.doc("delete_dataset_extras")
     def delete(self, dataset):
         """Delete a given dataset extras key on a given dataset"""
@@ -438,7 +443,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(400, "Wrong payload format, extras keys must be strings")
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
-        check_extras_are_writable(dataset, Dataset.extras, data)
+        check_extra_permissions(dataset, Dataset.extras, data)
         for key in data:
             try:
                 del dataset.extras[key]
@@ -593,7 +598,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         return resource.extras
 
-    @apiv2.require("dataset", Action.UPDATE_RESOURCE, Action.RESOURCE_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE_RESOURCE, *RESOURCE_EXTRAS.values())
     @apiv2.doc("update_resource_extras")
     def put(self, dataset, rid):
         """Update a given resource extras on a given dataset"""
@@ -603,7 +608,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
         resource = self.get_resource_or_404(dataset, rid)
-        check_extras_are_writable(dataset, Resource.extras, data)
+        check_extra_permissions(dataset, Resource.extras, data)
         # first remove extras key associated to a None value in payload
         for key in [k for k in data if data[k] is None]:
             resource.extras.pop(key, None)
@@ -613,7 +618,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         dataset.update_resource_extras(resource)
         return resource.extras
 
-    @apiv2.require("dataset", Action.UPDATE_RESOURCE, Action.RESOURCE_EXTRAS)
+    @apiv2.require("dataset", Action.UPDATE_RESOURCE, *RESOURCE_EXTRAS.values())
     @apiv2.doc("delete_resource_extras")
     def delete(self, dataset, rid):
         """Delete a given resource extras key on a given dataset"""
@@ -625,7 +630,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
         resource = self.get_resource_or_404(dataset, rid)
-        check_extras_are_writable(dataset, Resource.extras, data)
+        check_extra_permissions(dataset, Resource.extras, data)
         try:
             for key in data:
                 del resource.extras[key]
