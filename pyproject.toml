@@ -94,6 +94,7 @@ dependencies = [
     "markdown>=3.10,<4",
     "pyproj>=3.7.2",
     "pydantic-ai-slim[openai,ui]>=2.71,<3",
+    "langfuse>=5.2,<6",
 ]
 
 [project.urls]
