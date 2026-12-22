@@ -6,7 +6,6 @@ from flask import g
 from flask_principal import Permission, RoleNeed
 from mongoengine import Q
 
-from udata.auth import current_user_or_none
 from udata.auth.grants import CREATE, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
 
@@ -116,18 +115,6 @@ def content_permissions(obj):
     }
 
 
-def can_attach_dataset(dataset, organization):
-    user = current_user_or_none()
-    return bool(
-        user
-        and dataset.owner == user
-        and not dataset.organization
-        and organization
-        and (member := organization.member(user))
-        and member.role in {"admin", "editor"}
-    )
-
-
 def same_timestamp(before, after):
     if not before or not after:
         return before == after
@@ -148,14 +135,9 @@ def check_content_changes(obj, changes):
     """Authorize each operation in a mixed update, ignoring unchanged fields."""
     target = obj
     if changes & {"owner", "organization"}:
+        reassign_permission.test()
         # A new owner must not supply the rights used to authorize the same request.
         target = type(obj).objects.only("owner", "organization").get(pk=obj.pk)
-        if (
-            Scope.of(obj) != Scope.DATASET
-            or obj.owner
-            or not can_attach_dataset(target, obj.organization)
-        ):
-            reassign_permission.test()
     scope = Scope.of(obj)
     verbs = set()
     for name in changes:

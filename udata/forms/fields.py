@@ -684,7 +684,6 @@ class PublishAsField(ModelFieldMixin, Field):
         if (
             isinstance(form, ModelForm)
             and form.instance
-            and self.name in form.instance
             and getattr(form.instance, self.name) != self.data
             and not reassigning
         ):

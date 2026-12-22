@@ -2,7 +2,7 @@ from functools import cached_property
 
 from flask import abort, g
 
-from udata.auth.access import Access, authorizes, can_attach_dataset
+from udata.auth.access import Access, authorizes
 from udata.auth.grants import Action, Scope
 from udata.core.access_type.constants import (
     AccessAudienceCondition,
@@ -183,9 +183,6 @@ class DatasetOwnerField(fields.CurrentUserField):
 class DatasetOrganizationField(fields.PublishAsField):
     def pre_validate(self, form):
         if form.instance and self.data == form.instance.organization:
-            return
-        if form.instance and can_attach_dataset(form.instance, self.data):
-            form.owner.data = None
             return
         if not form.instance:
             key = getattr(g, "scoped_key", None)

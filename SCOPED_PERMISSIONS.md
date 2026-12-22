@@ -83,7 +83,9 @@ The following privileges are opt-in. The moderator role includes none of them.
   allows editing someone else's words.
 - `legal:send_notice` allows a formal notice on an authorized deletion. It
   replaces the standard notification when deleting a user account.
-- `ownership:reassign` allows changing the producer outside the transfer workflow.
+- Assigning an existing personal dataset to an organization requires a transfer,
+  even for organization admins and editors. Only `ownership:reassign` allows
+  changing the producer outside the transfer workflow.
   The caller must also be able to edit the original object.
 
 The v1 full-object routes require the usual editing rights. They preserve reserved

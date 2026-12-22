@@ -33,14 +33,15 @@ class DatasetPutTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory(deleted=datetime.now(UTC))
         self.assertStatus(self.delete(url_for("api.dataset", dataset=dataset)), 410)
 
-    def test_owner_attaches_personal_dataset(self):
+    @pytest.mark.parametrize("role", ["admins", "editors", "partial_editors"])
+    def test_owner_must_transfer_personal_dataset(self, role):
         user = self.login()
-        org = OrganizationFactory(editors=[user])
+        org = OrganizationFactory(**{role: [user]})
         dataset = DatasetFactory(owner=user)
-        self.assert200(
-            self.put(url_for("api.dataset", dataset=dataset), {"organization": str(org.id)})
-        )
-        assert dataset.reload().organization == org and dataset.owner is None
+        response = self.put(url_for("api.dataset", dataset=dataset), {"organization": str(org.id)})
+        self.assert400(response)
+        assert "transfer" in response.get_data(as_text=True)
+        assert dataset.reload().organization is None and dataset.owner == user
 
     def test_moderator_can_echo_empty_description(self):
         dataset = DatasetFactory(
