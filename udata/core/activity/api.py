@@ -1,10 +1,21 @@
 import logging
 
+from flask import g
+from mongoengine import Q
 from mongoengine.errors import DoesNotExist
 
 from udata.api import API, api
-from udata.core.dataset.permissions import OwnableReadPermission
+from udata.auth import admin_permission
+from udata.auth.access import Access, rights
+from udata.auth.grants import Action
 from udata.core.owned import Owned
+from udata.core.user.activities import (
+    MemberAssignmentsChanged,
+    MemberPermissionsChanged,
+    ServiceKeyCreated,
+    ServiceKeyRevoked,
+    UserPermissionsChanged,
+)
 from udata.models import Activity
 
 log = logging.getLogger(__name__)
@@ -17,7 +28,24 @@ class SiteActivityAPI(API):
     @api.marshal_with(Activity.__page_fields__)
     def get(self):
         """Fetch site activity, optionally filtered by user or org."""
-        qs = Activity.apply_sort_filters(Activity.objects)
+        activities = Activity.objects
+        if not admin_permission.can():
+            member_events = [
+                MemberPermissionsChanged._class_name,
+                MemberAssignmentsChanged._class_name,
+                ServiceKeyCreated._class_name,
+                ServiceKeyRevoked._class_name,
+            ]
+            visible = Q(_cls__nin=[UserPermissionsChanged._class_name, *member_events])
+            admin_orgs = [
+                right.organization
+                for right in rights(g.identity)
+                if right.producer and right.organization and Action.ROLES in right.actions
+            ]
+            if admin_orgs:
+                visible |= Q(_cls__in=member_events, organization__in=admin_orgs)
+            activities = activities.filter(visible)
+        qs = Activity.apply_sort_filters(activities)
         qs = Activity.apply_pagination(qs)
 
         # - Filter out DBRefs
@@ -38,10 +66,7 @@ class SiteActivityAPI(API):
                 log.exception(e)
                 continue
 
-            if (
-                isinstance(item.related_to, Owned)
-                and not OwnableReadPermission(item.related_to).can()
-            ):
+            if isinstance(item.related_to, Owned) and not Access(item.related_to).can():
                 continue
             safe_items.append(item)
         qs.queryset.items = safe_items

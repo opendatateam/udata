@@ -21,7 +21,9 @@ from mongoengine.signals import post_save
 from udata import uris
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth import Permission, current_user_or_none
+from udata.auth import current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core.checks import only_creation
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
@@ -92,11 +94,15 @@ class Message(SpamMixin, EmbeddedDocument):
     @property
     @field(nested_fields=message_permissions_fields)
     def permissions(self):
-        from .permissions import DiscussionMessagePermission
-
+        subject = getattr(self._instance, "subject", None)
+        author = (
+            Access(subject, Action.SPEAK, organization=self.posted_by_organization)
+            if self.posted_by_organization
+            else Access(self.posted_by)
+        )
         return {
-            "delete": DiscussionMessagePermission(self),
-            "edit": DiscussionMessagePermission(self),
+            "delete": Access(subject, Action.DELETE_MESSAGE, alternative=author),
+            "edit": author,
         }
 
     @property
@@ -229,10 +235,8 @@ def check_organization_voice(organization, obj, **_kwargs):
 
     Also run on replies, whose organization is not a `Discussion` field.
     """
-    from .permissions import organization_voice_needs
-
     check_organization_is_valid_for_current_user(organization)
-    if organization and not Permission(*organization_voice_needs(organization, obj.subject)).can():
+    if organization and not Access(obj.subject, Action.SPEAK, organization=organization).can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )
@@ -346,13 +350,15 @@ class Discussion(SpamMixin, Linkable, Document):
     @property
     @field(nested_fields=discussion_permissions_fields)
     def permissions(self):
-        from udata.core.discussions.permissions import DiscussionAuthorPermission
-
-        author = DiscussionAuthorPermission(self)
+        author = (
+            Access(self.subject, Action.SPEAK, organization=self.organization)
+            if self.organization
+            else Access(self.user)
+        )
         return {
-            "delete": author,
+            "delete": Access(self.subject, Action.DELETE_DISCUSSION, alternative=author),
             "edit": author,
-            "close": self.subject.permissions["edit"].union(author),
+            "close": Access(self.subject, Action.CLOSE, alternative=author),
         }
 
     @property

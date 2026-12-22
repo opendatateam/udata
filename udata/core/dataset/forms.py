@@ -1,3 +1,10 @@
+from functools import cached_property
+
+from flask import g
+
+from udata.api import api
+from udata.auth.access import Access, authorizes
+from udata.auth.grants import Action, Scope
 from udata.core.access_type.constants import (
     AccessAudienceCondition,
     AccessAudienceType,
@@ -59,6 +66,26 @@ class SchemaForm(ModelForm):
         return validation
 
 
+class DatasetExtrasField(fields.ExtrasField):
+    @cached_property
+    def reserved_access(self):
+        # Both parsing and saving must use the producer from before the update.
+        form = self._form
+        if form.model_class is Resource:
+            # A nested resource inherits the scope of the dataset being edited.
+            form = form._parent_form
+        if form and form.instance is not None:
+            obj = form.instance
+        else:
+            obj = (form.organization.data if form else None) or Scope.PLATFORM
+        return {
+            pattern for pattern, action in self.extras.reserved.items() if Access(obj, action).can()
+        }
+
+    def can_write_reserved(self, pattern):
+        return pattern in self.reserved_access
+
+
 class BaseResourceForm(ModelForm):
     title = fields.StringField(
         _("Title"), [validators.DataRequired(), validators.Length(max=TITLE_SIZE_LIMIT)]
@@ -92,7 +119,7 @@ class BaseResourceForm(ModelForm):
     filesize = fields.IntegerField(
         _("Size"), [validators.optional()], description=_("The file size in bytes")
     )
-    extras = fields.ExtrasField()
+    extras = DatasetExtrasField()
     schema = fields.FormField(SchemaForm)
 
     def validate_filetype(self, field):
@@ -141,6 +168,36 @@ class AccessAudienceForm(ModelForm):
 
     role = fields.SelectField(choices=[e.value for e in AccessAudienceType])
     condition = fields.SelectField(choices=[e.value for e in AccessAudienceCondition])
+
+
+class DatasetOwnerField(fields.CurrentUserField):
+    def pre_validate(self, form):
+        if form.instance and self.data == form.instance.owner:
+            return
+        if not form.instance and (key := getattr(g, "scoped_key", None)):
+            if self.data and self.data != key.user:
+                raise validators.ValidationError(_("You can only set yourself as owner"))
+            self.data = key.user
+            return
+        super().pre_validate(form)
+
+
+class DatasetOrganizationField(fields.PublishAsField):
+    def pre_validate(self, form):
+        if form.instance and self.data == form.instance.organization:
+            return
+        if not form.instance:
+            key = getattr(g, "scoped_key", None)
+            if key and key.organization and not self.data:
+                self.data = key.organization
+            if self.data and authorizes(g.identity, Action.CREATE_DATASET, self.data.id):
+                form.owner.data = None
+                return
+            if key and self.data:
+                api.abort(
+                    403, f"API key requires {Action.CREATE_DATASET} on organization:{self.data.id}"
+                )
+        super().pre_validate(form)
 
 
 class DatasetForm(ModelForm):
@@ -202,8 +259,8 @@ class DatasetForm(ModelForm):
         description=_("Restrict the dataset visibility to you or your organization only."),
     )
 
-    owner = fields.CurrentUserField()
-    organization = fields.PublishAsField(_("Publish as"))
-    extras = fields.ExtrasField()
+    owner = DatasetOwnerField()
+    organization = DatasetOrganizationField(_("Publish as"))
+    extras = DatasetExtrasField()
     resources = fields.NestedModelList(ResourceForm)
     contact_points = fields.ContactPointListField()

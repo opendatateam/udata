@@ -1902,13 +1902,18 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert organization.is_member(updated_user)
         assert not organization.is_admin(updated_user)
 
-    def test_delete_member(self):
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_delete_member(self, legacy):
         user = self.login()
         deleted_user = UserFactory()
         organization = OrganizationFactory(
             members=[Member(user=user, role="admin"), Member(user=deleted_user, role="editor")]
         )
 
+        if legacy:
+            Organization.objects(id=organization.id).update_one(
+                __raw__={"$unset": {"members.$[].grants": ""}}
+            )
         api_url = url_for("api.member", org=organization, user=deleted_user)
         response = self.delete(api_url)
         assert204(response)
@@ -2447,6 +2452,8 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert permissions["edit"] is False
         assert permissions["delete"] is False
         assert permissions["members"] is False
+        assert permissions["roles"] is False
+        assert permissions["manage_tokens"] is False
         assert permissions["harvest"] is False
         assert permissions["private"] is False
 
@@ -2464,6 +2471,8 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert permissions["edit"] is True
         assert permissions["delete"] is True
         assert permissions["members"] is True
+        assert permissions["roles"] is True
+        assert permissions["manage_tokens"] is True
         assert permissions["harvest"] is True
         assert permissions["private"] is True
 

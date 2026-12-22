@@ -88,15 +88,45 @@ class UDataApi(Api):
 
         return wrapper
 
-    def _apply_secure(self, func, permission=None):
+    def authenticated_or_scoped(self, func):
+        """The endpoint checks actions itself after parsing the request."""
+        return self._apply_secure(func, scoped=True)
+
+    def require(self, target, action, *alternatives):
+        """Require any listed action on a route parameter or on the platform (None)."""
+        from udata.auth.grants import Scope
+
+        actions = (action, *alternatives)
+
+        def decorate(func):
+            @wraps(func)
+            def check(*args, **kwargs):
+                from udata.auth.access import Access
+
+                obj = kwargs[target] if target else Scope.PLATFORM
+                checks = [Access(obj, candidate) for candidate in actions]
+                if not any(check.can() for check in checks):
+                    missing = ", ".join(check.action for check in checks)
+                    self.abort(
+                        403,
+                        f"Requires {missing}" if len(checks) == 1 else f"Requires one of {missing}",
+                    )
+                return func(*args, **kwargs)
+
+            return self.authenticated_or_scoped(check)
+
+        return decorate
+
+    def _apply_secure(self, func, permission=None, *, scoped=False):
         """Enforce authentication on a given method/verb"""
         self._build_doc(func, {"security": "apikey"})
 
         @wraps(func)
         def wrapper(*args, **kwargs):
             user = current_user_or_none()
+            key = getattr(g, "scoped_key", None)
             if (
-                user is not None
+                (user is not None or key is not None)
                 and not admin_permission.can()
                 and current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
@@ -106,7 +136,9 @@ class UDataApi(Api):
                     "Due to security reasons, the creation of new content is currently disabled.",
                 )
 
-            if user is None or user.deleted:
+            if key is not None and not scoped:
+                self.abort(403, "This operation does not accept scoped API keys")
+            if key is None and (user is None or user.deleted):
                 self.abort(401)
 
             if permission is not None:
@@ -124,7 +156,9 @@ class UDataApi(Api):
         def wrapper(*args, **kwargs):
             from udata.api.oauth2 import check_credentials
 
-            if current_user_or_none() is not None:
+            g.pop("scoped_key", None)
+            g.pop("external_credential", None)
+            if current_user_or_none() is not None and not request.headers.get(HEADER_API_KEY):
                 return func(*args, **kwargs)
 
             apikey = request.headers.get(HEADER_API_KEY)
@@ -139,13 +173,25 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                drop_sysadmin_permission = "sysadmin" not in api_token.scopes
-                if not authenticate_request(
-                    api_token.user, drop_sysadmin_permission=drop_sysadmin_permission
-                ):
-                    self.abort(401, "Inactive user")
-                # Authenticating the owner is what grants the token their rights; the
-                # token itself is kept so that what it does is attributed to it.
+                if current_user_or_none() is not None:
+                    if api_token.restricted:
+                        self.abort(400, "Use a scoped key without a login session")
+                    return func(*args, **kwargs)
+                if api_token.restricted:
+                    if api_token.user and (not api_token.user.active or api_token.user.deleted):
+                        self.abort(401, "Inactive API key holder")
+                    if api_token.organization and api_token.organization.deleted:
+                        self.abort(401, "Inactive API key organization")
+                    try:
+                        g.identity.provides = api_token.effective_rights()
+                    except mongoengine.ValidationError:
+                        self.abort(401, "Invalid API key permissions")
+                    g.scoped_key = api_token
+                else:
+                    if not authenticate_request(
+                        api_token.user, drop_sysadmin_permission="sysadmin" not in api_token.scopes
+                    ):
+                        self.abort(401, "Inactive user")
                 g.api_credential = api_token
                 api_token.update_usage(request.headers.get("User-Agent"))
             else:
@@ -418,6 +464,7 @@ def init_app(app):
     import udata.core.spatial.api  # noqa
     import udata.core.user.api  # noqa
     import udata.core.user.apiv2  # noqa
+    import udata.auth.permissions_api  # noqa
     import udata.core.dataset.api  # noqa
     import udata.core.dataset.apiv2  # noqa
     import udata.core.dataservices.api  # noqa

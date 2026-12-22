@@ -1,25 +1,25 @@
 import logging
 from datetime import UTC, datetime
 
-from udata.auth import current_user, login_required
+from udata.auth import acting_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.models import Organization, User
 
 from .models import Transfer
-from .permissions import TransferPermission, TransferResponsePermission
 
 log = logging.getLogger(__name__)
 
 
-@login_required
 def request_transfer(subject, recipient, comment):
     """Initiate a transfer request"""
-    TransferPermission(subject).test()
+    Access(subject, Action.TRANSFER).test()
     if recipient == (subject.organization or subject.owner):
         raise ValueError("Recipient should be different than the current owner")
     if Transfer.objects(subject=subject, status="pending").count():
         raise ValueError("A transfer of this object is already pending")
     transfer = Transfer.objects.create(
-        user=current_user(),
+        user=acting_user(),
         owner=subject.organization or subject.owner,
         recipient=recipient,
         subject=subject,
@@ -28,10 +28,9 @@ def request_transfer(subject, recipient, comment):
     return transfer
 
 
-@login_required
 def accept_transfer(transfer, comment=None):
     """Accept an incoming a transfer request"""
-    TransferResponsePermission(transfer).test()
+    Access(transfer.recipient, Action.RESPOND).test()
 
     subject = transfer.subject
     recipient = transfer.recipient
@@ -47,7 +46,7 @@ def accept_transfer(transfer, comment=None):
     ]
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = current_user()
+    transfer.responder = acting_user()
     transfer.status = "accepted"
     transfer.response_comment = comment
     transfer.save()
@@ -65,13 +64,12 @@ def accept_transfer(transfer, comment=None):
     return transfer
 
 
-@login_required
 def refuse_transfer(transfer, comment=None):
     """Refuse an incoming a transfer request"""
-    TransferResponsePermission(transfer).test()
+    Access(transfer.recipient, Action.RESPOND).test()
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = current_user()
+    transfer.responder = acting_user()
     transfer.status = "refused"
     transfer.response_comment = comment
     transfer.save()

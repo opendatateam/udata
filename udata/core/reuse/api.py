@@ -6,8 +6,7 @@ from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
 
 from udata.api import API, api, errors
-from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.auth.grants import Action
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
@@ -15,6 +14,7 @@ from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
+from udata.core.owned import new_content, patch_content
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
 from udata.core.storages.api import (
     image_parser,
@@ -89,20 +89,13 @@ class ReuseListAPI(API):
         query = Reuse.objects.visible_by_current_user(mongoengine.Q(private__ne=True, deleted=None))
         return Reuse.apply_pagination(Reuse.apply_sort_filters(query))
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("create_reuse")
     @api.expect(Reuse.__write_fields__)
     @api.response(400, "Validation error")
     @api.marshal_with(Reuse.__read_fields__, code=201)
     def post(self):
-        reuse = patch(Reuse(), request)
-
-        if not reuse.owner and not reuse.organization:
-            reuse.owner = current_user()
-
-        reuse.save()
-
-        return patch_and_save(reuse, request), 201
+        return new_content(Reuse(), request).save(), 201
 
 
 @ns.route("/recent.atom", endpoint="recent_reuses_atom_feed")
@@ -159,7 +152,7 @@ class ReuseAPI(API):
             api.abort(404)
         return reuse
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("update_reuse")
     @api.expect(Reuse.__write_fields__)
     @api.marshal_with(Reuse.__read_fields__)
@@ -169,12 +162,10 @@ class ReuseAPI(API):
         request_deleted = api.json_payload().get("deleted", True)
         if reuse.deleted and request_deleted is not None:
             api.abort(410, "This reuse has been deleted")
-        reuse.permissions["edit"].test()
+        patch_content(reuse, request)
+        return reuse.save()
 
-        # This is a patch but old API acted like PATCH on PUT requests.
-        return patch_and_save(reuse, request)
-
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("delete_reuse")
     @api.expect(reuse_delete_parser)
     @api.response(204, "Reuse deleted")
@@ -193,7 +184,7 @@ class ReuseAPI(API):
 
 @ns.route("/<reuse:reuse>/datasets/", endpoint="reuse_add_dataset")
 class ReuseDatasetsAPI(API):
-    @api.secure
+    @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_add_dataset", **common_doc)
     @api.expect(dataset_ref_fields)
     @api.response(200, "The dataset is already present", Reuse.__read_fields__)
@@ -201,7 +192,6 @@ class ReuseDatasetsAPI(API):
     @api.marshal_with(Reuse.__read_fields__, code=201)
     def post(self, reuse):
         """Add a dataset to a given reuse"""
-        reuse.permissions["edit"].test()
         payload = api.json_payload()
         if "id" not in payload:
             api.abort(400, "Expect a dataset identifier")
@@ -220,7 +210,7 @@ class ReuseDatasetsAPI(API):
 
 @ns.route("/<reuse:reuse>/dataservices/", endpoint="reuse_add_dataservice")
 class ReuseDataservicesAPI(API):
-    @api.secure
+    @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_add_dataservice", **common_doc)
     @api.expect(Dataservice.__ref_fields__)
     @api.response(200, "The dataservice is already present", Reuse.__read_fields__)
@@ -228,7 +218,6 @@ class ReuseDataservicesAPI(API):
     @api.marshal_with(Reuse.__read_fields__, code=201)
     def post(self, reuse):
         """Add a dataservice to a given reuse"""
-        reuse.permissions["edit"].test()
         payload = api.json_payload()
         if "id" not in payload:
             api.abort(400, "Expect a dataservice identifier")
@@ -258,7 +247,7 @@ class ReuseBadgesAPI(API):
     @api.doc("add_reuse_badge", **common_doc)
     @api.expect(Badge.__write_fields__)
     @api.marshal_with(Badge.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.REUSE_BADGES)
     def post(self, reuse):
         """Create a new badge for a given reuse"""
         return badges_api.add(reuse)
@@ -267,7 +256,7 @@ class ReuseBadgesAPI(API):
 @ns.route("/<reuse:reuse>/badges/<badge_kind>/", endpoint="reuse_badge")
 class ReuseBadgeAPI(API):
     @api.doc("delete_reuse_badge", **common_doc)
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.REUSE_BADGES)
     def delete(self, reuse, badge_kind):
         """Delete a badge for a given reuse"""
         return badges_api.remove(reuse, badge_kind)
@@ -277,7 +266,7 @@ class ReuseBadgeAPI(API):
 @api.doc(**common_doc)
 class ReuseFeaturedAPI(API):
     @api.doc("feature_reuse")
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.FEATURE_REUSE)
     @api.marshal_with(Reuse.__read_fields__)
     def post(self, reuse):
         """Mark a reuse as featured"""
@@ -286,7 +275,7 @@ class ReuseFeaturedAPI(API):
         return reuse
 
     @api.doc("unfeature_reuse")
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.FEATURE_REUSE)
     @api.marshal_with(Reuse.__read_fields__)
     def delete(self, reuse):
         """Unmark a reuse as featured"""
@@ -338,13 +327,12 @@ class ReusesSuggestAPI(API):
 @ns.route("/<reuse:reuse>/image/", endpoint="reuse_image")
 @api.doc(**common_doc)
 class ReuseImageAPI(API):
-    @api.secure
+    @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_image")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def post(self, reuse):
         """Upload a new reuse image"""
-        reuse.permissions["edit"].test()
         parse_uploaded_image(reuse.image)
         reuse.save()
 

@@ -1,9 +1,12 @@
 import logging
 
-from mongoengine import EmbeddedDocument
+from mongoengine import EmbeddedDocument, Q
 from mongoengine.fields import ReferenceField, StringField
 
 from udata.api_fields import field, generate_fields
+from udata.auth.grants import Action
+from udata.auth.grants import Role as GrantRole
+from udata.core.organization.permissions import user_identity
 from udata.core.user.models import Role, User
 from udata.features.notifications.constants import NotificationReason, NotificationType
 from udata.features.notifications.events import NotificationEvent, Recipient
@@ -54,15 +57,21 @@ class HarvestSourceEvent(NotificationEvent):
 
 
 class HarvestSourcePending(HarvestSourceEvent):
-    """Only sysadmins can validate a source, so only they are asked to."""
+    """Notify reviewers who can validate this particular source."""
 
     type = NotificationType.HARVEST_SOURCE_PENDING
 
     def recipients(self):
         admin_role = Role.objects(name="admin").first()
-        if admin_role is None:
-            return []
-        return [Recipient(user) for user in User.objects(roles=admin_role, active=True)]
+        candidates = Q(grants__role=GrantRole.MODERATOR) | Q(grants__permission=Action.VALIDATE)
+        if admin_role:
+            candidates |= Q(roles=admin_role)
+        validate = self.source.permissions["validate"]
+        return [
+            Recipient(user)
+            for user in User.objects(candidates, active=True)
+            if validate.allows(user_identity(user))
+        ]
 
 
 class HarvestSourceReviewed(HarvestSourceEvent):

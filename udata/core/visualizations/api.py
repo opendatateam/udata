@@ -5,8 +5,8 @@ from flask import request
 from flask_restx.inputs import int_range
 
 from udata.api import API, api
-from udata.api_fields import patch
-from udata.auth import current_user
+from udata.auth.grants import Action
+from udata.core.owned import new_content, patch_content
 from udata.core.storages import delete_image_files, stored_image_files
 from udata.core.storages.api import (
     image_parser,
@@ -46,15 +46,13 @@ class VisualizationsAPI(API):
 
         return Visualization.apply_pagination(Visualization.apply_sort_filters(query))
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("create_visualization", responses={400: "Validation error"})
     @api.expect(*expected_models, validate=False)
     @api.marshal_with(Visualization.__read_fields__, code=201)
     def post(self):
         """Create a new visualization, of the type named by `content.class`"""
-        visualization = patch(Visualization(), request)
-        if not visualization.owner and not visualization.organization:
-            visualization.owner = current_user()
+        visualization = new_content(Visualization(), request)
         visualization.save()
         return visualization, 201
 
@@ -109,7 +107,7 @@ class VisualizationAPI(API):
             api.abort(404)
         return visualization
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("update_visualization", responses={400: "Validation error"})
     @api.expect(*expected_models, validate=False)
     @api.marshal_with(Visualization.__read_fields__)
@@ -118,10 +116,8 @@ class VisualizationAPI(API):
         if visualization.deleted_at:
             api.abort(410, "Visualization has been deleted")
 
-        visualization.permissions["edit"].test()
-
         previous_type = type(visualization.content)
-        patch(visualization, request)
+        patch_content(visualization, request)
         dropped = set()
         if visualization.image and type(visualization.content) is not previous_type:
             # The image is a picture of the previous type
@@ -131,7 +127,7 @@ class VisualizationAPI(API):
         delete_image_files(dropped)
         return visualization
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("delete_visualization")
     @api.response(204, "Visualization deleted")
     def delete(self, visualization):
@@ -140,7 +136,6 @@ class VisualizationAPI(API):
             api.abort(410, "Visualization has been deleted")
 
         visualization.permissions["delete"].test()
-
         visualization.deleted_at = datetime.now(UTC)
         visualization.save()
         return "", 204
@@ -149,7 +144,7 @@ class VisualizationAPI(API):
 @ns.route("/<visualization:visualization>/image/", endpoint="visualization_image")
 @api.doc(**common_doc)
 class VisualizationImageAPI(API):
-    @api.secure
+    @api.require("visualization", Action.UPDATE_VISUALIZATION)
     @api.doc("visualization_image")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
@@ -158,7 +153,6 @@ class VisualizationImageAPI(API):
         if visualization.deleted_at:
             api.abort(410, "Visualization has been deleted")
 
-        visualization.permissions["edit"].test()
         replace_uploaded_image(visualization)
 
         return visualization

@@ -5,14 +5,24 @@ from flask import request
 from kombu.utils.encoding import safe_repr
 
 from udata.api import API, api, fields
-from udata.api_fields import patch_and_save
-from udata.auth import admin_permission
+from udata.api_fields import patch
+from udata.auth.grants import Action
 from udata.tasks import celery, schedulables
 from udata.utils import id_or_404
 
 from .models import PeriodicTask
 
 ns = api.namespace("workers", "Asynchronous workers related operations", path="")
+
+
+def save_job(task, data):
+    patch(task, data)
+    if task.task not in {job.name for job in schedulables()} and (
+        not task.id or task.enabled or "task" in task._get_changed_fields()
+    ):
+        api.abort(400, f"Task {str(task.task)[:100]} is not schedulable")
+    return task.save()
+
 
 task_fields = api.model(
     "Task",
@@ -30,19 +40,19 @@ task_fields = api.model(
 
 @ns.route("/jobs/", endpoint="jobs")
 class JobsAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.READ_JOBS)
     @api.doc(id="list_jobs")
     @api.marshal_list_with(PeriodicTask.__read_fields__)
     def get(self):
         """List all scheduled jobs"""
         return list(PeriodicTask.objects)
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.MANAGE_JOBS)
     @api.expect(PeriodicTask.__write_fields__)
     @api.marshal_with(PeriodicTask.__read_fields__)
     def post(self):
         """Create a new scheduled job"""
-        return patch_and_save(PeriodicTask(), request), 201
+        return save_job(PeriodicTask(), request), 201
 
 
 @ns.route("/jobs/<string:id>/", endpoint="job")
@@ -54,13 +64,13 @@ class JobAPI(API):
             api.abort(404)
         return task
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.READ_JOBS)
     @api.marshal_with(PeriodicTask.__read_fields__)
     def get(self, id):
         """Fetch a single scheduled job"""
         return self.get_or_404(id_or_404(id))
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.MANAGE_JOBS)
     @api.expect(PeriodicTask.__write_fields__)
     @api.marshal_with(PeriodicTask.__read_fields__)
     def put(self, id):
@@ -72,9 +82,9 @@ class JobAPI(API):
             task.interval = None
         if "interval" in data:
             task.crontab = None
-        return patch_and_save(task, data)
+        return save_job(task, data)
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.MANAGE_JOBS)
     @api.response(204, "Successfuly deleted")
     def delete(self, id):
         """Delete a single scheduled job"""
@@ -85,7 +95,7 @@ class JobAPI(API):
 
 @ns.route("/tasks/<string:id>/", endpoint="task")
 class TaskAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.READ_JOBS)
     @api.marshal_with(task_fields)
     def get(self, id):
         """Get a tasks status given its ID"""
@@ -106,7 +116,7 @@ class TaskAPI(API):
 
 @ns.route("/jobs/schedulables/", endpoint="schedulable_jobs")
 class JobsReferenceAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.READ_JOBS)
     @api.doc(model=[str])
     def get(self):
         """List all schedulable jobs"""

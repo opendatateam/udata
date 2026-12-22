@@ -12,13 +12,14 @@ import udata
 import udata.features.notifications.follow
 import udata.models  # noqa: F401 -- registers every document before the imports below
 from udata.api.factories import OAuth2TokenFactory
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataservices.activities import UserUpdatedDataservice
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.activities import UserUpdatedDataset
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.discussions.models import Discussion
-from udata.core.organization.assignment import Assignment
+from udata.core.organization.assignment import assign
 from udata.core.organization.constants import CERTIFIED, ORG_ROLES
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import MembershipRequest
@@ -188,7 +189,8 @@ class PersonaTest(APITestCase):
         organization = OrganizationFactory(partial_editors=[lea])
         assigned = DatasetFactory(organization=organization)
         not_assigned = DatasetFactory(organization=organization)
-        Assignment.objects.create(user=lea, organization=organization, subject=assigned)
+        assign(lea, organization, assigned)
+        assigned.reload()
 
         open_discussion(assigned)
         open_discussion(not_assigned)
@@ -198,6 +200,20 @@ class PersonaTest(APITestCase):
         assert notifications.count() == 1
         assert notifications.first().details.discussion.subject == assigned
 
+    def test_only_the_targeted_editor_role_subscribes_a_member_by_default(self):
+        lea = UserFactory()
+        organization = OrganizationFactory(partial_editors=[lea])
+        assigned = DatasetFactory(organization=organization)
+        editable = DatasetFactory(organization=organization)
+        organization.member(lea).grants = [
+            Grant(scope=Scope.DATASET, target=assigned.id, role=Role.EDITOR),
+            Grant(scope=Scope.DATASET, target=editable.id, permission=Action.UPDATE_DATASET),
+        ]
+        organization.save()
+        open_discussion(assigned.reload())
+        open_discussion(editable.reload())
+        assert Notification.objects.get(user=lea).details.discussion.subject == assigned
+
     def test_a_partial_editor_hears_who_reuses_their_datasets_and_an_editor_does_not(self):
         """A reuse or an API built on an assigned dataset is part of looking after it. An
         editor, who never touched the dataset, keeps out of it."""
@@ -205,7 +221,8 @@ class PersonaTest(APITestCase):
         editor = UserFactory()
         organization = OrganizationFactory(partial_editors=[lea], editors=[editor])
         assigned = DatasetFactory(organization=organization)
-        Assignment.objects.create(user=lea, organization=organization, subject=assigned)
+        assign(lea, organization, assigned)
+        assigned.reload()
 
         ReuseFactory(datasets=[assigned])
         DataserviceFactory(datasets=[assigned])

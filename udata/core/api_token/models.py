@@ -2,11 +2,15 @@ import secrets
 from datetime import UTC, datetime
 
 from flask import current_app
+from mongoengine import ValidationError
+from mongoengine.fields import EmbeddedDocumentListField
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
+from udata.auth import admin_permission
+from udata.auth.access import Access
+from udata.auth.grants import Action, Grant, intersect, resolve, warn_retired_grant
 from udata.core.api_token.hashing import hash_token
-from udata.core.user.permissions import UserEditPermission
 from udata.models import db
 
 TOKEN_BYTE_LENGTH = 48
@@ -39,19 +43,24 @@ class ApiToken(db.Document):
     # Exposed as `owner` rather than `user`: the API does not promise that a token
     # always belongs to a person.
     user = field(
-        db.ReferenceField("User", required=True, reverse_delete_rule=db.CASCADE),
+        db.ReferenceField("User", reverse_delete_rule=db.CASCADE),
         readonly=True,
         show_as_ref=True,
         rename="owner",
+        allow_null=True,
         description="On whose behalf the token acts",
     )
     name = field(
         db.StringField(max_length=255),
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
-        visible_if=lambda token: UserEditPermission(token.user).can(),
+        visible_if=lambda token: (
+            admin_permission.can()
+            or bool(token.user and Access(token.user).can())
+            or bool(token.organization and Access(token.organization, Action.MANAGE_KEYS).can())
+        ),
         show_as_ref=True,
-        description="User-given label for this token, only visible to its owner and sysadmins",
+        description="Label visible to the owner, organization key managers and sysadmins",
     )
     scopes = field(
         db.ListField(db.StringField(choices=["sysadmin"])),
@@ -93,12 +102,67 @@ class ApiToken(db.Document):
             "token_hash",
             "user",
             ("user", "-created_at"),
+            {"fields": ["grants.target"], "sparse": True},
         ],
         "ordering": ["-created_at"],
     }
 
+    owner_type = field(
+        db.StringField(choices=("user", "organization", "platform"), default="user", required=True),
+        readonly=True,
+        show_as_ref=True,
+    )
+    organization = field(
+        db.ReferenceField("Organization", reverse_delete_rule=db.CASCADE),
+        readonly=True,
+        show_as_ref=True,
+        allow_null=True,
+    )
+    created_by = db.ReferenceField("User", reverse_delete_rule=db.NULLIFY)
+    grants = EmbeddedDocumentListField(Grant)
+    # Purging the last target must never turn a restricted key into an unrestricted key.
+    restricted = db.BooleanField(default=False)
+    issued_as_sysadmin = db.BooleanField(default=False)
+
+    def clean(self):
+        self._validated_rights()
+
+    def _validated_rights(self):
+        if (self.owner_type == "user") != bool(self.user) or (
+            self.owner_type == "organization"
+        ) != bool(self.organization):
+            raise ValidationError("Token owner does not match its type")
+        if self.restricted:
+            for grant in self.grants:
+                if grant.has_retired_values:
+                    warn_retired_grant(
+                        f"API key {self.id}",
+                        grant.id,
+                        grant.scope,
+                        grant.role or grant.permission,
+                        reject_key=True,
+                    )
+                    raise ValidationError("API key contains retired permissions")
+            if self.scopes or any(grant.role for grant in self.grants):
+                raise ValidationError("Restricted tokens accept explicit permissions only")
+            return resolve(self.grants, self.organization.id if self.organization else None)
+        if self.owner_type != "user" or self.grants:
+            raise ValidationError("Unrestricted keys must be personal and have no grants")
+        return set()
+
     @classmethod
-    def generate(cls, user, name=None, expires_at=None, scopes=None):
+    def generate(
+        cls,
+        user=None,
+        name=None,
+        expires_at=None,
+        scopes=None,
+        *,
+        grants=None,
+        organization=None,
+        owner_type="user",
+        created_by=None,
+    ):
         """Create a new token. Returns (ApiToken, plaintext_token)."""
         prefix = current_app.config.get("API_TOKEN_PREFIX", "udata_")
         raw = secrets.token_urlsafe(TOKEN_BYTE_LENGTH)
@@ -109,6 +173,12 @@ class ApiToken(db.Document):
             token_hash=token_hash,
             token_prefix=display_prefix,
             user=user,
+            organization=organization,
+            owner_type=owner_type,
+            created_by=created_by,
+            restricted=grants is not None,
+            issued_as_sysadmin=bool(grants and user and user.sysadmin),
+            grants=grants or [],
             name=name,
             expires_at=expires_at,
             scopes=scopes or [],
@@ -137,9 +207,19 @@ class ApiToken(db.Document):
                 return None, "expired"
         return token, None
 
+    def effective_rights(self):
+        from udata.core.organization.permissions import user_rights
+
+        requested = self._validated_rights()
+        # A later promotion must not elevate an existing personal key.
+        if self.user and not (self.issued_as_sysadmin and self.user.sysadmin):
+            return set(intersect(requested, user_rights(self.user)))
+        return requested
+
     def revoke(self):
         self.revoked_at = datetime.now(UTC)
-        self.save()
+        # Revocation must still work when a stored permission has been retired.
+        self.update(set__revoked_at=self.revoked_at)
 
     def update_usage(self, user_agent=None):
         update_kwargs = {"set__last_used_at": datetime.now(UTC)}

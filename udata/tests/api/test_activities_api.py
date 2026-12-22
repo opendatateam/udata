@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 from bson import ObjectId
 from flask import url_for
@@ -7,6 +8,7 @@ from werkzeug.test import TestResponse
 
 from udata.api.factories import OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.activity.models import Activity
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.activities import UserUpdatedDataset
@@ -45,6 +47,18 @@ class FakeTopicActivity(Activity):
 
 
 class ActivityAPITest(APITestCase):
+    def test_purge_deletes_activities_in_bulk(self):
+        dataset = DatasetFactory()
+        for _index in range(3):
+            FakeDatasetActivity.objects.create(actor=UserFactory(), related_to=dataset)
+        collection = type(Activity._get_collection())
+        with patch.object(
+            collection, "delete_many", autospec=True, side_effect=collection.delete_many
+        ) as delete:
+            Activity.objects(related_to=dataset).delete()
+        assert not Activity.objects(related_to=dataset).count()
+        delete.assert_called_once()
+
     def test_activity_api_list(self) -> None:
         """It should fetch an activity list from the API"""
         activities: list[Activity] = [
@@ -183,6 +197,37 @@ class ActivityAPITest(APITestCase):
             token
         ]
 
+    def test_an_organization_key_is_the_actor_even_without_a_user(self) -> None:
+        manager = UserFactory()
+        org = OrganizationFactory(admins=[manager])
+        dataset = DatasetFactory(organization=org)
+        token, secret = ApiToken.generate(
+            owner_type="organization",
+            organization=org,
+            name="CI prod",
+            grants=[
+                Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.UPDATE_DATASET)
+            ],
+        )
+        assert200(
+            self.put(
+                url_for("api.dataset", dataset=dataset),
+                {"title": "Correction"},
+                headers={"X-API-KEY": secret},
+            )
+        )
+        assert UserUpdatedDataset.objects.get(related_to=dataset).actor == token
+        response = self.get(url_for("api.activity"))
+        assert200(response)
+        actor = response.json["data"][0]["actor"]
+        assert actor["owner_type"] == "organization"
+        assert actor["organization"]["id"] == str(org.id)
+        assert actor["owner"] is None and actor["name"] is None
+        self.login(manager)
+        assert self.get(url_for("api.activity")).json["data"][0]["actor"]["name"] == "CI prod"
+        self.login(AdminFactory())
+        assert self.get(url_for("api.activity")).json["data"][0]["actor"]["name"] == "CI prod"
+
     def test_an_api_token_actor_shows_its_owner_but_hides_its_name_from_the_public(self) -> None:
         owner = UserFactory()
         token, _plaintext = ApiToken.generate(owner, name="CI prod")
@@ -193,6 +238,8 @@ class ActivityAPITest(APITestCase):
         assert response.json["data"][0]["actor"] == {
             "id": str(token.id),
             "class": "ApiToken",
+            "owner_type": "user",
+            "organization": None,
             "name": None,
             "owner": {
                 "id": str(owner.id),

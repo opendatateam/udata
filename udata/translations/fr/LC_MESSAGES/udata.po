@@ -291,6 +291,27 @@ msgstr "L'utilisateur ne peut pas accéder à son compte mail"
 msgid "%(email)s can not access mail account"
 msgstr "%(email)s ne peut pas accéder à son compte mail"
 
+#: udata/auth/mails.py:194
+msgid "A new service API key was created"
+msgstr "Une nouvelle clé d’API de service a été créée"
+
+#: udata/auth/mails.py:197
+#, python-format
+msgid "%(creator)s created the API key %(name)s for %(owner)s."
+msgstr "%(creator)s a créé la clé d’API %(name)s pour %(owner)s."
+
+#: udata/auth/mails.py:198
+msgid "Deleted user"
+msgstr "Utilisateur supprimé"
+
+#: udata/auth/mails.py:202
+msgid "If you don't recognize this key, revoke it and contact us."
+msgstr "Si vous ne reconnaissez pas cette clé, révoquez-la et contactez-nous."
+
+#: udata/auth/mails.py:203
+msgid "Manage API keys"
+msgstr "Gérer les clés d’API"
+
 #: udata/auth/mails.py:191
 msgid "A new API key was created on your account"
 msgstr "Une nouvelle clé d'API a été créée sur votre compte"
@@ -2046,6 +2067,24 @@ msgstr "Un élément de thématique doit avoir un titre ou un élément."
 #: udata/core/topic/models.py:163
 msgid "collection"
 msgstr "collection"
+
+#: udata/core/user/activities.py:25
+msgid "changed a user's permissions"
+msgstr "a modifié les permissions d’un utilisateur"
+
+#: udata/core/user/activities.py:31
+msgid "changed a member's permissions"
+msgstr "a modifié les permissions d’un membre"
+
+#: udata/core/user/activities.py:37
+msgid "changed a member's assignments"
+msgstr "a modifié les affectations d’un membre"
+
+msgid "created a service API key"
+msgstr "a créé une clé d’API de service"
+
+msgid "revoked a service API key"
+msgstr "a révoqué une clé d’API de service"
 
 #: udata/core/user/activities.py:35
 msgid "followed a user"

@@ -15,6 +15,7 @@ nav:
         - Getting started: getting-started.md
         - Adapting settings: adapting-settings.md
         - API tokens: api-tokens.md
+        - Scoped permissions: scoped-permissions.md
         - Administrative tasks: administrative-tasks.md
         - Harvesting: harvesting.md
         - RDF support: rdf.md

@@ -19,7 +19,12 @@ log = logging.getLogger(__name__)
 @task(route="high.mail")
 def notify_api_token_created(token_id: str):
     token = ApiToken.objects.get(pk=token_id)
-    auth_mails.api_token_created(token).send(token.user)
+    recipients = [token.user or token.created_by]
+    if token.organization:
+        recipients.extend(member.user for member in token.organization.by_role("admin"))
+    active = {user.id: user for user in recipients if user and user.active}
+    if active:
+        auth_mails.api_token_created(token).send(list(active.values()))
 
 
 def users_acting_through_tokens_since(date: datetime) -> set[ObjectId]:

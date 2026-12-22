@@ -187,6 +187,22 @@ def two_factor_rescue(user, **kwargs) -> MailMessage:
 
 
 def api_token_created(token: ApiToken) -> MailMessage:
+    if not token.user:
+        org = token.organization
+        path = f"/admin/organizations/{org.id}/profile" if org else "/admin/site/api-tokens"
+        return MailMessage(
+            subject=_("A new service API key was created"),
+            paragraphs=[
+                _(
+                    "%(creator)s created the API key %(name)s for %(owner)s.",
+                    creator=token.created_by.fullname if token.created_by else _("Deleted user"),
+                    name=token.name or token.token_prefix,
+                    owner=org.name if org else current_app.config["SITE_TITLE"],
+                ),
+                _("If you don't recognize this key, revoke it and contact us."),
+                MailCTA(_("Manage API keys"), cdata_url(path)),
+            ],
+        )
     return MailMessage(
         subject=_("A new API key was created on your account"),
         paragraphs=[

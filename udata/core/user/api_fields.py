@@ -1,4 +1,7 @@
+from flask import g
+
 from udata.api import api, fields
+from udata.auth.access import rights
 from udata.core.organization.models import Organization
 from udata.core.user.models import User, _visible_email
 
@@ -14,6 +17,26 @@ User.__read_fields__["organizations"] = fields.List(
     attribute=lambda u: list(u.organizations),
     description="The organizations the user belongs to",
     readonly=True,
+)
+
+me_fields = api.inherit(
+    "CurrentUser",
+    User.__read_fields__,
+    {
+        "platform_permissions": fields.List(
+            fields.String,
+            readonly=True,
+            attribute=lambda user: sorted(
+                {
+                    action
+                    for right in rights(g.identity)
+                    if right.covers(None)
+                    for action in right.actions
+                }
+            ),
+            description="Explicit platform permissions for the active credential, excluding role-based sysadmin access.",
+        ),
+    },
 )
 
 me_metrics_fields = api.model(

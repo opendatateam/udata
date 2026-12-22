@@ -32,17 +32,19 @@ from werkzeug.utils import cached_property
 from udata.api import api, base_reference, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
+from udata.auth.access import Access, content_permissions
+from udata.auth.grants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
-from udata.core.checks import only_creation
 from udata.core.constants import HVD
 from udata.core.contact_point.models import (
     ContactPoint,  # noqa: F401 — must be registered before Dataset
     validate_contact_points_ownership,
 )
+from udata.core.dataset.access import CAPABILITIES
 from udata.core.dataset.preview import TabularAPIPreview
 from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
@@ -54,6 +56,7 @@ from udata.core.owned import (
     OwnedQuerySet,
     check_organization_is_valid_for_current_user,
     check_owner_is_current_user,
+    check_producer_change,
 )
 from udata.core.spam.models import SpamMixin
 from udata.core.spatial.models import SpatialCoverage
@@ -79,7 +82,6 @@ from udata.utils import hash_url, to_naive_datetime
 from .constants import (
     CHECKSUM_TYPES,
     CLOSED_FORMATS,
-    DCAT_EXTRAS_KEY,
     DEFAULT_LICENSE,
     DESCRIPTION_SHORT_SIZE_LIMIT,
     DESCRIPTION_SIZE_LIMIT,
@@ -565,13 +567,7 @@ class ResourceMixin:
             # rendered but resolves which resource the export job overwrites, so a forged
             # one redirects that write. `apidocUrl` and `datafairOrigin` stay user
             # writable, hence their URL type above.
-            reserved=(
-                "analysis:*",
-                "check:*",
-                "csv-export:*",
-                "validation-report:*",
-                DCAT_EXTRAS_KEY,
-            ),
+            reserved=RESOURCE_EXTRAS,
         ),
         description="Extra attributes as key-value pairs",
     )
@@ -827,13 +823,7 @@ class Dataset(
     extras = field(
         ExtrasField(
             {"datafairOrigin": URLField, "transport:url": URLField},
-            reserved=(
-                "analysis:spatial:*",
-                "transport:*",
-                "ecologie:*",
-                "recommendations*",
-                DCAT_EXTRAS_KEY,
-            ),
+            reserved=DATASET_EXTRAS,
         ),
         auditable=False,
     )
@@ -1059,17 +1049,9 @@ class Dataset(
 
     @property
     def permissions(self):
-        from .permissions import (
-            DatasetEditPermission,
-            OwnableReadPermission,
-            ResourceEditPermission,
-        )
-
         return {
-            "delete": DatasetEditPermission(self),
-            "edit": DatasetEditPermission(self),
-            "edit_resources": ResourceEditPermission(self),
-            "read": OwnableReadPermission(self),
+            **{name: Access(self, action) for name, action in CAPABILITIES.items()},
+            "read": Access(self),
         }
 
     def self_web_url(self, **kwargs):
@@ -1533,10 +1515,10 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     """
     moves_to_organization = obj.organization and (field != "owner" or value is None)
     if is_update and moves_to_organization:
-        stored = type(obj).objects.only("organization").get(pk=obj.pk)
-        if stored.organization is None:
+        stored = type(obj).objects.only("organization", "owner").get(pk=obj.pk)
+        if stored.organization is None and stored.owner and Access(stored.owner).can():
             return
-    only_creation(value, is_update=is_update, field=field, **kwargs)
+    check_producer_change(value, is_update=is_update, field=field, **kwargs)
 
 
 # Here rather than in `api_fields.py`, which imports this module, because
@@ -1617,12 +1599,7 @@ class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySe
     @property
     @field(nested_fields=community_resource_permissions_fields)
     def permissions(self):
-        from .permissions import ResourceEditPermission
-
-        return {
-            "delete": ResourceEditPermission(self),
-            "edit": ResourceEditPermission(self),
-        }
+        return content_permissions(self)
 
 
 class ResourceSchema:

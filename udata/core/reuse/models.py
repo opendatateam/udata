@@ -17,6 +17,7 @@ from mongoengine.signals import post_save, pre_save
 from werkzeug.utils import cached_property
 
 from udata.api_fields import field, generate_fields
+from udata.auth.access import content_permissions
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.dataservices.models import Dataservice
@@ -256,15 +257,7 @@ class Reuse(
         nested_fields=reuse_permissions_fields,
     )
     def permissions(self):
-        from udata.core.dataset.permissions import OwnableReadPermission
-
-        from .permissions import ReuseEditPermission
-
-        return {
-            "delete": ReuseEditPermission(self),
-            "edit": ReuseEditPermission(self),
-            "read": OwnableReadPermission(self),
-        }
+        return content_permissions(self)
 
     @property
     def is_visible(self):

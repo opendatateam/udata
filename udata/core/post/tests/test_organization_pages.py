@@ -4,7 +4,6 @@ import pytest
 from flask import url_for
 
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import Assignment
 from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
@@ -236,7 +235,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert403(self.post(url_for("api.publish_post", post=colleague_page)))
         assert403(self.delete(url_for("api.post", post=colleague_page)))
         assert204(self.delete(url))
-        assert not Assignment.objects(user=partial_editor.id).count()
+        assert not org.reload().member(partial_editor).grants
 
     def test_site_post_creation_is_refused_before_validation(self):
         # Validating first would answer 400 on a slug taken by a site draft and 403 otherwise.

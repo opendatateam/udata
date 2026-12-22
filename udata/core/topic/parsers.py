@@ -1,11 +1,10 @@
 from bson.objectid import ObjectId
-from flask import abort
 from flask_restx.inputs import boolean
 from mongoengine import Q
 
 from udata.api import api
 from udata.api.parsers import ModelApiParser
-from udata.auth import current_user_or_none
+from udata.auth import require_user_or_key
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
 from udata.core.reuse.models import Reuse
@@ -101,8 +100,8 @@ class TopicApiParser(ModelApiParser):
         if args.get("tag"):
             topics = topics.filter(tags__all=args["tag"])
         if args.get("private") is not None:
-            if args["private"] and current_user_or_none() is None:
-                abort(401)
+            if args["private"]:
+                require_user_or_key()
             topics = topics.filter(private=args["private"])
         if args.get("geozone"):
             topics = topics.filter(spatial__zones=args["geozone"])

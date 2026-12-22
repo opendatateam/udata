@@ -2,13 +2,13 @@ from flask import url_for
 
 import udata.models  # noqa: F401
 from udata.auth import login_user
+from udata.auth.grants import Action, Grant, Scope
+from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import (  # noqa: F401
-    Assignment,
-    clean_assignments_on_owner_change,
-)
+from udata.core.organization.assignment import assign, assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
+from udata.core.user.activities import MemberAssignmentsChanged
 from udata.core.user.factories import UserFactory
 from udata.features.transfer.actions import accept_transfer
 from udata.features.transfer.factories import TransferFactory
@@ -100,6 +100,25 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.logout()
         return response
 
+    def test_personal_key_assigns_the_new_dataset_to_its_holder(self):
+        _, secret = ApiToken.generate(
+            self.partial_editor_user,
+            grants=[
+                Grant(
+                    scope=Scope.ORGANIZATION,
+                    target=self.org.id,
+                    permission=Action.CREATE_DATASET,
+                )
+            ],
+        )
+        data = DatasetFactory.as_dict()
+        data.update(organization=str(self.org.id), private=True, resources=[])
+        response = self.post(url_for("api.datasets"), data, headers={"X-API-KEY": secret})
+        self.assert201(response)
+        self.login(self.partial_editor_user)
+        url = url_for("api.dataset", dataset=response.json["id"])
+        self.assert200(self.put(url, {"title": "Updated in session"}))
+
     def test_partial_editor_can_create_dataset_and_is_auto_assigned(self):
         """A partial_editor can create a dataset and gets auto-assigned to it."""
         self.login(self.partial_editor_user)
@@ -110,8 +129,9 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.assertEqual(Dataset.objects.count(), 3)
 
         created_dataset = Dataset.objects.get(id=response.json["id"])
-        self.assertTrue(
-            Assignment.objects(user=self.partial_editor_user, subject=created_dataset).count() > 0
+        self.assertEqual(
+            [a.subject for a in assignments_for(self.org.reload(), self.partial_editor_user)],
+            [created_dataset],
         )
 
         # Verify the partial editor can edit the dataset they just created
@@ -272,9 +292,7 @@ class PartialEditorDatasetAPITest(APITestCase):
             response = self.put(url, payload)
             self.assert400(response)
 
-        self.assertEqual(
-            Assignment.objects(user=self.partial_editor_user, organization=self.org).count(), 0
-        )
+        assert not self.org.reload().member(self.partial_editor_user).grants
 
     def test_assignment_with_invalid_id_is_rejected(self):
         """An id that isn't a valid ObjectId returns 400, not 500."""
@@ -351,8 +369,13 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         self.assert200(response)
 
         # Verify assignments were created
-        assignments = Assignment.objects(user=invited_user, organization=self.org)
-        self.assertEqual(assignments.count(), 2)
+        assignments = assignments_for(self.org.reload(), invited_user)
+        self.assertEqual({a.subject for a in assignments}, {self.dataset1, self.dataset2})
+        event = MemberAssignmentsChanged.objects.get(related_to=invited_user)
+        assert {item["scope"] for item in event.extras["added"]} == {
+            f"dataset:{self.dataset1.id}",
+            f"dataset:{self.dataset2.id}",
+        }
 
         # Verify partial_editor can edit assigned datasets
         data = self.dataset1.to_dict()
@@ -446,9 +469,8 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         self.assert200(response)
 
         # Only dataset2 should have an assignment
-        assignments = Assignment.objects(user=invited_user, organization=self.org)
-        self.assertEqual(assignments.count(), 1)
-        self.assertEqual(assignments.first().subject, self.dataset2)
+        assignments = assignments_for(self.org.reload(), invited_user)
+        self.assertEqual([a.subject for a in assignments], [self.dataset2])
 
     def test_accept_invitation_skips_transferred_subjects(self):
         """If a dataset is transferred to another org between invitation and acceptance,
@@ -472,9 +494,8 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert200(response)
 
-        assignments = Assignment.objects(user=invited_user, organization=self.org)
-        self.assertEqual(assignments.count(), 1)
-        self.assertEqual(assignments.first().subject, self.dataset2)
+        assignments = assignments_for(self.org.reload(), invited_user)
+        self.assertEqual([a.subject for a in assignments], [self.dataset2])
 
 
 class AssignmentIntegrityTest(APITestCase):
@@ -491,14 +512,9 @@ class AssignmentIntegrityTest(APITestCase):
             ]
         )
         self.dataset = DatasetFactory(organization=self.org)
-        Assignment(
-            user=self.partial_editor,
-            organization=self.org,
-            subject=self.dataset,
-        ).save()
+        assign(self.partial_editor, self.org, self.dataset)
 
     def test_transfer_to_other_org_cleans_assignments(self):
-        """When a dataset is transferred to another org, assignments are removed."""
         other_admin = UserFactory()
         other_org = OrganizationFactory(members=[Member(user=other_admin, role="admin")])
         transfer = TransferFactory(owner=self.org, recipient=other_org, subject=self.dataset)
@@ -506,23 +522,27 @@ class AssignmentIntegrityTest(APITestCase):
         login_user(other_admin)
         accept_transfer(transfer)
 
-        self.assertEqual(Assignment.objects(subject=self.dataset).count(), 0)
+        assert not list(assignments_for(self.org.reload(), self.partial_editor))
+        dataset = self.dataset.reload()
+        self.login(self.partial_editor)
+        url = url_for("api.dataset", dataset=dataset)
+        self.assert403(self.put(url, {"description": "Outside the organization"}))
+        dataset.organization = self.org
+        dataset.save()
+        self.assert403(self.put(url, {"description": "Back in the organization"}))
 
     def test_transfer_to_user_cleans_assignments(self):
-        """When a dataset is transferred to a user, assignments are removed."""
         recipient = UserFactory()
         transfer = TransferFactory(owner=self.org, recipient=recipient, subject=self.dataset)
 
         login_user(recipient)
         accept_transfer(transfer)
 
-        self.assertEqual(Assignment.objects(subject=self.dataset).count(), 0)
+        assert not list(assignments_for(self.org.reload(), self.partial_editor))
 
     def test_role_change_from_partial_editor_cleans_assignments(self):
         """When a partial_editor is promoted to editor, their assignments are removed."""
-        self.assertEqual(
-            Assignment.objects(user=self.partial_editor, organization=self.org).count(), 1
-        )
+        assert len(self.org.reload().member(self.partial_editor).grants) == 1
 
         self.login(self.admin_user)
         response = self.put(
@@ -531,9 +551,12 @@ class AssignmentIntegrityTest(APITestCase):
         )
         self.assert200(response)
 
-        self.assertEqual(
-            Assignment.objects(user=self.partial_editor, organization=self.org).count(), 0
-        )
+        assert not self.org.reload().member(self.partial_editor).grants
+
+        event = MemberAssignmentsChanged.objects.get(related_to=self.partial_editor)
+        assert event.extras["removed"] == [
+            {"scope": f"dataset:{self.dataset.id}", "role": "editor"}
+        ]
 
     def test_role_change_to_partial_editor_keeps_no_assignments(self):
         """When an editor becomes partial_editor, they start with no assignments."""
@@ -548,4 +571,4 @@ class AssignmentIntegrityTest(APITestCase):
         )
         self.assert200(response)
 
-        self.assertEqual(Assignment.objects(user=editor, organization=self.org).count(), 0)
+        assert not self.org.reload().member(editor).grants

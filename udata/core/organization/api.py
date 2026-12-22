@@ -1,11 +1,15 @@
 from datetime import UTC, datetime
 
 from flask import make_response, redirect, request, url_for
+from mongoengine.errors import SaveConditionError
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
-from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.api_fields import patch
+from udata.auth import acting_user, current_user, current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grant_api import check_grant_changes
+from udata.auth.grants import Action
 from udata.core import csv
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
@@ -29,6 +33,7 @@ from udata.core.storages.api import (
     parse_uploaded_image,
     uploaded_image_fields,
 )
+from udata.core.user.activities import MemberAssignmentsChanged, MemberPermissionsChanged
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
@@ -40,7 +45,7 @@ from .api_fields import (
     refuse_membership_fields,
     request_fields,
 )
-from .assignment import Assignment
+from .assignment import Assignment, assignments_for
 from .constants import (
     ASSIGNABLE_OBJECT_TYPES,
     BANNER_MAX_SIZE,
@@ -48,6 +53,7 @@ from .constants import (
     ORG_ROLES,
 )
 from .models import Member, MembershipRequest, Organization
+from .permissions import check_delegation
 from .rdf import build_org_catalog
 from .tasks import (
     notify_membership_invitation_canceled,
@@ -134,11 +140,13 @@ class OrganizationAPI(API):
     @api.marshal_with(Organization.__read_fields__)
     def get(self, org):
         """Get a organization given its identifier"""
-        if org.deleted and not org.permissions["private"].can():
+        if org.deleted and not (
+            org.permissions["private"].can() or org.permissions["restore"].can()
+        ):
             api.abort(410, "Organization has been deleted")
         return org
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("update_organization")
     @api.expect(Organization.__write_fields__)
     @api.marshal_with(Organization.__read_fields__)
@@ -150,13 +158,20 @@ class OrganizationAPI(API):
 
         :raises PermissionDenied:
         """
-        request_deleted = api.json_payload().get("deleted", True)
-        if org.deleted and request_deleted is not None:
-            api.abort(410, "Organization has been deleted")
-        org.permissions["edit"].test()
-        return patch_and_save(org, request)
+        data = api.json_payload()
+        restoring = bool(org.deleted)
+        if restoring:
+            if data.get("deleted", True) is not None:
+                api.abort(410, "Organization has been deleted")
+            org.permissions["restore"].test()
+        if not restoring or data.keys() - {"deleted"}:
+            org.permissions["edit"].test()
+        patch(org, request)
+        if not restoring and "deleted" in org._get_changed_fields():
+            org.permissions["delete"].test()
+        return org.save()
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("delete_organization")
     @api.expect(org_delete_parser)
     @api.response(204, "Organization deleted")
@@ -270,7 +285,7 @@ class OrganizationBadgesAPI(API):
     @api.doc("add_organization_badge", **common_doc)
     @api.expect(Badge.__write_fields__)
     @api.marshal_with(Badge.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require("org", Action.ORGANIZATION_BADGES)
     def post(self, org):
         """Create a new badge for a given organization"""
         return badges_api.add(org)
@@ -279,7 +294,7 @@ class OrganizationBadgesAPI(API):
 @ns.route("/<org:org>/badges/<badge_kind>/", endpoint="organization_badge")
 class OrganizationBadgeAPI(API):
     @api.doc("delete_organization_badge", **common_doc)
-    @api.secure(admin_permission)
+    @api.require("org", Action.ORGANIZATION_BADGES)
     def delete(self, org, badge_kind):
         """Delete a badge for a given organization"""
         return badges_api.remove(org, badge_kind)
@@ -336,7 +351,7 @@ requests_parser.add_argument(
 
 @ns.route("/<org:org>/membership/", endpoint="request_membership", doc=common_doc)
 class MembershipRequestAPI(API):
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("list_membership_requests")
     @api.expect(requests_parser)
     @api.response(403, "Not Authorized")
@@ -345,7 +360,8 @@ class MembershipRequestAPI(API):
         """List membership requests for a given organization"""
         args = requests_parser.parse_args()
         if args["user"]:
-            if str(current_user().id) != args["user"] and not org.permissions["members"].can():
+            user = current_user_or_none()
+            if not (user and str(user.id) == args["user"]) and not org.permissions["members"].can():
                 api.abort(
                     403,
                     "You can only access your own membership requests or the one of your organizations.",
@@ -414,9 +430,14 @@ class MembershipAcceptAPI(MembershipAPI):
         if membership_request.kind == "invitation":
             api.abort(400, "Use the cancel endpoint for invitations")
 
+        if membership_request.user == current_user() or membership_request.role == "admin":
+            Access(org, Action.ROLES).test()
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
+        if membership_request.status != "pending":
+            api.abort(400, f"Membership request is {membership_request.status}, not pending")
 
+        check_delegation(org, membership_request.role)
         member = org.accept_membership_request(membership_request, handled_by=current_user())
 
         notify_membership_response.delay(str(org.id), str(membership_request.id))
@@ -426,12 +447,11 @@ class MembershipAcceptAPI(MembershipAPI):
 
 @ns.route("/<org:org>/membership/<uuid:id>/refuse/", endpoint="refuse_membership")
 class MembershipRefuseAPI(MembershipAPI):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @api.expect(refuse_membership_fields)
     @api.doc("refuse_membership", **common_doc)
     def post(self, org, id):
         """Refuse user membership to a given organization."""
-        org.permissions["members"].test()
         membership_request = self.get_or_404(org, id)
 
         if membership_request.kind == "invitation":
@@ -443,7 +463,7 @@ class MembershipRefuseAPI(MembershipAPI):
         comment = api.json_payload().get("comment")
 
         membership_request.status = "refused"
-        membership_request.handled_by = current_user()
+        membership_request.handled_by = acting_user()
         membership_request.handled_on = datetime.now(UTC)
         membership_request.refusal_comment = comment or None
 
@@ -457,12 +477,11 @@ class MembershipRefuseAPI(MembershipAPI):
 
 @ns.route("/<org:org>/membership/<uuid:id>/cancel/", endpoint="cancel_membership")
 class MembershipCancelAPI(MembershipAPI):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @api.doc("cancel_membership", **common_doc)
     @api.response(400, "Membership request is not pending")
     def post(self, org, id):
         """Cancel a pending invitation for a given organization."""
-        org.permissions["members"].test()
         membership_request = self.get_or_404(org, id)
 
         if membership_request.kind != "invitation":
@@ -472,7 +491,7 @@ class MembershipCancelAPI(MembershipAPI):
             api.abort(400, "Only pending invitations can be canceled")
 
         membership_request.status = "canceled"
-        membership_request.handled_by = current_user()
+        membership_request.handled_by = acting_user()
         membership_request.handled_on = datetime.now(UTC)
 
         org.save()
@@ -505,9 +524,18 @@ class MemberInviteAPI(API):
             if not user:
                 raise FieldValidationError(field="user", message=f"Unknown user '{user_id}'")
 
-        # Resolve assignment references from request payload
+        if (
+            data.get("role") == "admin"
+            or user == current_user()
+            or (
+                isinstance(data.get("email"), str)
+                and data["email"].casefold() == current_user().email.casefold()
+            )
+        ):
+            Access(org, Action.ROLES).test()
         raw_assignments = data.get("assignments") or []
         assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
+        check_delegation(org, data.get("role") or DEFAULT_ROLE, assignment_subjects)
 
         invitation = org.create_invitation(
             invited_by=current_user(),
@@ -521,6 +549,27 @@ class MemberInviteAPI(API):
         return invitation, 201
 
 
+def member_save_condition(org, member):
+    # MongoEngine updates embedded documents by array index. A concurrent removal
+    # can shift another member into this slot, even if the target still belongs to the org.
+    prefix = f"members.{org.members.index(member)}"
+    grants = [grant.to_mongo() for grant in member.grants]
+    condition = {f"{prefix}.user": member.user.id, f"{prefix}.role": member.role}
+    if grants:
+        condition[f"{prefix}.grants"] = grants
+    else:
+        # Match missing and empty lists without matching an element of a non-empty list.
+        condition[f"{prefix}.grants.0"] = {"$exists": False}
+    return {"__raw__": condition}
+
+
+def save_member(org, condition):
+    try:
+        org.save(save_condition=condition)
+    except SaveConditionError:
+        api.abort(409, "Membership changed. Reload the organization and try again.")
+
+
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
     @api.secure
@@ -529,16 +578,21 @@ class MemberAPI(API):
     @api.doc("update_organization_member", responses={403: "Not Authorized"})
     def put(self, org, user):
         """Update member status into a given organization."""
-        org.permissions["members"].test()
+        Access(org, Action.ROLES).test()
         member = org.member(user)
         if not member:
             api.abort(404)
+        condition = member_save_condition(org, member)
         old_role = member.role
+        before = list(member.grants)
+        check_delegation(org, old_role)
         patch(member, request)
-        org.save()
-
+        check_delegation(org, member.role)
         if old_role == "partial_editor" and member.role != "partial_editor":
-            Assignment.objects(user=user, organization=org).delete()
+            check_delegation(org, old_role, (a.subject for a in assignments_for(org, user)))
+            member.set_assignments([])
+        save_member(org, condition)
+        MemberAssignmentsChanged.record(user, before, member.grants, org)
 
         return member
 
@@ -549,10 +603,26 @@ class MemberAPI(API):
         org.permissions["members"].test()
         member = org.member(user)
         if member:
-            Organization.objects(id=org.id).update_one(pull__members=member)
-            Assignment.objects(user=user, organization=org).delete()
+            if member.role == "admin":
+                Access(org, Action.ROLES).test()
+            check_delegation(org, member.role, (a.subject for a in assignments_for(org, user)))
+            check_grant_changes(member.grants, set(), org)
+            removed = Organization.objects(
+                id=org.id, **member_save_condition(org, member)
+            ).update_one(
+                __raw__={"$pull": {"members": {"user": user.id, "role": member.role}}},
+                full_result=True,
+            )
+            if not removed.modified_count:
+                api.abort(409, "Membership changed. Reload the organization and try again.")
             org.reload()
             org.count_members()
+            MemberAssignmentsChanged.record(
+                user, [g for g in member.grants if g.is_assignment], [], org
+            )
+            MemberPermissionsChanged.record(
+                user, [g for g in member.grants if not g.is_assignment], [], org
+            )
             return "", 204
         else:
             api.abort(404)
@@ -560,13 +630,12 @@ class MemberAPI(API):
 
 @ns.route("/<org:org>/assignments/", endpoint="organization_assignments", doc=common_doc)
 class AssignmentListAPI(API):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @api.doc("list_organization_assignments")
     @api.marshal_list_with(Assignment.__read_fields__)
     def get(self, org):
         """List assignments for this organization"""
-        org.permissions["members"].test()
-        return list(Assignment.objects(organization=org))
+        return list(assignments_for(org))
 
 
 @ns.route(
@@ -583,30 +652,22 @@ class MemberAssignmentsAPI(API):
 
         Replaces all current assignments with the provided list.
         """
-        org.permissions["members"].test()
+        Access(org, Action.ROLES).test()
 
         member = org.member(user)
         if not member or member.role != "partial_editor":
             api.abort(400, "User must be a partial_editor member of this organization")
 
-        desired_subjects = resolve_assignment_subjects(request.json or [], org)
-
-        current = list(Assignment.objects(user=user, organization=org))
-        current_by_subject = {(a.subject.__class__.__name__, str(a.subject.id)): a for a in current}
-        desired_keys = {(s.__class__.__name__, str(s.id)) for s in desired_subjects}
-
-        # Delete removed
-        for key, assignment in current_by_subject.items():
-            if key not in desired_keys:
-                assignment.delete()
-
-        # Create new
-        for subject in desired_subjects:
-            key = (subject.__class__.__name__, str(subject.id))
-            if key not in current_by_subject:
-                Assignment(user=user, organization=org, subject=subject).save()
-
-        return list(Assignment.objects(user=user, organization=org))
+        subjects = resolve_assignment_subjects(request.json or [], org)
+        previous = {a.subject for a in assignments_for(org, user)}
+        check_delegation(org, member.role, previous.symmetric_difference(subjects))
+        condition = member_save_condition(org, member)
+        before = list(member.grants)
+        member.set_assignments(subjects)
+        if member.grants != before:
+            save_member(org, condition)
+            MemberAssignmentsChanged.record(user, before, member.grants, org)
+        return list(assignments_for(org, user))
 
 
 @ns.route("/<id>/followers/", endpoint="organization_followers")
@@ -646,24 +707,22 @@ class OrganizationSuggestAPI(API):
 @ns.route("/<org:org>/logo/", endpoint="organization_logo")
 @api.doc(**common_doc)
 class AvatarAPI(API):
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("organization_logo")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def post(self, org):
         """Upload a new logo"""
-        org.permissions["edit"].test()
         parse_uploaded_image(org.logo)
         org.save()
         return {"image": org.logo}
 
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("resize_organization_logo")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def put(self, org):
         """Set the logo BBox"""
-        org.permissions["edit"].test()
         parse_uploaded_image(org.logo)
         return {"image": org.logo}
 
@@ -671,13 +730,12 @@ class AvatarAPI(API):
 @ns.route("/<org:org>/banner/", endpoint="organization_banner")
 @api.doc(**common_doc)
 class OrganizationBannerAPI(API):
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("organization_banner_upload")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def post(self, org):
         """Upload a new banner image"""
-        org.permissions["edit"].test()
         if get_file_size(image_parser.parse_args()["file"]) > BANNER_MAX_SIZE:
             api.abort(413, "Image exceeds the maximum allowed size")
         # Capture the stored files to delete the superseded ones
@@ -693,12 +751,11 @@ class OrganizationBannerAPI(API):
                 images.delete(filename)
         return {"image": org.banner_image}
 
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("organization_banner_delete")
     @api.response(204, "Banner image deleted")
     def delete(self, org):
         """Delete the custom banner image"""
-        org.permissions["edit"].test()
         # `original` may equal `filename` (unresized upload): dedupe and skip missing files
         filenames = (
             {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
@@ -721,11 +778,11 @@ class OrgDatasetsAPI(API):
     @api.expect(dataset_parser.parser)
     @api.marshal_with(dataset_page_fields)
     def get(self, org):
-        """List organization datasets (including private ones when member)"""
+        """List organization datasets visible to the caller."""
         args = dataset_parser.parse()
-        qs = Dataset.objects.owned_by(org)
-        if not org.permissions["private"].can():
-            qs = qs(private__ne=True)
+        qs = Dataset.objects.owned_by(org).visible_by_current_user(
+            Q(private__ne=True, deleted=None)
+        )
         return qs.order_by(args["sort"]).paginate(args["page"], args["page_size"])
 
 
@@ -734,10 +791,8 @@ class OrgReusesAPI(API):
     @api.doc("list_organization_reuses")
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self, org):
-        """List organization reuses (including private ones when member)"""
-        qs = Reuse.objects.owned_by(org)
-        if not org.permissions["private"].can():
-            qs = qs(private__ne=True)
+        """List organization reuses visible to the caller."""
+        qs = Reuse.objects.owned_by(org).visible_by_current_user(Q(private__ne=True, deleted=None))
         return list(qs)
 
 

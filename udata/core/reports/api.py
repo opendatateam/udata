@@ -4,7 +4,8 @@ from flask import request
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
-from udata.auth import admin_permission, current_user, current_user_or_none
+from udata.auth import acting_user, current_user_or_none
+from udata.auth.grants import Action
 
 from .constants import reports_reasons_translations
 from .models import Report
@@ -17,7 +18,7 @@ class ReportsAPI(API):
     @api.doc("list_reports")
     @api.expect(Report.__index_parser__)
     @api.marshal_with(Report.__page_fields__)
-    @api.secure(admin_permission)
+    @api.require(None, Action.READ_REPORTS)
     def get(self):
         query = Report.objects
 
@@ -39,12 +40,12 @@ class ReportsAPI(API):
 class ReportAPI(API):
     @api.doc("get_report")
     @api.marshal_with(Report.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require(None, Action.READ_REPORTS)
     def get(self, report):
         return report
 
     @api.doc("update_report", responses={400: "Validation error"})
-    @api.secure(admin_permission)
+    @api.require(None, Action.HANDLE_REPORTS)
     @api.expect(Report.__write_fields__)
     @api.marshal_with(Report.__read_fields__, code=200)
     def patch(self, report):
@@ -56,7 +57,7 @@ class ReportAPI(API):
 @ns.route("/<report:report>/dismiss/", endpoint="dismiss_report")
 class DismissReportAPI(API):
     @api.doc("dismiss_report")
-    @api.secure(admin_permission)
+    @api.require(None, Action.HANDLE_REPORTS)
     @api.marshal_with(Report.__read_fields__)
     def post(self, report):
         """Mark a report as handled without action on its subject"""
@@ -64,7 +65,7 @@ class DismissReportAPI(API):
             return report
 
         report.dismissed_at = datetime.now(UTC)
-        report.dismissed_by = current_user()
+        report.dismissed_by = acting_user()
         # The callbacks are the actions spam detection held back (notifications…): dismissing
         # the report means the subject is not a spam, so they are run now.
         callbacks = report.callbacks

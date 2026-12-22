@@ -3553,7 +3553,7 @@ requires-dist = [
     { name = "urllib3", specifier = ">=2.0.0,<3" },
     { name = "voluptuous", specifier = ">=0.15.2,<1" },
     { name = "werkzeug", specifier = ">=3.0.0,<4" },
-    { name = "wtforms", extras = ["email"], specifier = ">=3.2.1,<4" },
+    { name = "wtforms", extras = ["email"], specifier = ">=3.3.0,<4" },
     { name = "wtforms-json", specifier = ">=0.3.5,<1" },
 ]
 

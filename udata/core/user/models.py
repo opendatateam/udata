@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
-from flask import current_app, request, url_for
+from flask import current_app, has_request_context, request, url_for
 from flask_security import MongoEngineUserDatastore, RoleMixin, UserMixin
 from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument
@@ -25,6 +25,9 @@ from werkzeug.utils import cached_property
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
+from udata.auth import current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grants import Action, Grant, Scope
 from udata.auth.helpers import current_user_is_admin_or_self
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
@@ -61,14 +64,22 @@ def _is_org_private_context():
     return org is not None and org.permissions["private"].can()
 
 
+def _can_read_email(_user):
+    if not has_request_context():
+        return False
+    return (current_user_or_none() is not None and request.endpoint == "api.me") or Access(
+        Scope.PLATFORM, Action.READ_EMAIL
+    ).can()
+
+
 def _visible_email(user):
     """Return user email with appropriate visibility level.
 
-    - sysadmin or /me endpoint → full email
+    - explicit email access or /me endpoint → full email
     - org member context with private access → partially obfuscated
     - otherwise → domain only
     """
-    if current_user_is_admin_or_self():
+    if _can_read_email(user):
         return user.email
     if not user.email:
         return None
@@ -130,10 +141,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     )
     email = field(
         StringField(max_length=255, required=True, unique=True),
-        # Stricter than `_visible_email`, which always yields at least a domain: the user
-        # API (`/me`, `/users/`, `/users/<id>`) never hands a third party anything at all,
-        # whereas `_visible_email` serves the org contexts where members may reach out.
-        visible_if=_admin_or_self,
+        # Only organization contexts expose a masked fallback.
+        visible_if=_can_read_email,
         # The address is an identity: `Organization.create_invitation` resolves one into
         # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
         # the `/change-email` flow carries that proof over, by mailing a token to the new
@@ -142,11 +151,12 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         checks=[check_is_email, only_creation],
     )
     password = StringField()
-    # Admin-only writable, handled manually in the admin endpoints.
+    # Changing account status requires a separate permission from editing a profile.
     active = field(BooleanField(), readonly=True)
     fs_uniquifier = StringField(max_length=64, unique=True, sparse=True)
     # Admin-only writable, handled manually in the admin endpoints.
     roles = field(ListField(ReferenceField(Role), default=list), readonly=True)
+    grants = ListField(EmbeddedDocumentField(Grant))
 
     first_name = field(
         StringField(max_length=255, required=True),
@@ -279,6 +289,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             "slug",
             # Every ProConnect login looks the trusted identity up.
             {"fields": ["proconnect.sub"], "sparse": True},
+            {"fields": ["grants.target"], "sparse": True},
         ],
         "ordering": ["-created_at"],
         "auto_create_index_on_save": True,
@@ -322,7 +333,10 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         config = current_app.config
         return (
             config["SECURITY_TWO_FACTOR_REQUIRED"]
-            or (config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin)
+            or (
+                config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"]
+                and (self.sysadmin or bool(self.grants))
+            )
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]
                 and self.organizations.filter(badges__kind=CERTIFIED).first() is not None
@@ -386,7 +400,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         :return: Whether TFA is required for this user and a possibly augmented
             list of allowable methods
 
-        Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
+        Apply the configured second-factor policy to sysadmins and direct grant holders.
         This is called AFTER the user has successfully authenticated.
         """
         if (self.two_factor_required_by_policy or len(tf_setup_methods) > 0) and (
@@ -402,7 +416,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         N.B. this is only called from tf-setup - not from webauthn and
         is only used to improve UX - the above method check_tf_required is the
         definitive answer in the authentication path.
-        Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
+        Apply the configured second-factor policy to sysadmins and direct grant holders.
         """
         return self.two_factor_required_by_policy
 
@@ -547,10 +561,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             revoke_token(geopf_token)
             geopf_token.delete()
         for organization in self.organizations:
-            organization.members = [
-                member for member in organization.members if member.user != self
-            ]
-            organization.save()
+            organization.update(pull__members__user=self)
+            organization.reload().count_members()
         # A deleted account must not leave pending requests or invitations behind in organizations.
         from udata.core.organization.models import Organization
 

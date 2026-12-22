@@ -2,14 +2,12 @@ from bson import ObjectId
 from flask import abort
 
 from udata.api import API, api, base_reference, fields
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.organization.models import Organization
 from udata.core.topic.models import Topic
-from udata.features.transfer.permissions import (
-    TransferPermission,
-    TransferResponsePermission,
-)
 from udata.models import Dataset, Reuse, User
 from udata.utils import id_or_404
 
@@ -146,11 +144,11 @@ class TransferRequestsAPI(API):
         return [
             transfer
             for transfer in transfers
-            if TransferPermission(transfer.subject).can()
-            or TransferResponsePermission(transfer).can()
+            if Access(transfer.subject, Action.TRANSFER).can()
+            or Access(transfer.recipient, Action.RESPOND).can()
         ]
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("request_transfer")
     @api.expect(transfer_request_fields)
     @api.marshal_with(transfer_fields)
@@ -176,7 +174,7 @@ class TransferRequestAPI(API):
         """Fetch a transfer request given its identifier"""
         return Transfer.objects.get_or_404(id=id_or_404(id))
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("respond_to_transfer")
     @api.expect(transfer_response_fields)
     @api.marshal_with(transfer_fields)

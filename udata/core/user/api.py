@@ -7,8 +7,16 @@ from slugify import slugify
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user, fresh_session_required
-from udata.core.api_token.api import apitoken_created_fields
+from udata.auth import acting_user, admin_permission, current_user, fresh_session_required
+from udata.auth.access import Access, legal_notice_permission
+from udata.auth.grant_api import parse_grants
+from udata.auth.grants import Action, Scope
+from udata.core.api_token.api import (
+    apitoken_created_fields,
+    managed_token_fields,
+    personal_token_input,
+    token_payload,
+)
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.dataset.api_fields import dataset_fields
 from udata.core.discussions.actions import discussions_for
@@ -16,7 +24,6 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
-from udata.core.organization.assignment import Assignment
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import (
     image_parser,
@@ -29,6 +36,7 @@ from udata.models import CommunityResource, Dataset, MembershipRequest, Organiza
 from udata.mongo.errors import FieldValidationError
 
 from .api_fields import (
+    me_fields,
     me_metrics_fields,
     user_role_fields,
     user_suggestion_fields,
@@ -37,21 +45,13 @@ from .api_fields import (
 DEFAULT_SORTING = "-created_at"
 
 
-def _apply_admin_only_fields(user: User, data: dict) -> None:
-    """Apply admin-only fields (roles, active) that aren't in __write_fields__.
+def _apply_roles_and_status(user: User, data: dict) -> None:
+    """The API sends role names, but patch() resolves references by ObjectId.
 
-    `roles` cannot be a regular write field: the API exposes role names, but `patch()`
-    resolves references through their primary key (`wrap_primary_key`) and `Role._id`
-    is an ObjectId. Making `Role.name` the primary key — as `License.id` does — would
-    turn `roles` into a plain write field. Two things have to come with it: a
-    `checks=[…]` rejecting non-admins on the field itself, since it would then be
-    writable through `/me`, and an `is_value_modified` able to compare lists of
-    references, or an unchanged `roles` payload would start answering 400.
-
-    `active` has no such type constraint: the same `checks=[…]` is all it would take to
-    make it a regular write field, no primary key change involved.
+    Keep roles read-only on /me and allow full updates to echo unchanged values.
     """
-    if "roles" in data:
+    if "roles" in data and (data["roles"] or []) != [role.name for role in user.roles]:
+        admin_permission.test()
         roles = []
         for name in data["roles"] or []:
             role = datastore.find_role(name)
@@ -59,7 +59,8 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
                 raise FieldValidationError(field="roles", message=f"The role {name} does not exist")
             roles.append(role)
         user.roles = roles
-    if "active" in data:
+    if "active" in data and data["active"] is not user.active:
+        Access(Scope.PLATFORM, Action.CHANGE_STATUS).test()
         # No `bool()` coercion: it would turn the string "false" into True and silently
         # keep the account enabled. Let mongoengine reject non-booleans with a 400.
         user.active = data["active"]
@@ -92,7 +93,7 @@ filter_parser.add_argument(
 class MeAPI(API):
     @api.secure
     @api.doc("get_me")
-    @api.marshal_with(User.__read_fields__)
+    @api.marshal_with(me_fields)
     def get(self):
         """Fetch the current user (me) identity"""
         return current_user()
@@ -100,7 +101,7 @@ class MeAPI(API):
     @api.secure
     @api.doc("update_me")
     @api.expect(User.__write_fields__)
-    @api.marshal_with(User.__read_fields__)
+    @api.marshal_with(me_fields)
     @api.response(400, "Validation error")
     def put(self, **kwargs):
         """Update my profile"""
@@ -248,7 +249,7 @@ class SessionFreshnessAPI(API):
 class ApiTokenListAPI(API):
     @api.secure
     @api.doc("list_api_tokens")
-    @api.marshal_list_with(ApiToken.__read_fields__)
+    @api.marshal_list_with(managed_token_fields)
     def get(self):
         """List all my active API tokens"""
         return list(ApiToken.objects(user=current_user().id, revoked_at=None))
@@ -258,13 +259,13 @@ class ApiTokenListAPI(API):
     # account once it is closed. A key, never fresh, can't create another one either.
     @fresh_session_required
     @api.doc("create_api_token")
-    @api.expect(ApiToken.__write_fields__)
+    @api.expect(personal_token_input)
     @api.marshal_with(apitoken_created_fields, code=201)
     @api.response(401, "The session must be reauthenticated")
     @api.response(403, "Only a sysadmin can create a token with the sysadmin scope")
     def post(self):
         """Create a new API token. The plaintext token is returned only once."""
-        data = api.json_payload()
+        data = token_payload(personal_token_input)
         scopes = data.get("scopes") or []
         ApiToken.scopes.validate(scopes)
         # The scope would hand the token the sysadmin rights on a later promotion of its
@@ -278,6 +279,7 @@ class ApiTokenListAPI(API):
             name=data.get("name"),
             expires_at=expires_at,
             scopes=scopes,
+            grants=parse_grants(data, key_owner="user") if "grants" in data else None,
         )
         token._plaintext = plaintext
         # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
@@ -349,18 +351,6 @@ class AcceptOrgInvitationAPI(API):
                         api.abort(400, "Invitation is not pending")
                     org.accept_membership_request(req, handled_by=user)
 
-                    if req.assignments:
-                        for subject in req.assignments:
-                            if not subject:
-                                continue
-                            if not hasattr(subject, "organization") or subject.organization != org:
-                                continue
-                            Assignment(
-                                user=user,
-                                organization=org,
-                                subject=subject,
-                            ).save()
-
                     notify_membership_invitation_response.delay(str(org.id), str(req.id))
 
                     return {"message": "Invitation accepted"}, 200
@@ -401,7 +391,7 @@ class RefuseOrgInvitationAPI(API):
 class UserListAPI(API):
     model = User
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.LIST_USERS)
     @api.doc("list_users")
     @api.expect(user_parser.parser)
     @api.marshal_with(User.__page_fields__)
@@ -409,7 +399,15 @@ class UserListAPI(API):
         """List all users"""
         args = user_parser.parse()
         users = User.objects(deleted=None)
-        if args["q"]:
+        if args["q"] and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
+            # The full-text index includes email. Restrict delegates to public names.
+            query = slugify(args["q"], separator="-", to_lower=True)
+            if not query:
+                users = users.none()
+            else:
+                for word in query.split("-"):
+                    users = users.filter(slug__icontains=word)
+        elif args["q"]:
             search_users = users.search_text(args["q"])
             if args["sort"]:
                 return search_users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
@@ -421,7 +419,7 @@ class UserListAPI(API):
             return users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
         return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.CREATE_USER)
     @api.doc("create_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__, code=201)
@@ -430,19 +428,21 @@ class UserListAPI(API):
         """Create a new user"""
         data = api.json_payload()
         user = patch(User(), data)
-        _apply_admin_only_fields(user, data)
+        _apply_roles_and_status(user, data)
         user.save()
         return user, 201
 
 
 @ns.route("/<user:user>/avatar/", endpoint="user_avatar")
 class UserAvatarAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.UPDATE_USER)
     @api.doc("user_avatar")
     @api.expect(image_parser)
     @api.marshal_with(uploaded_image_fields)
     def post(self, user):
         """Upload a new avatar for a given user"""
+        if user.sysadmin:
+            admin_permission.test()
         parse_uploaded_image(user.avatar)
         user.save()
         return {"image": user.avatar}
@@ -476,37 +476,52 @@ class UserAPI(API):
     @api.marshal_with(User.__read_fields__)
     def get(self, user):
         """Get a user given its identifier"""
-        if not admin_permission.can():
+        if not Access(Scope.PLATFORM, Action.LIST_USERS).can():
             if not user.active:
                 api.abort(410, "User is not active")
             if user.deleted:
                 api.abort(410, "User has been deleted")
         return user
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.UPDATE_USER)
     @api.doc("update_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)
     @api.response(400, "Validation error")
     def put(self, user):
         """Update a user given its identifier"""
-        data = api.json_payload()
+        if user.sysadmin:
+            admin_permission.test()
+        data = api.json_payload().copy()
+        if not admin_permission.can():
+            # A delegate receives null placeholders for private preferences on GET.
+            for name in ("mail_cadence", "notifications_paused"):
+                if data.pop(name, None) is not None:
+                    api.abort(403, f"Cannot change another user's {name}")
+            if data.get("email") is None and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
+                data.pop("email", None)
         user = patch(user, data)
-        _apply_admin_only_fields(user, data)
+        _apply_roles_and_status(user, data)
         user.save()
         return user
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.DELETE_USER)
     @api.doc("delete_user")
     @api.expect(delete_parser)
     @api.response(204, "Object deleted")
     @api.response(403, "When trying to delete yourself")
     def delete(self, user):
         """Delete a user given its identifier"""
+        if user.sysadmin:
+            admin_permission.test()
         args = delete_parser.parse_args()
+        if args["delete_comments"] or args["no_mail"]:
+            admin_permission.test()
+        if args["send_legal_notice"]:
+            legal_notice_permission.test()
         if user.deleted:
             api.abort(410, "User has already been deleted")
-        if user == current_user():
+        if user == acting_user():
             api.abort(
                 403, "You cannot delete yourself with this API. " + 'Use the "me" API instead.'
             )
@@ -521,11 +536,13 @@ class UserAPI(API):
 @ns.route("/<user:user>/rotate_password/", endpoint="rotate_user_password")
 @api.response(404, "User not found")
 class UserRotatePasswordAPI(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.ROTATE_PASSWORD)
     @api.doc("rotate_user_password")
     @api.response(204, "Password rotation requested")
     def post(self, user):
         """Force a password rotation on the user's next login and reset their current sessions."""
+        if user.sysadmin:
+            admin_permission.test()
         user.request_password_rotation()
         return "", 204
 

@@ -1,11 +1,23 @@
 import logging
 
 from blinker import signal
+from flask import g
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
+from werkzeug.wrappers import Request
 
-from udata.api_fields import field
-from udata.auth import admin_permission, current_user_or_none
+from udata.api import api
+from udata.api_fields import field, patch
+from udata.auth import acting_user, admin_permission
+from udata.auth.access import (
+    Access,
+    changed_fields,
+    check_content_changes,
+    reassign_permission,
+    same_timestamp,
+    visible_query_for,
+)
+from udata.auth.grants import Action, Scope
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -26,20 +38,7 @@ class OwnedQuerySet(UDataQuerySet):
     def visible_by_current_user(self, visible_query: Q):
         """Return EVERYTHING visible to the user of the request. What a sysadmin sees depends
         on the credential they came with, not on the user alone."""
-        user = current_user_or_none()
-        if user is None:
-            return self(visible_query)
-
-        if admin_permission.can():
-            return self()
-
-        owners = list(user.organizations) + [user.id]
-        # We create a new queryset because we want a pristine self._query_obj.
-        owned_qs: OwnedQuerySet = self.__class__(self._document, self._collection_obj).owned_by(
-            *owners
-        )
-
-        return self(visible_query | owned_qs._query_obj)
+        return self(visible_query_for(self._document, visible_query))
 
 
 def ownership_filter(owner: Organization | User) -> dict:
@@ -57,15 +56,22 @@ def ownership_filter(owner: Organization | User) -> dict:
     }
 
 
-def check_owner_is_current_user(owner, **_kwargs):
-    if not owner or admin_permission:
+def check_producer_change(value, is_update, field, **kwargs):
+    if is_update and not reassign_permission.can():
+        only_creation(value, is_update=True, field=field, **kwargs)
+
+
+def check_owner_is_current_user(owner, is_update=False, **_kwargs):
+    if not owner or admin_permission or (is_update and reassign_permission.can()):
         return
-    user = current_user_or_none()
+    user = acting_user()
     if user is None or user.id != owner.id:
         raise FieldValidationError(_("You can only set yourself as owner"), field="owner")
 
 
-def check_organization_is_valid_for_current_user(organization, **_kwargs):
+def check_organization_is_valid_for_current_user(
+    organization, obj=None, is_creation=False, **_kwargs
+):
     from udata.models import Organization
 
     # An explicit null clears the producer, like `check_owner_is_current_user` above:
@@ -77,10 +83,51 @@ def check_organization_is_valid_for_current_user(organization, **_kwargs):
     if org is None:
         raise FieldValidationError(_("Unknown organization"), field="organization")
 
+    if not is_creation and isinstance(obj, Owned) and reassign_permission.can():
+        return
+    if is_creation and obj is not None and isinstance(obj, Owned):
+        create = Action.for_scope(Scope.for_model(type(obj)), "create")
+        if create and Access(org, create).can():
+            return
     if not org.permissions["private"].can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )
+
+
+def new_content(obj, data):
+    """Populate a new object and authorize creation for its resolved producer."""
+    patch(obj, data)
+    if not obj.owner and not obj.organization:
+        key = getattr(g, "scoped_key", None)
+        if key and key.organization:
+            obj.organization = key.organization
+        else:
+            obj.owner = acting_user()
+    if not obj.owner and not obj.organization:
+        api.abort(403, f"Creating a {Scope.of(obj)} requires a user or organization as producer")
+    Access(obj, Action(f"{Scope.of(obj)}:create")).test()
+    return obj
+
+
+def patch_content(obj, data):
+    """Apply a patch and authorize each effective change before the caller saves it."""
+    scope = Scope.of(obj)
+    verbs = ("update", "change_visibility", "archive", "restore", "delete")
+    actions = [action for verb in verbs if (action := Action.for_scope(scope, verb))]
+    if not any(Access(obj, action).can() for action in actions):
+        api.abort(403, f"Requires one of {', '.join(actions)}")
+    # Compare persisted values: patch() may replace a document with its DBRef
+    # or rebuild an identical embedded document from the submitted JSON.
+    before = obj.to_mongo()
+    data = api.json_payload() if isinstance(data, Request) else data.copy()
+    for name in ("archived", "archived_at"):
+        if name in data and same_timestamp(getattr(obj, name, None), data[name]):
+            data.pop(name)
+    if data.get("private") is False and getattr(obj, "private", False) is None:
+        data.pop("private")
+    patch(obj, data)
+    check_content_changes(obj, changed_fields(before, obj.to_mongo()))
 
 
 class Owned:
@@ -90,15 +137,15 @@ class Owned:
 
     owner = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation],
+        description="Individual producer when no organization is set. Changing producer requires transfer or reassignment rights.",
+        checks=[check_owner_is_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )
     organization = field(
         ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation],
+        description="Organization publishing this object. Creation requires permission to publish for it.",
+        checks=[check_organization_is_valid_for_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )

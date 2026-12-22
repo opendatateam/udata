@@ -1,0 +1,54 @@
+from datetime import datetime
+
+from bson import ObjectId
+from mongoengine.connection import get_db
+
+from udata.core.dataset.factories import DatasetFactory
+from udata.core.organization.assignment import assignments_for
+from udata.core.organization.factories import OrganizationFactory
+from udata.core.reuse.factories import ReuseFactory
+from udata.core.user.factories import UserFactory
+from udata.db import migrations
+from udata.tests.api import PytestOnlyDBTestCase
+
+
+class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
+    def test_only_current_assignments_are_copied_once(self):
+        user = UserFactory()
+        other = UserFactory()
+        org = OrganizationFactory(partial_editors=[user, other])
+        # Existing members predate the embedded field, including those without assignments.
+        result = org._get_collection().update_one(
+            {"_id": org.id}, {"$unset": {"members.$[].grants": ""}}
+        )
+        assert result.modified_count == 1
+        dataset = DatasetFactory(organization=org)
+        reuse = ReuseFactory(organization=org)
+        transferred = DatasetFactory(org=True)
+        rows = [
+            {
+                "_id": ObjectId(),
+                "created_at": datetime(2025, 6, 12),
+                "user": recipient.id,
+                "organization": org.id,
+                "subject": {"_cls": subject._class_name, "_ref": subject.to_dbref()},
+            }
+            for subject, recipient in (
+                (dataset, user),
+                (reuse, user),
+                (transferred, user),
+                (dataset, UserFactory()),
+            )
+        ]
+        get_db().assignment.insert_many(rows)
+        migration = migrations.get("2026-12-21-member-grants.py")
+        migration.migrate(get_db())
+        migration.migrate(get_db())
+        assignments = list(assignments_for(org.reload()))
+        assert len(assignments) == 2
+        assert all(a.created_at == datetime(2025, 6, 12) for a in assignments)
+        assert {a.id: a.subject for a in assignments} == {
+            rows[0]["_id"]: dataset,
+            rows[1]["_id"]: reuse,
+        }
+        assert not org.member(other).grants

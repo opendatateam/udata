@@ -2,13 +2,12 @@ import logging
 import typing as t
 from functools import wraps
 
-from flask import abort, current_app, g, render_template
+from flask import abort, current_app, g, has_request_context, render_template
 from flask_mail import Message
 from flask_principal import Identity, identity_changed
 from flask_principal import Permission as BasePermission
 from flask_principal import PermissionDenied as PermissionDenied
 from flask_principal import RoleNeed as RoleNeed
-from flask_principal import UserNeed as UserNeed
 from flask_principal import identity_loaded as identity_loaded
 from flask_security import Security as Security
 from flask_security import current_user as _current_user_proxy  # noqa: TID251
@@ -37,6 +36,17 @@ def current_user_or_none() -> "User | None":
     if not _current_user_proxy or not _current_user_proxy.is_authenticated:
         return None
     return _current_user_proxy._get_current_object()
+
+
+def require_user_or_key():
+    if current_user_or_none() is None and not hasattr(g, "scoped_key"):
+        abort(401)
+
+
+def acting_user() -> "User | None":
+    """Include a personal key's holder for ownership and assignment, never for authorization."""
+    key = getattr(g, "scoped_key", None) if has_request_context() else None
+    return key.user if key else current_user_or_none()
 
 
 def current_user() -> "User":
@@ -84,7 +94,9 @@ def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
     if not user.active:
         return False
     current_app.extensions["security"].login_manager._update_request_context_with_user(user)
-    # Sent synchronously: the identity is loaded, with the user's roles, once it returns.
+    # Identity loading is synchronous. Exclude direct grants before sending the signal
+    # so OAuth clients and unrestricted keys cannot inherit later delegations.
+    g.external_credential = True
     identity_changed.send(current_app._get_current_object(), identity=Identity(user.fs_uniquifier))
     if drop_sysadmin_permission:
         g.identity.provides.discard(RoleNeed("admin"))

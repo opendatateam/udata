@@ -1,0 +1,413 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from bson import ObjectId
+from flask import url_for
+from flask_security.utils import set_request_attr
+
+from udata.auth.grants import Action, Grant, Scope
+from udata.core.api_token.models import ApiToken
+from udata.core.contact_point.models import ContactPoint
+from udata.core.dataset.factories import DatasetFactory
+from udata.core.discussions.factories import DiscussionFactory
+from udata.core.organization.factories import OrganizationFactory
+from udata.core.topic.factories import TopicFactory
+from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.user.models import datastore
+from udata.models import Dataset, User
+from udata.tests.api import PytestOnlyAPITestCase
+
+from .permission_helpers import grantee, org_key
+
+
+class KeysTest(PytestOnlyAPITestCase):
+    def test_key_manager_can_list_and_revoke_only_in_its_organization(self):
+        org = OrganizationFactory()
+        headers = org_key(org, Action.MANAGE_KEYS)[1]
+        self.assert200(self.get(url_for("api.organization_tokens", org=org), headers=headers))
+        for target in [OrganizationFactory(), org]:
+            token = org_key(target, Action.UPDATE_DATASET)[0]
+            url = url_for("api.organization_token", org=target, api_token=token.id)
+            self.assertStatus(self.delete(url, headers=headers), 204 if org == target else 403)
+
+    def test_key_can_close_discussion_without_posting_as_a_user(self):
+        org = OrganizationFactory()
+        discussion = DiscussionFactory(subject=DatasetFactory(organization=org))
+        url = url_for("api.discussion", id=discussion.id)
+        headers = org_key(org, Action.CLOSE)[1]
+        self.assert403(self.post(url, {"comment": "Reply"}, headers=headers))
+        self.assert200(self.post(url, {"close": True}, headers=headers))
+        assert discussion.reload().closed
+
+    def test_contact_permissions_are_independent_and_scoped(self):
+        manager = self.login()
+        org = OrganizationFactory(admins=[manager])
+        url = url_for("api.organization_tokens", org=org)
+        grant = {"scope": f"organization:{org.id}", "permission": "contactpoint:create"}
+        response = self.post(url, {"grants": [grant]})
+        self.assert201(response)
+        self.logout()
+        headers = {"X-API-KEY": response.json["token"]}
+        contacts = url_for("api.contact_points")
+        data = {"name": "Support", "email": "support@example.org", "role": "contact"}
+        created = self.post(contacts, data, headers=headers)
+        self.assert201(created)
+        point = ContactPoint.objects.get(id=created.json["id"])
+        assert point.organization == org
+        self.assert200(self.post(contacts, dict(data, organization=str(org.id)), headers=headers))
+        self.assert400(
+            self.post(
+                contacts, dict(data, organization=str(OrganizationFactory().id)), headers=headers
+            )
+        )
+        detail = url_for("api.contact_point", contact_point=point)
+        self.assert403(self.put(detail, {"name": "Other"}, headers=headers))
+        self.assert403(self.delete(detail, headers=headers))
+        _, update = org_key(org, Action.UPDATE_CONTACT, scope=Scope.CONTACT, target=point.id)
+        self.assert200(self.put(detail, {"name": "Other"}, headers=update))
+        self.assert403(self.delete(detail, headers=update))
+        self.assert204(self.delete(detail, headers=org_key(org, Action.DELETE_CONTACT)[1]))
+
+    def test_platform_key_needs_each_user_permission(self):
+        self.login(AdminFactory())
+        grants = [{"scope": "platform", "permission": "user:list"}]
+        response = self.post(url_for("api.platform_tokens"), {"grants": grants})
+        self.assert201(response)
+        self.logout()
+        headers = {"X-API-KEY": response.json["token"]}
+        users = url_for("api.users")
+        self.assert200(self.get(users, headers=headers))
+        self.assert403(self.post(users, {}, headers=headers))
+        self.assert403(self.get(url_for("api.me"), headers=headers))
+        self.assert403(self.post(url_for("api.my_api_tokens"), {}, headers=headers))
+
+    def test_personal_key_loses_delegated_platform_permission(self):
+        user = self.login(grantee(Action.LIST_USERS))
+        data = {"grants": [{"scope": "platform", "permission": "user:list"}]}
+        result = self.post(url_for("api.my_api_tokens"), data)
+        self.assert201(result)
+        self.logout()
+        headers = {"X-API-KEY": result.json["token"]}
+        self.assert200(self.get(url_for("api.users"), headers=headers))
+        user.update(set__grants=[])
+        self.assert403(self.get(url_for("api.users"), headers=headers))
+
+    def test_organization_key_can_only_edit_its_own_profile(self):
+        org = OrganizationFactory()
+        headers = org_key(org, Action.UPDATE_ORGANIZATION)[1]
+        url = url_for("api.organization", org=org)
+        self.assert200(self.put(url, {"name": "Updated"}, headers=headers))
+        self.assert403(self.delete(url_for("api.organization", org=org.reload()), headers=headers))
+        self.assert403(
+            self.put(
+                url_for("api.organization", org=OrganizationFactory()),
+                {"name": "Other"},
+                headers=headers,
+            )
+        )
+
+    def test_organization_keys_can_request_and_accept_transfers(self):
+        source, target = OrganizationFactory(), OrganizationFactory()
+        dataset = DatasetFactory(organization=source)
+        data = {
+            "subject": {"class": "Dataset", "id": str(dataset.id)},
+            "recipient": {"class": "Organization", "id": str(target.id)},
+            "comment": "Handover",
+        }
+        request = self.post(
+            url_for("api.transfers"), data, headers=org_key(source, Action.TRANSFER)[1]
+        )
+        self.assert201(request)
+        url = url_for("api.transfer", id=request.json["id"])
+        self.assert403(
+            self.post(url, {"response": "accept"}, headers=org_key(source, Action.RESPOND)[1])
+        )
+        self.assert200(
+            self.post(url, {"response": "accept"}, headers=org_key(target, Action.RESPOND)[1])
+        )
+        assert dataset.reload().organization == target
+
+    def test_promotion_does_not_expand_existing_key(self):
+        user = self.login()
+        grant = {"scope": "platform", "permission": "dataset:delete"}
+        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        self.assert201(response)
+        headers = {"X-API-KEY": response.json["token"]}
+        self.logout()
+        url = url_for("api.dataset", dataset=DatasetFactory().id)
+        self.assert403(self.delete(url, headers=headers))
+        datastore.add_role_to_user(user, datastore.find_or_create_role("admin"))
+        assert user.reload().sysadmin
+        self.assert403(self.delete(url, headers=headers))
+        self.assert204(
+            self.delete(
+                url_for("api.dataset", dataset=DatasetFactory(owner=user).id), headers=headers
+            )
+        )
+
+    def test_last_target_purge_does_not_restore_personal_key_rights(self):
+        user = UserFactory()
+        dataset = DatasetFactory(owner=user)
+        token, secret = ApiToken.generate(
+            user,
+            grants=[
+                Grant(scope=Scope.DATASET, target=dataset.id, permission=Action.UPDATE_DATASET)
+            ],
+        )
+        dataset.delete()
+        assert token.reload().restricted and not token.grants
+        self.assert403(
+            self.delete(
+                url_for("api.dataset", dataset=DatasetFactory(owner=user).id),
+                headers={"X-API-KEY": secret},
+            )
+        )
+
+    def test_unknown_stored_permission_denies_key_without_preventing_revocation(self, caplog):
+        org = OrganizationFactory()
+        token, headers = org_key(org, Action.UPDATE_DATASET)
+        ApiToken._get_collection().update_one(
+            {"_id": token.id}, {"$set": {"grants.0.permission": "dataset:retired"}}
+        )
+        self.assertStatus(self.get(url_for("api.datasets"), headers=headers), 401)
+        assert f"Rejecting API key {token.id}" in caplog.text
+        assert "dataset:retired" in caplog.text
+        self.login(AdminFactory())
+        self.assert204(self.delete(url_for("api.organization_token", org=org, api_token=token.id)))
+        assert token.reload().revoked_at
+
+    @pytest.mark.parametrize("field", ["permission", "role"])
+    def test_unknown_stored_grant_does_not_block_other_rights(self, field):
+        user = UserFactory()
+        User._get_collection().update_one(
+            {"_id": user.id},
+            {
+                "$set": {
+                    "grants": [
+                        {"scope": "platform", field: "retired"},
+                        {"scope": "platform", "permission": "dataset:update"},
+                    ]
+                }
+            },
+        )
+        self.login(user.reload())
+        url = url_for("api.dataset", dataset=DatasetFactory().id)
+        self.assert200(self.put(url, {"title": "Corrected"}))
+        self.assert403(self.delete(url))
+
+    def test_inaccessible_draft_and_missing_key_target_are_indistinguishable(self):
+        self.login()
+        draft = DatasetFactory(private=True)
+        url = url_for("api.my_api_tokens")
+        for target in (ObjectId(), draft.id):
+            grant = {"scope": f"dataset:{target}", "permission": "dataset:update"}
+            response = self.post(url, {"grants": [grant]})
+            self.assert400(response)
+            assert response.json["message"] == f"Invalid target dataset:{target}"
+
+    def test_sysadmin_key_keeps_its_explicit_limits(self):
+        self.login(AdminFactory())
+        response = self.post(
+            url_for("api.my_api_tokens"),
+            {"grants": [{"permission": "dataset:update", "scope": "platform"}]},
+        )
+        self.assert201(response)
+        self.logout()
+        url = url_for("api.dataset", dataset=DatasetFactory().id)
+        headers = {"X-API-KEY": response.json["token"]}
+        self.assert200(self.put(url, {"title": "Correction"}, headers=headers))
+        self.assert403(self.delete(url, headers=headers))
+
+    def test_invalid_key_fails_even_with_a_session(self):
+        self.login()
+        self.assertStatus(self.get(url_for("api.datasets"), headers={"X-API-KEY": "invalid"}), 401)
+
+    def test_personal_key_on_own_catalogue(self):
+        user = self.login()
+        data = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
+        response = self.post(url_for("api.my_api_tokens"), data)
+        self.assert201(response)
+        headers = {"X-API-KEY": response.json["token"]}
+        self.logout()
+        own = DatasetFactory(owner=user)
+        self.assert200(
+            self.put(url_for("api.dataset", dataset=own), {"title": "Updated"}, headers=headers)
+        )
+        self.assert403(
+            self.put(
+                url_for("api.dataset", dataset=DatasetFactory()),
+                {"title": "Denied"},
+                headers=headers,
+            )
+        )
+
+    def test_scoped_key_with_session_is_rejected(self):
+        self.login()
+        _, headers = org_key(OrganizationFactory(), Action.UPDATE_DATASET)
+        self.assert400(self.get(url_for("api.datasets"), headers=headers))
+
+    def test_key_lists_only_authorized_private_topics(self):
+        org = OrganizationFactory()
+        topic = TopicFactory(organization=org, private=True)
+        TopicFactory(private=True)
+        _, headers = org_key(org, Action.UPDATE_TOPIC)
+        response = self.get(url_for("apiv2.topics_list", private="true"), headers=headers)
+        self.assert200(response)
+        assert [item["id"] for item in response.json["data"]] == [str(topic.id)]
+
+    def test_org_admin_cannot_revoke_key_of_another_org(self):
+        admin = self.login()
+        mine, other = OrganizationFactory(admins=[admin]), OrganizationFactory()
+        token, _ = org_key(other, Action.UPDATE_DATASET)
+        response = self.delete(url_for("api.organization_token", org=mine, api_token=token.id))
+        assert (response.status_code, token.reload().revoked_at) == (404, None)
+
+    def test_personal_key_is_not_revoked_by_service_routes(self):
+        admin = self.login(AdminFactory())
+        org = OrganizationFactory(admins=[admin])
+        token, _ = ApiToken.generate(UserFactory())
+        org_status = self.delete(
+            url_for("api.organization_token", org=org, api_token=token.id)
+        ).status_code
+        platform_status = self.delete(url_for("api.platform_token", api_token=token.id)).status_code
+        assert (org_status, platform_status, token.reload().revoked_at) == (404, 404, None)
+
+    def test_scoped_key_of_disabled_or_deleted_user(self):
+        statuses = []
+        for change in ({"active": False}, {"deleted": datetime.now(UTC)}):
+            user = UserFactory()
+            dataset = DatasetFactory(owner=user)
+            _, secret = ApiToken.generate(
+                user,
+                grants=[
+                    Grant(scope=Scope.DATASET, target=dataset.id, permission=Action.UPDATE_DATASET)
+                ],
+            )
+            url = url_for("api.dataset", dataset=dataset.id)
+            headers = {"X-API-KEY": secret}
+            self.assert200(self.put(url, {"title": "Before"}, headers=headers))
+            user.update(**{f"set__{k}": v for k, v in change.items()})
+            statuses.append(self.put(url, {"title": "After"}, headers=headers).status_code)
+        assert statuses == [401, 401]
+
+    def test_key_limited_to_org_a_stops_when_leaving_a(self):
+        user = UserFactory()
+        a, b = OrganizationFactory(editors=[user]), OrganizationFactory(editors=[user])
+        dataset = DatasetFactory(organization=a)
+        _, secret = ApiToken.generate(
+            user,
+            grants=[Grant(scope=Scope.ORGANIZATION, target=a.id, permission=Action.UPDATE_DATASET)],
+        )
+        url, headers = url_for("api.dataset", dataset=dataset), {"X-API-KEY": secret}
+        self.assert200(self.put(url, {"description": "Before"}, headers=headers))
+        a.update(set__members=[])
+        assert b.reload().is_member(user)
+        assert self.put(url, {"description": "After"}, headers=headers).status_code == 403
+
+    def test_key_limited_to_a_dataset_does_not_borrow_another_subject(self):
+        lost, kept = DatasetFactory(organization=OrganizationFactory()), DatasetFactory()
+        user = grantee(Action.UPDATE_DATASET, scope=Scope.DATASET, target=kept.id)
+        _, secret = ApiToken.generate(
+            user,
+            grants=[Grant(scope=Scope.DATASET, target=lost.id, permission=Action.UPDATE_DATASET)],
+        )
+        response = self.put(
+            url_for("api.dataset", dataset=lost), {"title": "x"}, headers={"X-API-KEY": secret}
+        )
+        assert response.status_code == 403
+
+    def test_create_with_resources_in_session(self):
+        org = OrganizationFactory()
+        self.login(grantee(Action.CREATE_DATASET, scope=Scope.ORGANIZATION, target=org.id))
+        data = DatasetFactory.as_dict()
+        data["organization"] = str(org.id)
+        data["resources"] = [
+            {
+                "title": "r",
+                "url": "https://example.org/a.csv",
+                "filetype": "remote",
+                "type": "main",
+                "format": "csv",
+            }
+        ]
+        self.assert403(self.post(url_for("api.datasets"), data))
+        assert Dataset.objects.count() == 0
+
+    def test_partial_editor_creates_resources_with_key(self):
+        user = self.login()
+        org = OrganizationFactory(partial_editors=[user])
+        grants = [
+            {"permission": action, "scope": f"organization:{org.id}"}
+            for action in (Action.CREATE_DATASET, Action.CREATE_RESOURCE)
+        ]
+        token = self.post(url_for("api.my_api_tokens"), {"grants": grants})
+        self.assert201(token)
+        self.logout()
+        data = DatasetFactory.as_dict()
+        data["organization"] = str(org.id)
+        data["resources"] = [
+            {
+                "title": "r",
+                "url": "https://example.org/a.csv",
+                "filetype": "remote",
+                "type": "main",
+                "format": "csv",
+            }
+        ]
+        self.assert201(
+            self.post(url_for("api.datasets"), data, headers={"X-API-KEY": token.json["token"]})
+        )
+
+    def test_create_with_resources_needs_create_resource(self):
+        org = OrganizationFactory()
+        data = DatasetFactory.as_dict()
+        data["resources"] = [
+            {
+                "title": "r",
+                "url": "https://example.org/a.csv",
+                "filetype": "remote",
+                "type": "main",
+                "format": "csv",
+            }
+        ]
+        url = url_for("api.datasets")
+        refused = self.post(url, data, headers=org_key(org, Action.CREATE_DATASET)[1])
+        assert (refused.status_code, Dataset.objects.count()) == (403, 0)
+        both = org_key(org, Action.CREATE_DATASET, Action.CREATE_RESOURCE)[1]
+        self.assert201(self.post(url, data, headers=both))
+
+    def test_org_key_cannot_target_the_dataset_of_another_org(self):
+        admin = self.login()
+        org = OrganizationFactory(admins=[admin])
+        foreign = DatasetFactory(organization=OrganizationFactory())
+        response = self.post(
+            url_for("api.organization_tokens", org=org),
+            {"grants": [{"scope": f"dataset:{foreign.id}", "permission": "dataset:update"}]},
+        )
+        assert (response.status_code, ApiToken.objects.count()) == (400, 0)
+
+    @pytest.mark.options(
+        SECURITY_FRESHNESS=timedelta(hours=24), SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0)
+    )
+    def test_service_key_creation_requires_a_fresh_session(self):
+
+        admin = self.login()
+        org = OrganizationFactory(admins=[admin])
+        set_request_attr("fs_paa", 0)
+        response = self.post(
+            url_for("api.organization_tokens", org=org),
+            {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]},
+        )
+        assert (response.status_code, ApiToken.objects.count()) == (401, 0)
+        assert response.json["response"]["reauth_required"]
+
+
+@pytest.mark.options(READ_ONLY_MODE=True)
+class ReadOnlyTest(PytestOnlyAPITestCase):
+    def test_scoped_key_is_held_by_read_only_mode(self):
+        response = self.post(
+            url_for("api.datasets"),
+            DatasetFactory.as_dict(),
+            headers=org_key(OrganizationFactory(), Action.CREATE_DATASET)[1],
+        )
+        assert (response.status_code, Dataset.objects.count()) == (423, 0)

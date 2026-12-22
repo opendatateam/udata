@@ -2,7 +2,7 @@ from flask import current_app, json, make_response, redirect, request, url_for
 
 from udata.api import API, api
 from udata.api_fields import patch
-from udata.auth import admin_permission
+from udata.auth.grants import Action
 from udata.core import csv
 from udata.core.dataservices.csv import DataserviceCsvAdapter
 from udata.core.dataservices.models import Dataservice
@@ -38,7 +38,7 @@ class SiteAPI(API):
         """Site-wide variables"""
         return current_site
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.UPDATE_SITE)
     @api.doc(id="set_site")
     @api.expect(Site.__write_fields__)
     @api.marshal_with(Site.__read_fields__)

@@ -1,6 +1,6 @@
 import time
 from datetime import UTC, datetime, timedelta
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 import pytest
 from authlib.common.security import generate_token
@@ -14,6 +14,7 @@ from udata.api import API, api
 from udata.api.factories import CLIENT_SECRET, OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client, OAuth2Token
 from udata.auth import PermissionDenied
+from udata.auth.grants import Grant, Role, Scope
 from udata.core.api_token.hashing import hash_token
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
@@ -82,6 +83,21 @@ def paris_timezone(monkeypatch):
 
 
 class APIAuthTest(PytestOnlyAPITestCase):
+    def test_token_request_schemas(self):
+        spec = self.get(url_for("api.specs")).json
+        for path in (
+            "/me/api_tokens/",
+            "/api_tokens/platform/",
+            "/api_tokens/organizations/{org}/",
+        ):
+            params = spec["paths"][path]["post"]["parameters"]
+            body = next(p for p in params if p["in"] == "body")
+            model = spec["definitions"][unquote(body["schema"]["$ref"].split("/")[-1])]
+            assert ("grants" in model.get("required", [])) == (not path.startswith("/me/"))
+            items = model["properties"]["grants"]["items"]
+            grant = spec["definitions"][items["$ref"].split("/")[-1]]
+            assert set(grant["required"]) == {"scope", "permission"}
+
     def test_no_auth(self):
         """Should not return a content type if there is no content on delete"""
         response = self.get(url_for("api.fake"))
@@ -118,6 +134,18 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert200(response)
         assert response.content_type == "application/json"
         assert response.json == {"success": True}
+
+    def test_oauth_does_not_inherit_later_moderation_rights(self, oauth):
+        user = UserFactory()
+        OAuth2TokenFactory(client=oauth, user=user, access="access-token", refresh="refresh-token")
+        user.update(set__grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)])
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"title": "Changed"},
+            headers={"Authorization": "Bearer access-token"},
+        )
+        assert response.status_code == 403
 
     def test_oauth_auth_refuses_the_stored_tokens(self, oauth):
         # What a dump of the database gives.

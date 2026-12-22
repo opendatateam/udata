@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from flask import url_for
+from flask import current_app, url_for
 from mongoengine import CASCADE, NULLIFY, EmbeddedDocument
 from mongoengine.fields import (
     BooleanField,
@@ -21,7 +21,8 @@ from werkzeug.utils import cached_property
 
 from udata.api import fields
 from udata.api_fields import field, generate_fields, required_if
-from udata.auth import admin_permission
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.dataset.models import Dataset
@@ -91,8 +92,8 @@ class HarvestError(EmbeddedDocument):
     details = field(
         StringField(),
         readonly=True,
-        visible_if=lambda _error: admin_permission.can(),
-        description="Optional details (only for super-admins)",
+        visible_if=lambda _error: Access(Scope.PLATFORM, Action.READ_ERRORS).can(),
+        description="Optional details requiring harvest:read_errors",
     )
 
 
@@ -351,15 +352,19 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
     @property
     @field(nested_fields=source_permissions_fields, readonly=True)
     def permissions(self):
-        from .permissions import HarvestSourceAdminPermission, HarvestSourcePermission
-
         return {
-            "edit": HarvestSourceAdminPermission(self),
-            "delete": HarvestSourceAdminPermission(self),
-            "run": HarvestSourceAdminPermission(self),
-            "preview": HarvestSourcePermission(self),
-            "validate": admin_permission,
-            "schedule": admin_permission,
+            "edit": Access(self, Action.UPDATE_SOURCE),
+            "delete": Access(self, Action.DELETE_SOURCE),
+            "run": Access(
+                self,
+                Action.FORCE_RUN,
+                alternative=Access(self, Action.RUN)
+                if current_app.config.get("HARVEST_ENABLE_MANUAL_RUN")
+                else None,
+            ),
+            "preview": Access(self, Action.PREVIEW),
+            "validate": Access(self, Action.VALIDATE),
+            "schedule": Access(self, Action.SCHEDULE),
         }
 
     meta = {
