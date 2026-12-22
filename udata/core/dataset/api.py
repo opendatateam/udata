@@ -152,9 +152,9 @@ class DatasetApiParser(ModelApiParser):
         self.parser.add_argument(
             "access_type", choices=[elem.value for elem in AccessType], location="args"
         )
+        self.parser.add_argument("topic", type=str, location="args")
         self.parser.add_argument("credit", type=str, location="args")
         self.parser.add_argument("parent", type=str, location="args")
-        self.parser.add_argument("topic", type=str, location="args")
         self.parser.add_argument("dataservice", type=str, location="args")
         self.parser.add_argument("reuse", type=str, location="args")
         self.parser.add_argument(

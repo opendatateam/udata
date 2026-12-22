@@ -15,9 +15,7 @@ from werkzeug.utils import cached_property
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataservices.rdf import dataservice_from_rdf
 from udata.core.dataset.models import Dataset
-from udata.core.dataset.rdf import (
-    dataset_from_rdf,
-)
+from udata.core.dataset.rdf import dataset_from_rdf
 from udata.harvest.exceptions import HarvestValidationError
 from udata.harvest.models import HarvestError, HarvestItem
 from udata.i18n import lazy_gettext as _
@@ -295,17 +293,16 @@ class DcatBackend(BaseBackend):
             try:
                 new_parent = None
                 if parent_record_id:
-                    if parent := (
+                    new_parent = (
                         Dataset.objects(
                             harvest__record_id=parent_record_id,
                             harvest__source_id=str(self.source.id),
+                            deleted=None,
                         )
-                        .filter(deleted=None)
                         .only("id")
                         .first()
-                    ):
-                        new_parent = parent
-                    else:
+                    )
+                    if new_parent is None:
                         msg = (
                             f'Failed resolving parent "{parent_record_id}" for item "{harvest_item.remote_id}": '
                             "no dataset with this record id in this harvest source, or it was deleted"
