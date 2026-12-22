@@ -286,7 +286,8 @@ dataset_fields = apiv2.model(
                 "total": d.children.count(),
             },
             readonly=True,
-            description="Link to the children datasets",
+            description="Link to the children datasets. "
+            "`total` also counts the ones the current user cannot see.",
         ),
     },
     mask=DEFAULT_MASK_APIV2,

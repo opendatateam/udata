@@ -273,7 +273,8 @@ class DcatBackend(BaseBackend):
     def resolve_parents(self) -> None:
         """Resolve children to their parent dataset once all items have been processed.
 
-        Only parents from the same harvest source are resolved.
+        Only parents from the same harvest source are resolved, including private and
+        archived ones. Deleted parents are not.
         When resolved, the parent is stored in `dataset.parent`.
         Resolution failures record errors but keep `harvest_item.status` as "done" by design.
         """
@@ -305,7 +306,10 @@ class DcatBackend(BaseBackend):
                     ):
                         new_parent = parent
                     else:
-                        msg = f'Failed resolving parent "{parent_record_id}" for item "{harvest_item.remote_id}"'
+                        msg = (
+                            f'Failed resolving parent "{parent_record_id}" for item "{harvest_item.remote_id}": '
+                            "no dataset with this record id in this harvest source, or it was deleted"
+                        )
                         log.warning(msg)
                         harvest_item.errors.append(HarvestError(message=msg))
 

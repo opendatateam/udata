@@ -1251,7 +1251,7 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         ),
     )
     def test_resolve_parents_same_source(self, field, value):
-        """A parent from the same source is resolvable unless deleted; visibility is handled API-side."""
+        """A parent from the same source is resolvable unless deleted, even when it is not visible."""
         parent = DatasetFactory(record_id="parent-record", **{field: value})
         child = DatasetFactory()
 
