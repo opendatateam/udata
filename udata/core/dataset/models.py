@@ -1496,8 +1496,8 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     """
     moves_to_organization = obj.organization and (field != "owner" or value is None)
     if is_update and moves_to_organization:
-        stored = type(obj).objects.only("organization").get(pk=obj.pk)
-        if stored.organization is None:
+        stored = type(obj).objects.only("organization", "owner").get(pk=obj.pk)
+        if stored.organization is None and stored.owner and Access(stored.owner).can():
             return
     check_producer_change(value, is_update=is_update, field=field, **kwargs)
 

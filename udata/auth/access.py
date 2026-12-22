@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from flask import g
+from flask import g, has_request_context
 from flask_principal import Permission, RoleNeed
 from mongoengine import Q
 
@@ -95,8 +95,14 @@ class Access(Permission):
                 return any(r.producer and r.organization == obj.id for r in rights(identity))
             return authorizes(identity, self.action, obj.id)
         org = obj.organization
-        if self.action == Action.VALIDATE and Access(org or obj.owner).allows(identity):
-            return False
+        if self.action == Action.VALIDATE:
+            if Access(org or obj.owner).allows(identity):
+                return False
+            # A personal key loses membership privileges, but not conflicts of interest.
+            if has_request_context() and identity is getattr(g, "identity", None):
+                key = getattr(g, "scoped_key", None)
+                if key and key.user and (org.is_member(key.user) if org else obj.owner == key.user):
+                    return False
         scope = Scope.for_model(type(obj))
         subject = (scope, obj.id)
         if self.organization is not None:

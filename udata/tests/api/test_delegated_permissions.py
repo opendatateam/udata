@@ -25,10 +25,31 @@ from udata.harvest.tests.factories import (
 )
 from udata.tests.api import PytestOnlyAPITestCase
 
-from .permission_helpers import grantee
+from .permission_helpers import grantee, org_key
 
 
 class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
+    def test_organization_key_creates_a_harvester(self):
+        org = OrganizationFactory()
+        data = {"name": "Source", "url": "https://example.org", "backend": "factory"}
+        headers = org_key(org, Action.CREATE_SOURCE)[1]
+        response = self.post(url_for("api.harvest_sources"), data, headers=headers)
+        self.assert201(response)
+        assert response.json["organization"]["id"] == str(org.id)
+        self.assert403(
+            self.delete(url_for("api.harvest_source", source=response.json["id"]), headers=headers)
+        )
+
+    def test_editing_a_community_resource_cannot_take_ownership(self):
+        user = self.login(grantee(Action.UPDATE_COMMUNITY))
+        org = OrganizationFactory(editors=[user])
+        resource = CommunityResourceFactory(
+            owner=UserFactory(), organization=None, dataset=DatasetFactory()
+        )
+        url = url_for("api.community_resource", community=resource)
+        self.assert400(self.put(url, {"organization": str(org.id)}))
+        assert resource.reload().organization is None
+
     def test_purge_org_revokes_grants(self):
         org = OrganizationFactory(deleted=datetime.now(UTC))
         user = grantee(Action.UPDATE_DATASET, scope=Scope.ORGANIZATION, target=org.id)
@@ -81,7 +102,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert201(self.post(url_for("api.harvest_sources"), data))
 
     def test_pending_source_reaches_eligible_reviewers(self):
-        moderator = UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
+        moderator = UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)])
         owner = grantee(Action.VALIDATE)
         source = HarvestSourceFactory(organization=OrganizationFactory(admins=[owner]))
         recipients = {r.user.id for r in HarvestSourcePending(source).recipients()}
@@ -119,6 +140,23 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         )
         assert PeriodicTask.objects.count() == 0
 
+    def test_personal_key_cannot_validate_own_harvester(self):
+        user = self.login(grantee(Action.VALIDATE))
+        source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
+        response = self.post(
+            url_for("api.my_api_tokens"),
+            {"grants": [{"scope": "platform", "permission": Action.VALIDATE}]},
+        )
+        self.assert201(response)
+        self.logout()
+        self.assert403(
+            self.post(
+                url_for("api.validate_harvest_source", source=source),
+                {"state": "accepted"},
+                headers={"X-API-KEY": response.json["token"]},
+            )
+        )
+
     def test_moderator_cannot_validate_own_harvester(self):
         user = self.login(grantee(Action.VALIDATE))
         source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
@@ -128,7 +166,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
 
     def test_moderator_validates_harvester(self, mocker):
         source = HarvestSourceFactory(organization=OrganizationFactory())
-        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
         preview = mocker.patch("udata.harvest.actions.preview", return_value={"items": []})
         self.assert200(self.get(url_for("api.preview_harvest_source", source=source)))
         preview.assert_called_once_with(source)

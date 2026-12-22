@@ -7,7 +7,7 @@ from mongoengine import ValidationError
 from udata.api import api
 from udata.auth import current_user
 from udata.auth.access import Access, authorizes
-from udata.auth.grants import KEY_ACTIONS, KEY_TARGETS, Action, Grant, Role, Scope, resolve
+from udata.auth.grants import Action, Grant, Role, Scope, resolve
 from udata.mongo import db
 
 
@@ -15,12 +15,10 @@ def describe_grants(grants):
     return [
         {
             "scope": f"{grant.scope}:{grant.target}" if grant.target else grant.scope,
-            kind: value,
+            "role" if grant.role else "permission": grant.role or grant.permission,
         }
         for grant in grants
         if not grant.has_retired_values
-        for kind, values in (("role", grant.roles), ("permission", grant.permissions))
-        for value in values
     ]
 
 
@@ -64,22 +62,18 @@ def parse_grants(data, *, organization=None, key_owner=None, previous=()):
         if not isinstance(item, dict):
             api.abort(400, "Expected a grant")
         scope, target = parse_scope(item.get("scope"))
-        if key and scope.targeted and scope not in KEY_TARGETS:
-            api.abort(400, f"Unsupported API key target {scope}")
         grant = Grant(scope=scope, target=target)
         try:
             if item.keys() == {"permission", "scope"}:
                 value = Action(item["permission"])
-                if key and value not in KEY_ACTIONS:
-                    api.abort(400, f"API keys cannot grant {value}")
                 if value == Action.SPEAK and organization is None:
                     api.abort(400, "Speaking for an organization requires membership")
-                grant.permissions = [value]
+                grant.permission = value
             elif not key and organization is None and item.keys() == {"role", "scope"}:
                 value = Role(item["role"])
                 if value == Role.MODERATOR and scope != Scope.PLATFORM:
                     api.abort(400, "Moderation is a platform role")
-                grant.roles = [value]
+                grant.role = value
             else:
                 api.abort(400, "Expected one permission or role and a scope")
         except (TypeError, ValueError):
@@ -101,10 +95,9 @@ def check_grant_changes(previous, requested, organization, *, personal=False):
     """Check only the rights being added or removed, including on member removal."""
     targets = {}
     existing = {
-        (g.scope, g.target, action)
-        for g in previous
-        if not g.has_retired_values
-        for action in g.permissions
+        (grant.scope, grant.target, grant.permission)
+        for grant in previous
+        if grant.permission and not grant.has_retired_values
     }
     for scope, target, action in requested ^ existing:
         if target and (scope, target) not in targets:

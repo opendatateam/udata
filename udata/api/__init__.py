@@ -93,10 +93,7 @@ class UDataApi(Api):
         return self._apply_secure(func, scoped=True)
 
     def require(self, target, action, *alternatives):
-        """Require any listed action. A route parameter accepts scoped keys.
-
-        Use None for platform actions, which do not accept scoped keys.
-        """
+        """Require any listed action on a route parameter or on the platform (None)."""
         from udata.auth.grants import Scope
 
         actions = (action, *alternatives)
@@ -116,7 +113,7 @@ class UDataApi(Api):
                     )
                 return func(*args, **kwargs)
 
-            return self._apply_secure(check, scoped=bool(target))
+            return self.authenticated_or_scoped(check)
 
         return decorate
 

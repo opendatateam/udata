@@ -6,7 +6,7 @@ from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
 from udata.api_fields import patch
-from udata.auth import current_user
+from udata.auth import acting_user, current_user, current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grant_api import check_grant_changes
 from udata.auth.grants import Action
@@ -146,7 +146,7 @@ class OrganizationAPI(API):
             api.abort(410, "Organization has been deleted")
         return org
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("update_organization")
     @api.expect(Organization.__write_fields__)
     @api.marshal_with(Organization.__read_fields__)
@@ -171,7 +171,7 @@ class OrganizationAPI(API):
             org.permissions["delete"].test()
         return org.save()
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("delete_organization")
     @api.expect(org_delete_parser)
     @api.response(204, "Organization deleted")
@@ -351,7 +351,7 @@ requests_parser.add_argument(
 
 @ns.route("/<org:org>/membership/", endpoint="request_membership", doc=common_doc)
 class MembershipRequestAPI(API):
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("list_membership_requests")
     @api.expect(requests_parser)
     @api.response(403, "Not Authorized")
@@ -360,7 +360,8 @@ class MembershipRequestAPI(API):
         """List membership requests for a given organization"""
         args = requests_parser.parse_args()
         if args["user"]:
-            if str(current_user().id) != args["user"] and not org.permissions["members"].can():
+            user = current_user_or_none()
+            if not (user and str(user.id) == args["user"]) and not org.permissions["members"].can():
                 api.abort(
                     403,
                     "You can only access your own membership requests or the one of your organizations.",
@@ -446,12 +447,11 @@ class MembershipAcceptAPI(MembershipAPI):
 
 @ns.route("/<org:org>/membership/<uuid:id>/refuse/", endpoint="refuse_membership")
 class MembershipRefuseAPI(MembershipAPI):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @api.expect(refuse_membership_fields)
     @api.doc("refuse_membership", **common_doc)
     def post(self, org, id):
         """Refuse user membership to a given organization."""
-        org.permissions["members"].test()
         membership_request = self.get_or_404(org, id)
 
         if membership_request.kind == "invitation":
@@ -463,7 +463,7 @@ class MembershipRefuseAPI(MembershipAPI):
         comment = api.json_payload().get("comment")
 
         membership_request.status = "refused"
-        membership_request.handled_by = current_user()
+        membership_request.handled_by = acting_user()
         membership_request.handled_on = datetime.now(UTC)
         membership_request.refusal_comment = comment or None
 
@@ -477,12 +477,11 @@ class MembershipRefuseAPI(MembershipAPI):
 
 @ns.route("/<org:org>/membership/<uuid:id>/cancel/", endpoint="cancel_membership")
 class MembershipCancelAPI(MembershipAPI):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @api.doc("cancel_membership", **common_doc)
     @api.response(400, "Membership request is not pending")
     def post(self, org, id):
         """Cancel a pending invitation for a given organization."""
-        org.permissions["members"].test()
         membership_request = self.get_or_404(org, id)
 
         if membership_request.kind != "invitation":
@@ -492,7 +491,7 @@ class MembershipCancelAPI(MembershipAPI):
             api.abort(400, "Only pending invitations can be canceled")
 
         membership_request.status = "canceled"
-        membership_request.handled_by = current_user()
+        membership_request.handled_by = acting_user()
         membership_request.handled_on = datetime.now(UTC)
 
         org.save()
@@ -631,12 +630,11 @@ class MemberAPI(API):
 
 @ns.route("/<org:org>/assignments/", endpoint="organization_assignments", doc=common_doc)
 class AssignmentListAPI(API):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @api.doc("list_organization_assignments")
     @api.marshal_list_with(Assignment.__read_fields__)
     def get(self, org):
         """List assignments for this organization"""
-        org.permissions["members"].test()
         return list(assignments_for(org))
 
 
@@ -709,24 +707,22 @@ class OrganizationSuggestAPI(API):
 @ns.route("/<org:org>/logo/", endpoint="organization_logo")
 @api.doc(**common_doc)
 class AvatarAPI(API):
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("organization_logo")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def post(self, org):
         """Upload a new logo"""
-        org.permissions["edit"].test()
         parse_uploaded_image(org.logo)
         org.save()
         return {"image": org.logo}
 
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("resize_organization_logo")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def put(self, org):
         """Set the logo BBox"""
-        org.permissions["edit"].test()
         parse_uploaded_image(org.logo)
         return {"image": org.logo}
 
@@ -734,13 +730,12 @@ class AvatarAPI(API):
 @ns.route("/<org:org>/banner/", endpoint="organization_banner")
 @api.doc(**common_doc)
 class OrganizationBannerAPI(API):
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("organization_banner_upload")
     @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
     @api.marshal_with(uploaded_image_fields)
     def post(self, org):
         """Upload a new banner image"""
-        org.permissions["edit"].test()
         if get_file_size(image_parser.parse_args()["file"]) > BANNER_MAX_SIZE:
             api.abort(413, "Image exceeds the maximum allowed size")
         # Capture the stored files to delete the superseded ones
@@ -756,12 +751,11 @@ class OrganizationBannerAPI(API):
                 images.delete(filename)
         return {"image": org.banner_image}
 
-    @api.secure
+    @api.require("org", Action.UPDATE_ORGANIZATION)
     @api.doc("organization_banner_delete")
     @api.response(204, "Banner image deleted")
     def delete(self, org):
         """Delete the custom banner image"""
-        org.permissions["edit"].test()
         # `original` may equal `filename` (unresized upload): dedupe and skip missing files
         filenames = (
             {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()

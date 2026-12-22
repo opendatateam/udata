@@ -89,7 +89,7 @@ class DatasetPutTest(PytestOnlyAPITestCase):
         return self.put(url_for("api.dataset", dataset=dataset), {"resources": resources})
 
     def moderator(self):
-        return self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        return self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
 
     def test_moderator_echo_is_accepted(self):
         dataset = self.dataset()

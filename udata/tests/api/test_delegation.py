@@ -28,7 +28,7 @@ from .permission_helpers import grantee
 def org_with(actor, role, *actions, **kwargs):
     org = OrganizationFactory(**{f"{role}s": [actor]}, **kwargs)
     org.member(actor).grants = [
-        Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=list(actions))
+        Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action) for action in actions
     ]
     org.save()
     return org

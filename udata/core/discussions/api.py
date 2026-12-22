@@ -4,7 +4,7 @@ from flask_restx.inputs import boolean
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save, wrap_primary_key
-from udata.auth import current_user
+from udata.auth import acting_user, current_user, current_user_or_none
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
 from udata.utils import id_or_404
@@ -84,7 +84,7 @@ class DiscussionAPI(API):
         discussion = Discussion.objects.get_or_404(id=id_or_404(id))
         return discussion
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("comment_discussion")
     @api.expect(comment_discussion_fields)
     @api.response(
@@ -109,24 +109,28 @@ class DiscussionAPI(API):
         )
         check_organization_voice(organization, discussion)
 
-        message = patch(
-            Message(posted_by=current_user().id, posted_by_organization=organization),
-            {"content": data.get("comment")},
-        )
-
-        if not close and not message.content:
+        user = current_user_or_none()
+        if not user and (data.get("comment") or not close):
+            api.abort(403, "Posting a comment requires a user")
+        message = None
+        if user:
+            message = patch(
+                Message(posted_by=user.id, posted_by_organization=organization),
+                {"content": data.get("comment")},
+            )
+        if not close and not (message and message.content):
             api.abort(
                 400, "Can only close without message. Please provide either `close` or a `comment`."
             )
 
         message_idx = None
-        if message.content:
+        if message and message.content:
             discussion.discussion.append(message)
             message_idx = len(discussion.discussion) - 1
 
         if close:
             discussion.permissions["close"].test()
-            discussion.closed_by = current_user()
+            discussion.closed_by = acting_user()
             discussion.closed_by_organization = organization
             discussion.closed = datetime.now(UTC)
 
@@ -137,7 +141,7 @@ class DiscussionAPI(API):
             discussion.signal_comment(message=message_idx)
         return discussion
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("update_discussion")
     @api.response(403, "Not allowed to update this discussion")
     @api.expect(edit_discussion_fields)
@@ -149,7 +153,7 @@ class DiscussionAPI(API):
 
         return patch_and_save(discussion, {"title": api.json_payload().get("title")})
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("delete_discussion")
     @api.expect(discussion_delete_parser)
     @api.response(403, "Not allowed to delete this discussion")
@@ -187,7 +191,7 @@ class DiscussionCommentAPI(API):
                 api.abort(404, "Comment does not exist")
             return discussion.discussion[idx]
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("edit_discussion_comment")
     @api.response(403, "Not allowed to edit this comment")
     @api.expect(edit_comment_discussion_fields)
@@ -203,7 +207,7 @@ class DiscussionCommentAPI(API):
         discussion.save()
         return discussion
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("delete_discussion_comment")
     @api.expect(message_delete_parser)
     @api.response(403, "Not allowed to delete this comment")

@@ -37,8 +37,12 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         self.login(grantee(Action.UPDATE_DATASET))
         assert not Access(ReuseFactory(), Action.UPDATE_DATASET).can()
 
+    def test_grant_requires_a_role_or_permission(self):
+        with pytest.raises(ValidationError, match="exactly one"):
+            Grant(scope=Scope.PLATFORM).validate()
+
     def test_unknown_permission_is_detected_and_rejected_on_write(self):
-        grant = Grant(scope=Scope.PLATFORM, permissions=["dataset:retired"])
+        grant = Grant(scope=Scope.PLATFORM, permission="dataset:retired")
         assert grant.has_retired_values
         with pytest.raises(ValidationError):
             grant.validate()
@@ -50,7 +54,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
 
     def test_demoted_sysadmin_key_loses_platform_rights(self):
         admin = AdminFactory()
-        grant = Grant(scope=Scope.PLATFORM, permissions=[Action.UPDATE_DATASET])
+        grant = Grant(scope=Scope.PLATFORM, permission=Action.UPDATE_DATASET)
         _, secret = ApiToken.generate(admin, grants=[grant])
         url = url_for("api.dataset", dataset=DatasetFactory().id)
         headers = {"X-API-KEY": secret}
@@ -199,7 +203,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
     def test_partial_editor_create_key_cannot_create_resources(self):
         user = UserFactory()
         org = OrganizationFactory(partial_editors=[user])
-        grant = Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.CREATE_DATASET])
+        grant = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.CREATE_DATASET)
         _, secret = ApiToken.generate(user, grants=[grant])
         headers = {"X-API-KEY": secret}
         data = DatasetFactory.as_dict()
@@ -218,7 +222,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
 
         def grants(*actions):
             return [
-                Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[action])
+                Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action)
                 for action in actions
             ]
 
@@ -238,8 +242,8 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         )
         with pre_save.connected_to(other_admin_grants, sender=Organization):
             response = self.put(url_for(endpoint, org=org, user=bob), data)
-        stored = [g.permissions for g in org.reload().member(bob).grants]
-        assert (response.status_code, stored) == (409, [[Action.DELETE_DATASET]])
+        stored = [g.permission for g in org.reload().member(bob).grants]
+        assert (response.status_code, stored) == (409, [Action.DELETE_DATASET])
 
     def test_accepting_a_request_refused_meanwhile_conflicts(self):
         admin, applicant = UserFactory(), UserFactory()
@@ -321,7 +325,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         member = org.member(target)
         member.set_assignments([dataset])
         member.grants.append(
-            Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.DELETE_DATASET])
+            Grant(scope=Scope.DATASET, target=dataset.id, permission=Action.DELETE_DATASET)
         )
         org.save()
         self.login(manager)

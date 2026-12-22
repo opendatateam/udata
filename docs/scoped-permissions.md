@@ -44,7 +44,7 @@ All paths below are relative to `/api/1/permissions/`.
 
 | Path | Methods | Access |
 | --- | --- | --- |
-| `/` | GET | Signed-in users can list roles, actions, scopes, key and membership restrictions, and reserved extras. |
+| `/` | GET | Signed-in users can list roles, actions, scopes, membership restrictions and reserved extras. |
 | `users/<user>/` | GET, PUT | Super-admins manage direct grants, including for non-members. |
 | `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a super-admin can inspect combined actions for a scope. The default is `platform`. |
 | `organizations/<org>/members/<user>/` | GET, PUT | Callers with `organization:manage_roles` manage additional permissions within this organization. |
@@ -79,7 +79,7 @@ Only memberships confer the right to speak for an organization.
 Platform staff can grant a user `dataset:feature` on one dataset, across an
 organization, or on the platform. Organization members cannot issue this right.
 Badges, DOI minting, resource analysis and harvest scheduling follow the same rule.
-These privileges are excluded from scoped API keys and from the moderator role.
+The moderator role does not include these privileges.
 
 Reports, scheduled jobs, site settings, site articles and user administration
 use platform grants. For example, `report:read` allows listing and inspecting
@@ -119,7 +119,7 @@ The v1 full-object routes require the usual editing rights. They preserve reserv
 extras outside the caller's permitted families. The v2 extras endpoints reject
 the entire PUT or DELETE if any key is unauthorized, including null values.
 Community resources retain their separate `communityresource:write_reserved_extras`
-permission, unavailable to scoped keys.
+permission.
 
 Create a platform key for Hydra with the following body. It can write
 `check:*` and `analysis:*` on dataset resources, including removals. CSV exports,
@@ -161,8 +161,8 @@ Example request body for an organization key, substituting an existing dataset I
 }
 ```
 
-Keys can target a dataset, reuse, dataservice, visualization, topic or organization
-page by type and ID, or use `organization:<id>` or `platform`. Personal keys intersect
+Keys use the same action and scope catalogue as users. A grant cannot replace a
+required user identity or a fresh session. Personal keys intersect
 their explicit permissions with the holder's current rights on each request.
 Omitting `grants` on the personal endpoint creates an unrestricted key. An empty
 list or an unknown field such as `permissions` returns 400. Service keys require

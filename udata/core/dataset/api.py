@@ -675,8 +675,6 @@ def assign_community_owner(community: CommunityResource) -> None:
         # `only_creation_or_first_organization`). `Owned.clean` only clears a field
         # left unwritten.
         community.owner = None
-    elif not community.owner:
-        community.owner = current_user()
 
 
 def check_created_without_upload(resource: Resource | CommunityResource) -> None:
@@ -872,7 +870,6 @@ class UploadNewCommunityResources(UploadMixin, API):
         metadata = self.parse_metadata()
         community_resource_id = uuid4()
         infos = self.handle_upload(dataset, community_resource_id)
-        infos["owner"] = current_user()
         infos["dataset"] = dataset
         with self.dropping_file_on_error(infos["fs_filename"]):
             community_resource = CommunityResource(id=community_resource_id, **infos)
@@ -884,7 +881,7 @@ class UploadNewCommunityResources(UploadMixin, API):
                     api.abort(
                         400, errors={"dataset": _("The dataset must be the one of the upload URL")}
                     )
-                assign_community_owner(community_resource)
+            community_resource.owner = None if community_resource.organization else current_user()
             community_resource.validate()
         community_resource.save(force_insert=True)
         return community_resource, 201
@@ -943,7 +940,7 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
 )
 @api.param("community", "The community resource unique identifier")
 class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
-    @api.secure
+    @api.require("community", Action.UPDATE_COMMUNITY)
     @api.doc(
         "upload_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -952,7 +949,6 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
     @api.marshal_with(upload_community_fields)
     def post(self, community):
         """Update the file related to a given community resource"""
-        community.permissions["edit"].test()
         metadata = self.parse_metadata()
         fs_filename_to_remove = community.fs_filename
         infos = self.handle_upload(community.dataset, community.id)
@@ -1102,24 +1098,22 @@ class CommunityResourceAPI(API):
         """Retrieve a community resource given its identifier"""
         return community
 
-    @api.secure
+    @api.require("community", Action.UPDATE_COMMUNITY)
     @api.doc("update_community_resource", responses={400: "Validation error"})
     @api.expect(CommunityResource.__write_fields__)
     @api.marshal_with(CommunityResource.__read_fields__)
     def put(self, community):
         """Update a given community resource"""
-        community.permissions["edit"].test()
         patch(community, resource_input(community, api.json_payload(), dataset=None))
         assign_community_owner(community)
         community.last_modified_internal = datetime.now(UTC)
         community.save()
         return community
 
-    @api.secure
+    @api.require("community", Action.DELETE_COMMUNITY)
     @api.doc("delete_community_resource")
     def delete(self, community):
         """Delete a given community resource"""
-        community.permissions["delete"].test()
         # Deletes community resource's file from file storage
         if community.fs_filename is not None:
             storages.resources.delete(community.fs_filename)

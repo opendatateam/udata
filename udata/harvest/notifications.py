@@ -63,7 +63,7 @@ class HarvestSourcePending(HarvestSourceEvent):
 
     def recipients(self):
         admin_role = Role.objects(name="admin").first()
-        candidates = Q(grants__roles=GrantRole.MODERATOR) | Q(grants__permissions=Action.VALIDATE)
+        candidates = Q(grants__role=GrantRole.MODERATOR) | Q(grants__permission=Action.VALIDATE)
         if admin_role:
             candidates |= Q(roles=admin_role)
         validate = self.source.permissions["validate"]

@@ -34,7 +34,7 @@ def migrate(db):
             created_at=row.get("created_at"),
             scope=Scope(kind.lower()),
             target=target,
-            roles=[Role.EDITOR],
+            role=Role.EDITOR,
         )
         result = Organization._get_collection().update_one(
             {
@@ -48,7 +48,7 @@ def migrate(db):
                                 "$elemMatch": {
                                     "scope": grant.scope.value,
                                     "target": target,
-                                    "roles": "editor",
+                                    "role": "editor",
                                 }
                             }
                         },

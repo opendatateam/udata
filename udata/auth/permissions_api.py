@@ -6,8 +6,6 @@ from udata.auth.access import Access
 from udata.auth.grant_api import describe_grants, load_target, parse_grants, parse_scope
 from udata.auth.grants import (
     DATASET_EXTRAS,
-    KEY_ACTIONS,
-    KEY_TARGETS,
     ORGANIZATION_ACTIONS,
     RESOURCE_EXTRAS,
     ROLES,
@@ -60,8 +58,6 @@ catalogue = api.model(
         "roles": fields.Raw(),
         "scopes": fields.Raw(),
         "member_permissions": fields.List(fields.String),
-        "key_permissions": fields.List(fields.String),
-        "key_scopes": fields.List(fields.String),
         "reserved_extras": fields.Raw(),
     },
 )
@@ -82,8 +78,6 @@ class Catalogue(API):
                 if scope != Scope.COMMUNITY
             },
             "member_permissions": sorted(ORGANIZATION_ACTIONS),
-            "key_permissions": sorted(KEY_ACTIONS),
-            "key_scopes": sorted(KEY_TARGETS | {Scope.ORGANIZATION, Scope.PLATFORM}),
             "reserved_extras": {"dataset": DATASET_EXTRAS, "resource": RESOURCE_EXTRAS},
         }
 
@@ -152,7 +146,7 @@ def managed_member(org, user):
 
 @ns.route("/organizations/<org:org>/members/<user:user>/", endpoint="member_grants")
 class MemberGrants(API):
-    @api.secure
+    @api.authenticated_or_scoped
     @api.marshal_with(grant_list)
     def get(self, org, user):
         """List additional permissions, excluding assignments and membership role."""

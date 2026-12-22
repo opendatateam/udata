@@ -7,7 +7,7 @@ from functools import lru_cache
 
 from bson import ObjectId
 from mongoengine import EmbeddedDocument, ValidationError
-from mongoengine.fields import DateTimeField, EnumField, ListField, ObjectIdField
+from mongoengine.fields import DateTimeField, EnumField, ObjectIdField
 
 from udata.core.dataset.constants import DCAT_EXTRAS_KEY
 
@@ -67,6 +67,7 @@ class Action(StrEnum):
     CREATE_POST = "post:create"
     UPDATE_POST = "post:update"
     DELETE_POST = "post:delete"
+    CREATE_CONTACT = "contactpoint:create"
     UPDATE_CONTACT = "contactpoint:update"
     DELETE_CONTACT = "contactpoint:delete"
     UPDATE_COMMUNITY = "communityresource:update"
@@ -227,6 +228,7 @@ CREATE = frozenset(
         Action.CREATE_TOPIC,
         Action.CREATE_VISUALIZATION,
         Action.CREATE_POST,
+        Action.CREATE_CONTACT,
     }
 )
 PRODUCER = frozenset(
@@ -257,7 +259,6 @@ ROLES = {
 ORGANIZATION_PREFIXES = set(Scope) | {"resource", "transfer", "discussion"}
 ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
 ASSIGNABLE = {Scope.DATASET, Scope.REUSE, Scope.DATASERVICE, Scope.POST}
-KEY_TARGETS = ASSIGNABLE | {Scope.VISUALIZATION, Scope.TOPIC}
 RESOURCE_EXTRAS = {
     "analysis:*": Action.RESOURCE_ANALYSIS,
     "check:*": Action.RESOURCE_CHECKS,
@@ -272,11 +273,6 @@ DATASET_EXTRAS = {
     "recommendations*": Action.DATASET_RECOMMENDATIONS,
     DCAT_EXTRAS_KEY: Action.DATASET_DCAT,
 }
-KEY_ACTIONS = frozenset(
-    a
-    for a in CONTENT_ACTIONS | CREATE | {*DATASET_EXTRAS.values(), *RESOURCE_EXTRAS.values()}
-    if a.split(":")[0] in KEY_TARGETS | {"resource"}
-)
 
 
 class Grant(EmbeddedDocument):
@@ -284,15 +280,15 @@ class Grant(EmbeddedDocument):
     created_at = DateTimeField()
     scope = EnumField(Scope, required=True)
     target = ObjectIdField()
-    roles = ListField(EnumField(Role))
-    permissions = ListField(EnumField(Action))
+    role = EnumField(Role)
+    permission = EnumField(Action)
 
     @property
     def has_retired_values(self):
         return (
             not isinstance(self.scope, Scope)
-            or any(not isinstance(role, Role) for role in self.roles)
-            or any(not isinstance(action, Action) for action in self.permissions)
+            or (self.role is not None and not isinstance(self.role, Role))
+            or (self.permission is not None and not isinstance(self.permission, Action))
         )
 
     def validate(self, clean=True):
@@ -306,30 +302,24 @@ class Grant(EmbeddedDocument):
             raise ValidationError("Community resources use producer scopes only")
         if (self.scope == Scope.PLATFORM) != (self.target is None):
             raise ValidationError("Only platform grants have no target")
-        if not self.roles and not self.permissions:
-            raise ValidationError("A grant needs at least one role or permission")
-        if not isinstance(self.scope, Scope):
-            raise ValidationError(f"Unknown scope {self.scope}")
-        for role in self.roles:
-            if not isinstance(role, Role):
-                raise ValidationError(f"Unknown role {role}")
-        for action in self.permissions:
-            if not isinstance(action, Action) or not self.scope.accepts(action):
-                raise ValidationError(f"Invalid permission {action} for scope {self.scope}")
+        if (self.role is None) == (self.permission is None):
+            raise ValidationError("A grant needs exactly one role or permission")
+        if self.has_retired_values or (self.permission and not self.scope.accepts(self.permission)):
+            raise ValidationError(
+                f"Invalid grant {self.role or self.permission} for scope {self.scope}"
+            )
 
     @property
     def actions(self):
-        return frozenset(self.permissions).union(*(ROLES[role] for role in self.roles))
+        return ROLES[self.role] if self.role else frozenset({self.permission})
 
     @property
     def is_assignment(self):
-        return (
-            self.scope in ASSIGNABLE and Role.EDITOR in self.roles and not self.has_retired_values
-        )
+        return self.scope in ASSIGNABLE and self.role == Role.EDITOR
 
     @classmethod
     def editor(cls, subject):
-        return cls(scope=Scope.of(subject), target=subject.id, roles=[Role.EDITOR])
+        return cls(scope=Scope.of(subject), target=subject.id, role=Role.EDITOR)
 
 
 @dataclass(frozen=True)
@@ -351,15 +341,14 @@ class Entitlement:
 
 
 @lru_cache(maxsize=256)
-def warn_retired_grant(holder, grant_id, scope, roles, permissions, *, reject_key=False):
+def warn_retired_grant(holder, grant_id, scope, value, *, reject_key=False):
     log.warning(
-        "%s %s because grant %s on %s contains retired values (roles %s, permissions %s)",
+        "%s %s because grant %s on %s contains retired value %s",
         "Rejecting" if reject_key else "Ignoring grant for",
         holder,
         grant_id,
         scope,
-        roles,
-        permissions,
+        value,
     )
 
 
@@ -374,8 +363,7 @@ def resolve(grants, organization=None, *, user_id=None):
                 holder,
                 grant.id,
                 grant.scope,
-                tuple(grant.roles),
-                tuple(grant.permissions),
+                grant.role or grant.permission,
             )
             continue
         grant.clean()

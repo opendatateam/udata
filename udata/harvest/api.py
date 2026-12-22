@@ -3,10 +3,10 @@ from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save
-from udata.auth import current_user
 from udata.auth.grants import Action
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.api_fields import dataset_fields
+from udata.core.owned import new_content
 from udata.flask_mongoengine.pagination import Pagination
 from udata.harvest.backends import get_enabled_backends
 from udata.mongo.queryset import DBPaginator
@@ -141,12 +141,7 @@ def source_from_payload(request) -> HarvestSource:
     Shared by creation and preview so that a preview harvests exactly what
     creating the same source would, producer included.
     """
-    source = patch(HarvestSource(), request)
-    if source.organization:
-        source.organization.permissions["harvest"].test()
-    if not source.owner and not source.organization:
-        source.owner = current_user()
-    return source
+    return new_content(HarvestSource(), request)
 
 
 @ns.route("/sources/", endpoint="harvest_sources")
@@ -162,7 +157,7 @@ class SourcesAPI(API):
         sources = HarvestSource.apply_sort_filters(base)
         return HarvestSource.apply_pagination(sources)
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("create_harvest_source")
     @api.expect(HarvestSource.__write_fields__)
     @api.marshal_with(HarvestSource.__read_fields__)
@@ -181,7 +176,7 @@ class SourceAPI(API):
         """Get a single source given an ID or a slug"""
         return source
 
-    @api.secure
+    @api.require("source", Action.UPDATE_SOURCE)
     @api.doc("update_harvest_source")
     @api.expect(HarvestSource.__write_fields__)
     @api.marshal_with(HarvestSource.__read_fields__)
@@ -191,7 +186,6 @@ class SourceAPI(API):
         Omit config.apikey to keep the key, or send null to remove it.
         Changing the URL or backend clears the key unless explicitly supplied.
         """
-        source.permissions["edit"].test()
         data = api.json_payload()
         same_target = (
             data.get("url", source.url) == source.url
@@ -208,23 +202,21 @@ class SourceAPI(API):
             data = {**data, "config": config}
         return patch_and_save(source, data)
 
-    @api.secure
+    @api.require("source", Action.DELETE_SOURCE)
     @api.doc("delete_harvest_source")
     @api.marshal_with(HarvestSource.__read_fields__)
     def delete(self, source: HarvestSource):
-        source.permissions["delete"].test()
         return actions.delete_source(source), 204
 
 
 @ns.route("/source/<harvest_source:source>/validate/", endpoint="validate_harvest_source")
 class ValidateSourceAPI(API):
     @api.doc("validate_harvest_source")
-    @api.secure
+    @api.require("source", Action.VALIDATE)
     @api.expect(HarvestSourceValidation.__write_fields__)
     @api.marshal_with(HarvestSource.__read_fields__)
     def post(self, source: HarvestSource):
         """Validate or reject an harvest source"""
-        source.permissions["validate"].test()
         validation = patch(HarvestSourceValidation(), request)
         if validation.state == VALIDATION_ACCEPTED:
             return actions.validate_source(source, validation.comment)
@@ -254,12 +246,11 @@ class RunSourceAPI(API):
 @ns.route("/source/<harvest_source:source>/schedule/", endpoint="schedule_harvest_source")
 class ScheduleSourceAPI(API):
     @api.doc("schedule_harvest_source")
-    @api.secure
+    @api.require("source", Action.SCHEDULE)
     @api.expect((str, "A cron expression"))
     @api.marshal_with(HarvestSource.__read_fields__)
     def post(self, source: HarvestSource):
         """Schedule an harvest source"""
-        source.permissions["schedule"].test()
         # Handle both syntax: quoted and unquoted
         try:
             data = request.json
@@ -268,17 +259,16 @@ class ScheduleSourceAPI(API):
         return actions.schedule(source, data)
 
     @api.doc("unschedule_harvest_source")
-    @api.secure
+    @api.require("source", Action.SCHEDULE)
     @api.marshal_with(HarvestSource.__read_fields__)
     def delete(self, source: HarvestSource):
         """Unschedule an harvest source"""
-        source.permissions["schedule"].test()
         return actions.unschedule(source), 204
 
 
 @ns.route("/source/preview/", endpoint="preview_harvest_source_config")
 class PreviewSourceConfigAPI(API):
-    @api.secure
+    @api.authenticated_or_scoped
     @api.expect(HarvestSource.__write_fields__)
     @api.doc("preview_harvest_source_config")
     @api.marshal_with(preview_job_fields)
@@ -292,12 +282,11 @@ class PreviewSourceConfigAPI(API):
 
 @ns.route("/source/<harvest_source:source>/preview/", endpoint="preview_harvest_source")
 class PreviewSourceAPI(API):
-    @api.secure
+    @api.require("source", Action.PREVIEW)
     @api.doc("preview_harvest_source")
     @api.marshal_with(preview_job_fields)
     def get(self, source: HarvestSource):
         """Preview a single harvest source given an ID or a slug"""
-        source.permissions["preview"].test()
         return actions.preview(source)
 
 

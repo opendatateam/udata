@@ -1,7 +1,7 @@
 import logging
 from datetime import UTC, datetime
 
-from udata.auth import current_user, login_required
+from udata.auth import acting_user
 from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.models import Organization, User
@@ -11,7 +11,6 @@ from .models import Transfer
 log = logging.getLogger(__name__)
 
 
-@login_required
 def request_transfer(subject, recipient, comment):
     """Initiate a transfer request"""
     Access(subject, Action.TRANSFER).test()
@@ -20,7 +19,7 @@ def request_transfer(subject, recipient, comment):
     if Transfer.objects(subject=subject, status="pending").count():
         raise ValueError("A transfer of this object is already pending")
     transfer = Transfer.objects.create(
-        user=current_user(),
+        user=acting_user(),
         owner=subject.organization or subject.owner,
         recipient=recipient,
         subject=subject,
@@ -29,7 +28,6 @@ def request_transfer(subject, recipient, comment):
     return transfer
 
 
-@login_required
 def accept_transfer(transfer, comment=None):
     """Accept an incoming a transfer request"""
     Access(transfer.recipient, Action.RESPOND).test()
@@ -48,7 +46,7 @@ def accept_transfer(transfer, comment=None):
     ]
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = current_user()
+    transfer.responder = acting_user()
     transfer.status = "accepted"
     transfer.response_comment = comment
     transfer.save()
@@ -66,13 +64,12 @@ def accept_transfer(transfer, comment=None):
     return transfer
 
 
-@login_required
 def refuse_transfer(transfer, comment=None):
     """Refuse an incoming a transfer request"""
     Access(transfer.recipient, Action.RESPOND).test()
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = current_user()
+    transfer.responder = acting_user()
     transfer.status = "refused"
     transfer.response_comment = comment
     transfer.save()

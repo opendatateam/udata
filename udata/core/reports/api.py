@@ -4,7 +4,7 @@ from flask import request
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
-from udata.auth import current_user, current_user_or_none
+from udata.auth import acting_user, current_user_or_none
 from udata.auth.grants import Action
 
 from .constants import reports_reasons_translations
@@ -65,7 +65,7 @@ class DismissReportAPI(API):
             return report
 
         report.dismissed_at = datetime.now(UTC)
-        report.dismissed_by = current_user()
+        report.dismissed_by = acting_user()
         # The callbacks are the actions spam detection held back (notifications…): dismissing
         # the report means the subject is not a spam, so they are run now.
         callbacks = report.callbacks

@@ -19,7 +19,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
         manager = self.login()
         org = OrganizationFactory(editors=[manager])
         org.member(manager).grants = [
-            Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.MEMBERS])
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MEMBERS)
         ]
         org.save()
         response = self.post(
@@ -32,7 +32,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
         manager = self.login()
         org = OrganizationFactory(partial_editors=[manager])
         org.member(manager).grants = [
-            Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.MEMBERS])
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MEMBERS)
         ]
         org.save()
         url = url_for("api.invite_member", org=org)
@@ -55,7 +55,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
         assert [grant.target for grant in org.member(partial).grants] == [dataset.id]
 
     def test_member_manager_cannot_read_invitation_email(self):
-        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, permissions=[Action.MEMBERS])]))
+        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, permission=Action.MEMBERS)]))
         invitation = MembershipRequest(email="invited@example.org", kind="invitation")
         org = OrganizationFactory(requests=[invitation])
         response = self.get(url_for("api.request_membership", org=org))
@@ -86,11 +86,8 @@ class OrganizationTest(PytestOnlyAPITestCase):
         manager = self.login(
             UserFactory(
                 grants=[
-                    Grant(
-                        scope=Scope.ORGANIZATION,
-                        target=org.id,
-                        permissions=[Action.MEMBERS, Action.ROLES, Action.MANAGE_KEYS],
-                    )
+                    Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action)
+                    for action in (Action.MEMBERS, Action.ROLES, Action.MANAGE_KEYS)
                 ]
             )
         )
@@ -110,7 +107,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
         assert not org.reload().is_member(manager)
 
     def test_moderator_cannot_invite_themselves_by_id(self):
-        user = self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        user = self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
         org = OrganizationFactory()
         response = self.post(url_for("api.invite_member", org=org), {"user": str(user.id)})
         assert (response.status_code, len(org.reload().requests)) == (403, 0)
@@ -169,7 +166,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
         org = OrganizationFactory()
         dataset = DatasetFactory(organization=org)
         grant = Grant.editor(dataset)
-        grant.permissions = [Action.SPEAK]
+        grant.permission = Action.SPEAK
         org.members = [Member(user=UserFactory(), role="partial_editor", grants=[grant])]
-        with pytest.raises(ValidationError, match="Keep assignments separate"):
+        with pytest.raises(ValidationError, match="exactly one"):
             org.save()

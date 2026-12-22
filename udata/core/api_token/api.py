@@ -80,7 +80,7 @@ def check_manager(org):
 @ns.route("/platform/", endpoint="platform_tokens")
 @ns.route("/organizations/<org:org>/", endpoint="organization_tokens")
 class ServiceTokens(API):
-    @api.secure
+    @api.authenticated_or_scoped
     @api.marshal_list_with(managed_token_fields)
     def get(self, org=None):
         """List active API keys for the organization or platform."""
@@ -123,7 +123,7 @@ class ServiceTokens(API):
 @ns.route("/platform/<api_token:api_token>/", endpoint="platform_token")
 @ns.route("/organizations/<org:org>/<api_token:api_token>/", endpoint="organization_token")
 class ServiceToken(API):
-    @api.secure
+    @api.authenticated_or_scoped
     def delete(self, api_token, org=None):
         """Revoke an organization or platform API key."""
         check_manager(org)
@@ -132,5 +132,5 @@ class ServiceToken(API):
         if api_token.revoked_at:
             api.abort(410)
         api_token.revoke()
-        ServiceKeyRevoked.emit(current_user(), org, extras={"token_id": str(api_token.id)})
+        ServiceKeyRevoked.emit(org or current_user(), org, extras={"token_id": str(api_token.id)})
         return "", 204

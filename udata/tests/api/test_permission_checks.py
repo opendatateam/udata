@@ -38,12 +38,12 @@ def personal_key(user, *grants):
     return {"X-API-KEY": secret}
 
 
-def on_org(org, *actions):
-    return Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=list(actions))
+def on_org(org, action):
+    return Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action)
 
 
-def platform(*actions):
-    return Grant(scope=Scope.PLATFORM, permissions=list(actions))
+def platform(action):
+    return Grant(scope=Scope.PLATFORM, permission=action)
 
 
 def visualization_payload():
@@ -325,14 +325,14 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[manager], editors=[user])
         target = DatasetFactory(organization=org)
         org.member(user).grants = [
-            Grant(scope=Scope.DATASET, target=target.id, permissions=[Action.UPDATE_DATASET])
+            Grant(scope=Scope.DATASET, target=target.id, permission=Action.UPDATE_DATASET)
         ]
         org.save()
         if reason == "transfer":
             target.update(set__organization=OrganizationFactory())
         else:
             org._get_collection().update_one(
-                {"_id": org.id}, {"$set": {"members.1.grants.0.permissions": ["dataset:retired"]}}
+                {"_id": org.id}, {"$set": {"members.1.grants.0.permission": "dataset:retired"}}
             )
         self.assert204(self.delete(url_for("api.member", org=org, user=user)))
 

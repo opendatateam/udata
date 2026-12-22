@@ -2,9 +2,8 @@ from flask import request
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
-from udata.auth import current_user
-from udata.auth.access import Access
 from udata.auth.grants import Action
+from udata.core.owned import new_content
 from udata.i18n import lazy_gettext as _
 from udata.mongo.errors import FieldValidationError
 
@@ -17,16 +16,14 @@ ns = api.namespace("contacts", "Contact points related operations")
 class ContactPointsListAPI(API):
     """Contact points collection endpoint"""
 
-    @api.secure
+    @api.authenticated_or_scoped
     @api.doc("create_contact_point")
     @api.expect(ContactPoint.__write_fields__)
     @api.marshal_with(ContactPoint.__read_fields__)
     @api.response(400, "Validation error")
     def post(self):
         """Creates a contact point"""
-        contact_point = patch(ContactPoint(), request)
-        if not contact_point.owner and not contact_point.organization:
-            contact_point.owner = current_user()
+        contact_point = new_content(ContactPoint(), request)
         # Atomic get_or_create to avoid duplicates from concurrent requests.
         query = {name: getattr(contact_point, name) for name in MASK_FIELDS if name != "id"}
         query["owner"] = contact_point.owner
@@ -44,15 +41,13 @@ class ContactPointAPI(API):
         """Get a contact point given its identifier"""
         return contact_point
 
-    @api.secure
+    @api.require("contact_point", Action.UPDATE_CONTACT)
     @api.doc("update_contact_point")
     @api.expect(ContactPoint.__write_fields__)
     @api.marshal_with(ContactPoint.__read_fields__)
     @api.response(400, "Validation error")
     def put(self, contact_point):
         """Updates a contact point given its identifier"""
-        Access(contact_point, Action.UPDATE_CONTACT).test()
-
         contact_point = patch(contact_point, request)
         # Reject if another contact point already has the exact same field values.
         query = {name: getattr(contact_point, name) for name in MASK_FIELDS if name != "id"}
@@ -65,12 +60,11 @@ class ContactPointAPI(API):
         contact_point.save()
         return contact_point
 
-    @api.secure
+    @api.require("contact_point", Action.DELETE_CONTACT)
     @api.doc("delete_contact_point")
     @api.response(204, "Contact point deleted")
     def delete(self, contact_point):
         """Deletes a contact point given its identifier"""
-        Access(contact_point, Action.DELETE_CONTACT).test()
 
         contact_point.delete()
         return "", 204

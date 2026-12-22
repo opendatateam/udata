@@ -138,7 +138,7 @@ class APIAuthTest(PytestOnlyAPITestCase):
     def test_oauth_does_not_inherit_later_moderation_rights(self, oauth):
         user = UserFactory()
         OAuth2TokenFactory(client=oauth, user=user, access="access-token", refresh="refresh-token")
-        user.update(set__grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
+        user.update(set__grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)])
         dataset = DatasetFactory(organization=OrganizationFactory())
         response = self.put(
             url_for("api.dataset", dataset=dataset),

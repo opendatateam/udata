@@ -441,11 +441,6 @@ class Organization(
         super().clean()
         for member in self.members:
             if member.grants:
-                if any(
-                    grant.is_assignment and (grant.permissions or len(grant.roles) > 1)
-                    for grant in member.grants
-                ):
-                    raise ValidationError("Keep assignments separate from individual permissions")
                 resolve(member.grants, self.id, user_id=member.user.id)
 
     def spam_is_whitelisted(self) -> bool:

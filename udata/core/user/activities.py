@@ -1,4 +1,4 @@
-from mongoengine.fields import ReferenceField
+from mongoengine.fields import GenericReferenceField, ReferenceField
 
 from udata.auth.grant_api import describe_grants
 from udata.core.dataservices.activities import DataserviceRelatedActivity
@@ -65,7 +65,7 @@ class ServiceKeyCreated(Activity):
 class ServiceKeyRevoked(Activity):
     key = "api_token:revoked"
     label = _("revoked a service API key")
-    related_to = ReferenceField(User)
+    related_to = GenericReferenceField(choices=[Organization, User])
 
 
 class FollowActivity:

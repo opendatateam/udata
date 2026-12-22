@@ -107,7 +107,7 @@ class PartialEditorDatasetAPITest(APITestCase):
                 Grant(
                     scope=Scope.ORGANIZATION,
                     target=self.org.id,
-                    permissions=[Action.CREATE_DATASET],
+                    permission=Action.CREATE_DATASET,
                 )
             ],
         )

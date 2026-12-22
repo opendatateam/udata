@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
-from flask import current_app, request, url_for
+from flask import current_app, has_request_context, request, url_for
 from flask_security import MongoEngineUserDatastore, RoleMixin, UserMixin
 from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument
@@ -65,9 +65,11 @@ def _is_org_private_context():
 
 
 def _can_read_email(_user):
-    return current_user_or_none() is not None and (
-        request.endpoint == "api.me" or Access(Scope.PLATFORM, Action.READ_EMAIL).can()
-    )
+    if not has_request_context():
+        return False
+    return (current_user_or_none() is not None and request.endpoint == "api.me") or Access(
+        Scope.PLATFORM, Action.READ_EMAIL
+    ).can()
 
 
 def _visible_email(user):

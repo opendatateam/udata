@@ -7,7 +7,7 @@ from slugify import slugify
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user, fresh_session_required
+from udata.auth import acting_user, admin_permission, current_user, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
 from udata.auth.grant_api import parse_grants
 from udata.auth.grants import Action, Scope
@@ -521,7 +521,7 @@ class UserAPI(API):
             legal_notice_permission.test()
         if user.deleted:
             api.abort(410, "User has already been deleted")
-        if user == current_user():
+        if user == acting_user():
             api.abort(
                 403, "You cannot delete yourself with this API. " + 'Use the "me" API instead.'
             )
