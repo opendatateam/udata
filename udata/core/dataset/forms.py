@@ -188,7 +188,7 @@ class DatasetOrganizationField(fields.PublishAsField):
             key = getattr(g, "scoped_key", None)
             if key and key.organization and not self.data:
                 self.data = key.organization
-            if self.data and authorizes(g.identity, Action.CREATE, self.data.id):
+            if self.data and authorizes(g.identity, Action.CREATE_DATASET, self.data.id):
                 form.owner.data = None
                 return
             if key and self.data:

@@ -207,7 +207,7 @@ class PersonaTest(APITestCase):
         editable = DatasetFactory(organization=organization)
         organization.member(lea).grants = [
             Grant(scope=Scope.DATASET, target=assigned.id, roles=[Role.EDITOR]),
-            Grant(scope=Scope.DATASET, target=editable.id, permissions=[Action.UPDATE]),
+            Grant(scope=Scope.DATASET, target=editable.id, permissions=[Action.UPDATE_DATASET]),
         ]
         organization.save()
         open_discussion(assigned.reload())

@@ -1,38 +1,35 @@
 from flask import abort
 
-from udata.auth.access import check_content_changes, same_timestamp
+from udata.auth.access import changed_fields, check_content_changes, same_timestamp
 from udata.auth.grants import Action
 
 CAPABILITIES = {
-    "edit": Action.UPDATE,
-    "delete": Action.DELETE,
-    "archive": Action.ARCHIVE,
-    "restore": Action.RESTORE,
-    "change_visibility": Action.VISIBILITY,
-    "reorder_resources": Action.REORDER,
+    "edit": Action.UPDATE_DATASET,
+    "delete": Action.DELETE_DATASET,
+    "archive": Action.ARCHIVE_DATASET,
+    "restore": Action.RESTORE_DATASET,
+    "change_visibility": Action.DATASET_VISIBILITY,
+    "reorder_resources": Action.REORDER_RESOURCES,
     "edit_resources": (
         Action.UPDATE_RESOURCE,
         Action.CREATE_RESOURCE,
-        Action.REPLACE,
+        Action.REPLACE_RESOURCE,
         Action.DELETE_RESOURCE,
-        Action.REORDER,
+        Action.REORDER_RESOURCES,
     ),
     "update_resource_metadata": Action.UPDATE_RESOURCE,
     "create_resource": Action.CREATE_RESOURCE,
-    "replace_resource": Action.REPLACE,
+    "replace_resource": Action.REPLACE_RESOURCE,
     "delete_resource": Action.DELETE_RESOURCE,
 }
 
 
-def changed_fields(before, after):
-    return {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
-
-
 def check_resource_change(dataset, before, after):
     changed = changed_fields(before, after)
-    # The form normalizes an empty stored description to an absent value.
-    if not before.get("description") and not after.get("description"):
-        changed.discard("description")
+    # Optional text fields can round-trip through the form as either null or "".
+    changed = {
+        k for k in changed if not (before.get(k) in (None, "") and after.get(k) in (None, ""))
+    }
     if "url" in changed:
         dataset.permissions["replace_resource"].test()
     if changed - {"url"}:

@@ -30,11 +30,11 @@ def parse_scope(value):
     try:
         scope = Scope(kind)
     except ValueError:
-        api.abort(400, "Unknown scope")
+        api.abort(400, f"Unknown scope {kind[:80]}")
     if scope == Scope.PLATFORM and not separator:
         return scope, None
     if scope in {Scope.PLATFORM, Scope.COMMUNITY} or not ObjectId.is_valid(identifier):
-        api.abort(400, "Invalid scope target")
+        api.abort(400, f"Invalid scope target {value[:100]}")
     return scope, ObjectId(identifier)
 
 
@@ -47,14 +47,17 @@ def load_target(scope, target):
     return obj
 
 
-def parse_grants(data, *, organization=None, key_owner=None):
+def parse_grants(data, *, organization=None, key_owner=None, previous=()):
     key = key_owner is not None
     personal = key_owner == "user"
     items = data.get("grants")
-    if not isinstance(items, list) or (key and (not items or data.get("scopes"))):
-        api.abort(400, "Provide explicit grants without legacy scopes")
+    if not isinstance(items, list):
+        api.abort(400, "Expected a list of grants")
+    if key and not items:
+        api.abort(400, "A restricted API key requires at least one grant")
+    if key and data.get("scopes"):
+        api.abort(400, "API key scopes and grants cannot be combined")
     grants = []
-    targets = {}
     seen = set()
     for item in items:
         if not isinstance(item, dict):
@@ -79,17 +82,25 @@ def parse_grants(data, *, organization=None, key_owner=None):
             else:
                 api.abort(400, "Expected one permission or role and a scope")
         except (TypeError, ValueError):
-            api.abort(400, "Unknown permission or role")
+            value = item.get("permission", item.get("role"))
+            api.abort(400, f"Unknown permission or role {str(value)[:80]}")
         if (scope, target, value) in seen:
-            api.abort(400, "Duplicate grant")
+            api.abort(400, f"Duplicate grant {value} on {item['scope'][:100]}")
         seen.add((scope, target, value))
         grants.append(grant)
     try:
         resolve(grants, organization.id if organization else None)
     except ValidationError as error:
         api.abort(400, str(error))
-    for grant in grants:
-        scope, target = grant.scope, grant.target
+    check_grant_changes(previous, seen, organization, personal=personal)
+    return grants
+
+
+def check_grant_changes(previous, requested, organization, *, personal=False):
+    """Check only the rights being added or removed, including on member removal."""
+    targets = {}
+    existing = {(g.scope, g.target, action) for g in previous for action in g.permissions}
+    for scope, target, action in requested ^ existing:
         if target and (scope, target) not in targets:
             targets[scope, target] = load_target(scope, target)
             if personal and scope.targeted and not Access(targets[scope, target]).can():
@@ -101,17 +112,17 @@ def parse_grants(data, *, organization=None, key_owner=None):
             if (
                 personal
                 and scope == Scope.ORGANIZATION
-                and grant.permissions == [Action.CREATE_RESOURCE]
+                and action == Action.CREATE_RESOURCE
                 and targets[scope, target].is_partial_editor(current_user())
             ):
                 continue
             if scope.targeted:
-                Access(targets[scope, target], grant.permissions[0]).test()
+                if not Access(targets[scope, target], action).can():
+                    api.abort(403, f"Cannot delegate {action} on {scope}:{target}")
             elif not authorizes(
                 g.identity,
-                grant.permissions[0],
+                action,
                 organization=target,
                 owner=current_user().id if personal and not target else None,
             ):
-                api.abort(403, f"Cannot delegate {grant.permissions[0]} on {scope}")
-    return grants
+                api.abort(403, f"Cannot delegate {action} on {scope}")

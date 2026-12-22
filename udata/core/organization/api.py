@@ -8,6 +8,7 @@ from udata.api import API, api, errors
 from udata.api_fields import patch
 from udata.auth import current_user
 from udata.auth.access import Access
+from udata.auth.grant_api import check_grant_changes
 from udata.auth.grants import Action
 from udata.core import csv
 from udata.core.badges import api as badges_api
@@ -546,13 +547,13 @@ def member_save_condition(org, member):
     # can shift another member into this slot, even if the target still belongs to the org.
     prefix = f"members.{org.members.index(member)}"
     grants = [grant.to_mongo() for grant in member.grants]
-    return {
-        "__raw__": {
-            f"{prefix}.user": member.user.id,
-            f"{prefix}.role": member.role,
-            f"{prefix}.grants": grants or {"$in": [None, []]},
-        }
-    }
+    condition = {f"{prefix}.user": member.user.id, f"{prefix}.role": member.role}
+    if grants:
+        condition[f"{prefix}.grants"] = grants
+    else:
+        # Match missing and empty lists without matching an element of a non-empty list.
+        condition[f"{prefix}.grants.0"] = {"$exists": False}
+    return {"__raw__": condition}
 
 
 def save_member(org, condition):
@@ -580,6 +581,7 @@ class MemberAPI(API):
         patch(member, request)
         check_delegation(org, member.role)
         if old_role == "partial_editor" and member.role != "partial_editor":
+            check_delegation(org, old_role, (a.subject for a in assignments_for(org, user)))
             member.set_assignments([])
         save_member(org, condition)
 
@@ -594,8 +596,11 @@ class MemberAPI(API):
         if member:
             if member.role == "admin":
                 Access(org, Action.ROLES).test()
-            check_delegation(org, member.role)
-            removed = Organization.objects(id=org.id).update_one(
+            check_delegation(org, member.role, (a.subject for a in assignments_for(org, user)))
+            check_grant_changes(member.grants, set(), org)
+            removed = Organization.objects(
+                id=org.id, **member_save_condition(org, member)
+            ).update_one(
                 __raw__={"$pull": {"members": {"user": user.id, "role": member.role}}},
                 full_result=True,
             )
@@ -640,7 +645,8 @@ class MemberAssignmentsAPI(API):
             api.abort(400, "User must be a partial_editor member of this organization")
 
         subjects = resolve_assignment_subjects(request.json or [], org)
-        check_delegation(org, member.role, subjects)
+        previous = {a.subject for a in assignments_for(org, user)}
+        check_delegation(org, member.role, previous.symmetric_difference(subjects))
         condition = member_save_condition(org, member)
         before = list(member.grants)
         member.set_assignments(subjects)

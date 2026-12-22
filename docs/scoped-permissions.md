@@ -12,15 +12,20 @@
 | Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
 
 Roles live in `udata/auth/grants.py`. The moderator role covers metadata
-on datasets, reuses, dataservices and topics. Moderators can review harvest
-sources outside their own accounts and organizations. The role grants no
+on datasets, reuses, dataservices and topics. Moderators can preview saved harvest
+sources and validate sources outside their own accounts and organizations.
+Resource metadata and reports require separate grants. The role grants no
 membership, role or key management. Existing ownership and membership rights
 still apply.
 
 Invitations, membership approvals, role changes, assignments and organization
 keys require the issuer to hold the rights they delegate on the same targets.
 Membership includes access to organization drafts. Direct grants on a user's
-account do not make that user a member.
+account do not make that user a member. For example, `organization:manage_members`
+alone allows reviewing membership requests, but invitations, approvals and removals
+also require membership. Role changes with `organization:manage_roles` require
+membership and the rights of both roles. Managers can preserve a permission
+they lack when editing a member, but cannot add or remove it.
 
 Drafts are unpublished work. Most actions on a dataset include access to its
 draft, including for keys. Topic drafts can be shared by link and discussed.
@@ -72,6 +77,8 @@ These privileges are excluded from scoped API keys and from the moderator role.
 Reports, scheduled jobs, site settings, site articles and user administration
 use platform grants. For example, `report:read` allows listing and inspecting
 reports while `report:handle` allows updating and dismissing them.
+Scheduled jobs must use a registered schedulable task. A job whose task has
+been removed can still be disabled.
 `article:update` includes publishing and unpublishing site articles. Organization
 pages use `post:update`. Updating an account's active status requires
 `user:change_status` in addition to the creation or update right. Assigning
@@ -113,7 +120,7 @@ validation reports, DCAT, dataset extras and ordinary edits remain out of scope.
 }
 ```
 
-Switch Hydra to the new key and verify its callbacks before revoking the legacy
+Switch Hydra to the new key and verify its callbacks before revoking the previous
 key. Existing sysadmin keys keep their previous privileges until revoked.
 
 ## Key management
@@ -142,9 +149,10 @@ Example request body for an organization key, substituting an existing dataset I
 Keys can target a dataset, reuse, dataservice, visualization, topic or organization
 page by type and ID, or use `organization:<id>` or `platform`. Personal keys intersect
 their explicit permissions with the holder's current rights on each request.
-Omitting `grants` on the personal endpoint creates a legacy key. Service keys
-require explicit permissions. Organization keys cannot write reserved extras.
-Legacy keys and OAuth clients do not inherit direct user grants. An invalid,
+Omitting `grants` on the personal endpoint creates an unrestricted key. An empty
+list or an unknown field such as `permissions` returns 400. Service keys require
+explicit permissions. Organization keys cannot write reserved extras.
+Unrestricted keys and OAuth clients do not inherit direct user grants. An invalid,
 expired or revoked key returns 401 even with an active session. A scoped key
 combined with a session returns 400.
 
@@ -161,7 +169,8 @@ IDs and creation times. Repeating the copy skips roles already present.
 ### Deployment and rollback
 
 Use a coordinated maintenance window. The previous version cannot read a
-member containing `grants`. Even a request to `/api/1/me/` from another member
+member or user containing `grants`. New accounts and members can carry
+`grants: []` even without assignments. A request to `/api/1/me/` from another member
 of that organization can fail with `FieldDoesNotExist`. New processes only
 read member grants, so starting them before the copy loses assignment visibility.
 
@@ -175,8 +184,9 @@ read member grants, so starting them before the copy loses assignment visibility
    automatic restarts. Take a restorable database snapshot including migration
    records while writes are stopped.
 3. Run `udata db migrate` with the new release. Check `udata db status` and the
-   copied and skipped counts. If interrupted, keep the application stopped
-   and rerun the migration before accepting writes.
+   copied, already present and stale counts. If interrupted, keep the application stopped
+   and rerun the migration before accepting writes. Never replay the copy after
+   writes resume, as it could restore revoked assignments.
 4. Start only the new release with external traffic and background work still
    paused. Check an existing administrator's profile, a partial editor's
    assignments and the organization lists against the pre-migration state.
@@ -187,6 +197,8 @@ before restarting the old release. The legacy assignment collection alone
 cannot undo the new fields. Once writes resume, the legacy collection is stale
 and restoring the snapshot would discard newer writes. Roll forward or
 reconcile those writes before considering a rollback.
+Keep the old `assignment` collection until migration checks and the rollback
+window are complete. Remove it in a separate cleanup migration.
 
 ## Maintenance
 

@@ -20,7 +20,7 @@ def save_job(task, data):
     if task.task not in {job.name for job in schedulables()} and (
         not task.id or task.enabled or "task" in task._get_changed_fields()
     ):
-        api.abort(400, "This task is not schedulable")
+        api.abort(400, f"Task {str(task.task)[:100]} is not schedulable")
     return task.save()
 
 

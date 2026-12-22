@@ -423,7 +423,7 @@ class ScopedDatasetTest(APITestCase):
                     Grant(
                         scope=Scope.ORGANIZATION,
                         target=self.org.id,
-                        permissions=[Action.UPDATE, Action.UPDATE_REUSE],
+                        permissions=[Action.UPDATE_DATASET, Action.UPDATE_REUSE],
                     ),
                 ]
             )
@@ -444,7 +444,7 @@ class ScopedDatasetTest(APITestCase):
             scope=Scope.DATASET,
             target=self.dataset.id,
             permissions=[
-                Action.UPDATE,
+                Action.UPDATE_DATASET,
                 Action.UPDATE_RESOURCE,
                 Action.DATASET_RECOMMENDATIONS,
                 Action.RESOURCE_CHECKS,
@@ -539,7 +539,11 @@ class ScopedDatasetTest(APITestCase):
         self.login(
             UserFactory(
                 grants=[
-                    Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.UPDATE]),
+                    Grant(
+                        scope=Scope.DATASET,
+                        target=self.dataset.id,
+                        permissions=[Action.UPDATE_DATASET],
+                    ),
                     Grant(scope=Scope.REUSE, target=reuse.id, permissions=[Action.UPDATE_REUSE]),
                 ]
             )
@@ -554,7 +558,11 @@ class ScopedDatasetTest(APITestCase):
         self.login(
             UserFactory(
                 grants=[
-                    Grant(scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.UPDATE])
+                    Grant(
+                        scope=Scope.ORGANIZATION,
+                        target=self.org.id,
+                        permissions=[Action.UPDATE_DATASET],
+                    )
                 ]
             )
         )
@@ -598,10 +606,10 @@ class ScopedDatasetTest(APITestCase):
                         scope=Scope.DATASET,
                         target=self.dataset.id,
                         permissions=[
-                            Action.ARCHIVE,
-                            Action.VISIBILITY,
-                            Action.DELETE,
-                            Action.RESTORE,
+                            Action.ARCHIVE_DATASET,
+                            Action.DATASET_VISIBILITY,
+                            Action.DELETE_DATASET,
+                            Action.RESTORE_DATASET,
                         ],
                     )
                 ]
@@ -641,7 +649,11 @@ class ScopedDatasetTest(APITestCase):
         self.login(
             UserFactory(
                 grants=[
-                    Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.REORDER])
+                    Grant(
+                        scope=Scope.DATASET,
+                        target=self.dataset.id,
+                        permissions=[Action.REORDER_RESOURCES],
+                    )
                 ]
             )
         )
@@ -660,7 +672,9 @@ class ScopedDatasetTest(APITestCase):
                 role="partial_editor",
                 grants=[
                     Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.SPEAK]),
-                    Grant(scope=Scope.DATASET, target=other.id, permissions=[Action.UPDATE]),
+                    Grant(
+                        scope=Scope.DATASET, target=other.id, permissions=[Action.UPDATE_DATASET]
+                    ),
                 ],
             )
         ]
@@ -680,7 +694,9 @@ class ScopedDatasetTest(APITestCase):
             assert response.status_code == expected
 
     def test_platform_grants_follow_the_dataset_until_purge(self):
-        grant = Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.UPDATE])
+        grant = Grant(
+            scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.UPDATE_DATASET]
+        )
         user = UserFactory(grants=[grant])
         self.org.members = [
             Member(
@@ -718,7 +734,7 @@ class ScopedDatasetTest(APITestCase):
                 Grant(
                     scope=Scope.DATASET,
                     target=self.dataset.id,
-                    permissions=[Action.UPDATE, Action.DELETE_RESOURCE],
+                    permissions=[Action.UPDATE_DATASET, Action.DELETE_RESOURCE],
                 )
             ],
         )
@@ -738,7 +754,11 @@ class ScopedDatasetTest(APITestCase):
             organization=self.org,
             created_by=user,
             grants=[
-                Grant(scope=Scope.DATASET, target=self.dataset.id, permissions=[Action.REPLACE])
+                Grant(
+                    scope=Scope.DATASET,
+                    target=self.dataset.id,
+                    permissions=[Action.REPLACE_RESOURCE],
+                )
             ],
         )
         headers = {"X-API-KEY": secret}
@@ -767,7 +787,11 @@ class ScopedDatasetTest(APITestCase):
             owner_type="organization",
             organization=self.org,
             grants=[
-                Grant(scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.UPDATE])
+                Grant(
+                    scope=Scope.ORGANIZATION,
+                    target=self.org.id,
+                    permissions=[Action.UPDATE_DATASET],
+                )
             ],
         )
         self.org.deleted = token.created_at
@@ -784,7 +808,7 @@ class ScopedDatasetTest(APITestCase):
         self.org.save()
         self.assert401(self.put(self.url, {"title": "Revoked"}, headers=headers))
 
-    def test_legacy_key_does_not_inherit_platform_grants(self):
+    def test_unrestricted_key_does_not_inherit_platform_grants(self):
         user = UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])])
         _, secret = ApiToken.generate(user)
         self.assert403(self.put(self.url, {"title": "Denied"}, headers={"X-API-KEY": secret}))
@@ -834,7 +858,11 @@ class ScopedDatasetTest(APITestCase):
             owner_type="organization",
             organization=self.org,
             grants=[
-                Grant(scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.CREATE])
+                Grant(
+                    scope=Scope.ORGANIZATION,
+                    target=self.org.id,
+                    permissions=[Action.CREATE_DATASET],
+                )
             ],
         )
         response = self.post(
@@ -848,7 +876,7 @@ class ScopedDatasetTest(APITestCase):
     def test_no_role_or_platform_grant_on_an_organization_key(self):
         for grant in (
             Grant(scope=Scope.ORGANIZATION, target=self.org.id, roles=[Role.EDITOR]),
-            Grant(scope=Scope.PLATFORM, permissions=[Action.UPDATE]),
+            Grant(scope=Scope.PLATFORM, permissions=[Action.UPDATE_DATASET]),
             Grant(
                 scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.RESOURCE_CHECKS]
             ),

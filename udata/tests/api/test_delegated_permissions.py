@@ -31,7 +31,7 @@ from .permission_helpers import grantee
 class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_purge_org_revokes_grants(self):
         org = OrganizationFactory(deleted=datetime.now(UTC))
-        user = grantee(Action.UPDATE, scope=Scope.ORGANIZATION, target=org.id)
+        user = grantee(Action.UPDATE_DATASET, scope=Scope.ORGANIZATION, target=org.id)
         purge_organizations()
         assert not user.reload().grants
 
@@ -65,6 +65,9 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert200(self.patch(url, data))
         assert chart.reload().private
         self.assert403(self.patch(url, {"title": "Denied"}))
+        data["content"]["y_axis"]["label"] = "Denied"
+        self.assert403(self.patch(url, data))
+        assert chart.reload().content.y_axis.label != "Denied"
 
     def test_direct_harvest_creation(self):
         org = OrganizationFactory()
@@ -123,9 +126,12 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
             self.post(url_for("api.validate_harvest_source", source=source), {"state": "accepted"})
         )
 
-    def test_moderator_validates_harvester(self):
+    def test_moderator_validates_harvester(self, mocker):
         source = HarvestSourceFactory(organization=OrganizationFactory())
         self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, roles=[Role.MODERATOR])]))
+        preview = mocker.patch("udata.harvest.actions.preview", return_value={"items": []})
+        self.assert200(self.get(url_for("api.preview_harvest_source", source=source)))
+        preview.assert_called_once_with(source)
         response = self.post(
             url_for("api.validate_harvest_source", source=source), {"state": "accepted"}
         )
@@ -170,7 +176,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_harvest_errors_need_their_own_right(self):
         job = HarvestJobFactory(errors=[HarvestError(message="oops", details="trace")])
         details = []
-        for action in (Action.UPDATE, Action.READ_ERRORS):
+        for action in (Action.UPDATE_DATASET, Action.READ_ERRORS):
             self.login(grantee(action))
             job_json = self.get(url_for("api.harvest_job", job=job)).json
             details.append(job_json["errors"][0]["details"])
@@ -284,7 +290,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
                 DatasetFactory,
                 "api.dataset_badges",
                 "dataset",
-                Action.UPDATE,
+                Action.UPDATE_DATASET,
                 Action.DATASET_BADGES,
                 "test-1",
             ),
@@ -324,7 +330,7 @@ class MintTest(PytestOnlyAPITestCase):
     def test_mint_doi_is_not_update(self, datacite):
         dataset = DatasetFactory(organization=OrganizationFactory())
         statuses = []
-        for action in (Action.UPDATE, Action.MINT_DOI):
+        for action in (Action.UPDATE_DATASET, Action.MINT_DOI):
             self.login(grantee(action))
             statuses.append(self.post(url_for("api.dataset_doi", dataset=dataset)).status_code)
         assert statuses == [403, 200]

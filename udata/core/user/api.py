@@ -44,7 +44,10 @@ DEFAULT_SORTING = "-created_at"
 
 
 def _apply_roles_and_status(user: User, data: dict) -> None:
-    """Clients may echo unchanged roles and account status in a full update."""
+    """The API sends role names, but patch() resolves references by ObjectId.
+
+    Keep roles read-only on /me and allow full updates to echo unchanged values.
+    """
     if "roles" in data and (data["roles"] or []) != [role.name for role in user.roles]:
         admin_permission.test()
         roles = []
@@ -261,6 +264,8 @@ class ApiTokenListAPI(API):
     def post(self):
         """Create a new API token. The plaintext token is returned only once."""
         data = api.json_payload()
+        if unknown := data.keys() - personal_token_input.keys():
+            api.abort(400, f"Unknown API key field {min(unknown)[:80]}")
         scopes = data.get("scopes") or []
         ApiToken.scopes.validate(scopes)
         # The scope would hand the token the sysadmin rights on a later promotion of its

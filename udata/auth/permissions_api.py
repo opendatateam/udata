@@ -141,10 +141,9 @@ class MemberGrants(API):
         """Replace additional permissions without changing assignments or membership role."""
         member = managed_member(org, user)
         condition = member_save_condition(org, member)
-        grants = parse_grants(api.json_payload(), organization=org)
-        if describe_grants(g for g in member.grants if not g.is_assignment) != describe_grants(
-            grants
-        ):
+        previous = [g for g in member.grants if not g.is_assignment]
+        grants = parse_grants(api.json_payload(), organization=org, previous=previous)
+        if describe_grants(previous) != describe_grants(grants):
             member.grants = [g for g in member.grants if g.is_assignment] + grants
             save_member(org, condition)
             MemberPermissionsChanged.emit(user, org)

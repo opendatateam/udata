@@ -15,16 +15,16 @@ log = logging.getLogger(__name__)
 
 
 class Action(StrEnum):
-    CREATE = "dataset:create"
-    UPDATE = "dataset:update"
-    VISIBILITY = "dataset:change_visibility"
-    ARCHIVE = "dataset:archive"
-    DELETE = "dataset:delete"
-    RESTORE = "dataset:restore"
-    REORDER = "dataset:reorder_resources"
+    CREATE_DATASET = "dataset:create"
+    UPDATE_DATASET = "dataset:update"
+    DATASET_VISIBILITY = "dataset:change_visibility"
+    ARCHIVE_DATASET = "dataset:archive"
+    DELETE_DATASET = "dataset:delete"
+    RESTORE_DATASET = "dataset:restore"
+    REORDER_RESOURCES = "dataset:reorder_resources"
     CREATE_RESOURCE = "resource:create"
     UPDATE_RESOURCE = "resource:update_metadata"
-    REPLACE = "resource:replace"
+    REPLACE_RESOURCE = "resource:replace"
     DELETE_RESOURCE = "resource:delete"
     RESOURCE_CHECKS = "resource:write_checks"
     RESOURCE_ANALYSIS = "resource:write_analysis"
@@ -111,6 +111,14 @@ class Action(StrEnum):
     ROTATE_PASSWORD = "user:rotate_password"
     CHANGE_STATUS = "user:change_status"
 
+    @classmethod
+    @lru_cache
+    def for_scope(cls, scope, verb):
+        try:
+            return cls(f"{scope}:{verb}")
+        except ValueError:
+            return None
+
 
 SUBJECT_ACTIONS = frozenset(
     {
@@ -174,15 +182,15 @@ class Scope(StrEnum):
 
 CONTENT_ACTIONS = frozenset(
     {
-        Action.UPDATE,
-        Action.VISIBILITY,
-        Action.ARCHIVE,
-        Action.DELETE,
-        Action.RESTORE,
-        Action.REORDER,
+        Action.UPDATE_DATASET,
+        Action.DATASET_VISIBILITY,
+        Action.ARCHIVE_DATASET,
+        Action.DELETE_DATASET,
+        Action.RESTORE_DATASET,
+        Action.REORDER_RESOURCES,
         Action.CREATE_RESOURCE,
         Action.UPDATE_RESOURCE,
-        Action.REPLACE,
+        Action.REPLACE_RESOURCE,
         Action.DELETE_RESOURCE,
         Action.CLOSE,
         Action.UPDATE_REUSE,
@@ -212,7 +220,7 @@ CONTENT_ACTIONS = frozenset(
 )
 CREATE = frozenset(
     {
-        Action.CREATE,
+        Action.CREATE_DATASET,
         Action.CREATE_REUSE,
         Action.CREATE_DATASERVICE,
         Action.CREATE_TOPIC,
@@ -235,10 +243,11 @@ ROLES = {
     Role.EDITOR: CONTENT_ACTIONS | CREATE | {Action.SPEAK},
     Role.MODERATOR: frozenset(
         {
-            Action.UPDATE,
+            Action.UPDATE_DATASET,
             Action.UPDATE_REUSE,
             Action.UPDATE_DATASERVICE,
             Action.UPDATE_TOPIC,
+            Action.PREVIEW,
             Action.VALIDATE,
         }
     ),
@@ -278,21 +287,17 @@ class Grant(EmbeddedDocument):
 
     @property
     def has_retired_values(self):
-        # MongoEngine leaves unknown enum values as strings. Preserve existing
-        # records for migration without making an unrelated save (e.g. login) fail.
         return (
-            (
-                not isinstance(self.scope, Scope)
-                or any(not isinstance(role, Role) for role in self.roles)
-                or any(not isinstance(action, Action) for action in self.permissions)
-            )
-            and not self._created
-            and not self._get_changed_fields()
+            not isinstance(self.scope, Scope)
+            or any(not isinstance(role, Role) for role in self.roles)
+            or any(not isinstance(action, Action) for action in self.permissions)
         )
 
     def validate(self, clean=True):
-        if not self.has_retired_values:
-            super().validate(clean=clean)
+        # Preserve unchanged stored values until migration without allowing new ones.
+        if self.has_retired_values and not self._created and not self._get_changed_fields():
+            return
+        super().validate(clean=clean)
 
     def clean(self):
         if self.scope == Scope.COMMUNITY:
@@ -344,12 +349,13 @@ class Entitlement:
 
 
 @lru_cache(maxsize=256)
-def warn_retired_grant(holder, grant_id, scope, roles, permissions):
+def warn_retired_grant(holder, grant_id, scope, roles, permissions, *, reject_key=False):
     log.warning(
-        "Ignoring grant %s on %s for %s (roles %s, permissions %s)",
+        "%s %s because grant %s on %s contains retired values (roles %s, permissions %s)",
+        "Rejecting" if reject_key else "Ignoring grant for",
+        holder,
         grant_id,
         scope,
-        holder,
         roles,
         permissions,
     )
@@ -360,7 +366,7 @@ def resolve(grants, organization=None, *, user_id=None):
     for grant in grants:
         if grant.has_retired_values:
             warn_retired_grant(
-                f"user {user_id}, organization {organization}",
+                f"user {user_id}" if user_id else f"organization {organization}",
                 grant.id,
                 grant.scope,
                 tuple(grant.roles),

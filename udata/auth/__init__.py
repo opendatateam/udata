@@ -95,7 +95,7 @@ def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
         return False
     current_app.extensions["security"].login_manager._update_request_context_with_user(user)
     # Identity loading is synchronous. Exclude direct grants before sending the signal
-    # so OAuth clients and legacy keys cannot inherit later delegations.
+    # so OAuth clients and unrestricted keys cannot inherit later delegations.
     g.external_credential = True
     identity_changed.send(current_app._get_current_object(), identity=Identity(user.fs_uniquifier))
     if drop_sysadmin_permission:

@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
-from flask import make_response, request
+from flask import g, make_response, request
 from flask_restx.inputs import boolean
 from mongoengine import Q
 
@@ -74,7 +74,8 @@ class PostsAPI(API):
     def post(self):
         """Create a post"""
         # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
-        if not api.json_payload().get("organization"):
+        key = getattr(g, "scoped_key", None)
+        if not api.json_payload().get("organization") and not (key and key.organization):
             Access(Scope.PLATFORM, Action.CREATE_ARTICLE).test()
         post = new_content(Post(), request)
         post.save()

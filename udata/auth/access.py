@@ -34,19 +34,23 @@ def readable(right, scope, deleted):
 
 
 class Access(Permission):
-    """The target can be a producer itself or one of its objects."""
+    """Without an action, check object visibility or producer identity.
+
+    For a user this requires acting as that user, for an organization membership.
+    Explicit grants alone do not confer either identity.
+    """
 
     def __init__(
         self,
         obj,
-        action: Action | str | tuple[Action, ...] | None = None,
+        action: Action | tuple[Action, ...] | None = None,
         *,
         organization=None,
         alternative=None,
     ):
         super().__init__()
         self.obj = obj
-        self.action = action
+        self.action = Action(action) if isinstance(action, str) else action
         self.organization = organization
         self.alternative = alternative
 
@@ -89,13 +93,13 @@ class Access(Permission):
             return authorizes(identity, self.action, self.organization.id, subject)
         organization = org.id if org else None
         owner = obj.owner.id if not org and obj.owner else None
-        if scope == Scope.POST and self.action not in (
-            Action.DELETE_DISCUSSION,
-            Action.DELETE_MESSAGE,
-        ):
+        if scope == Scope.POST:
             if self.action is None and obj.is_visible:
                 return True
             if not obj.is_organization_page:
+                # Site article ownership alone carries no moderation rights.
+                if self.action in SUBJECT_ACTIONS:
+                    return authorizes(identity, self.action, subject=subject)
                 action = {
                     None: Action.UPDATE_ARTICLE,
                     Action.CREATE_POST: Action.CREATE_ARTICLE,
@@ -107,6 +111,8 @@ class Access(Permission):
                 return False
         if self.action:
             actions = self.action if isinstance(self.action, tuple) else (self.action,)
+            if scope and any(not scope.accepts(a) and a != f"{scope}:create" for a in actions):
+                return False
             return all(authorizes(identity, a, organization, subject, owner) for a in actions)
         deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
         if scope != Scope.POST and not getattr(obj, "private", False) and not deleted:
@@ -144,6 +150,10 @@ def same_timestamp(before, after):
     return (before if before.tzinfo else before.replace(tzinfo=UTC)) == (
         after if after.tzinfo else after.replace(tzinfo=UTC)
     )
+
+
+def changed_fields(before, after):
+    return {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
 
 
 def check_content_changes(obj, changes):

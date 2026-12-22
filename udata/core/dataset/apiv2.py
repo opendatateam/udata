@@ -377,7 +377,7 @@ def check_extra_permissions(dataset, extras_field, keys) -> None:
     discarded, unlike the form path where a full-object update echoes what it read.
     """
     resource = extras_field is Resource.extras
-    regular = Action.UPDATE_RESOURCE if resource else Action.UPDATE
+    regular = Action.UPDATE_RESOURCE if resource else Action.UPDATE_DATASET
     patterns = {key: extras_field.reserved_pattern(key) for key in keys}
     if not keys or None in patterns.values():
         Access(dataset, regular).test()
@@ -406,7 +406,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(404)
         return dataset.extras
 
-    @apiv2.require("dataset", Action.UPDATE, *DATASET_EXTRAS.values())
+    @apiv2.require("dataset", Action.UPDATE_DATASET, *DATASET_EXTRAS.values())
     @apiv2.doc("update_dataset_extras")
     def put(self, dataset):
         """Update a given dataset extras"""
@@ -432,7 +432,7 @@ class DatasetExtrasAPI(API):
         dataset.save(signal_kwargs={"ignores": ["post_save"]})
         return dataset.extras
 
-    @apiv2.require("dataset", Action.UPDATE, *DATASET_EXTRAS.values())
+    @apiv2.require("dataset", Action.UPDATE_DATASET, *DATASET_EXTRAS.values())
     @apiv2.doc("delete_dataset_extras")
     def delete(self, dataset):
         """Delete a given dataset extras key on a given dataset"""

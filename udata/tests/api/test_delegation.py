@@ -218,7 +218,7 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_restore_and_delete_are_separate(self):
         statuses = []
-        for actions in ([Action.RESTORE], [Action.DELETE, Action.UPDATE]):
+        for actions in ([Action.RESTORE_DATASET], [Action.DELETE_DATASET, Action.UPDATE_DATASET]):
             dataset = DatasetFactory(organization=OrganizationFactory(), deleted=datetime.now(UTC))
             self.login(grantee(*actions, scope=Scope.DATASET, target=dataset.id))
             url = url_for("api.dataset", dataset=dataset)
@@ -264,7 +264,11 @@ class DelegationTest(PytestOnlyAPITestCase):
             "to_me": {"owner": str(user.id), "organization": None},
             "clear": {"owner": None, "organization": None},
         }[change]
-        method(url_for(endpoint, **{kind: obj}), data)
+        response = method(url_for(endpoint, **{kind: obj}), data)
+        unchanged = owned == "user" and (
+            change == "to_me" or (change == "clear" and kind == "dataset")
+        )
+        assert response.status_code == (200 if unchanged else 400)
         obj.reload()
         assert (obj.owner, obj.organization) == before
 

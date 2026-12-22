@@ -103,7 +103,11 @@ class PartialEditorDatasetAPITest(APITestCase):
         _, secret = ApiToken.generate(
             self.partial_editor_user,
             grants=[
-                Grant(scope=Scope.ORGANIZATION, target=self.org.id, permissions=[Action.CREATE])
+                Grant(
+                    scope=Scope.ORGANIZATION,
+                    target=self.org.id,
+                    permissions=[Action.CREATE_DATASET],
+                )
             ],
         )
         data = DatasetFactory.as_dict()
@@ -504,7 +508,7 @@ class AssignmentIntegrityTest(APITestCase):
         self.dataset = DatasetFactory(organization=self.org)
         assign(self.partial_editor, self.org, self.dataset)
 
-    def test_transfer_to_other_org_suspends_assignments(self):
+    def test_transfer_to_other_org_cleans_assignments(self):
         other_admin = UserFactory()
         other_org = OrganizationFactory(members=[Member(user=other_admin, role="admin")])
         transfer = TransferFactory(owner=self.org, recipient=other_org, subject=self.dataset)
@@ -519,9 +523,9 @@ class AssignmentIntegrityTest(APITestCase):
         self.assert403(self.put(url, {"description": "Outside the organization"}))
         dataset.organization = self.org
         dataset.save()
-        self.assert200(self.put(url, {"description": "Back in the organization"}))
+        self.assert403(self.put(url, {"description": "Back in the organization"}))
 
-    def test_transfer_to_user_suspends_assignments(self):
+    def test_transfer_to_user_cleans_assignments(self):
         recipient = UserFactory()
         transfer = TransferFactory(owner=self.org, recipient=recipient, subject=self.dataset)
 

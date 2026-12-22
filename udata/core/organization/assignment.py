@@ -81,7 +81,9 @@ def revoke_on_transfer(document, previous, **kwargs):
     if not isinstance(previous, Organization) or not (scope := Scope.for_model(type(document))):
         return
     target = {"scope": scope.value, "target": document.id}
-    previous.update(__raw__={"$pull": {"members.$[].grants": target}})
+    Organization.objects(id=previous.id, members__grants__target=document.id).update_one(
+        __raw__={"$pull": {"members.$[].grants": target}}
+    )
     ApiToken.objects(organization=previous, grants__target=document.id).update(
         __raw__={"$pull": {"grants": target}}
     )

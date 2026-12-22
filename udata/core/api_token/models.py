@@ -118,11 +118,14 @@ class ApiToken(db.Document):
     )
     created_by = db.ReferenceField("User", reverse_delete_rule=db.NULLIFY)
     grants = EmbeddedDocumentListField(Grant)
-    # Purging the last target must never turn a restricted key into a legacy key.
+    # Purging the last target must never turn a restricted key into an unrestricted key.
     restricted = db.BooleanField(default=False)
     issued_as_sysadmin = db.BooleanField(default=False)
 
     def clean(self):
+        self._validated_rights()
+
+    def _validated_rights(self):
         if (self.owner_type == "user") != bool(self.user) or (
             self.owner_type == "organization"
         ) != bool(self.organization):
@@ -136,15 +139,17 @@ class ApiToken(db.Document):
                         grant.scope,
                         tuple(grant.roles),
                         tuple(grant.permissions),
+                        reject_key=True,
                     )
                     raise ValidationError("API key contains retired permissions")
             if self.scopes or any(grant.roles for grant in self.grants):
                 raise ValidationError("Restricted tokens accept explicit permissions only")
             if any(not KEY_ACTIONS.issuperset(grant.permissions) for grant in self.grants):
                 raise ValidationError("Unsupported API key permission")
-            resolve(self.grants, self.organization.id if self.organization else None)
-        elif self.owner_type != "user" or self.grants:
-            raise ValidationError("Only legacy personal keys can use scopes")
+            return resolve(self.grants, self.organization.id if self.organization else None)
+        if self.owner_type != "user" or self.grants:
+            raise ValidationError("Unrestricted keys must be personal and have no grants")
+        return set()
 
     @classmethod
     def generate(
@@ -206,8 +211,7 @@ class ApiToken(db.Document):
     def effective_rights(self):
         from udata.core.organization.permissions import user_rights
 
-        self.clean()
-        requested = resolve(self.grants, self.organization.id if self.organization else None)
+        requested = self._validated_rights()
         # A later promotion must not elevate an existing personal key.
         if self.user and not (self.issued_as_sysadmin and self.user.sysadmin):
             return set(intersect(requested, user_rights(self.user)))

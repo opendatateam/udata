@@ -1,12 +1,13 @@
 from flask import g
 from flask_principal import Identity, RoleNeed
 
+from udata.api import api
 from udata.auth import current_user_or_none, identity_loaded
 from udata.auth.access import Access
 from udata.auth.grants import (
-    ADMIN,
     CONTENT_ACTIONS,
     CREATE,
+    ORGANIZATION_ACTIONS,
     PRODUCER,
     ROLES,
     Entitlement,
@@ -20,20 +21,22 @@ from udata.utils import get_by
 
 def membership_actions(role):
     if role == "admin":
-        return ROLES[Role.EDITOR] | ADMIN
+        return ORGANIZATION_ACTIONS
     return ROLES[Role.EDITOR] if role == "editor" else CREATE
 
 
 def check_delegation(org, role, assignments=()):
     # Use the request identity throughout. The member being edited may be the caller.
-    Access(org).test()
-    for action in membership_actions(role):
-        Access(org, action).test()
+    if not Access(org).can():
+        api.abort(403, "Delegation requires organization membership")
+    for action in sorted(membership_actions(role)):
+        if not Access(org, action).can():
+            api.abort(403, f"Delegating {role} requires {action}")
     for subject in assignments:
         scope = Scope.of(subject)
         for action in ROLES[Role.EDITOR]:
-            if scope.accepts(action):
-                Access(subject, action).test()
+            if scope.accepts(action) and not Access(subject, action).can():
+                api.abort(403, f"Assignment requires {action} on {scope}:{subject.id}")
 
 
 def user_rights(user, *, include_direct=True) -> set[Entitlement]:

@@ -20,7 +20,7 @@ class DatasetPutTest(PytestOnlyAPITestCase):
     def test_replace_only_key_on_full_dataset(self):
         dataset = self.dataset(1, frequency_date=datetime.now(UTC))
         url = url_for("api.dataset", dataset=dataset)
-        headers = org_key(dataset.organization, Action.REPLACE)[1]
+        headers = org_key(dataset.organization, Action.REPLACE_RESOURCE)[1]
         body = self.get(url, headers=headers).json
         body["resources"][0]["url"] = "https://example.org/new.csv"
         self.assert200(self.put(url, body, headers=headers))
@@ -43,9 +43,10 @@ class DatasetPutTest(PytestOnlyAPITestCase):
         assert "transfer" in response.get_data(as_text=True)
         assert dataset.reload().organization is None and dataset.owner == user
 
-    def test_moderator_can_echo_empty_description(self):
+    @pytest.mark.parametrize("field", ["description", "mime", "format"])
+    def test_moderator_can_echo_empty_metadata(self, field):
         dataset = DatasetFactory(
-            resources=[ResourceFactory.build(description="", filetype="remote")]
+            resources=[ResourceFactory.build(filetype="remote", **{field: ""})]
         )
         self.moderator()
         self.assert200(self.put_resources(dataset, self.read(dataset)))
@@ -141,7 +142,7 @@ class DatasetPutTest(PytestOnlyAPITestCase):
     def test_replace_key_cannot_send_metadata(self):
         dataset = DatasetFactory(organization=OrganizationFactory(), resources=[ResourceFactory()])
         url = url_for("api.upload_dataset_resource", dataset=dataset, rid=dataset.resources[0].id)
-        headers = org_key(dataset.organization, Action.REPLACE)[1]
+        headers = org_key(dataset.organization, Action.REPLACE_RESOURCE)[1]
         statuses = [
             self.post(
                 url, {"file": (BytesIO(b"aaa"), name), **extra}, json=False, headers=headers
@@ -153,4 +154,5 @@ class DatasetPutTest(PytestOnlyAPITestCase):
             )
         ]
         assert statuses == [200, 403]
-        assert dataset.reload().resources[0].title != "New title"
+        title = dataset.resources[0].title
+        assert dataset.reload().resources[0].title == title

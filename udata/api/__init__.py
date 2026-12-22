@@ -99,8 +99,6 @@ class UDataApi(Api):
         """
         from udata.auth.grants import Scope
 
-        if target is Scope.PLATFORM:
-            target = None
         actions = (action, *alternatives)
 
         def decorate(func):

@@ -204,7 +204,9 @@ class ActivityAPITest(APITestCase):
             owner_type="organization",
             organization=org,
             name="CI prod",
-            grants=[Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.UPDATE])],
+            grants=[
+                Grant(scope=Scope.ORGANIZATION, target=org.id, permissions=[Action.UPDATE_DATASET])
+            ],
         )
         assert200(
             self.put(

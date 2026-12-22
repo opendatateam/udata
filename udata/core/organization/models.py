@@ -444,7 +444,7 @@ class Organization(
                     for grant in member.grants
                 ):
                     raise ValidationError("Keep assignments separate from individual permissions")
-                resolve(member.grants, self.id)
+                resolve(member.grants, self.id, user_id=member.user.id)
 
     def spam_is_whitelisted(self) -> bool:
         return self.certified

@@ -42,7 +42,9 @@ class KeysTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory(owner=user)
         token, secret = ApiToken.generate(
             user,
-            grants=[Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.UPDATE])],
+            grants=[
+                Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.UPDATE_DATASET])
+            ],
         )
         dataset.delete()
         assert token.reload().restricted and not token.grants
@@ -53,13 +55,15 @@ class KeysTest(PytestOnlyAPITestCase):
             )
         )
 
-    def test_unknown_stored_permission_denies_key_without_preventing_revocation(self):
+    def test_unknown_stored_permission_denies_key_without_preventing_revocation(self, caplog):
         org = OrganizationFactory()
-        token, headers = org_key(org, Action.UPDATE)
+        token, headers = org_key(org, Action.UPDATE_DATASET)
         ApiToken._get_collection().update_one(
             {"_id": token.id}, {"$set": {"grants.0.permissions": ["dataset:retired"]}}
         )
         self.assertStatus(self.get(url_for("api.datasets"), headers=headers), 401)
+        assert f"Rejecting API key {token.id}" in caplog.text
+        assert "dataset:retired" in caplog.text
         self.login(AdminFactory())
         self.assert204(self.delete(url_for("api.organization_token", org=org, api_token=token.id)))
         assert token.reload().revoked_at
@@ -131,7 +135,7 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_scoped_key_with_session_is_rejected(self):
         self.login()
-        _, headers = org_key(OrganizationFactory(), Action.UPDATE)
+        _, headers = org_key(OrganizationFactory(), Action.UPDATE_DATASET)
         self.assert400(self.get(url_for("api.datasets"), headers=headers))
 
     def test_key_lists_only_authorized_private_topics(self):
@@ -146,7 +150,7 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_org_admin_cannot_revoke_key_of_another_org(self):
         admin = self.login()
         mine, other = OrganizationFactory(admins=[admin]), OrganizationFactory()
-        token, _ = org_key(other, Action.UPDATE)
+        token, _ = org_key(other, Action.UPDATE_DATASET)
         response = self.delete(url_for("api.organization_token", org=mine, api_token=token.id))
         assert (response.status_code, token.reload().revoked_at) == (404, None)
 
@@ -167,7 +171,11 @@ class KeysTest(PytestOnlyAPITestCase):
             dataset = DatasetFactory(owner=user)
             _, secret = ApiToken.generate(
                 user,
-                grants=[Grant(scope=Scope.DATASET, target=dataset.id, permissions=[Action.UPDATE])],
+                grants=[
+                    Grant(
+                        scope=Scope.DATASET, target=dataset.id, permissions=[Action.UPDATE_DATASET]
+                    )
+                ],
             )
             url = url_for("api.dataset", dataset=dataset.id)
             headers = {"X-API-KEY": secret}
@@ -182,7 +190,9 @@ class KeysTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory(organization=a)
         _, secret = ApiToken.generate(
             user,
-            grants=[Grant(scope=Scope.ORGANIZATION, target=a.id, permissions=[Action.UPDATE])],
+            grants=[
+                Grant(scope=Scope.ORGANIZATION, target=a.id, permissions=[Action.UPDATE_DATASET])
+            ],
         )
         url, headers = url_for("api.dataset", dataset=dataset), {"X-API-KEY": secret}
         self.assert200(self.put(url, {"description": "Before"}, headers=headers))
@@ -192,9 +202,12 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_key_limited_to_a_dataset_does_not_borrow_another_subject(self):
         lost, kept = DatasetFactory(organization=OrganizationFactory()), DatasetFactory()
-        user = grantee(Action.UPDATE, scope=Scope.DATASET, target=kept.id)
+        user = grantee(Action.UPDATE_DATASET, scope=Scope.DATASET, target=kept.id)
         _, secret = ApiToken.generate(
-            user, grants=[Grant(scope=Scope.DATASET, target=lost.id, permissions=[Action.UPDATE])]
+            user,
+            grants=[
+                Grant(scope=Scope.DATASET, target=lost.id, permissions=[Action.UPDATE_DATASET])
+            ],
         )
         response = self.put(
             url_for("api.dataset", dataset=lost), {"title": "x"}, headers={"X-API-KEY": secret}
@@ -203,7 +216,7 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_create_with_resources_in_session(self):
         org = OrganizationFactory()
-        self.login(grantee(Action.CREATE, scope=Scope.ORGANIZATION, target=org.id))
+        self.login(grantee(Action.CREATE_DATASET, scope=Scope.ORGANIZATION, target=org.id))
         data = DatasetFactory.as_dict()
         data["organization"] = str(org.id)
         data["resources"] = [
@@ -223,7 +236,7 @@ class KeysTest(PytestOnlyAPITestCase):
         org = OrganizationFactory(partial_editors=[user])
         grants = [
             {"permission": action, "scope": f"organization:{org.id}"}
-            for action in (Action.CREATE, Action.CREATE_RESOURCE)
+            for action in (Action.CREATE_DATASET, Action.CREATE_RESOURCE)
         ]
         token = self.post(url_for("api.my_api_tokens"), {"grants": grants})
         self.assert201(token)
@@ -256,9 +269,9 @@ class KeysTest(PytestOnlyAPITestCase):
             }
         ]
         url = url_for("api.datasets")
-        refused = self.post(url, data, headers=org_key(org, Action.CREATE)[1])
+        refused = self.post(url, data, headers=org_key(org, Action.CREATE_DATASET)[1])
         assert (refused.status_code, Dataset.objects.count()) == (403, 0)
-        both = org_key(org, Action.CREATE, Action.CREATE_RESOURCE)[1]
+        both = org_key(org, Action.CREATE_DATASET, Action.CREATE_RESOURCE)[1]
         self.assert201(self.post(url, data, headers=both))
 
     def test_org_key_cannot_target_the_dataset_of_another_org(self):
@@ -293,6 +306,6 @@ class ReadOnlyTest(PytestOnlyAPITestCase):
         response = self.post(
             url_for("api.datasets"),
             DatasetFactory.as_dict(),
-            headers=org_key(OrganizationFactory(), Action.CREATE)[1],
+            headers=org_key(OrganizationFactory(), Action.CREATE_DATASET)[1],
         )
         assert (response.status_code, Dataset.objects.count()) == (423, 0)

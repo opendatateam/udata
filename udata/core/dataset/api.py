@@ -350,9 +350,10 @@ class DatasetListAPI(API):
         dataset = form.save(commit=False)
         if not dataset.organization and not dataset.owner:
             api.abort(403)
-        Access(dataset, Action.CREATE).test()
+        Access(dataset, Action.CREATE_DATASET).test()
         if dataset.resources and not Access(dataset, Action.CREATE_RESOURCE).can():
-            # Partial editors acquire rights on this dataset at the first save.
+            # Keep in sync with personal key issuance in parse_grants: partial editors
+            # acquire rights on this dataset at the first save.
             key = getattr(g, "scoped_key", None)
             user = acting_user()
             org = dataset.organization
@@ -450,11 +451,11 @@ class DatasetAPI(API):
 
     @api.require(
         "dataset",
-        Action.UPDATE,
-        Action.ARCHIVE,
-        Action.VISIBILITY,
-        Action.RESTORE,
-        Action.DELETE,
+        Action.UPDATE_DATASET,
+        Action.ARCHIVE_DATASET,
+        Action.DATASET_VISIBILITY,
+        Action.RESTORE_DATASET,
+        Action.DELETE_DATASET,
         *CAPABILITIES["edit_resources"],
     )
     @api.doc("update_dataset")
@@ -700,7 +701,7 @@ class ResourcesAPI(API):
         dataset.add_resource(resource)
         return resource, 201
 
-    @api.require("dataset", Action.REORDER)
+    @api.require("dataset", Action.REORDER_RESOURCES)
     @api.doc("update_resources", **common_doc, responses={400: "Validation error"})
     # The read model documents the `id` each resource must carry to be reordered.
     @api.expect([Resource.__read_fields__])
@@ -902,7 +903,7 @@ class ResourceMixin:
 )
 @api.param("rid", "The resource unique identifier")
 class UploadDatasetResource(ResourceMixin, UploadMixin, API):
-    @api.require("dataset", Action.REPLACE)
+    @api.require("dataset", Action.REPLACE_RESOURCE)
     @api.doc(
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -917,10 +918,9 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
             dataset.permissions["update_resource_metadata"].test()
         fs_filename_to_remove = resource.fs_filename
         infos = self.handle_upload(dataset, resource.id)
-        if metadata is not None:
-            # The metadata update the resource as the PUT does, leaving out a title they
-            # do not send. Not writing the file name at all, rather than writing it then
-            # their title, also keeps the activity from recording a title change.
+        if metadata is not None or not dataset.permissions["update_resource_metadata"].can():
+            # A filename can supply a title only for uploaders allowed to edit metadata.
+            # With explicit metadata the caller controls whether the title changes.
             del infos["title"]
         with self.dropping_file_on_error(infos["fs_filename"]):
             for k, v in infos.items():
@@ -990,7 +990,7 @@ class ResourceAPI(ResourceMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         return resource
 
-    @api.require("dataset", Action.UPDATE_RESOURCE, Action.REPLACE)
+    @api.require("dataset", Action.UPDATE_RESOURCE, Action.REPLACE_RESOURCE)
     @api.doc("update_resource", responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__)
