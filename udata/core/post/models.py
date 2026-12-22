@@ -16,7 +16,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
-from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.models import Dataset
 from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_colored_sections
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
@@ -154,7 +154,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         ListField(
             field(
                 ReferenceField("Dataset", reverse_delete_rule=PULL),
-                nested_fields=dataset_fields,
+                nested_fields=Dataset.__read_fields__,
             )
         ),
         description="The post datasets",
