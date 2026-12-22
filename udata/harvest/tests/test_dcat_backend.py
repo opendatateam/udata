@@ -97,11 +97,11 @@ def mock_xslt(rmock, filename="iso-19139-to-dcat-ap.xsl"):
     rmock.get(current_app.config.get("HARVEST_ISO19139_XSLT_URL"), text=xslt)
 
 
-def _backend_with_items(*harvest_items, **kwargs):
+def _backend_with_items(*harvest_items):
     source = HarvestSourceFactory(backend="dcat")
     job = HarvestJob(source=source, status="initialized")
     job.items = list(harvest_items)
-    backend = DcatBackend(job, **kwargs)
+    backend = DcatBackend(job)
     for harvest_item in job.items:
         item = harvest_item.dataset or harvest_item.dataservice
         item.set_harvested()
@@ -1399,56 +1399,33 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert _get_dataset(id=child1.id).parent.id == new_parent.id
         assert _get_dataset(id=child2.id).parent.id == new_parent.id
 
-    def test_resolve_parents_dryrun(self):
-        """In preview mode the parent link is resolved but not persisted."""
-        parent = DatasetFactory(record_id="parent-record")
-        child = DatasetFactory()
+    PARENT_AND_CHILD_CATALOG = """\
+        @prefix dcat: <http://www.w3.org/ns/dcat#> .
+        @prefix dct: <http://purl.org/dc/terms/> .
+        @prefix foaf: <http://xmlns.com/foaf/0.1/> .
 
-        backend = _backend_with_items(
-            HarvestItem(remote_id="parent", status="done", dataset=parent),
-            HarvestItem(
-                remote_id="child",
-                status="done",
-                dataset=child,
-                kwargs={"parent_record_id": parent.record_id},
-            ),
-            dryrun=True,
-        )
-        backend.resolve_parents()
+        <http://example.com/datasets/parent> a dcat:Dataset ;
+            dct:title "Parent" ;
+            dct:description "Parent description" ;
+            dct:identifier "parent-id" .
+        <http://example.com/datasets/child> a dcat:Dataset ;
+            dct:title "Child" ;
+            dct:description "Child description" ;
+            dct:identifier "child-id" ;
+            <http://www.w3.org/ns/dcat#inSeries> <urn:iso19139:parent:parent-record-id> .
 
-        for hi in backend.job.items:
-            assert hi.status == "done"
-            assert len(hi.errors) == 0
-
-        assert child.parent.id == parent.id
-        assert _get_dataset(id=child.id).parent is None
+        <http://example.com/records/parent-record-id> a dcat:CatalogRecord ;
+            foaf:primaryTopic <http://example.com/datasets/parent> ;
+            dct:identifier "parent-record-id" .
+        <http://example.com/records/child-record-id> a dcat:CatalogRecord ;
+            foaf:primaryTopic <http://example.com/datasets/child> ;
+            dct:identifier "child-record-id" .
+        """
 
     def test_parent_id_dcat(self, rmock):
         """A child DCAT dataset records its parent `dataset.id` in `parent`."""
-        turtle = """\
-            @prefix dcat: <http://www.w3.org/ns/dcat#> .
-            @prefix dct: <http://purl.org/dc/terms/> .
-            @prefix foaf: <http://xmlns.com/foaf/0.1/> .
-
-            <http://example.com/datasets/parent> a dcat:Dataset ;
-                dct:title "Parent" ;
-                dct:description "Parent description" ;
-                dct:identifier "parent-id" .
-            <http://example.com/datasets/child> a dcat:Dataset ;
-                dct:title "Child" ;
-                dct:description "Child description" ;
-                dct:identifier "child-id" ;
-                <http://www.w3.org/ns/dcat#inSeries> <urn:iso19139:parent:parent-record-id> .
-
-            <http://example.com/records/parent-record-id> a dcat:CatalogRecord ;
-                foaf:primaryTopic <http://example.com/datasets/parent> ;
-                dct:identifier "parent-record-id" .
-            <http://example.com/records/child-record-id> a dcat:CatalogRecord ;
-                foaf:primaryTopic <http://example.com/datasets/child> ;
-                dct:identifier "child-record-id" .
-            """
         url = TEST_URL_PATTERN.format(path="catalog-parent.ttl", domain=TEST_DOMAIN)
-        rmock.get(url, text=turtle)
+        rmock.get(url, text=self.PARENT_AND_CHILD_CATALOG)
         source = HarvestSourceFactory(backend="dcat", url=url)
 
         actions.run(source)
@@ -1460,6 +1437,17 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         child = _get_dataset(harvest__remote_id="child-id")
         assert parent.parent is None
         assert child.parent.id == parent.id
+
+    def test_preview_does_not_report_unresolved_parents(self, rmock):
+        """The parent is in the previewed catalog, but a preview doesn't save it."""
+        url = TEST_URL_PATTERN.format(path="catalog-parent.ttl", domain=TEST_DOMAIN)
+        rmock.get(url, text=self.PARENT_AND_CHILD_CATALOG)
+        source = HarvestSourceFactory(backend="dcat", url=url)
+
+        job = actions.preview(source)
+
+        assert len(job.items) == 2
+        assert [item.errors for item in job.items] == [[], []]
 
     def test_parent_id_self_reference(self, rmock):
         """A dataset whose `dcat:inSeries` points at its own record id is not linked to itself."""

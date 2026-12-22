@@ -115,7 +115,9 @@ class DcatBackend(BaseBackend):
                 self.process_one_dataservices_page(page_graph, page_number)
         finally:
             try:
-                self.resolve_parents()
+                # A preview saves nothing, so the parents of its items may not be in the database.
+                if not self.dryrun:
+                    self.resolve_parents()
             except Exception as e:
                 log.exception(f"Failed while resolving parents: {safe_unicode(e)}")
                 self.job.errors.append(
@@ -314,13 +316,12 @@ class DcatBackend(BaseBackend):
                     continue
 
                 dataset.parent = new_parent
-                if not self.dryrun:
-                    # Targeted update to avoid triggering another full `save()`.
-                    qs = Dataset.objects(id=dataset.id)
-                    if new_parent:
-                        qs.update_one(set__parent=new_parent.id)
-                    else:
-                        qs.update_one(unset__parent=1)
+                # Targeted update to avoid triggering another full `save()`.
+                qs = Dataset.objects(id=dataset.id)
+                if new_parent:
+                    qs.update_one(set__parent=new_parent.id)
+                else:
+                    qs.update_one(unset__parent=1)
             except Exception as e:
                 msg = f'Failed updating parent "{parent_record_id}" for item "{harvest_item.remote_id}": {safe_unicode(e)}'
                 log.exception(msg)
