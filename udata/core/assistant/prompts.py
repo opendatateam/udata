@@ -6,6 +6,7 @@ are built declaratively through tools. The answer language is the request's,
 given per request by :func:`language_instructions`.
 """
 
+import hashlib
 from urllib.parse import urlparse
 
 from babel import Locale
@@ -143,6 +144,10 @@ SYSTEM_INSTRUCTIONS = "\n\n".join(
         RESPONSE_PROMPT,
     ]
 )
+
+# Traced with each turn, so that a trace tells which prompt it ran: a digest follows every
+# change of the prompt, which a version number to bump would not.
+PROMPT_VERSION = hashlib.sha256(SYSTEM_INSTRUCTIONS.encode()).hexdigest()[:12]
 
 
 def language_instructions(locale: str) -> str:

@@ -15,12 +15,20 @@ import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import aclosing
 from datetime import UTC, datetime, time, timedelta
+from typing import Annotated
 from uuid import UUID
 
 from flask import Response, current_app, request, stream_with_context
 from flask_babel import format_timedelta
 from mongoengine.errors import NotUniqueError
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 from pydantic_ai import Agent, AgentRunResultEvent, CancellationToken, RunContext
 from pydantic_ai.capabilities import Hooks
 from pydantic_ai.exceptions import (
@@ -63,8 +71,24 @@ from werkzeug.exceptions import TooManyRequests
 from udata.api import API, api, fields
 from udata.auth import current_user
 from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
+from udata.core.assistant.charts import CHART_CLASS
 from udata.core.assistant.history import asks, compact_history
+from udata.core.assistant.indicators import INDICATOR_CLASS
 from udata.core.assistant.models import AssistantConversation
+from udata.core.assistant.observability import (
+    EVAL_TAG,
+    Outcome,
+    TurnTrace,
+    extract_parent,
+    init_tracing,
+    instrumentation,
+    pseudonymous_user_id,
+    record_turn_end,
+    resolve_capture,
+    trace_turn,
+    turn_outcome,
+    turn_trace_id,
+)
 from udata.core.assistant.prompts import language_instructions
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import (
@@ -93,6 +117,24 @@ MAX_VISUALIZATION_BYTES = 20_000
 MAX_REQUEST_BYTES = 512 * 1024
 MAX_USER_MESSAGE_CHARS = 4_000
 MAX_CHAT_ID_LENGTH = 64
+
+# Trace tags, read on an evaluation instance only: ASCII labels within Langfuse's 200
+# characters, which it would drop silently otherwise. The count only stops a runaway client.
+MAX_TRACE_TAGS = 50
+MAX_TRACE_TAG_LENGTH = 200
+TRACE_TAGS = TypeAdapter(
+    Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    pattern=rf"^[A-Za-z0-9][A-Za-z0-9_.:-]{{0,{MAX_TRACE_TAG_LENGTH - 1}}}$"
+                ),
+            ]
+        ],
+        Field(max_length=MAX_TRACE_TAGS),
+    ]
+)
 
 # The start of an untrusted context tag, opening or closing.
 UNTRUSTED_TAG = re.compile(r"<(?=/?untrusted)", re.IGNORECASE)
@@ -247,7 +289,10 @@ def _usage_hook(conversation: AssistantConversation) -> Hooks:
 
 
 class ChatContext(BaseModel):
-    """The ``resource_id``, ``visualization`` and ``model`` the body adds to the protocol."""
+    """The ``resource_id``, ``visualization`` and ``model`` the body adds to the protocol.
+
+    ``trace_tags`` is read apart, on an evaluation instance only (see `_extract_trace_tags`).
+    """
 
     resource_id: UUID | None = None
     visualization: dict | None = None
@@ -277,11 +322,42 @@ def _extract_context(extra: dict | None) -> ChatContext:
     return context
 
 
+def _extract_trace_tags(extra: dict | None) -> tuple[str, ...]:
+    """The tags of the turn's trace, each once: a 400 if they are invalid.
+
+    Read on an evaluation instance only (``AI_TRACE_EVAL``), and ignored elsewhere: no
+    client tags the traces of real users, nor fails for sending tags.
+    """
+    tags = (extra or {}).get("trace_tags")
+    if tags is None or not current_app.config["AI_TRACE_EVAL"]:
+        return ()
+    try:
+        tags = TRACE_TAGS.validate_python(tags)
+    except ValidationError:
+        api.abort(
+            400,
+            _(
+                "Invalid trace_tags: at most %(max)s tags of 1 to %(length)s letters, digits "
+                "or the characters _ . : - are expected.",
+                max=MAX_TRACE_TAGS,
+                length=MAX_TRACE_TAG_LENGTH,
+            ),
+        )
+    return tuple(dict.fromkeys(tags))
+
+
 def _content_class(visualization: dict | None) -> str | None:
     """The `content.class` of the client's visualization, None unless it is a string."""
     content = (visualization or {}).get("content")
     cls = content.get("class") if isinstance(content, dict) else None
     return cls if isinstance(cls, str) else None
+
+
+def _traced_class(visualization: dict | None) -> str | None:
+    """The class of the client's visualization for its trace: a known one, never client text."""
+    if (cls := _content_class(visualization)) is None:
+        return None
+    return cls if cls in (CHART_CLASS, INDICATOR_CLASS) else "other"
 
 
 def _escape_untrusted(text: str) -> str:
@@ -421,8 +497,12 @@ class AssistantEventStream(VercelAIEventStream):
         operational = isinstance(error, AgentRunError) and not misconfigured
         level = logging.WARNING if operational else logging.ERROR
         log.log(level, "Assistant agent run failed: %s", error, exc_info=error)
+        record_turn_end(outcome=Outcome.ERROR)
         async for chunk in super().on_error(error):
             if isinstance(chunk, ErrorChunk):
+                # After the interrupted tool calls are closed, so the client links the error.
+                if trace_id := turn_trace_id():
+                    yield MessageMetadataChunk(message_metadata={"traceId": trace_id})
                 chunk = ErrorChunk(error_text=_error_message(error))
             yield chunk
 
@@ -430,8 +510,12 @@ class AssistantEventStream(VercelAIEventStream):
         # The user must see a timeout; any other cancellation is the user leaving.
         if isinstance(cancelled, RunTimedOut):
             log.warning("Assistant turn timed out after %s s", AI_TURN_TIMEOUT)
+            record_turn_end(outcome=Outcome.ERROR)
+            if trace_id := turn_trace_id():
+                yield MessageMetadataChunk(message_metadata={"traceId": trace_id})
             yield ErrorChunk(error_text=_("The response took too long and was interrupted."))
         else:
+            record_turn_end(outcome=Outcome.CANCELLED)
             yield AbortChunk(reason=_("The response was interrupted."))
 
     async def handle_thinking_start(
@@ -497,6 +581,7 @@ def _stream_in_thread(
                 await agent.__aexit__(None, None, None)
         except Exception:
             log.exception("Assistant chat stream failed")
+            record_turn_end(outcome=Outcome.ERROR)
             chunks.put(_STREAM_FAILED)
         finally:
             chunks.put(_STREAM_END)
@@ -516,6 +601,9 @@ def _stream_in_thread(
         while (chunk := chunks.get()) is not _STREAM_END:
             if chunk is _STREAM_FAILED:
                 # The response has started: the failure is sent as an error event.
+                if trace_id := turn_trace_id():
+                    metadata = MessageMetadataChunk(message_metadata={"traceId": trace_id})
+                    yield f"data: {metadata.encode(sdk_version)}\n\n"
                 message = _("An error occurred while generating the response.")
                 yield f"data: {ErrorChunk(error_text=message).encode(sdk_version)}\n\n"
             else:
@@ -580,6 +668,14 @@ chat_fields = api.model(
                 " model, or the default one for a new conversation"
             )
         ),
+        "trace_tags": fields.List(
+            fields.String,
+            description=(
+                f"At most {MAX_TRACE_TAGS} tags of the turn's trace, of 1 to"
+                f" {MAX_TRACE_TAG_LENGTH} letters, digits or `_ . : -`; `{EVAL_TAG}` marks an"
+                " evaluation request. Read on an evaluation instance only, ignored elsewhere"
+            ),
+        ),
     },
 )
 
@@ -622,6 +718,7 @@ class AssistantChatAPI(API):
         except ValidationError:
             api.abort(400, _("Invalid request body."))
         chat_context = _extract_context(run_input.model_extra)
+        trace_tags = _extract_trace_tags(run_input.model_extra)
         run_input.messages = _check_new_turn(run_input.messages)
         chat_id = run_input.id
         if not 0 < len(chat_id) <= MAX_CHAT_ID_LENGTH:
@@ -652,6 +749,14 @@ class AssistantChatAPI(API):
             visualization_class=_content_class(chat_context.visualization),
         )
         agent = get_agent(model)
+        # No-op after the first turn of the process, and when Langfuse is not configured.
+        init_tracing()
+        # Parsed with the rest of the request, before the response starts streaming.
+        trace_parent = extract_parent(request.headers)
+        # The user's consent to the tracing of their turns is not asked yet: None leaves the
+        # capture to the instance (see resolve_capture).
+        capture = resolve_capture(consent=None, eval_request=EVAL_TAG in trace_tags)
+        agent.instrument = instrumentation(capture)
         adapter = AssistantAdapter(
             agent,
             run_input,
@@ -666,14 +771,22 @@ class AssistantChatAPI(API):
         capabilities = [_usage_hook(conversation)]
         if context:
             capabilities.append(_context_hook(context))
+
+        # A failed or interrupted run is not kept: the client drops that turn too.
+        # Async for its chunks: pydantic-ai drops those of a sync callback.
+        async def on_complete(result):
+            await asyncio.to_thread(
+                _save_conversation, conversation, compact_history(result.all_messages()), active
+            )
+            record_turn_end(outcome=turn_outcome(result.new_messages()))
+            if trace_id := turn_trace_id():
+                yield MessageMetadataChunk(message_metadata={"traceId": trace_id})
+
         stream = adapter.encode_stream(
             adapter.run_stream(
                 message_history=message_history,
                 capabilities=capabilities,
-                # A failed or interrupted run is not kept: the client drops that turn too.
-                on_complete=lambda result: _save_conversation(
-                    conversation, compact_history(result.all_messages()), active
-                ),
+                on_complete=on_complete,
                 deps=deps,
                 instructions=instructions,
                 cancellation_token=cancellation_token,
@@ -687,9 +800,25 @@ class AssistantChatAPI(API):
             )
         )
 
+        trace = TurnTrace(
+            session_id=chat_id,
+            model=model.name,
+            locale=str(get_locale()),
+            tags=trace_tags,
+            reasoning_effort=model.reasoning_effort,
+            resource_id=str(chat_context.resource_id) if chat_context.resource_id else None,
+            context_injected=(active is not None) if chat_context.resource_id else None,
+            profile_ok=(active.profile is not None) if active else None,
+            open_visualization=_traced_class(chat_context.visualization),
+            user_id=pseudonymous_user_id(user.id),
+        )
+
         @stream_with_context
         def generate():
-            yield from _stream_in_thread(agent, stream, cancellation_token, adapter.sdk_version)
+            # The stream's task is created here and copies this context: every span of the
+            # run carries the turn's attributes.
+            with trace_turn(trace, capture=capture, counters=deps, parent=trace_parent):
+                yield from _stream_in_thread(agent, stream, cancellation_token, adapter.sdk_version)
 
         return Response(
             generate(),

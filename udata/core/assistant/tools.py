@@ -48,6 +48,7 @@ from udata.core.assistant.indicators import (
     to_indicator_output,
     validate_indicator,
 )
+from udata.core.assistant.observability import mark_tool_warning
 from udata.core.assistant.tabular import (
     TabularClient,
     TabularError,
@@ -208,6 +209,8 @@ class IndicatorToolOutput(BaseModel):
 
 
 def _refused(*errors: str) -> ToolError:
+    """The errors for the model to fix, the call flagged as refused in its trace."""
+    mark_tool_warning(" ".join(errors))
     return ToolError(errors=list(errors))
 
 
