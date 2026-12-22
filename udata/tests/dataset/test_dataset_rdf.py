@@ -46,6 +46,7 @@ from udata.core.dataset.rdf import (
     set_dcat_extra,
     spatial_from_rdf,
     spatial_resolution_from_rdf,
+    status_from_rdf,
     temporal_from_rdf,
 )
 from udata.core.organization.factories import OrganizationFactory
@@ -84,7 +85,9 @@ XML_RDF_TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
          xmlns:dct="http://purl.org/dc/terms/"
          xmlns:geodcatap="http://data.europa.eu/930/"
          xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-         xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+         xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+         xmlns:adms="http://www.w3.org/ns/adms#"
+         xmlns:skos="http://www.w3.org/2004/02/skos/core#">
 
    <rdf:Description rdf:about="http://example.org/dataset">
       <dct:title>Example dataset</dct:title>
@@ -2640,6 +2643,59 @@ class RdfToDatasetUtilsTest(PytestOnlyDBTestCase):
         dataset = graph.resource(URIRef("http://example.org/dataset"))
         rights = rights_from_rdf(dataset)
         assert rights == expected_rights
+
+    @pytest.mark.parametrize(
+        "xml, expected_status",
+        [
+            pytest.param(XML_RDF_TEMPLATE.format(xml_fragment=t[0]), t[1], id=t[2])
+            for t in [
+                (
+                    """
+                    <adms:status rdf:resource="http://publications.europa.eu/resource/authority/dataset-status/ONGOING"/>
+                    """,
+                    "ongoing",
+                    "uri",
+                ),
+                (
+                    "",
+                    None,
+                    "absent",
+                ),
+                # degenerate cases
+                (
+                    # Spec only supports a single status, so first match wins.
+                    """
+                    <adms:status rdf:resource="http://publications.europa.eu/resource/authority/dataset-status/WITHDRAWN"/>
+                    <adms:status rdf:resource="http://publications.europa.eu/resource/authority/dataset-status/DEPRECATED"/>
+                    """,
+                    "withdrawn",
+                    "multiple",
+                ),
+                (
+                    # Only full URIs are supported.
+                    """
+                    <adms:status>ONGOING</adms:status>
+                    """,
+                    None,
+                    "literal",
+                ),
+                (
+                    # Only EU vocabulary is supported.
+                    """
+                    <adms:status rdf:resource="http://standards.iso.org/iso/19115/resources/Codelists/cat/codelists.xml#onGoing"/>
+                    """,
+                    None,
+                    "other-vocabulary",
+                ),
+            ]
+        ],
+    )
+    def test_status_from_rdf(self, xml: str, expected_status: str | None):
+        graph = Graph()
+        graph.parse(data=xml, format="xml")
+        dataset = graph.resource(URIRef("http://example.org/dataset"))
+        status = status_from_rdf(dataset)
+        assert status == expected_status
 
     @pytest.mark.parametrize(
         "inspire_support, input_strings, expected_category",
