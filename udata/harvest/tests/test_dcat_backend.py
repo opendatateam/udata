@@ -1372,6 +1372,33 @@ class DcatBackendTest(PytestOnlyDBTestCase):
         assert hi2.errors == []
         assert child2.parent.id == parent.id
 
+    def test_resolve_parents_parent_purged_during_harvest(self):
+        """A parent purged after its child was loaded doesn't prevent resolving the parents."""
+        old_parent = DatasetFactory()
+        new_parent = DatasetFactory(record_id="parent-record")
+        # Loaded before the purge, as `get_item` does.
+        child1 = _get_dataset(id=DatasetFactory(parent=old_parent).id)
+        child2 = DatasetFactory()
+        items = [
+            HarvestItem(
+                remote_id=f"child{i}",
+                status="done",
+                dataset=child,
+                kwargs={"parent_record_id": "parent-record"},
+            )
+            for i, child in enumerate((child1, child2))
+        ]
+        backend = _backend_with_items(
+            HarvestItem(remote_id="parent", status="done", dataset=new_parent), *items
+        )
+
+        old_parent.delete()
+        backend.resolve_parents()
+
+        assert [item.errors for item in items] == [[], []]
+        assert _get_dataset(id=child1.id).parent.id == new_parent.id
+        assert _get_dataset(id=child2.id).parent.id == new_parent.id
+
     def test_resolve_parents_dryrun(self):
         """In preview mode the parent link is resolved but not persisted."""
         parent = DatasetFactory(record_id="parent-record")
