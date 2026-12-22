@@ -35,7 +35,6 @@ from .models import (
     HarvestResourceMetadata,
     Resource,
     Schema,
-    community_resource_permissions_fields,
     dataset_ref_fields,
     get_dataset_and_resource_by_id,
     resource_internal_fields,
@@ -347,8 +346,6 @@ apiv2.inherit("Schema (read)", Schema.__read_fields__)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
 apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
 apiv2.inherit("DatasetReference", dataset_ref_fields)
-apiv2.inherit("CommunityResource (read)", CommunityResource.__read_fields__)
-apiv2.inherit("CommunityResourcePermissions", community_resource_permissions_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")
