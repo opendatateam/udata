@@ -1248,11 +1248,12 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
 
         assert r.json["children"] == _children_ref(parent, 0)
 
-    def test_list_datasets_fields(self):
+    @pytest.mark.parametrize("endpoint", ["apiv2.datasets", "apiv2.dataset_search"])
+    def test_list_datasets_fields(self, endpoint):
         parent = DatasetFactory()
         child = DatasetFactory(parent=parent)
 
-        r = self.get(url_for("apiv2.datasets"))
+        r = self.get(url_for(endpoint))
         self.assert200(r)
 
         by_id = {ObjectId(d["id"]): d for d in r.json["data"]}
@@ -1260,6 +1261,23 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
         assert by_id[parent.id]["children"] == _children_ref(parent, 1)
         assert by_id[child.id]["parent"] == _parent_ref(parent)
         assert by_id[child.id]["children"] == _children_ref(child, 0)
+
+    @pytest.mark.parametrize("remove", [True, False])
+    def test_update_dataset_ignores_parent(self, remove):
+        """Only the harvesters write the parent."""
+        user = self.login()
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent, owner=user)
+        url = url_for("api.dataset", dataset=child.id)
+        payload = self.get(url).json
+        payload["title"] = "New title"
+        payload["parent"] = None if remove else str(DatasetFactory().id)
+
+        self.assert200(self.put(url, payload))
+
+        child.reload()
+        assert child.title == "New title"
+        assert child.parent.id == parent.id
 
     def test_list_datasets_parent_filter_only_visible_children(self):
         parent = DatasetFactory()
