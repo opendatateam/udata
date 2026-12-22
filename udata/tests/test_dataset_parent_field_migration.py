@@ -43,7 +43,10 @@ class DatasetParentMigrationTest(PytestOnlyDBTestCase):
         ids=["none", "missing-parent", "not-an-id", "self-id"],
     )
     def test_invalid_parent_is_dropped(self, parent):
-        """A parent which doesn't exist, is not an id, or is the dataset itself is dropped."""
+        """A parent which doesn't exist, is not an id, or is the dataset itself is dropped.
+
+        Its raw value is logged, since the migration erases it.
+        """
         child = DatasetFactory()
         if parent == "self":
             parent = str(child.id)
@@ -51,7 +54,9 @@ class DatasetParentMigrationTest(PytestOnlyDBTestCase):
             {"_id": child.id}, {"$set": {"extras.dcat.parent": parent}}
         )
 
-        migrate()
+        output = migrations.get(MIGRATION).execute()
+
+        assert ["info", f"ignoring parent={parent!r} for doc={child.id}"] in output
 
         data = raw(child)
         assert "parent" not in data

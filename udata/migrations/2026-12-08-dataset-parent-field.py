@@ -37,7 +37,7 @@ def migrate(db):
             update["$set"] = {"parent": parent_id}
             moved += 1
         else:
-            log.info(f"ignoring parent={parent_id} for doc={doc['_id']}")
+            log.info(f"ignoring parent={doc['extras']['dcat']['parent']!r} for doc={doc['_id']}")
             dropped += 1
         has_other = len(doc["extras"]["dcat"]) > 1  # "parent" + other
         unset_key = "extras.dcat.parent" if has_other else "extras.dcat"
