@@ -22,11 +22,7 @@ def migrate(db):
     parent_ids = {doc["_id"]: to_object_id(doc["extras"]["dcat"]["parent"]) for doc in documents}
 
     candidates = {pid for pid in parent_ids.values() if pid is not None}
-    existing = (
-        {d["_id"] for d in db.dataset.find({"_id": {"$in": list(candidates)}}, {"_id": 1})}
-        if candidates
-        else set()
-    )
+    existing = {d["_id"] for d in db.dataset.find({"_id": {"$in": list(candidates)}}, {"_id": 1})}
 
     operations = []
     moved = dropped = 0
@@ -37,7 +33,7 @@ def migrate(db):
             update["$set"] = {"parent": parent_id}
             moved += 1
         else:
-            log.info(f"ignoring parent={doc['extras']['dcat']['parent']!r} for doc={doc['_id']}")
+            log.info(f"dropping parent={doc['extras']['dcat']['parent']!r} for doc={doc['_id']}")
             dropped += 1
         has_other = len(doc["extras"]["dcat"]) > 1  # "parent" + other
         unset_key = "extras.dcat.parent" if has_other else "extras.dcat"

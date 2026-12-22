@@ -287,7 +287,8 @@ dataset_fields = apiv2.model(
             },
             readonly=True,
             description="Link to the children datasets. "
-            "`total` also counts the ones the current user cannot see.",
+            "`total` counts every child, including the private, archived and deleted ones "
+            "that the linked list may leave out.",
         ),
     },
     mask=DEFAULT_MASK_APIV2,

@@ -326,7 +326,10 @@ class DcatBackend(BaseBackend):
                 else:
                     qs.update_one(unset__parent=1)
             except Exception as e:
-                msg = f'Failed updating parent "{parent_record_id}" for item "{harvest_item.remote_id}": {safe_unicode(e)}'
+                msg = (
+                    f'Failed updating parent from "{existing_parent_id}" to "{parent_record_id}" '
+                    f'for item "{harvest_item.remote_id}": {safe_unicode(e)}'
+                )
                 log.exception(msg)
                 harvest_item.errors.append(
                     HarvestError(message=msg, details=traceback.format_exc())

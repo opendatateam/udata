@@ -922,7 +922,8 @@ class Dataset(
             "slug",
             "resources.id",
             "resources.urlhash",
-            # Serves listing filtered by parent + parent field's reverse_delete_rule
+            # Serves the children count of each dataset in API v2, listing filtered by parent
+            # + parent field's reverse_delete_rule
             {"fields": ["parent"], "sparse": True},
             # Serves the public listing sorted by title, and its count, without scanning
             # the collection. Only works with `private=False`: `private__ne=True` is a

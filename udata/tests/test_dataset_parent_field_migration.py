@@ -56,7 +56,7 @@ class DatasetParentMigrationTest(PytestOnlyDBTestCase):
 
         output = migrations.get(MIGRATION).execute()
 
-        assert ["info", f"ignoring parent={parent!r} for doc={child.id}"] in output
+        assert ["info", f"dropping parent={parent!r} for doc={child.id}"] in output
 
         data = raw(child)
         assert "parent" not in data
