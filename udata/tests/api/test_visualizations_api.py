@@ -11,11 +11,15 @@ from udata.core.organization.models import Member
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import (
+    DataSeriesFactory,
     FilterFactory,
     IndicatorFactory,
     VisualizationFactory,
 )
 from udata.core.visualizations.models import (
+    CIRCULAR_AGGREGATE,
+    CIRCULAR_DISCRETE_X,
+    CIRCULAR_SINGLE_SERIES,
     INDICATOR_COLUMN_REQUIRED,
     VISUALIZATION_TYPES,
     AndFilters,
@@ -509,6 +513,107 @@ class ChartAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 400
         assert "type" in str(response.json["errors"]["content"]["series"])
         assert Visualization.objects.count() == 0
+
+    def test_the_api_creates_and_reads_back_a_pie_chart(self):
+        user = self.login()
+        chart = VisualizationFactory.build(
+            owner=user, content__series__0__type="pie", content__x_axis__type="discrete"
+        )
+        chart.owner = str(user.id)
+
+        response = self.post(url_for("api.visualizations"), payload(chart))
+
+        assert response.status_code == 201, response.json
+        assert response.json["content"]["series"][0]["type"] == "pie"
+        response = self.get(url_for("api.visualization", visualization=Visualization.objects.get()))
+        assert response.json["content"]["series"][0]["type"] == "pie"
+
+    def test_the_api_refuses_a_pie_on_a_continuous_axis(self):
+        user = self.login()
+        chart = VisualizationFactory.build(
+            owner=user, content__series__0__type="pie", content__x_axis__type="continuous"
+        )
+        chart.owner = str(user.id)
+
+        response = self.post(url_for("api.visualizations"), payload(chart))
+
+        assert response.status_code == 400
+        assert CIRCULAR_DISCRETE_X in str(response.json)
+        assert Visualization.objects.count() == 0
+
+    def test_the_api_reports_the_missing_x_axis_of_a_pie(self):
+        user = self.login()
+        chart = VisualizationFactory.build(owner=user, content__series__0__type="pie")
+        chart.owner = str(user.id)
+        data = payload(chart)
+        del data["content"]["x_axis"]
+
+        response = self.post(url_for("api.visualizations"), data)
+
+        assert response.status_code == 400
+        assert response.json["errors"] == {"content": {"x_axis": "Field is required"}}
+        assert Visualization.objects.count() == 0
+
+    def test_the_api_refuses_a_pie_mixed_with_a_line(self):
+        user = self.login()
+        chart = VisualizationFactory.build(
+            owner=user,
+            content__series=[DataSeriesFactory.build(type="pie"), DataSeriesFactory.build()],
+            content__x_axis__type="discrete",
+        )
+        chart.owner = str(user.id)
+
+        response = self.post(url_for("api.visualizations"), payload(chart))
+
+        assert response.status_code == 400
+        assert CIRCULAR_SINGLE_SERIES in str(response.json)
+        assert Visualization.objects.count() == 0
+
+    def test_the_api_refuses_a_pie_of_averages(self):
+        user = self.login()
+        chart = VisualizationFactory.build(
+            owner=user,
+            content__series__0__type="pie",
+            content__series__0__aggregate_y="avg",
+            content__x_axis__type="discrete",
+        )
+        chart.owner = str(user.id)
+
+        response = self.post(url_for("api.visualizations"), payload(chart))
+
+        assert response.status_code == 400
+        assert CIRCULAR_AGGREGATE in str(response.json)
+        assert Visualization.objects.count() == 0
+
+    def test_the_api_refuses_a_patch_that_gives_a_donut_a_second_series(self):
+        visualization = VisualizationFactory(
+            owner=self.login(), content__series__0__type="donut", content__x_axis__type="discrete"
+        )
+        content = payload(visualization)["content"]
+        content["series"] *= 2
+
+        response = self.patch(
+            url_for("api.visualization", visualization=visualization), {"content": content}
+        )
+
+        assert response.status_code == 400
+        assert CIRCULAR_SINGLE_SERIES in str(response.json)
+        assert len(visualization.reload().content.series) == 1
+
+    def test_the_api_turns_a_line_chart_into_an_area_chart(self):
+        visualization = VisualizationFactory(
+            owner=self.login(), content__series=[DataSeriesFactory(), DataSeriesFactory()]
+        )
+        content = payload(visualization)["content"]
+        for series in content["series"]:
+            series["type"] = "area"
+
+        response = self.patch(
+            url_for("api.visualization", visualization=visualization), {"content": content}
+        )
+
+        assert response.status_code == 200, response.json
+        assert [s.type for s in visualization.reload().content.series] == ["area", "area"]
 
 
 class VisualizationTypeAPITest(PytestOnlyAPITestCase):

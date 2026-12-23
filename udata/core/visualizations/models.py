@@ -114,7 +114,7 @@ def filters_field():
 
 @generate_fields()
 class DataSeries(EmbeddedDocument):
-    type = field(StringField(required=True, choices=["line", "histogram"]))
+    type = field(StringField(required=True, choices=["line", "histogram", "area", "pie", "donut"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
     aggregate_y = field(StringField(choices=AGGREGATES, required=False))
@@ -161,6 +161,35 @@ class VisualizationContent(EmbeddedDocument):
     meta = {"allow_inheritance": True}
 
 
+CIRCULAR_SERIES_TYPES = ("pie", "donut")
+# A share of a total only exists for values that add up.
+CIRCULAR_AGGREGATES = ("sum", "count")
+CIRCULAR_SINGLE_SERIES = "A pie or donut chart has exactly one series."
+CIRCULAR_AGGREGATE = (
+    "A pie or donut chart shows shares of a total: its values are raw"
+    f" or aggregated by {' or '.join(CIRCULAR_AGGREGATES)}."
+)
+CIRCULAR_DISCRETE_X = "A pie or donut chart needs a discrete X axis."
+
+
+def circular_chart_error(
+    chart_type: str | None,
+    series_count: int | None,
+    x_axis_type: str | None,
+    aggregate: str | None,
+) -> str | None:
+    """Refusal of a pie or donut that cannot be drawn; a None count or axis type is not refused."""
+    if chart_type not in CIRCULAR_SERIES_TYPES:
+        return None
+    if series_count is not None and series_count > 1:
+        return CIRCULAR_SINGLE_SERIES
+    if aggregate is not None and aggregate not in CIRCULAR_AGGREGATES:
+        return CIRCULAR_AGGREGATE
+    if x_axis_type == "continuous":
+        return CIRCULAR_DISCRETE_X
+    return None
+
+
 @generate_fields()
 class Chart(VisualizationContent):
     x_axis = field(EmbeddedDocumentField(XAxis, required=True))
@@ -168,6 +197,18 @@ class Chart(VisualizationContent):
     series = field(
         EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
     )
+
+    def clean(self):
+        super().clean()
+        circular = next((s for s in self.series if s.type in CIRCULAR_SERIES_TYPES), None)
+        # mongoengine runs clean() before the field validation, which reports a missing x_axis.
+        x_axis_type = getattr(self.x_axis, "type", None)
+        if circular and (
+            error := circular_chart_error(
+                circular.type, len(self.series), x_axis_type, circular.aggregate_y
+            )
+        ):
+            raise ValidationError(error)
 
 
 INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."

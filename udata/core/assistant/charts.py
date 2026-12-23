@@ -163,6 +163,11 @@ def validate_create(config: CreateChartInput, columns: dict[str, str]) -> list[s
         elif column_type is not None and column_type not in NUMERIC_TYPES:
             errors.append(f"The {series.column_y} series must be numeric or aggregated by count.")
     errors.extend(filter_errors(content.filters))
+    drawn = drawn_series(content)
+    if error := visualization_models.circular_chart_error(
+        content.type, len(drawn), content.x_axis.type, drawn[0].aggregate_y
+    ):
+        errors.append(error)
     return errors
 
 
@@ -189,16 +194,20 @@ class ChartOutput(APIModel):
     content: ChartContentOutput
 
 
-def to_chart_output(config: CreateChartInput, resource_id: str) -> ChartOutput:
-    """Chart of the frontend model; a count series has the X column as `column_y`.
+def drawn_series(content: ChartContentInput) -> list[SeriesInput]:
+    """The series of the chart, in order, with only the first of its count series.
 
-    The chart form reads a series as a count when `column_y` is `column_x`. Every
-    count series is then the same: only the first one is kept, in order.
+    The chart form reads a series as a count when `column_y` is `column_x`: every
+    count series is then the same.
     """
+    first_count = next((s for s in content.series if s.aggregate_y == "count"), None)
+    return [s for s in content.series if s.aggregate_y != "count" or s is first_count]
+
+
+def to_chart_output(config: CreateChartInput, resource_id: str) -> ChartOutput:
+    """Chart of the frontend model; a count series has the X column as `column_y`."""
     content = config.content
     x = content.x_axis.column_x
-    first_count = next((s for s in content.series if s.aggregate_y == "count"), None)
-    series = [s for s in content.series if s.aggregate_y != "count" or s is first_count]
     return ChartOutput(
         title=config.title,
         description=config.description,
@@ -213,7 +222,7 @@ def to_chart_output(config: CreateChartInput, resource_id: str) -> ChartOutput:
                     resource_id=resource_id,
                     filters=content.filters,
                 )
-                for s in series
+                for s in drawn_series(content)
             ],
         ),
     )
