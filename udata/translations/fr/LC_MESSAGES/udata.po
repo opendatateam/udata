@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-08 12:22+0100\n"
+"POT-Creation-Date: 2026-12-16 15:23+0000\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -387,7 +387,7 @@ msgstr "Vous ne pouvez définir que vous-même en tant que propriétaire"
 msgid "Unknown organization"
 msgstr "Organisation inconnue"
 
-#: udata/core/discussions/models.py:235 udata/core/owned.py:82
+#: udata/core/discussions/models.py:237 udata/core/owned.py:82
 #: udata/forms/fields.py:698 udata/tests/api/test_dataservices_api.py:656
 #: udata/tests/test_owned.py:405
 msgid "Permission denied for this organization"
@@ -1304,7 +1304,7 @@ msgstr "Voir la discussion"
 msgid "message"
 msgstr "message"
 
-#: udata/core/discussions/models.py:267
+#: udata/core/discussions/models.py:269
 msgid "discussion"
 msgstr "discussion"
 
@@ -1422,7 +1422,7 @@ msgstr "Vous pouvez contester cette décision en nous contactant."
 #: udata/core/legal/mails.py:117
 #, python-format
 msgid "Your %(content_type)s has been deleted."
-msgstr "Votre %(content_type)s a été supprimé."
+msgstr "Nous avons supprimé votre %(content_type)s."
 
 #: udata/core/legal/mails.py:120
 msgid "Best regards,"
@@ -1712,11 +1712,11 @@ msgstr "Adhésions acceptées"
 msgid "Refused memberships"
 msgstr "Adhésions refusées"
 
-#: udata/core/post/api.py:73
+#: udata/core/post/api.py:88
 msgid "Latests posts"
 msgstr "Derniers articles"
 
-#: udata/core/post/api.py:126
+#: udata/core/post/api.py:143
 msgid "This page has sub-pages: move or delete them first"
 msgstr "Cette page a des sous-pages : déplacez-les ou supprimez-les d'abord"
 
@@ -1740,43 +1740,55 @@ msgstr "Actualité"
 msgid "Page"
 msgstr "Page"
 
-#: udata/core/post/models.py:44
+#: udata/core/post/models.py:43
+msgid "This slug prefix is reserved for organizations"
+msgstr "Ce début de slug est réservé aux organisations"
+
+#: udata/core/post/models.py:54
+msgid "Organization page slugs are generated automatically"
+msgstr "Le slug d'une page d'organisation est généré automatiquement"
+
+#: udata/core/post/models.py:59
 msgid "The slug must contain letters or digits"
 msgstr "Le slug doit contenir des lettres ou des chiffres"
 
-#: udata/core/post/models.py:48
+#: udata/core/post/models.py:66
 msgid "This slug is already used by another post"
 msgstr "Ce slug est déjà utilisé par un autre article"
 
-#: udata/core/post/models.py:177
+#: udata/core/post/models.py:220
+msgid "page"
+msgstr "page"
+
+#: udata/core/post/models.py:220
 msgid "post"
 msgstr "article"
 
-#: udata/core/reports/constants.py:24
+#: udata/core/reports/constants.py:25
 msgid "Auto-detected spam"
 msgstr "Spam détecté automatiquement"
 
-#: udata/core/reports/constants.py:25
+#: udata/core/reports/constants.py:26
 msgid "Explicit content"
 msgstr "Contenu inapproprié"
 
-#: udata/core/reports/constants.py:26
+#: udata/core/reports/constants.py:27
 msgid "Illegal content"
 msgstr "Contenu illégal"
 
-#: udata/core/reports/constants.py:27 udata/core/reuse/constants.py:29
+#: udata/core/reports/constants.py:28 udata/core/reuse/constants.py:29
 msgid "Others"
 msgstr "Autres"
 
-#: udata/core/reports/constants.py:28
+#: udata/core/reports/constants.py:29
 msgid "Personal data"
 msgstr "Données personnelles"
 
-#: udata/core/reports/constants.py:29
+#: udata/core/reports/constants.py:30
 msgid "Security"
 msgstr "Sécurité"
 
-#: udata/core/reports/constants.py:30
+#: udata/core/reports/constants.py:31
 msgid "Spam"
 msgstr "Spam"
 
@@ -2142,7 +2154,7 @@ msgstr "Editorialiste"
 msgid "Site moderator"
 msgstr "Moderateur"
 
-#: udata/core/visualizations/models.py:314
+#: udata/core/visualizations/models.py:309
 msgid "visualization"
 msgstr "visualisation"
 

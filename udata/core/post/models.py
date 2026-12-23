@@ -1,4 +1,7 @@
+import re
+
 from flask import url_for
+from flask_babel import LazyString
 from flask_storage.mongo import ImageField
 from mongoengine import DENY, PULL
 from mongoengine.errors import ValidationError
@@ -10,27 +13,36 @@ from mongoengine.fields import (
     ReferenceField,
     StringField,
 )
+from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
 from udata.core.dataset.api_fields import dataset_fields
-from udata.core.edito_blocs.base import Bloc, check_blocs_layout
+from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_colored_sections
 from udata.core.linkable import Linkable
+from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.reuse.models import Reuse
+from udata.core.spam.models import SpamMixin
 from udata.core.storages import default_image_basename, images
 from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.errors import FieldValidationError
-from udata.mongo.queryset import UDataQuerySet
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.url_field import URLField
 from udata.uris import cdata_url
 
-from .api_fields import post_ancestor_fields
+from .api_fields import post_ancestor_fields, post_permissions_fields
 from .constants import BODY_TYPES, IMAGE_SIZES, POST_KINDS
-from .permissions import PostReadPermission
+from .permissions import PostEditPermission, PostReadPermission
 
 __all__ = ("Post",)
+
+
+def check_site_slug(slug):
+    if slug and re.match(r"^[0-9a-f]{24}-", slug):
+        raise FieldValidationError(
+            _("This slug prefix is reserved for organizations"), field="slug"
+        )
 
 
 def check_chosen_slug(slug, obj, is_update, **_kwargs):
@@ -38,17 +50,46 @@ def check_chosen_slug(slug, obj, is_update, **_kwargs):
     # Left empty at creation, the slug is derived from the name
     if slug is None and not is_update:
         return
+    if obj.is_organization_page:
+        raise FieldValidationError(
+            _("Organization page slugs are generated automatically"), field="slug"
+        )
     # Cleared on update, or with nothing left once normalized, it would be saved empty:
     # `SlugField` is exempted from the `required` check.
     if not slug:
         raise FieldValidationError(_("The slug must contain letters or digits"), field="slug")
+    # Checked here rather than in `clean()`: by then, `SlugField`'s pre_save would already
+    # have rewritten the redirects of the previous slug.
+    check_site_slug(slug)
     # Rejected rather than suffixed like a derived slug: the post would be published under
     # a URL nobody asked for.
     if Post.objects(slug=slug, id__ne=obj.id).count():
         raise FieldValidationError(_("This slug is already used by another post"), field="slug")
 
 
-class PostQuerySet(UDataQuerySet):
+def check_organization_page_blocs(blocs, obj, field, **_kwargs):
+    if obj.is_organization_page:
+        check_no_colored_sections(blocs, field)
+
+
+def bloc_fields_to_check_for_spam(blocs, path="blocs"):
+    for index, bloc in enumerate(blocs):
+        for name, mongo_field in bloc._fields.items():
+            value = bloc._data.get(name)
+            if not value:
+                continue
+            key = f"{path}.{index}.{name}"
+            if isinstance(mongo_field, EmbeddedDocumentListField):
+                yield from bloc_fields_to_check_for_spam(value, key)
+            elif name in ("title", "subtitle", "content", "description", "alt", "url", "image"):
+                yield key, value
+
+
+class PostQuerySet(OwnedQuerySet):
+    def site(self):
+        # Posts created before organization pages have no flag in MongoDB.
+        return self(is_site__ne=False)
+
     def visible(self):
         return self(published__ne=None)
 
@@ -62,7 +103,7 @@ class PostQuerySet(UDataQuerySet):
     default_sort="-published",
     page_mask_exclude=["blocs"],
 )
-class Post(Datetimed, Linkable, Document[PostQuerySet]):
+class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     name = field(
         StringField(max_length=255, required=True),
         sortable=True,
@@ -70,7 +111,7 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
     )
     slug = field(
         # No `update`: a renamed post keeps its URL, which only changes when the slug is set
-        SlugField(max_length=255, required=True, populate_from="name", follow=True),
+        SlugField(max_length=255, required=True, populate_from="slug_source", follow=True),
         checks=[check_chosen_slug],
     )
     headline = field(
@@ -84,7 +125,7 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
     blocs = field(
         EmbeddedDocumentListField(Bloc),
         generic=True,
-        checks=[check_blocs_layout],
+        checks=[check_blocs_layout, check_organization_page_blocs],
     )
     image_url = field(
         StringField(),
@@ -106,6 +147,7 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
 
     tags = field(
         ListField(StringField()),
+        filterable={"key": "tag"},
         description="Some keywords to help in search",
     )
     datasets = field(
@@ -122,11 +164,10 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
         description="The post reuses",
     )
 
-    owner = field(
-        ReferenceField("User"),
+    is_site = field(
+        BooleanField(default=True, required=True),
         readonly=True,
-        allow_null=True,
-        description="The owner user",
+        description="Site post (news or page) rather than an organization page",
     )
     published = field(
         DateTimeField(),
@@ -174,15 +215,52 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
         "queryset_class": PostQuerySet,
     }
 
-    verbose_name = _("post")
+    @property
+    def verbose_name(self) -> LazyString:
+        return _("page") if self.kind == "page" else _("post")
+
+    @property
+    def slug_source(self):
+        if self.organization:
+            # Cut to leave room for the prefix, otherwise `slugify` drops a long last word
+            # whole. A title without letters or digits would leave the prefix alone.
+            # The slug is populated before validation, so a missing name reaches it.
+            name_slug = (Post.slug.slugify(self.name) or "")[: Post.slug.max_length - 25] or "page"
+            return f"{self.organization.id}-{name_slug}"
+        if self._created:
+            check_site_slug(Post.slug.slugify(self.name))
+        return self.name
+
+    @property
+    def is_organization_page(self) -> bool:
+        # Input checks run before clean() sets is_site. After a purge only the flag remains.
+        return not self.is_site or (self._created and self.organization is not None)
+
+    @property
+    def has_active_organization(self):
+        return self.organization is not None and not self.organization.deleted
 
     @property
     def is_visible(self):
-        return self.published is not None
+        return self.published is not None and (self.is_site or self.has_active_organization)
 
     @property
+    @field(
+        nested_fields=post_permissions_fields,
+        description="What the current user may do with the post",
+    )
     def permissions(self):
-        return {"read": PostReadPermission(self)}
+        edit = PostEditPermission(self)
+        return {"read": PostReadPermission(self), "edit": edit, "delete": edit}
+
+    def fields_to_check_for_spam(self):
+        fields = {"name": self.name, "headline": self.headline}
+        fields.update(bloc_fields_to_check_for_spam(self.blocs))
+        return fields
+
+    def spam_is_whitelisted(self) -> bool:
+        # Site posts are written by sysadmins.
+        return self.is_site or bool(self.organization and self.organization.certified)
 
     @property
     @field(
@@ -208,10 +286,42 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
         return "/".join(post.slug for post in [*self.ancestors, self])
 
     def clean(self):
+        super().clean()
+        if self._created:
+            # Keep the original scope even after Owned's NULLIFY on organization purge.
+            self.is_site = self.organization is None
+
+        if self.is_site and self.organization:
+            raise ValidationError(
+                "A site post cannot belong to an organization", field_name="organization"
+            )
+        if not self.is_site:
+            if not self.has_active_organization:
+                raise ValidationError(
+                    "An active organization is required", field_name="organization"
+                )
+            if self.kind != "page":
+                raise ValidationError("Organizations can only publish pages", field_name="kind")
+            if self.body_type != "blocs" or self.content:
+                raise ValidationError("Organization pages use blocks only", field_name="body_type")
+            # Serialized in full without checking that the author can read them: a private
+            # dataset of another organization would be served publicly.
+            if self.datasets or self.reuses:
+                raise ValidationError(
+                    "Organization pages reference datasets and reuses through blocks",
+                    field_name="datasets",
+                )
+            if self.published and not self.headline:
+                raise ValidationError("A published page needs a headline", field_name="headline")
+            if not self.slug or not self.slug.startswith(f"{self.organization.id}-"):
+                raise ValidationError("Invalid organization page slug", field_name="slug")
+
         if self.body_type != "blocs" and not self.content:
             raise ValidationError("content is required when body_type is 'markdown' or 'html'")
 
         if self.parent:
+            if not self.is_site or not self.parent.is_site:
+                raise ValidationError("Only site pages can have sub-pages", field_name="parent")
             if self.kind != "page" or self.parent.kind != "page":
                 raise ValidationError(
                     "Only a page can have a parent, and its parent must be a page",
@@ -239,6 +349,11 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
         return self.name or ""
 
     def self_web_url(self, **kwargs):
+        if not self.is_site:
+            if not self.has_active_organization:
+                return None
+            slug = self.slug.removeprefix(f"{self.organization.id}-")
+            return cdata_url(f"/organizations/{self.organization.slug}/pages/{slug}", **kwargs)
         if self.kind == "page":
             return cdata_url(f"/pages/{self.path}", **kwargs)
         return cdata_url(f"/posts/{self._link_id(**kwargs)}", **kwargs)
@@ -259,3 +374,6 @@ class Post(Datetimed, Linkable, Document[PostQuerySet]):
     def count_discussions(self):
         # There are no metrics on Post to store discussions count
         pass
+
+
+post_save.connect(SpamMixin.post_save, sender=Post)

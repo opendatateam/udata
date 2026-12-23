@@ -669,6 +669,57 @@ class DatasetModelTest(PytestOnlyDBTestCase):
         assert dataset.get_metrics()["dataservices"] == 0
 
 
+class DatasetModelParentTest(PytestOnlyDBTestCase):
+    def test_parent_store_load(self):
+        """`parent` round-trips through mongo as a reference, set by the factory or by hand."""
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
+
+        data = Dataset._get_collection().find_one({"_id": child.id})
+
+        assert data["parent"] == parent.id
+        assert Dataset.objects.get(id=child.id).parent == parent
+
+        dataset = DatasetFactory()
+        dataset.parent = parent
+        dataset.save()
+        assert Dataset.objects.get(id=dataset.id).parent == parent
+
+        dataset.parent = None
+        dataset.save()
+        assert Dataset.objects.get(id=dataset.id).parent is None
+
+    def test_parent_delete(self):
+        """Deleting a dataset detaches its children."""
+        parent = DatasetFactory()
+        child = DatasetFactory(parent=parent)
+        other = DatasetFactory(parent=DatasetFactory())
+
+        parent.delete()
+
+        assert Dataset.objects.get(id=child.id).parent is None
+        assert "parent" not in Dataset._get_collection().find_one({"_id": child.id})
+        assert Dataset.objects.get(id=other.id).parent is not None
+
+    def test_children_empty(self):
+        assert list(DatasetFactory().children) == []
+
+    def test_children_visibility(self):
+        """All children are returned regardless of visibility."""
+        parent = DatasetFactory()
+        children = [DatasetFactory(parent=parent) for _ in range(2)]
+        children.append(DatasetFactory(parent=parent, private=True))
+        children.append(DatasetFactory(parent=parent, archived=datetime.now(UTC)))
+        children.append(DatasetFactory(parent=parent, deleted=datetime.now(UTC)))
+        DatasetFactory(parent=DatasetFactory())  # not related, ignore
+
+        assert set(parent.children) == set(children)
+
+    def test_parent_index(self):
+        indexes = [spec["fields"] for spec in Dataset._meta["index_specs"]]
+        assert [("parent", 1)] in indexes
+
+
 class ResourceModelTest(PytestOnlyDBTestCase):
     def test_url_is_required(self):
         with pytest.raises(ValidationError):

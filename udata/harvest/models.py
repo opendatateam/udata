@@ -285,8 +285,9 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
     )
     config = field(
         DictField(),
+        attribute="public_config",
         checks=[check_config_matches_backend],
-        description="The configuration as key-value pairs",
+        description="The configuration as key-value pairs. The apikey is write-only.",
     )
     periodic_task = ReferenceField(PeriodicTask, reverse_delete_rule=NULLIFY)
     created_at = field(
@@ -310,6 +311,10 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
         description="Has the source been validated",
     )
     deleted = field(DateTimeField(), readonly=True, description="The source deletion date")
+
+    @property
+    def public_config(self):
+        return {key: value for key, value in self.config.items() if key != "apikey"}
 
     @property
     def domain(self):

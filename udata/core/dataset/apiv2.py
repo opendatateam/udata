@@ -35,6 +35,7 @@ from .models import (
     HarvestResourceMetadata,
     Resource,
     Schema,
+    dataset_ref_fields,
     get_dataset_and_resource_by_id,
     resource_internal_fields,
     temporal_coverage_fields,
@@ -86,13 +87,17 @@ DEFAULT_MASK_APIV2 = ",".join(
         "contact_points",
         "featured",
         "permissions",
+        "parent",
+        "children",
     )
 )
 
 log = logging.getLogger(__name__)
 
 ns = apiv2.namespace("datasets", "Dataset related operations")
+
 search_parser = DatasetSearch.as_request_parser(store_missing=False)
+
 resources_parser = apiv2.parser()
 add_pagination_arguments(resources_parser, page_size=DEFAULT_PAGE_SIZE)
 resources_parser.add_argument(
@@ -103,6 +108,13 @@ resources_parser.add_argument(
 )
 
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
+
+
+def get_parent_reference(dataset: Dataset) -> Dataset | None:
+    """The parent with only what `dataset_ref_fields` renders, as it can have thousands of resources."""
+    if not dataset.parent:
+        return None
+    return Dataset.objects(id=dataset.parent.id).only("title", "acronym", "slug").first()
 
 
 dataset_fields = apiv2.model(
@@ -253,10 +265,34 @@ dataset_fields = apiv2.model(
             description="The dataset contact points",
         ),
         "permissions": fields.Nested(dataset_permissions_fields),
+        "parent": fields.Nested(
+            dataset_ref_fields,
+            attribute=get_parent_reference,
+            readonly=True,
+            allow_null=True,
+            description="The parent dataset, if any",
+        ),
+        "children": fields.Raw(
+            attribute=lambda d: {
+                "rel": "subsection",
+                "href": url_for(
+                    "apiv2.datasets",
+                    parent=d.id,
+                    page=1,
+                    page_size=DEFAULT_PAGE_SIZE,
+                    _external=True,
+                ),
+                "type": "GET",
+                "total": d.children.count(),
+            },
+            readonly=True,
+            description="Link to the children datasets. "
+            "`total` counts every child, including the private, archived and deleted ones "
+            "that the linked list may leave out.",
+        ),
     },
     mask=DEFAULT_MASK_APIV2,
 )
-
 
 resource_page_fields = apiv2.model(
     "ResourcePage",
@@ -311,6 +347,7 @@ apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("Schema (read)", Schema.__read_fields__)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
 apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
+apiv2.inherit("DatasetReference", dataset_ref_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")

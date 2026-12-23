@@ -185,9 +185,27 @@ class SourceAPI(API):
     @api.expect(HarvestSource.__write_fields__)
     @api.marshal_with(HarvestSource.__read_fields__)
     def put(self, source: HarvestSource):
-        """Update a harvest source"""
+        """Update a harvest source.
+
+        Omit config.apikey to keep the key, or send null to remove it.
+        Changing the URL or backend clears the key unless explicitly supplied.
+        """
         source.permissions["edit"].test()
-        return patch_and_save(source, request)
+        data = api.json_payload()
+        same_target = (
+            data.get("url", source.url) == source.url
+            and data.get("backend", source.backend) == source.backend
+        )
+        if "config" not in data:
+            if not same_target:
+                data = {**data, "config": source.public_config}
+        elif isinstance(data["config"], dict) or data["config"] is None:
+            config = (data["config"] or {}).copy()
+            api_key = config.pop("apikey", source.config.get("apikey") if same_target else None)
+            if api_key is not None:
+                config["apikey"] = api_key
+            data = {**data, "config": config}
+        return patch_and_save(source, data)
 
     @api.secure
     @api.doc("delete_harvest_source")

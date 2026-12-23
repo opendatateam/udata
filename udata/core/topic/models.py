@@ -30,6 +30,8 @@ from udata.search import reindex
 from udata.tasks import as_task_param
 from udata.uris import cdata_url
 
+from .permissions import TopicEditPermission
+
 __all__ = ("Topic", "TopicElement")
 
 
@@ -215,6 +217,10 @@ class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
     def count_discussions(self):
         # There are no metrics on Topic to store discussions count
         pass
+
+    @property
+    def permissions(self):
+        return {"edit": TopicEditPermission(self)}
 
     @property
     def elements(self):
