@@ -92,6 +92,15 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert200(response)
         assert len(response.json["data"]) == len(sources)
 
+    def test_list_sources_deleted_false(self):
+        """`false` in the query string means false, not a non-empty string."""
+        sources = HarvestSourceFactory.create_batch(3)
+        HarvestSourceFactory.create_batch(2, deleted=datetime.now(UTC))
+
+        response = self.get(url_for("api.harvest_sources", deleted="false"))
+        assert200(response)
+        assert len(response.json["data"]) == len(sources)
+
     def test_list_sources_for_owner(self):
         owner = UserFactory()
         sources = HarvestSourceFactory.create_batch(3, owner=owner)
