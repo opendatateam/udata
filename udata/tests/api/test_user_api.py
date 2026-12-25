@@ -686,6 +686,26 @@ class UserAPITest(APITestCase):
         discussion_with_other.reload()
         assert discussion_with_other.discussion[1].content == "DELETED"
 
+    def test_delete_user_with_false_options(self):
+        """`false` in the query string means false, not a non-empty string."""
+        user = AdminFactory()
+        self.login(user)
+        user_to_delete = UserFactory()
+        discussion = DiscussionFactory(
+            user=user_to_delete,
+            subject=DatasetFactory(),
+            discussion=[MessageDiscussionFactory(posted_by=user_to_delete)],
+        )
+
+        with capture_mails() as mails:
+            response = self.delete(
+                url_for("api.user", user=user_to_delete, no_mail="false", delete_comments="false")
+            )
+        self.assert204(response)
+
+        assert len(mails) == 1
+        assert Discussion.objects(id=discussion.id).first() is not None
+
     def test_rotate_password_as_admin(self):
         """A sysadmin can request a password rotation for any user."""
         self.login(AdminFactory())

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from flask import request
+from flask_restx.inputs import boolean
 from flask_security import logout_user
 from slugify import slugify
 
@@ -451,7 +452,7 @@ class UserAvatarAPI(API):
 delete_parser = add_send_legal_notice_argument(api.parser())
 delete_parser.add_argument(
     "no_mail",
-    type=bool,
+    type=boolean,
     help=(
         "Do not send the simple deletion notification email. "
         "Note: automatically set to True when send_legal_notice=True to avoid sending duplicate emails."
@@ -461,7 +462,7 @@ delete_parser.add_argument(
 )
 delete_parser.add_argument(
     "delete_comments",
-    type=bool,
+    type=boolean,
     help="Delete comments posted by the user upon user deletion",
     location="args",
     default=False,
