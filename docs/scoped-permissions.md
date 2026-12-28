@@ -45,9 +45,9 @@ All paths below are relative to `/api/1/permissions/`.
 | Path | Methods | Access |
 | --- | --- | --- |
 | `/` | GET | Signed-in users can list roles, actions, scopes, membership restrictions and reserved extras. |
-| `users/<user>/` | GET, PUT | Super-admins manage direct grants, including for non-members. |
+| `users/<user>/` | GET, PUT | Super-admins manage direct grants, including for non-members. Users can read their own. |
 | `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a super-admin can inspect combined actions for a scope. The default is `platform`. |
-| `organizations/<org>/members/<user>/` | GET, PUT | Callers with `organization:manage_roles` manage additional permissions within this organization. |
+| `organizations/<org>/members/<user>/` | GET, PUT | Callers with `organization:manage_roles` manage additional permissions within this organization. Members can read their own. |
 
 PUT requires a fresh session and replaces the complete list returned by GET.
 Send the original list as `previous_grants` alongside the new `grants` to

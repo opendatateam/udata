@@ -70,7 +70,8 @@ class GrantManagementTest(APITestCase):
             ]
         }
         self.assert403(self.put(url, data))
-        self.assert403(self.get(url))
+        assert self.get(url).json == {"grants": []}
+        self.assert403(self.get(url_for("api.user_grants", user=UserFactory())))
         self.assert403(self.get(url_for("api.effective_permissions", user=UserFactory())))
         assert self.get(effective).json["permissions"] == []
         self.login(AdminFactory())
@@ -133,6 +134,7 @@ class GrantManagementTest(APITestCase):
         self.login(user)
         effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{other.id}")
         assert self.get(effective).json["permissions"] == ["dataset:update"]
+        assert self.get(url).json == data
         self.login(admin)
         self.assert200(self.put(url, {"grants": []}))
         assert org.reload().member(user).grants == [assignment]

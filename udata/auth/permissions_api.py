@@ -1,7 +1,12 @@
 from flask import request
 
 from udata.api import API, api, fields
-from udata.auth import admin_permission, current_user, fresh_session_required
+from udata.auth import (
+    admin_permission,
+    current_user,
+    current_user_or_none,
+    fresh_session_required,
+)
 from udata.auth.access import Access
 from udata.auth.grant_api import describe_grants, load_target, parse_grants, parse_scope
 from udata.auth.grants import (
@@ -91,10 +96,12 @@ class Catalogue(API):
 
 @ns.route("/users/<user:user>/", endpoint="user_grants")
 class UserGrants(API):
-    @api.secure(admin_permission)
+    @api.secure
     @api.marshal_with(grant_list)
     def get(self, user):
-        """List direct platform-issued grants."""
+        """List direct platform-issued grants, to their holder or a sysadmin."""
+        if current_user() != user:
+            admin_permission.test()
         return {"grants": describe_grants(user.grants)}
 
     @api.secure(admin_permission)
@@ -141,8 +148,7 @@ class EffectivePermissions(API):
         }
 
 
-def managed_member(org, user):
-    Access(org, Action.ROLES).test()
+def active_member(org, user):
     if org.deleted:
         api.abort(410)
     member = org.member(user)
@@ -157,7 +163,9 @@ class MemberGrants(API):
     @api.marshal_with(grant_list)
     def get(self, org, user):
         """List additional permissions, excluding assignments and membership role."""
-        member = managed_member(org, user)
+        if current_user_or_none() != user:
+            Access(org, Action.ROLES).test()
+        member = active_member(org, user)
         return {"grants": describe_grants(g for g in member.grants if not g.is_assignment)}
 
     @api.secure
@@ -166,7 +174,8 @@ class MemberGrants(API):
     @api.marshal_with(grant_list)
     def put(self, org, user):
         """Replace additional permissions without changing assignments or membership role."""
-        member = managed_member(org, user)
+        Access(org, Action.ROLES).test()
+        member = active_member(org, user)
         condition = member_save_condition(org, member)
         previous = [g for g in member.grants if not g.is_assignment]
         grants = parse_grants(grant_payload(previous), organization=org, previous=previous)
