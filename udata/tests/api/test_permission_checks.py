@@ -232,6 +232,10 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert target.reload().mail_cadence == MailCadence.WEEKLY
         assert target.notifications_paused
         self.assert403(self.put(url, {"notifications_paused": False}))
+        if email != "visible":
+            # Whether the guess is right or not, so that it cannot be confirmed.
+            self.assert403(self.put(url, {"email": target.email}))
+            self.assert403(self.put(url, {"email": "guess@example.org"}))
 
     def test_search_public_names(self):
         self.login(grantee(Action.LIST_USERS))

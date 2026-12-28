@@ -497,8 +497,9 @@ class UserAPI(API):
             for name in ("mail_cadence", "notifications_paused"):
                 if data.pop(name, None) is not None:
                     api.abort(403, f"Cannot change another user's {name}")
-            if data.get("email") is None and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
-                data.pop("email", None)
+            # Refused whatever its value, or the answer would confirm a guessed address.
+            if not Access(Scope.PLATFORM, Action.READ_EMAIL).can() and data.pop("email", None):
+                api.abort(403, "Cannot change another user's email")
         user = patch(user, data)
         _apply_roles_and_status(user, data)
         user.save()
