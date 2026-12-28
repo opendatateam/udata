@@ -253,6 +253,23 @@ class SecurityAPITest(PytestOnlyAPITestCase):
 
         self.assert400(self.post(url_for(endpoint), data))
 
+    @pytest.mark.options(
+        CAPTCHETAT_BASE_URL="https://captcha.test", CAPTCHETAT_OAUTH_BASE_URL="https://oauth.test"
+    )
+    @pytest.mark.parametrize("captcha", [{"captcha_code": 42}, {"captcha_uuid": {"a": 1}}])
+    def test_a_non_string_captcha_is_not_sent_to_captchetat(self, rmock, captcha):
+        rmock.post("https://oauth.test/api/oauth/token", json={"access_token": "token"})
+        validation = rmock.post("https://captcha.test/valider-captcha", text="true")
+
+        response = self.post(
+            url_for("security.forgot_password"),
+            {"email": "jane@example.org", "captcha_code": "42", "captcha_uuid": "uuid", **captcha},
+        )
+
+        self.assert400(response)
+        assert "captcha_code" in response.json["response"]["field_errors"]
+        assert not validation.called
+
     def test_login_with_a_password_to_rotate(self):
         now = datetime.now(UTC)
         user = UserFactory(password="password", password_rotation_demanded=now, confirmed_at=now)

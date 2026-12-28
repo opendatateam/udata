@@ -210,7 +210,8 @@ def check_captchetat(id: str, code: str) -> bool:
     if not captchetat_url:
         return True
 
-    if not id or not code:
+    # They come from a JSON body: only strings are sent to CaptchEtat.
+    if not all(value and isinstance(value, str) for value in (id, code)):
         return False
 
     headers = {"Authorization": "Bearer " + bearer_token()}
