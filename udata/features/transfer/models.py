@@ -42,17 +42,17 @@ class Transfer(Document):
     owner = field(
         GenericReferenceField(required=True, choices=TRANSFER_PERSONS),
         readonly=True,
-        description="The user or organization currently owning the transfered object",
+        description="The user or organization currently owning the transferred object",
     )
     recipient = field(
         GenericReferenceField(required=True, choices=TRANSFER_PERSONS),
         readonly=True,
-        description="The user or organization receiving the transfered object",
+        description="The user or organization receiving the transferred object",
     )
     subject = field(
         GenericReferenceField(required=True, choices=TRANSFERABLE_SUBJECTS),
         readonly=True,
-        description="The transfered object",
+        description="The transferred object",
     )
     comment = field(
         StringField(), readonly=True, description="A comment about the transfer request"

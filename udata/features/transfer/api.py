@@ -18,7 +18,7 @@ transfer_request_fields = api.model(
     "TransferRequest",
     {
         "subject": fields.Nested(
-            base_reference, required=True, description="The transfered subject"
+            base_reference, required=True, description="The transferred subject"
         ),
         "recipient": fields.Nested(
             base_reference,
