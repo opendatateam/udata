@@ -554,6 +554,22 @@ class ChartAPITest(PytestOnlyAPITestCase):
         assert response.json["errors"] == {"content": {"x_axis": "Field is required"}}
         assert Visualization.objects.count() == 0
 
+    @pytest.mark.parametrize("series", [0, False])
+    def test_the_api_reports_series_that_are_not_a_list(self, series):
+        user = self.login()
+        chart = VisualizationFactory.build(owner=user)
+        chart.owner = str(user.id)
+        data = payload(chart)
+        data["content"]["series"] = series
+
+        response = self.post(url_for("api.visualizations"), data)
+
+        assert response.status_code == 400, response.json
+        assert response.json["errors"]["content"] == {
+            "series": "Only lists and tuples may be used in a list field"
+        }
+        assert Visualization.objects.count() == 0
+
     def test_the_api_refuses_a_pie_mixed_with_a_line(self):
         user = self.login()
         chart = VisualizationFactory.build(

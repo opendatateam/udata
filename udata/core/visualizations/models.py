@@ -200,6 +200,8 @@ class Chart(VisualizationContent):
 
     def clean(self):
         super().clean()
+        if not isinstance(self.series, list):
+            return  # reported by the field validation
         circular = next((s for s in self.series if s.type in CIRCULAR_SERIES_TYPES), None)
         # mongoengine runs clean() before the field validation, which reports a missing x_axis.
         x_axis_type = getattr(self.x_axis, "type", None)
