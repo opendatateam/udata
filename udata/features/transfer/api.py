@@ -5,10 +5,7 @@ from udata.api import API, api, base_reference, fields
 from udata.core.dataservices.models import Dataservice
 from udata.core.organization.models import Organization
 from udata.core.topic.models import Topic
-from udata.features.transfer.permissions import (
-    TransferPermission,
-    TransferResponsePermission,
-)
+from udata.features.transfer.permissions import TransferReadPermission
 from udata.models import Dataset, Reuse, User
 from udata.utils import id_or_404
 
@@ -142,12 +139,7 @@ class TransferRequestsAPI(API):
         if not (args["subject"] or args["recipient"]):
             api.abort(400, "Please provide at least a `subject` or a `recipient`")
 
-        return [
-            transfer
-            for transfer in transfers
-            if TransferPermission(transfer.subject).can()
-            or TransferResponsePermission(transfer).can()
-        ]
+        return [transfer for transfer in transfers if TransferReadPermission(transfer).can()]
 
     @api.secure
     @api.doc("request_transfer")
@@ -170,10 +162,13 @@ class TransferRequestsAPI(API):
 @ns.route("/<id>/", endpoint="transfer")
 class TransferRequestAPI(API):
     @api.doc("get_transfer")
+    @api.response(403, "Not Authorized")
     @api.marshal_with(transfer_fields)
     def get(self, id):
         """Fetch a transfer request given its identifier"""
-        return Transfer.objects.get_or_404(id=id_or_404(id))
+        transfer = Transfer.objects.get_or_404(id=id_or_404(id))
+        TransferReadPermission(transfer).test()
+        return transfer
 
     @api.secure
     @api.doc("respond_to_transfer")
