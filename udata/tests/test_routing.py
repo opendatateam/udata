@@ -6,6 +6,7 @@ from flask import url_for
 from mongoengine.fields import StringField
 
 from udata import routing
+from udata.core.dataset.factories import DatasetFactory
 from udata.core.spatial.factories import GeoZoneFactory
 from udata.core.spatial.models import GeoZone
 from udata.mongo.document import UDataDocument as Document
@@ -314,6 +315,17 @@ class SlugAsSLugFieldWithFollowTest(AsSlugMixin):
         assert404(client.get(last_url))
 
         assert SlugFollow.objects.count() == 0
+
+
+class DatasetWithoutResourcesConverterTest(PytestOnlyDBTestCase):
+    def test_resources_are_not_loaded(self, app):
+        dataset = DatasetFactory(nb_resources=2)
+        converter = routing.DatasetWithoutResourcesConverter(app.url_map)
+
+        for value in (str(dataset.id), dataset.slug):
+            found = converter.to_python(value)
+            assert found.id == dataset.id
+            assert found.resources == []
 
 
 @pytest.mark.options(TERRITORY_DEFAULT_PREFIX="fr")  # Not implemented
