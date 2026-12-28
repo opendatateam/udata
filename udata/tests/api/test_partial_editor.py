@@ -3,6 +3,7 @@ from flask import url_for
 import udata.models  # noqa: F401
 from udata.auth import login_user
 from udata.core.dataset.factories import DatasetFactory
+from udata.core.dataset.tasks import purge_datasets
 from udata.core.organization.assignment import (  # noqa: F401
     Assignment,
     clean_assignments_on_owner_change,
@@ -425,6 +426,33 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         self.assertEqual(len(response.json[0]["assignments"]), 2)
         assignment_ids = {a["id"] for a in response.json[0]["assignments"]}
         self.assertIn(str(self.dataset1.id), assignment_ids)
+
+    def test_list_invitations_skips_purged_subjects(self):
+        """A purged object stays referenced by the invitation, but is not served."""
+        invited_user = UserFactory()
+        invitation = MembershipRequest(
+            kind="invitation",
+            user=invited_user,
+            created_by=self.admin_user,
+            role="partial_editor",
+            assignments=[self.dataset1, self.dataset2],
+        )
+        self.org.requests.append(invitation)
+        self.org.save()
+
+        self.login(self.admin_user)
+        self.assert204(self.delete(url_for("api.dataset", dataset=self.dataset1)))
+        purge_datasets()
+        expected = [{"class": "Dataset", "id": str(self.dataset2.id)}]
+
+        response = self.get(url_for("api.request_membership", org=self.org))
+        self.assert200(response)
+        self.assertEqual(response.json[0]["assignments"], expected)
+
+        self.login(invited_user)
+        response = self.get(url_for("api.my_org_invitations"))
+        self.assert200(response)
+        self.assertEqual(response.json[0]["assignments"], expected)
 
     def test_accept_invitation_skips_deleted_subjects(self):
         """If a dataset is deleted between invitation and acceptance, the assignment is skipped."""

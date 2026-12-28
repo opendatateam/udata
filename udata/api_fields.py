@@ -355,13 +355,15 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
                 nested_info,
             )
 
-        # A `ListField(ReferenceField)` may hold dangling `DBRef`s pointing to
-        # deleted documents (e.g. a hard delete that bypassed `reverse_delete_rule`).
-        # MongoEngine leaves them as raw `DBRef`s on access, which crashes nested
-        # marshalling, so we filter them out at read time.
+        # A list of references may hold dangling ones pointing to deleted documents (e.g. a
+        # hard delete that bypassed `reverse_delete_rule`, which generic references do not
+        # have). MongoEngine leaves them raw on access, as a `DBRef` or, for a generic
+        # reference, as a `{"_cls", "_ref"}` dict, so we filter them out at read time.
         inner_is_reference = isinstance(
             field.field,
-            mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
+            mongo_fields.ReferenceField
+            | mongo_fields.LazyReferenceField
+            | mongo_fields.GenericReferenceField,
         )
 
         if constructor_read is None:
@@ -371,8 +373,9 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
                 if inner_is_reference and "attribute" not in kwargs:
                     kwargs["attribute"] = lambda obj, _key=key: [
                         ref
-                        for ref in (getattr(obj, _key, None) or [])
-                        if not isinstance(ref, DBRef)
+                        # `get_value` because an endpoint may marshal a dict.
+                        for ref in (restx_fields.get_value(_key, obj) or [])
+                        if not isinstance(ref, DBRef | dict)
                     ]
                 if prefetch is not None:
                     return PrefetchingList(field_read, prefetch=prefetch, **kwargs)
