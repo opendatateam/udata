@@ -217,6 +217,16 @@ class SlugAsSLugFieldWithFollowTest(AsSlugMixin):
 
         assert_redirects(response, "/model/new?q=R%26D&tag=a&tag=b&page=2")
 
+    def test_renaming_redirect_with_a_query_string_that_is_not_utf8(self, client):
+        tester = self.model.objects.create(slug="old")
+        tester.slug = "new"
+        tester.save()
+
+        # The test client would percent-encode the byte, unlike some real clients.
+        response = client.get("/model/old", environ_overrides={"QUERY_STRING": "q=\xe9&page=2"})
+
+        assert_redirects(response, "/model/new?q=%EF%BF%BD&page=2")
+
     def test_old_slug_being_reused(self, client):
         dataset_a = self.model.objects.create(slug="old")
         dataset_a_old_url = url_for("model_tester", model=dataset_a)
