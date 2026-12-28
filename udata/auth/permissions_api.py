@@ -46,7 +46,14 @@ grant_update = api.inherit(
 
 def grant_payload(previous):
     data = api.json_payload()
-    if "previous_grants" in data and data["previous_grants"] != describe_grants(previous):
+    current = describe_grants(previous)
+    sent = data.get("previous_grants", current)
+    # The order of the grants carries no meaning.
+    if (
+        not isinstance(sent, list)
+        or len(sent) != len(current)
+        or any(grant not in sent for grant in current)
+    ):
         api.abort(409, "Permissions changed. Reload before editing.")
     return data
 

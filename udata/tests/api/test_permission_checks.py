@@ -312,6 +312,16 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert self.put(url, {"grants": grants, "previous_grants": grants}).status_code == 409
         assert self.get(url).json["grants"] == []
 
+    def test_reordered_previous_grants_are_not_a_conflict(self):
+        user = grantee(Action.UPDATE_DATASET, Action.ARCHIVE_DATASET)
+        self.login(AdminFactory())
+        url = url_for("api.user_grants", user=user)
+        read = self.get(url).json["grants"]
+        self.assert200(self.put(url, {"grants": read, "previous_grants": read[::-1]}))
+        for stale in (read[:1], [read[0], read[0]], "grants"):
+            response = self.put(url, {"grants": [], "previous_grants": stale})
+            self.assertStatus(response, 409)
+
     def test_refused_request(self):
         admin = self.login()
         refused = MembershipRequest(user=UserFactory(), status="refused")
