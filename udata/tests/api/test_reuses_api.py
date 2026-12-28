@@ -76,6 +76,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert reuse.image
         assert reuse.image.filename in storages.images
         assert reuse.image.original in storages.images
+        assert response.json["image"] == storages.images.url(reuse.image.filename, external=True)
 
     def test_reuse_image_upload_forbidden_for_non_owner(self):
         """It should forbid a non-owner from uploading a reuse image"""

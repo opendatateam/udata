@@ -65,6 +65,9 @@ class MeAPITest(APITestCase):
         self.assertTrue(user.avatar)
         self.assertIn(user.avatar.filename, storages.avatars)
         self.assertIn(user.avatar.original, storages.avatars)
+        self.assertEqual(
+            response.json["image"], storages.avatars.url(user.avatar.filename, external=True)
+        )
 
     def test_my_avatar_upload_with_crop(self):
         """It should upload a cropped avatar using the bbox parameter"""

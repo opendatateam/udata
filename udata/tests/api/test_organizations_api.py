@@ -240,6 +240,7 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         assert org.logo
         assert org.logo.filename in storages.avatars
         assert org.logo.original in storages.avatars
+        assert response.json["image"] == storages.avatars.url(org.logo.filename, external=True)
 
     def test_organization_logo_upload_forbidden_for_non_member(self):
         """It should forbid a non-member from uploading a logo"""
@@ -562,6 +563,9 @@ class OrganizationBannerAPITest(PytestOnlyAPITestCase):
         assert org.banner_image
         assert org.banner_image.filename in storages.images
         assert org.banner_image.original in storages.images
+        assert response.json["image"] == storages.images.url(
+            org.banner_image.filename, external=True
+        )
         # The vertical crop belonged to the previous image
         assert org.banner_image_position == 50
 
