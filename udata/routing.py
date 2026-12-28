@@ -258,6 +258,9 @@ def lazy_raise_or_redirect():
             new_args = request.view_args
             new_args[name] = value.arg
             new_url = url_for(request.endpoint, **new_args)
+            if request.query_string:
+                # `replace`: the client may send bytes that are not valid UTF-8.
+                new_url += f"?{request.query_string.decode(errors='replace')}"
             return redirect(new_url, 308)
 
 

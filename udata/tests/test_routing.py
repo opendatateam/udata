@@ -208,6 +208,15 @@ class SlugAsSLugFieldWithFollowTest(AsSlugMixin):
         assert200(client.get(new_url))
         assert_redirects(client.get(old_url), new_url)
 
+    def test_renaming_redirect_keeps_the_query_string(self, client):
+        tester = self.model.objects.create(slug="old")
+        tester.slug = "new"
+        tester.save()
+
+        response = client.get("/model/old?q=R%26D&tag=a&tag=b&page=2")
+
+        assert_redirects(response, "/model/new?q=R%26D&tag=a&tag=b&page=2")
+
     def test_old_slug_being_reused(self, client):
         dataset_a = self.model.objects.create(slug="old")
         dataset_a_old_url = url_for("model_tester", model=dataset_a)
