@@ -198,6 +198,10 @@ msgstr "Les adresses emails ne sont pas identiques"
 msgid "Change email"
 msgstr "Modifier l'adresse email"
 
+#: udata/auth/forms.py:173
+msgid "Your new email must be different than your previous email"
+msgstr "Votre nouvelle adresse email doit être différente de l'actuelle"
+
 #: udata/auth/mails.py:76 udata/auth/mails.py:80 udata/auth/mails.py:101
 #: udata/auth/mails.py:104 udata/tests/api/test_security_api.py:115
 msgid "Confirm your email address"
