@@ -29,7 +29,7 @@ def add_send_legal_notice_argument(parser):
         type=boolean,
         default=False,
         location="args",
-        help="Send formal legal notice with appeal information to owner (ignored without legal:send_notice)",
+        help="Send formal legal notice with appeal information to owner (without legal:send_notice, ignored on contents and refused on accounts)",
     )
     return parser
 
@@ -47,7 +47,10 @@ def _get_recipients_for_owned_object(obj: Dataset | Reuse | Dataservice | Post) 
 
 
 def send_legal_notice_on_deletion(obj: DeletableObject, args: dict):
-    """Ignore notice requests without permission so the deletion can still succeed."""
+    """Ignore notice requests without permission so the deletion can still succeed.
+
+    The user endpoint refuses them first: there, the notice replaces another email.
+    """
     if not args.get("send_legal_notice") or not legal_notice_permission.can():
         return
 
