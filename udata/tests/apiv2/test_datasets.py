@@ -489,7 +489,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["total"] == 1
         assert data["data"][0]["title"] == "Total (2024)"
 
-    def test_next_page_keeps_the_query_string_filter(self):
+    def test_page_links_keep_the_query_string_filter(self):
         resources = [ResourceFactory(title=f"R&D {i}", type="main") for i in range(3)]
         dataset = DatasetFactory(
             resources=[*resources, ResourceFactory(title="Report", type="main")]
@@ -505,6 +505,11 @@ class DatasetResourceAPIV2Test(APITestCase):
         self.assert200(response)
         assert response.json["total"] == 3
         assert [r["title"] for r in response.json["data"]] == ["R&D 2"]
+
+        response = self.get(response.json["previous_page"])
+        self.assert200(response)
+        assert response.json["total"] == 3
+        assert [r["title"] for r in response.json["data"]] == ["R&D 0", "R&D 1"]
 
     def test_get_with_type_and_query_string(self):
         """The type and query string filters combine (AND)"""
