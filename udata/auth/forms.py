@@ -27,6 +27,10 @@ from udata.mongo.errors import FieldValidationError
 log = logging.getLogger(__name__)
 
 
+# WTForms alone reads a JSON `null` as a checked box.
+FALSE_VALUES = (*BooleanField.false_values, None)
+
+
 def is_string(form, field):
     # A JSON body can hold any type, which WTForms leaves as is and the next validators
     # would crash on.
@@ -64,6 +68,7 @@ class ExtendedRegisterForm(WithCaptcha, RegisterFormV2):
     accept_conditions = BooleanField(
         _("J'accepte les conditions générales d'utilisation"),
         [DataRequired(_("You must accept the terms of use to continue."))],
+        false_values=FALSE_VALUES,
     )
 
     def validate(self, **kwargs):
@@ -82,6 +87,10 @@ PROCONNECT_ONLY = _("This account signs in with ProConnect only.")
 
 
 class ExtendedLoginForm(LoginForm):
+    remember = BooleanField(
+        *LoginForm.remember.args, **LoginForm.remember.kwargs, false_values=FALSE_VALUES
+    )
+
     def validate(self, **kwargs):
         # A password login: a ProConnect login left in this browser, waiting for its udata
         # 2FA or not, says nothing of this one.

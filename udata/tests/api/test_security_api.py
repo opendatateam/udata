@@ -158,6 +158,7 @@ class SecurityAPITest(PytestOnlyAPITestCase):
             ("email", 42),
             ("password", 42),
             ("accept_conditions", False),
+            ("accept_conditions", None),
         ],
     )
     def test_register_refuses_an_invalid_value(self, field, value):
@@ -186,6 +187,21 @@ class SecurityAPITest(PytestOnlyAPITestCase):
         )
 
         self.assert200(response)
+
+    @pytest.mark.parametrize(
+        "remember, is_remembered", [(True, True), (False, False), (None, False)]
+    )
+    def test_login_is_remembered_only_when_asked(self, remember, is_remembered):
+        user = UserFactory(password="password", confirmed_at=datetime.now(UTC))
+
+        response = self.post(
+            url_for("security.login"),
+            {"email": user.email, "password": "password", "remember": remember},
+        )
+
+        self.assert200(response)
+        cookies = response.headers.getlist("Set-Cookie")
+        assert any(c.startswith("remember_token=") for c in cookies) is is_remembered
 
     def test_login_without_password(self):
         user = UserFactory(password=None, confirmed_at=datetime.now(UTC))
