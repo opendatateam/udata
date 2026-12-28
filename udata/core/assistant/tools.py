@@ -424,10 +424,11 @@ Create a chart on the active resource, replacing the current visualization: for 
 or several categories; for a single value, use create_indicator.
 
 Only call it after a check with `query_data`. `content` follows the chart model,
-with one `type` and one `filters` for its 1 to {MAX_CHART_SERIES} series. {CIRCULAR_CHART_RULE},
-and a discrete X axis: each X value is a slice, labelled with its share of the total of the
-drawn slices, zero, null and negative values left out. Returns the validated chart as a
-visualization, or the list of errors to fix.
+with one `type` and one `filters` for its 1 to {MAX_CHART_SERIES} series. {CIRCULAR_CHART_RULE}.
+Its X axis is discrete and each row drawn is a slice: without an aggregate, an X value of
+several rows gives several slices, so aggregate them by sum. A slice is labelled with its
+share of the total of the drawn slices, zero, null and negative values left out. Returns
+the validated chart as a visualization, or the list of errors to fix.
 `more_groups` is true when a series has more than {PAGE_SIZE} points (groups,
 or rows without aggregate) and the chart only shows the first {PAGE_SIZE}: tell
 the user and suggest a filter or an aggregate; on a pie or donut, the shares are
@@ -441,7 +442,9 @@ Update the presentation of the current chart: title, description, type, Y axis.
 
 Never use it to change the columns, aggregates, filters or X axis:
 use `create_chart` for that. It cannot change an indicator. {CIRCULAR_CHART_RULE}:
-turn another chart into one with `create_chart`."""
+a chart that breaks this rule must be created again with `create_chart`. On a pie or donut,
+the shares are of the drawn slices ({PAGE_SIZE} at most), not of the whole, and the Y axis
+only gives the unit of the values: its label and bounds have no effect."""
 
 CREATE_INDICATOR_DESCRIPTION = """\
 Create an indicator on the active resource, replacing the current visualization: one value,
