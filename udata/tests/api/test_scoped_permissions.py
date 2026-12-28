@@ -78,6 +78,10 @@ class GrantManagementTest(APITestCase):
         self.assert200(response)
         assert response.json == self.get(url).json == data
         assert user.reload().two_factor_required_by_policy
+        # A right limited to an organization or an object asks for no second factor.
+        self.assert200(self.put(url, {"grants": data["grants"][1:]}))
+        assert not user.reload().two_factor_required_by_policy
+        self.assert200(self.put(url, data))
         assert self.get(effective).json["permissions"] == ["dataset:archive", "dataset:update"]
         self.assert200(self.put(url, {"grants": []}))
         assert not user.reload().two_factor_required_by_policy

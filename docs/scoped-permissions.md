@@ -58,8 +58,9 @@ own endpoints and are preserved. Each grant specifies exactly one permission
 or role. Only user grants accept roles. Moderation is platform-wide.
 `GET /api/1/me/` returns `platform_permissions` for the current credential.
 This list excludes ownership, membership and the implicit sysadmin bypass.
-Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, direct user grants trigger
-the same second-factor policy at sign-in as super-admin accounts.
+Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, a grant on the platform triggers
+the same second-factor policy at sign-in as super-admin accounts. A grant limited
+to an organization or an object does not.
 
 Example user grant for Alice, substituting the actual organization ID.
 

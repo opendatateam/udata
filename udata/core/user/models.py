@@ -335,7 +335,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             config["SECURITY_TWO_FACTOR_REQUIRED"]
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"]
-                and (self.sysadmin or bool(self.grants))
+                and (self.sysadmin or any(grant.scope == Scope.PLATFORM for grant in self.grants))
             )
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]
@@ -400,7 +400,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         :return: Whether TFA is required for this user and a possibly augmented
             list of allowable methods
 
-        Apply the configured second-factor policy to sysadmins and direct grant holders.
+        Apply the second-factor policy of `two_factor_required_by_policy`.
         This is called AFTER the user has successfully authenticated.
         """
         if (self.two_factor_required_by_policy or len(tf_setup_methods) > 0) and (
@@ -416,7 +416,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         N.B. this is only called from tf-setup - not from webauthn and
         is only used to improve UX - the above method check_tf_required is the
         definitive answer in the authentication path.
-        Apply the configured second-factor policy to sysadmins and direct grant holders.
+        Apply the second-factor policy of `two_factor_required_by_policy`.
         """
         return self.two_factor_required_by_policy
 
