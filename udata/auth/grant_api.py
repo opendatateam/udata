@@ -18,7 +18,6 @@ def describe_grants(grants):
             "role" if grant.role else "permission": grant.role or grant.permission,
         }
         for grant in grants
-        if not grant.has_retired_values
     ]
 
 
@@ -95,9 +94,7 @@ def check_grant_changes(previous, requested, organization, *, personal=False):
     """Check only the rights being added or removed, including on member removal."""
     targets = {}
     existing = {
-        (grant.scope, grant.target, grant.permission)
-        for grant in previous
-        if grant.permission and not grant.has_retired_values
+        (grant.scope, grant.target, grant.permission) for grant in previous if grant.permission
     }
     for scope, target, action in requested ^ existing:
         if target and (scope, target) not in targets:

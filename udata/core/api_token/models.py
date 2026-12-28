@@ -9,7 +9,7 @@ from udata.api import api
 from udata.api_fields import field, generate_fields
 from udata.auth import admin_permission
 from udata.auth.access import Access
-from udata.auth.grants import Action, Grant, intersect, resolve, warn_retired_grant
+from udata.auth.grants import Action, Grant, intersect, resolve
 from udata.core.api_token.hashing import hash_token
 from udata.models import db
 
@@ -133,16 +133,6 @@ class ApiToken(db.Document):
         ) != bool(self.organization):
             raise ValidationError("Token owner does not match its type")
         if self.restricted:
-            for grant in self.grants:
-                if grant.has_retired_values:
-                    warn_retired_grant(
-                        f"API key {self.id}",
-                        grant.id,
-                        grant.scope,
-                        grant.role or grant.permission,
-                        reject_key=True,
-                    )
-                    raise ValidationError("API key contains retired permissions")
             if self.scopes or any(grant.role for grant in self.grants):
                 raise ValidationError("Restricted tokens accept explicit permissions only")
             return resolve(self.grants, self.organization.id if self.organization else None)
@@ -218,7 +208,7 @@ class ApiToken(db.Document):
 
     def revoke(self):
         self.revoked_at = datetime.now(UTC)
-        # Revocation must still work when a stored permission has been retired.
+        # Not `save()`, so that a key whose grants no longer validate can still be revoked.
         self.update(set__revoked_at=self.revoked_at)
 
     def update_usage(self, user_agent=None):

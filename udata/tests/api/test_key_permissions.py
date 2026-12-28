@@ -14,7 +14,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import datastore
-from udata.models import Dataset, User
+from udata.models import Dataset
 from udata.tests.api import PytestOnlyAPITestCase
 
 from .permission_helpers import grantee, org_key
@@ -162,38 +162,6 @@ class KeysTest(PytestOnlyAPITestCase):
                 headers={"X-API-KEY": secret},
             )
         )
-
-    def test_unknown_stored_permission_denies_key_without_preventing_revocation(self, caplog):
-        org = OrganizationFactory()
-        token, headers = org_key(org, Action.UPDATE_DATASET)
-        ApiToken._get_collection().update_one(
-            {"_id": token.id}, {"$set": {"grants.0.permission": "dataset:retired"}}
-        )
-        self.assertStatus(self.get(url_for("api.datasets"), headers=headers), 401)
-        assert f"Rejecting API key {token.id}" in caplog.text
-        assert "dataset:retired" in caplog.text
-        self.login(AdminFactory())
-        self.assert204(self.delete(url_for("api.organization_token", org=org, api_token=token.id)))
-        assert token.reload().revoked_at
-
-    @pytest.mark.parametrize("field", ["permission", "role"])
-    def test_unknown_stored_grant_does_not_block_other_rights(self, field):
-        user = UserFactory()
-        User._get_collection().update_one(
-            {"_id": user.id},
-            {
-                "$set": {
-                    "grants": [
-                        {"scope": "platform", field: "retired"},
-                        {"scope": "platform", "permission": "dataset:update"},
-                    ]
-                }
-            },
-        )
-        self.login(user.reload())
-        url = url_for("api.dataset", dataset=DatasetFactory().id)
-        self.assert200(self.put(url, {"title": "Corrected"}))
-        self.assert403(self.delete(url))
 
     def test_inaccessible_draft_and_missing_key_target_are_indistinguishable(self):
         self.login()

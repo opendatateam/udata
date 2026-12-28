@@ -41,9 +41,8 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         with pytest.raises(ValidationError, match="exactly one"):
             Grant(scope=Scope.PLATFORM).validate()
 
-    def test_unknown_permission_is_detected_and_rejected_on_write(self):
-        grant = Grant(scope=Scope.PLATFORM, permission="dataset:retired")
-        assert grant.has_retired_values
+    def test_unknown_permission_is_rejected_on_write(self):
+        grant = Grant(scope=Scope.PLATFORM, permission="dataset:unknown")
         with pytest.raises(ValidationError):
             grant.validate()
 

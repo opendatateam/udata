@@ -1,6 +1,5 @@
 """Stored grants are never generic API write fields."""
 
-import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
@@ -10,8 +9,6 @@ from mongoengine import EmbeddedDocument, ValidationError
 from mongoengine.fields import DateTimeField, EnumField, ObjectIdField
 
 from udata.core.dataset.constants import DCAT_EXTRAS_KEY
-
-log = logging.getLogger(__name__)
 
 
 class Action(StrEnum):
@@ -283,20 +280,6 @@ class Grant(EmbeddedDocument):
     role = EnumField(Role)
     permission = EnumField(Action)
 
-    @property
-    def has_retired_values(self):
-        return (
-            not isinstance(self.scope, Scope)
-            or (self.role is not None and not isinstance(self.role, Role))
-            or (self.permission is not None and not isinstance(self.permission, Action))
-        )
-
-    def validate(self, clean=True):
-        # Preserve unchanged stored values until migration without allowing new ones.
-        if self.has_retired_values and not self._created and not self._get_changed_fields():
-            return
-        super().validate(clean=clean)
-
     def clean(self):
         if self.scope == Scope.COMMUNITY:
             raise ValidationError("Community resources use producer scopes only")
@@ -304,7 +287,7 @@ class Grant(EmbeddedDocument):
             raise ValidationError("Only platform grants have no target")
         if (self.role is None) == (self.permission is None):
             raise ValidationError("A grant needs exactly one role or permission")
-        if self.has_retired_values or (self.permission and not self.scope.accepts(self.permission)):
+        if self.permission and not self.scope.accepts(self.permission):
             raise ValidationError(
                 f"Invalid grant {self.role or self.permission} for scope {self.scope}"
             )
@@ -340,32 +323,9 @@ class Entitlement:
         )
 
 
-@lru_cache(maxsize=256)
-def warn_retired_grant(holder, grant_id, scope, value, *, reject_key=False):
-    log.warning(
-        "%s %s because grant %s on %s contains retired value %s",
-        "Rejecting" if reject_key else "Ignoring grant for",
-        holder,
-        grant_id,
-        scope,
-        value,
-    )
-
-
-def resolve(grants, organization=None, *, user_id=None):
+def resolve(grants, organization=None):
     rights = set()
     for grant in grants:
-        if grant.has_retired_values:
-            holder = f"user {user_id}" if user_id else f"organization {organization}"
-            if user_id and organization:
-                holder += f" in organization {organization}"
-            warn_retired_grant(
-                holder,
-                grant.id,
-                grant.scope,
-                grant.role or grant.permission,
-            )
-            continue
         grant.clean()
         actions = grant.actions
         if organization is not None:

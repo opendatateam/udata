@@ -441,7 +441,7 @@ class Organization(
         super().clean()
         for member in self.members:
             if member.grants:
-                resolve(member.grants, self.id, user_id=member.user.id)
+                resolve(member.grants, self.id)
 
     def spam_is_whitelisted(self) -> bool:
         return self.certified

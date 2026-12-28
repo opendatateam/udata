@@ -48,7 +48,7 @@ def check_delegation(org, role, assignments=()):
 
 
 def user_rights(user, *, include_direct=True) -> set[Entitlement]:
-    rights = resolve(user.grants, user_id=user.id) if include_direct else set()
+    rights = resolve(user.grants) if include_direct else set()
     rights.add(
         Entitlement(
             CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},
@@ -58,7 +58,7 @@ def user_rights(user, *, include_direct=True) -> set[Entitlement]:
     )
     for org in Organization.objects(members__user=user.id).only("members"):
         membership = get_by(org.members, user=user)
-        rights.update(resolve(membership.grants, org.id, user_id=user.id))
+        rights.update(resolve(membership.grants, org.id))
         actions = membership_actions(membership.role)
         rights.add(Entitlement(actions, organization=org.id, producer=True))
     return rights

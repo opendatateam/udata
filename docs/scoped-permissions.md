@@ -227,9 +227,7 @@ window are complete. Remove it in a separate cleanup migration.
   editor can create resources with a new dataset because creation assigns it
   to them. A scoped key must explicitly include both creation permissions.
 - Renaming or removing stored roles, scopes or permissions requires migrating
-  grants on users, organization members and keys before removing the old values.
-  An unchanged stored grant with unknown values is ignored as a whole. A key
-  containing one is rejected but can still be revoked.
+  grants on users, organization members and keys in the same release.
 - External search and exports need separate review. Permanent purges remove targeted grants from all former producers,
   users and keys across multiple collections.
 - Community resources use UUIDs. Their rights are granted at producer or platform
