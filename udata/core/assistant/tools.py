@@ -554,8 +554,9 @@ def register_tools(agent: Agent) -> None:
         except TabularRequestRefused as refusal:
             return _refused(_tabular_error_message(refusal))
         output = to_chart_output(config, str(resource_id))
-        ctx.deps.visualization = CurrentVisualization.of_content(
-            output.content.model_dump(mode="json")
+        series = output.content.series
+        ctx.deps.visualization = CurrentVisualization(
+            CHART_CLASS, len(series), series[0].aggregate_y
         )
         return ChartToolOutput(visualization=output, more_groups=more_groups)
 
