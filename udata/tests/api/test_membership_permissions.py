@@ -5,14 +5,19 @@ from flask import url_for
 from mongoengine import ValidationError
 from mongoengine.signals import pre_save
 
+from udata.auth.grant_api import parse_grants
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest, Organization
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
-from udata.core.user.factories import UserFactory
+from udata.core.user.activities import MemberAssignmentsChanged, MemberPermissionsChanged
+from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.user.models import User
 from udata.tests.api import PytestOnlyAPITestCase
+
+from .permission_helpers import grantee
 
 
 class OrganizationTest(PytestOnlyAPITestCase):
@@ -206,3 +211,79 @@ class OrganizationTest(PytestOnlyAPITestCase):
         org.member(manager).grants.append(grant(Action.MANAGE_KEYS))
         org.save()
         self.assert204(self.delete(url))
+
+    @pytest.mark.parametrize("role", ["admin", "editor"])
+    def test_role_change_keeps_individual_permissions(self, role):
+        admin, bob = self.login(), UserFactory()
+        org = OrganizationFactory(
+            members=[Member(user=admin, role="admin"), Member(user=bob, role=role)]
+        )
+        grant = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MANAGE_KEYS)
+        org.member(bob).grants = [grant]
+        org.save()
+        url = url_for("api.member", org=org, user=bob)
+        self.assert200(self.put(url, {"role": "partial_editor"}))
+        assert org.reload().member(bob).grants == [grant]
+
+    @pytest.mark.parametrize("change", ["remove", "promote"])
+    def test_manager_needs_the_rights_on_the_assignments_they_remove(self, change):
+        manager, bob = self.login(), UserFactory()
+        org = OrganizationFactory(partial_editors=[manager, bob])
+        dataset = DatasetFactory(organization=org)
+        org.member(manager).grants = [
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action)
+            for action in (Action.MEMBERS, Action.ROLES)
+        ]
+        org.member(bob).grants = [Grant.editor(dataset)]
+        org.save()
+        url = url_for("api.member", org=org, user=bob)
+        response = self.delete(url) if change == "remove" else self.put(url, {"role": "editor"})
+        self.assert403(response)
+        assert org.reload().member(bob).grants
+
+    def test_member_removal_records_the_rights_removed(self):
+        admin, bob = self.login(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[bob])
+        dataset = DatasetFactory(organization=org)
+        org.member(bob).grants = [
+            Grant.editor(dataset),
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MANAGE_KEYS),
+        ]
+        org.save()
+        self.assert204(self.delete(url_for("api.member", org=org, user=bob)))
+        for activity, right in (
+            (MemberAssignmentsChanged, {"scope": f"dataset:{dataset.id}", "role": "editor"}),
+            (
+                MemberPermissionsChanged,
+                {"scope": f"organization:{org.id}", "permission": "organization:manage_tokens"},
+            ),
+        ):
+            [recorded] = activity.objects(related_to=bob)
+            assert recorded.extras == {"added": [], "removed": [right]}
+
+    def test_no_grants_on_deleted_accounts_and_organizations(self):
+        self.login(AdminFactory())
+        bob = UserFactory()
+        org = OrganizationFactory(editors=[bob], deleted=datetime.now(UTC))
+        member = url_for("api.member_grants", org=org, user=bob)
+        self.assertStatus(self.put(member, {"grants": []}), 410)
+        gone = UserFactory(deleted=datetime.now(UTC))
+        self.assertStatus(self.put(url_for("api.user_grants", user=gone), {"grants": []}), 410)
+
+    @pytest.mark.parametrize("before", [[], [Action.ARCHIVE_DATASET]])
+    def test_concurrent_user_grant_changes_conflict(self, before, mocker):
+        self.login(AdminFactory())
+        bob = grantee(*before)
+
+        def grant(action):
+            return Grant(scope=Scope.PLATFORM, permission=action)
+
+        def other_admin_grants(*args, **kwargs):
+            User.objects(id=bob.id).update_one(set__grants=[grant(Action.DELETE_DATASET)])
+            return parse_grants(*args, **kwargs)
+
+        mocker.patch("udata.auth.permissions_api.parse_grants", other_admin_grants)
+        data = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
+        response = self.put(url_for("api.user_grants", user=bob), data)
+        assert response.status_code == 409
+        assert [g.permission for g in bob.reload().grants] == [Action.DELETE_DATASET]
