@@ -266,20 +266,20 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         current = storages.stored_image_files(org.reload().logo)
         assert set(storages.avatars.list_files()) == current
 
-    def test_organization_logo_refused_on_save_preserves_previous_files(self):
+    def test_organization_logo_of_an_invalid_organization_leaves_the_files_unchanged(self):
         user = self.login()
         org = OrganizationFactory(members=[Member(user=user, role="admin")])
         url = url_for("api.organization_logo", org=org)
         assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
         previous = storages.stored_image_files(org.reload().logo)
-        # Written directly: the model refuses this color, hence the save that follows the upload.
+        # Written directly: the model refuses this color, hence any save of the organization.
         Organization._get_collection().update_one(
             {"_id": org.id}, {"$set": {"banner_color": "white"}}
         )
 
         assert400(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
         assert storages.stored_image_files(org.reload().logo) == previous
-        assert previous <= set(storages.avatars.list_files())
+        assert set(storages.avatars.list_files()) == previous
 
     def test_organization_logo_replacement_survives_a_failing_cleanup(self, monkeypatch, caplog):
         user = self.login()

@@ -297,6 +297,8 @@ def replace_uploaded_image(document, field_name: str = "image"):
     previous = getattr(document, field_name)
     # Start with a fresh reference so the new image cannot inherit an old original or thumbnail.
     setattr(document, field_name, None)
+    # Before storing the files: an invalid document, refused by `save()`, would leave them behind.
+    document.validate()
     parse_uploaded_image(getattr(document, field_name))
     document.save()
     delete_image_files(previous)
