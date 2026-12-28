@@ -1032,6 +1032,23 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert request.handled_by is None
         assert request.refusal_comment is None
 
+    def test_applicant_cannot_choose_their_assignments(self):
+        organization = OrganizationFactory()
+        dataset = DatasetFactory(organization=organization)
+        self.login()
+
+        response = self.post(
+            url_for("api.request_membership", org=organization),
+            {
+                "comment": "a comment",
+                "assignments": [{"class": "Dataset", "id": str(dataset.id)}],
+            },
+        )
+        assert201(response)
+
+        organization.reload()
+        assert organization.requests[0].assignments == []
+
     def test_request_membership_without_comment(self):
         organization = OrganizationFactory()
         self.login()
