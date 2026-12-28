@@ -111,8 +111,8 @@ The following privileges are opt-in. The moderator role includes none of them.
 - Restoring an organization requires `organization:restore`. Send only
   `{"deleted": null}` to restore without editing the profile.
 - A transfer gives the receiving organization the opportunity to accept or
-  decline ownership. An editor can request a transfer but cannot bypass that
-  approval by setting `organization` on an existing personal dataset via PUT.
+  decline ownership. The owner of a personal dataset can request its transfer but
+  cannot bypass that approval by setting `organization` via PUT.
   An administrator can accept for the organization. Reassignment outside the
   transfer workflow requires `ownership:reassign` and access to the original object.
 

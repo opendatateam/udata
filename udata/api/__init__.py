@@ -345,7 +345,13 @@ default_error_v2 = apiv2.inherit("Error", default_error)
 @api.marshal_with(default_error, code=403)
 def handle_permission_denied(error):
     """Error occuring when the user does not have the required permissions"""
+    from udata.auth.access import Access
+
     message = "You do not have the permission to modify that object."
+    permission = error.args[0] if error.args else None
+    if isinstance(permission, Access) and permission.action:
+        action = permission.action
+        message += f" Requires {', '.join(action) if isinstance(action, tuple) else action}"
     return {"message": message}, 403
 
 

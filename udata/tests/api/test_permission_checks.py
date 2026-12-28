@@ -322,6 +322,13 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
             response = self.put(url, {"grants": [], "previous_grants": stale})
             self.assertStatus(response, 409)
 
+    def test_refusal_names_the_missing_permission(self):
+        self.login(grantee(Action.UPDATE_REUSE))
+        url = url_for("api.reuse", reuse=ReuseFactory())
+        response = self.put(url, {"title": "Corrected", "private": True})
+        self.assert403(response)
+        assert Action.REUSE_VISIBILITY in response.json["message"]
+
     def test_refused_request(self):
         admin = self.login()
         refused = MembershipRequest(user=UserFactory(), status="refused")
