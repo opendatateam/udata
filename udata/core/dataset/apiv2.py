@@ -55,6 +55,13 @@ resources_parser.add_argument(
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
 
 
+def get_parent_reference(dataset: Dataset) -> Dataset | None:
+    """Fetch only the reference fields as a parent can have thousands of resources."""
+    if not dataset.parent:
+        return None
+    return Dataset.objects(id=dataset.parent.id).only("title", "acronym", "slug").first()
+
+
 # The API v1 renders the whole list of resources, and the community resources on request
 # (`X-Fields`): the API v2 links to their paginated endpoints. It has no dataset `schema`.
 dataset_fields = apiv2.model(
@@ -90,6 +97,31 @@ dataset_fields = apiv2.model(
                 "total": len(o.community_resources),
             },
             description="Link to the dataset community resources",
+        ),
+        "parent": fields.Nested(
+            Dataset.__ref_fields__,
+            attribute=get_parent_reference,
+            readonly=True,
+            allow_null=True,
+            description="The parent dataset, if any",
+        ),
+        "children": fields.Raw(
+            attribute=lambda d: {
+                "rel": "subsection",
+                "href": url_for(
+                    "apiv2.datasets",
+                    parent=d.id,
+                    page=1,
+                    page_size=DEFAULT_PAGE_SIZE,
+                    _external=True,
+                ),
+                "type": "GET",
+                "total": d.children.count(),
+            },
+            readonly=True,
+            description="Link to the children datasets. "
+            "`total` counts every child, including the private, archived and deleted ones "
+            "that the linked list may leave out.",
         ),
     },
 )

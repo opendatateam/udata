@@ -20,6 +20,7 @@ from udata.core.visualizations.models import (
     VISUALIZATION_TYPES,
     AndFilters,
     Chart,
+    DataSeries,
     Filter,
     Indicator,
     OrFilters,
@@ -494,6 +495,21 @@ class ChartAPITest(PytestOnlyAPITestCase):
         assert response.json["title"] == chart.title
         assert response.json["content"]["class"] == "Chart"
 
+    @pytest.mark.parametrize("typeless", [{}, {"type": None}], ids=["missing", "null"])
+    def test_the_api_refuses_a_series_without_type(self, typeless):
+        user = self.login()
+        chart = VisualizationFactory.build(owner=user)
+        chart.owner = str(user.id)
+        data = payload(chart)
+        del data["content"]["series"][0]["type"]
+        data["content"]["series"][0].update(typeless)
+
+        response = self.post(url_for("api.visualizations"), data)
+
+        assert response.status_code == 400
+        assert "type" in str(response.json["errors"]["content"]["series"])
+        assert Visualization.objects.count() == 0
+
 
 class VisualizationTypeAPITest(PytestOnlyAPITestCase):
     def test_list_filter_on_type(self):
@@ -780,6 +796,11 @@ class VisualizationSwaggerTest(PytestOnlyAPITestCase):
         for model in Chart.__read_fields__, Chart.__write_fields__:
             series = definitions[model.name]["properties"]["series"]
             assert series["maxItems"] == MAX_CHART_SERIES
+
+    def test_chart_series_document_their_type_as_required(self):
+        definitions = self.specs()["definitions"]
+        for model in DataSeries.__read_fields__, DataSeries.__write_fields__:
+            assert "type" in definitions[model.name]["required"]
 
     def test_type_filter_documents_its_enum(self):
         operation = self.specs()["paths"]["/visualizations/"]["get"]

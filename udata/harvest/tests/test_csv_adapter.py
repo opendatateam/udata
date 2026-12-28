@@ -24,7 +24,7 @@ class HarvestSourceCSVAdapterTest(PytestOnlyDBTestCase):
             ],
             "extra_filters": [{"key": "test", "value": "test", "type": "test"}],
         }
-        source_with_config = HarvestSourceFactory(config=config)
+        source_with_config = HarvestSourceFactory(config={**config, "apikey": "secret-key"})
 
         adapter = HarvestSourceCsvAdapter(HarvestSource.objects.all())
 

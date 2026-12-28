@@ -829,16 +829,6 @@ def get_dcat_extra(obj: Dataset | Resource, property: URIRef | str) -> str | lis
         return dcat.get(key)
 
 
-def unset_dcat_extra(obj: Dataset | Resource, property: URIRef | str) -> None:
-    key = localname(property) if isinstance(property, URIRef) else property
-    if dcat := obj.extras.get(DCAT_EXTRAS_KEY):
-        remaining = {k: v for k, v in dcat.items() if k != key}
-        if remaining:
-            obj.extras[DCAT_EXTRAS_KEY] = remaining
-        else:
-            del obj.extras[DCAT_EXTRAS_KEY]
-
-
 def get_unanimous_dcat_extra(
     resources: list[Resource], property: URIRef | str
 ) -> str | list | None:

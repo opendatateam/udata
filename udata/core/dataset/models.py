@@ -20,6 +20,7 @@ from mongoengine.fields import (
     EnumField,
     GenericEmbeddedDocumentField,
     IntField,
+    LazyReferenceField,
     ListField,
     MapField,
     ReferenceField,
@@ -1069,6 +1070,9 @@ class Dataset(
         "has one can no longer be deleted, only archived.",
     )
 
+    # Only API v2 renders the parent, fetching its reference without its resources.
+    parent = LazyReferenceField("Dataset", reverse_delete_rule=NULLIFY)
+
     def __str__(self):
         return self.title or ""
 
@@ -1096,6 +1100,9 @@ class Dataset(
             "slug",
             "resources.id",
             "resources.urlhash",
+            # Serves the children count of each dataset in API v2, listing filtered by parent
+            # + parent field's reverse_delete_rule
+            {"fields": ["parent"], "sparse": True},
             # Serves the public listing sorted by title, and its count, without scanning
             # the collection. Only works with `private=False`: `private__ne=True` is a
             # range, and a range before the sort key prevents using the index to sort.
@@ -1698,6 +1705,11 @@ class Dataset(
     def set_harvested(self):
         if not self.harvest:
             self.harvest = HarvestDatasetMetadata()
+
+    @property
+    def children(self) -> DatasetQuerySet:
+        """The child datasets, i.e. the list of datasets having this dataset as their parent."""
+        return Dataset.objects(parent=self.id)
 
 
 pre_init.connect(Dataset.pre_init, sender=Dataset)

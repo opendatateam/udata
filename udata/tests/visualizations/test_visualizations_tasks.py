@@ -1,7 +1,6 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
-from pytz import UTC
 
 from udata.core import storages
 from udata.core.user.factories import UserFactory

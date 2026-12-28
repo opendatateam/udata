@@ -16,5 +16,5 @@ class HarvestSourceCsvAdapter(csv.Adapter):
         "backend",
         "created_at",
         ("validation", lambda o: o.validation.state),
-        ("config", lambda o: json.dumps(o.config, default=str)),
+        ("config", lambda o: json.dumps(o.public_config, default=str)),
     )

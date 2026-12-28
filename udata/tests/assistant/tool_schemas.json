@@ -506,22 +506,15 @@
               "type": "string"
             },
             "type": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "line",
-                    "histogram"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
+              "enum": [
+                "line",
+                "histogram"
               ],
-              "default": null
+              "type": "string"
             }
           },
           "required": [
+            "type",
             "resource_id"
           ],
           "title": "DataSeries",
