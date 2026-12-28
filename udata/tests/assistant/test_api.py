@@ -1142,6 +1142,17 @@ class AssistantChatUserPartsTest(PytestOnlyAPITestCase):
         assert response.json["message"] == "Seuls les messages texte sont acceptés."
         agent.assert_not_called()
 
+    @pytest.mark.parametrize("metadata", [{"createdAt": "2026-12-28T10:00:00Z"}, "x"])
+    def test_user_message_with_metadata_is_rejected(self, mocker, metadata):
+        # pydantic-ai would store it with the question.
+        self.login()
+        agent = mocker.patch("udata.core.assistant.api.get_agent")
+        message = {**user_message("Regarde"), "metadata": metadata}
+        response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, "messages": [message]})
+        assert response.status_code == 400
+        assert response.json["message"] == "Seuls les messages texte sont acceptés."
+        agent.assert_not_called()
+
     def test_user_message_without_parts_is_rejected(self, mocker):
         self.login()
         agent = mocker.patch("udata.core.assistant.api.get_agent")
