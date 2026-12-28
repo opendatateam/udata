@@ -10,7 +10,6 @@ from udata.models import Dataset
 from .api_fields import (
     feature_collection_fields,
     granularity_fields,
-    level_fields,
     zone_suggestion_fields,
 )
 from .models import GeoLevel, GeoZone, spatial_granularities
@@ -158,10 +157,10 @@ class ZoneAPI(API):
 @ns.route("/levels/", endpoint="spatial_levels")
 class SpatialLevelsAPI(API):
     @api.doc("spatial_levels")
-    @api.marshal_list_with(level_fields)
+    @api.marshal_list_with(GeoLevel.__read_fields__)
     def get(self):
         """List all known levels"""
-        return [{"id": level.id, "name": _(level.name)} for level in GeoLevel.objects]
+        return list(GeoLevel.objects)
 
 
 @ns.route("/granularities/", endpoint="spatial_granularities")

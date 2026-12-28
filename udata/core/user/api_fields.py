@@ -55,20 +55,6 @@ user_suggestion_fields = api.model(
     },
 )
 
-notifications_fields = api.model(
-    "Notification",
-    {
-        "type": fields.String(description="The notification type", readonly=True),
-        "created_on": fields.ISODateTime(
-            description="The notification creation datetime", readonly=True
-        ),
-        "details": fields.Raw(
-            description="Key-Value details depending on notification type", readonly=True
-        ),
-    },
-)
-
-
 user_role_fields = api.model(
     "UserRole",
     {

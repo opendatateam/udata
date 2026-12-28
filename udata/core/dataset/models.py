@@ -120,14 +120,6 @@ NON_ASSIGNABLE_SCHEMA_TYPES = ["datapackage"]
 
 log = logging.getLogger(__name__)
 
-temporal_coverage_fields = api.model(
-    "TemporalCoverage",
-    {
-        "start": fields.ISODateTime(description="The temporal coverage start date", required=True),
-        "end": fields.ISODateTime(description="The temporal coverage end date"),
-    },
-)
-
 resource_internal_fields = api.model(
     "ResourceInternals",
     {
@@ -960,7 +952,6 @@ class Dataset(
     )
     temporal_coverage = field(
         EmbeddedDocumentField(DateRange),
-        nested_fields=temporal_coverage_fields,
         allow_null=True,
         checks=[check_temporal_coverage_start],
         description="The temporal coverage",

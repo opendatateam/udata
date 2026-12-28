@@ -33,9 +33,15 @@ __all__ = ("GeoLevel", "GeoZone", "SpatialCoverage", "spatial_granularities")
 log = logging.getLogger(__name__)
 
 
+@generate_fields()
 class GeoLevel(Document):
-    id = StringField(primary_key=True)
-    name = StringField(required=True)
+    id = field(StringField(primary_key=True), readonly=True, description="The level identifier")
+    name = field(
+        StringField(required=True),
+        attribute=lambda level: _(level.name),
+        readonly=True,
+        description="The level name",
+    )
     admin_level = IntField(min_value=ADMIN_LEVEL_MIN, max_value=ADMIN_LEVEL_MAX, default=100)
 
 

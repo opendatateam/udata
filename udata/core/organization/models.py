@@ -138,6 +138,9 @@ class MembershipRequest(EmbeddedDocument):
         - user = the invited user (or None if email invitation)
         - email = email for non-registered users
         - created_by = admin who created the invitation
+
+    The applicant reads their own request: who handled it, and the comment of a refusal, stay
+    out of the API.
     """
 
     id = field(AutoUUIDField(), readonly=True)
@@ -147,26 +150,48 @@ class MembershipRequest(EmbeddedDocument):
         allow_null=True,
         readonly=True,
     )
-    status = field(StringField(choices=list(MEMBERSHIP_STATUS), default="pending"), readonly=True)
+    status = field(
+        StringField(choices=list(MEMBERSHIP_STATUS), default="pending"),
+        readonly=True,
+        description="The current request status",
+    )
 
-    created = field(DateTimeField(default=lambda: datetime.now(UTC), required=True), readonly=True)
+    created = field(
+        DateTimeField(default=lambda: datetime.now(UTC), required=True),
+        readonly=True,
+        description="The request creation date",
+    )
 
-    handled_on = field(DateTimeField(), readonly=True)
-    handled_by = field(ReferenceField(User), allow_null=True, readonly=True)
+    handled_on = DateTimeField()
+    handled_by = ReferenceField(User)
 
-    comment = field(StringField(), checks=[required_if(kind="request")])
-    refusal_comment = field(StringField(), readonly=True)
+    comment = field(
+        StringField(),
+        checks=[required_if(kind="request")],
+        description="A comment from the user, or the message of the invitation",
+    )
+    refusal_comment = StringField()
 
     kind = field(
         StringField(choices=list(REQUEST_TYPES), default="request"),
         readonly=True,
+        description="The request kind (request or invitation)",
     )
-    email = field(StringField(), readonly=True)
-    created_by = field(ReferenceField(User), allow_null=True, readonly=True)
-    role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE), readonly=True)
-    # Not wrapped with field() because GenericReferenceField choices (ASSIGNABLE_OBJECT_TYPES)
-    # are not yet registered at import time. Serialized via manual request_fields in api_fields.py.
-    assignments = ListField(GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES))
+    email = field(
+        StringField(), readonly=True, description="Email for non-registered user invitations"
+    )
+    created_by = ReferenceField(User)
+    role = field(
+        StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE),
+        readonly=True,
+        description="The role to assign",
+    )
+    assignments = field(
+        ListField(GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES)),
+        inner_field_info={"nested_fields": api.model_reference},
+        readonly=True,
+        description="Objects to assign on acceptance (for partial_editor invitations)",
+    )
 
     after_create = Signal()
     after_handle = Signal()
