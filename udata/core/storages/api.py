@@ -292,9 +292,10 @@ def parse_uploaded_image(field):
 
 
 def image_upload(func):
-    """Read the image of an endpoint with `image_parser`, and answer `uploaded_image_fields`.
+    """Document the form of `image_parser`, and answer `uploaded_image_fields`.
 
-    The endpoint returns an object or a dict holding the stored `image`.
+    The endpoint reads and stores the image itself, with `parse_uploaded_image` or
+    `replace_uploaded_image`, and returns an object or a dict holding the stored `image`.
     """
     # On each method: Swagger 2.0 does not support formData at path level.
     return api.expect(image_parser)(api.marshal_with(uploaded_image_fields)(func))
