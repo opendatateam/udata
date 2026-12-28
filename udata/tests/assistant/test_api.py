@@ -1326,6 +1326,21 @@ class AssistantConversationTest(PytestOnlyAPITestCase):
             "Et par département ?",
         ]
 
+    def test_a_failed_edit_keeps_the_replaced_exchange(self, mocker):
+        # The client shows the replaced exchange again when the edit fails.
+        user = self.login()
+        self._chat(mocker, "Combien de communes ?")
+        self._chat(mocker, "Et par région ?", msg_id="msg-2")
+        stored = AssistantConversation.objects.get(user=user).messages
+
+        async def failing_model(messages, info):
+            raise ModelServerError("albert", 500)
+            yield  # an async generator, as stream_function expects
+
+        model = FunctionModel(stream_function=failing_model)
+        self._chat(mocker, "Et par département ?", model=model, msg_id="msg-2")
+        assert AssistantConversation.objects.get(user=user).messages == stored
+
     def test_an_edited_question_that_is_not_the_last_is_refused(self, mocker):
         user = self.login()
         for index, text in enumerate(["Un", "Deux", "Trois"], start=1):
