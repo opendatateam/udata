@@ -490,14 +490,10 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["data"][0]["title"] == "Total (2024)"
 
     def test_page_links_keep_the_query_string_filter(self):
-        resources = [ResourceFactory(title=f"R&D {i}", type="main") for i in range(3)]
-        dataset = DatasetFactory(
-            resources=[*resources, ResourceFactory(title="Report", type="main")]
-        )
+        resources = [ResourceFactory(title=f"R&D {i}") for i in range(3)]
+        dataset = DatasetFactory(resources=[*resources, ResourceFactory(title="Report")])
 
-        response = self.get(
-            url_for("apiv2.resources", dataset=dataset.id, page_size=2, q="R&D", type="main")
-        )
+        response = self.get(url_for("apiv2.resources", dataset=dataset.id, page_size=2, q="R&D"))
         self.assert200(response)
         assert response.json["total"] == 3
 
