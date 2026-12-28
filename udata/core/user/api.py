@@ -17,11 +17,7 @@ from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_no
 from udata.core.organization.api_fields import pending_invitation_fields
 from udata.core.organization.assignment import Assignment
 from udata.core.organization.tasks import notify_membership_invitation_response
-from udata.core.storages.api import (
-    image_parser,
-    parse_uploaded_image,
-    uploaded_image_fields,
-)
+from udata.core.storages.api import image_upload, parse_uploaded_image
 from udata.core.user.models import Role, datastore
 from udata.core.user.tasks import notify_api_token_created
 from udata.models import CommunityResource, Dataset, MembershipRequest, Organization, Reuse, User
@@ -121,8 +117,7 @@ class MeAPI(API):
 class AvatarAPI(API):
     @api.secure
     @api.doc("my_avatar")
-    @api.expect(image_parser)
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self):
         """Upload a new avatar"""
         user = current_user()
@@ -438,8 +433,7 @@ class UserListAPI(API):
 class UserAvatarAPI(API):
     @api.secure(admin_permission)
     @api.doc("user_avatar")
-    @api.expect(image_parser)
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, user):
         """Upload a new avatar for a given user"""
         parse_uploaded_image(user.avatar)
