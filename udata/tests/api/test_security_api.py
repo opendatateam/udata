@@ -238,6 +238,14 @@ class SecurityAPITest(PytestOnlyAPITestCase):
                 "security.change_password",
                 {"password": 42, "new_password": 42, "new_password_confirm": 42},
             ),
+            (
+                "security.change_password",
+                {
+                    "password": 42,
+                    "new_password": "Password123",
+                    "new_password_confirm": "Password123",
+                },
+            ),
         ],
     )
     def test_password_forms_refuse_a_non_string_value(self, endpoint, data):

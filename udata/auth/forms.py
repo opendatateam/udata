@@ -131,6 +131,11 @@ class ExtendedResetPasswordForm(ResetPasswordForm):
 
 
 class ExtendedChangePasswordForm(ChangePasswordForm):
+    def validate_password(self, field):
+        # The only password field flask-security leaves without a type check: it would crash
+        # on a JSON number.
+        is_string(self, field)
+
     def validate(self, **kwargs):
         # flask-security lets an account without a password set one with a fresh session.
         if current_user().signs_in_with_proconnect_only:
