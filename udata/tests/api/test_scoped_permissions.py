@@ -32,12 +32,13 @@ class GrantManagementTest(APITestCase):
             {"scope": "platform", "permission": "dataset:feature"},
             {"scope": "platform", "permission": "dataset:delete"},
         ]
-        self.assert200(self.put(url, {"grants": grants}))
+        created = [self.post(url, grant).json for grant in grants]
         stored = user.reload().to_mongo()["grants"]
         assert [{k: v for k, v in grant.items() if k != "id"} for grant in stored] == grants
-        del grants[1]
-        self.assert200(self.put(url, {"grants": grants}))
-        assert self.get(url).json["grants"] == grants
+        assert self.get(url).json["grants"] == created
+        self.assert204(self.delete(f"{url}{created[1]['id']}/"))
+        assert self.get(url).json["grants"] == [created[0], created[2]]
+        self.assert404(self.delete(f"{url}{created[1]['id']}/"))
 
     def test_catalogue(self):
         url = url_for("api.permission_catalogue")
@@ -60,35 +61,32 @@ class GrantManagementTest(APITestCase):
         dataset = DatasetFactory(organization=OrganizationFactory())
         url = url_for("api.user_grants", user=user)
         effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{dataset.id}")
-        data = {
-            "grants": [
-                {"scope": "platform", "role": "moderator"},
-                {
-                    "scope": f"organization:{dataset.organization.id}",
-                    "permission": "dataset:archive",
-                },
-            ]
+        moderation = {"scope": "platform", "role": "moderator"}
+        archiving = {
+            "scope": f"organization:{dataset.organization.id}",
+            "permission": "dataset:archive",
         }
-        self.assert403(self.put(url, data))
+        self.assert403(self.post(url, moderation))
         assert self.get(url).json == {"grants": []}
         self.assert403(self.get(url_for("api.user_grants", user=UserFactory())))
         self.assert403(self.get(url_for("api.effective_permissions", user=UserFactory())))
         assert self.get(effective).json["permissions"] == []
         self.login(AdminFactory())
-        response = self.put(url, data)
-        self.assert200(response)
-        assert response.json == self.get(url).json == data
-        assert user.reload().two_factor_required_by_policy
         # A right limited to an organization or an object asks for no second factor.
-        self.assert200(self.put(url, {"grants": data["grants"][1:]}))
+        self.assert201(self.post(url, archiving))
         assert not user.reload().two_factor_required_by_policy
-        self.assert200(self.put(url, data))
+        response = self.post(url, moderation)
+        self.assert201(response)
+        assert user.reload().two_factor_required_by_policy
         assert self.get(effective).json["permissions"] == ["dataset:archive", "dataset:update"]
-        self.assert200(self.put(url, {"grants": []}))
+        self.login(user)
+        self.assert403(self.delete(f"{url}{response.json['id']}/"))
+        self.login(AdminFactory())
+        self.assert204(self.delete(f"{url}{response.json['id']}/"))
         assert not user.reload().two_factor_required_by_policy
-        assert self.get(effective).json["permissions"] == []
+        assert self.get(effective).json["permissions"] == ["dataset:archive"]
 
-    def test_invalid_user_grants_do_not_clear_access(self):
+    def test_invalid_user_grants_are_refused(self):
         self.login(AdminFactory())
         user = UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)])
         url = url_for("api.user_grants", user=user)
@@ -99,8 +97,8 @@ class GrantManagementTest(APITestCase):
             {"scope": "dataset:bad", "permission": "dataset:update"},
             {"scope": f"dataset:{DatasetFactory().id}", "permission": "reuse:update"},
         ):
-            self.assert400(self.put(url, {"grants": [item]}))
-        assert user.reload().grants[0].role == Role.MODERATOR
+            self.assert400(self.post(url, item))
+        assert [grant.role for grant in user.reload().grants] == [Role.MODERATOR]
 
     def test_member_grants_are_bounded_and_keep_assignments(self):
         admin = UserFactory()
@@ -115,11 +113,11 @@ class GrantManagementTest(APITestCase):
         ]
         org.save()
         url = url_for("api.member_grants", org=org, user=user)
-        data = {"grants": [{"scope": f"dataset:{other.id}", "permission": "dataset:update"}]}
+        data = {"scope": f"dataset:{other.id}", "permission": "dataset:update"}
         self.login(user)
-        self.assert403(self.put(url, data))
+        self.assert403(self.post(url, data))
         self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
-        self.assert403(self.put(url, data))
+        self.assert403(self.post(url, data))
         self.login(admin)
         for scope, permission in (
             ("platform", "dataset:update"),
@@ -127,16 +125,23 @@ class GrantManagementTest(APITestCase):
             (f"dataset:{DatasetFactory().id}", "dataset:update"),
             (f"dataset:{other.id}", "resource:write_analysis"),
         ):
-            self.assert400(self.put(url, {"grants": [{"scope": scope, "permission": permission}]}))
-        response = self.put(url, data)
-        self.assert200(response)
-        assert response.json == self.get(url).json == data
+            self.assert400(self.post(url, {"scope": scope, "permission": permission}))
+        response = self.post(url, data)
+        self.assert201(response)
+        listed = {
+            "grants": [
+                {"id": str(assignment.id), "scope": f"dataset:{assigned.id}", "role": "editor"},
+                {"id": response.json["id"], **data},
+            ]
+        }
+        assert self.get(url).json == listed
         self.login(user)
         effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{other.id}")
         assert self.get(effective).json["permissions"] == ["dataset:update"]
-        assert self.get(url).json == data
+        assert self.get(url).json == listed
+        self.assert403(self.delete(f"{url}{response.json['id']}/"))
         self.login(admin)
-        self.assert200(self.put(url, {"grants": []}))
+        self.assert204(self.delete(f"{url}{response.json['id']}/"))
         assert org.reload().member(user).grants == [assignment]
 
 

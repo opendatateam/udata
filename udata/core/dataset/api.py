@@ -358,7 +358,7 @@ class DatasetListAPI(API):
         new_content(dataset, dataset_input(dataset, first))
         patch(dataset, dataset_input(dataset, last))
         if dataset.resources and not Access(dataset, Action.CREATE_RESOURCE).can():
-            # Keep in sync with personal key issuance in check_grant_changes: partial editors
+            # Keep in sync with personal key issuance in check_grants_change: partial editors
             # acquire rights on this dataset at the first save.
             key = getattr(g, "scoped_key", None)
             user = acting_user()

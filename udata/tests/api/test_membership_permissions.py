@@ -1,15 +1,17 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from flask import url_for
+from flask_security.utils import set_request_attr
 from mongoengine import ValidationError
 from mongoengine.signals import pre_save
 
-from udata.auth.grant_api import parse_grants
+from udata.auth.grant_api import check_grants_change
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest, Organization
+from udata.core.organization.permissions import check_delegation
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.activities import MemberAssignmentsChanged, MemberPermissionsChanged
@@ -107,9 +109,9 @@ class OrganizationTest(PytestOnlyAPITestCase):
             )
         )
         self.assert403(self.put(url_for("api.member", org=org, user=user), {"role": "admin"}))
-        data = {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:delete"}]}
-        self.assert403(self.put(url_for("api.member_grants", org=org, user=user), data))
-        self.assert403(self.post(url_for("api.organization_tokens", org=org), data))
+        grant = {"scope": f"organization:{org.id}", "permission": "dataset:delete"}
+        self.assert403(self.post(url_for("api.member_grants", org=org, user=user), grant))
+        self.assert403(self.post(url_for("api.organization_tokens", org=org), {"grants": [grant]}))
         assert not org.reload().is_member(manager)
 
     def test_moderator_cannot_invite_themselves_by_id(self):
@@ -194,7 +196,10 @@ class OrganizationTest(PytestOnlyAPITestCase):
         elif change == "promote":
             self.assert200(self.put(member, {"role": "editor"}))
         else:
-            self.assert200(self.put(url_for("api.member_assignments", org=org, user=bob), []))
+            grants = url_for("api.member_grants", org=org, user=bob)
+            for grant in self.get(grants).json["grants"]:
+                self.assert204(self.delete(f"{grants}{grant['id']}/"))
+            assert org.reload().member(bob).grants == []
 
     def test_manager_cannot_remove_a_member_with_individual_rights_they_lack(self):
         manager, bob = self.login(), UserFactory()
@@ -265,25 +270,102 @@ class OrganizationTest(PytestOnlyAPITestCase):
         self.login(AdminFactory())
         bob = UserFactory()
         org = OrganizationFactory(editors=[bob], deleted=datetime.now(UTC))
+        grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
         member = url_for("api.member_grants", org=org, user=bob)
-        self.assertStatus(self.put(member, {"grants": []}), 410)
+        self.assertStatus(self.post(member, grant), 410)
         gone = UserFactory(deleted=datetime.now(UTC))
-        self.assertStatus(self.put(url_for("api.user_grants", user=gone), {"grants": []}), 410)
+        self.assertStatus(self.post(url_for("api.user_grants", user=gone), grant), 410)
 
     @pytest.mark.parametrize("before", [[], [Action.ARCHIVE_DATASET]])
-    def test_concurrent_user_grant_changes_conflict(self, before, mocker):
+    def test_concurrent_user_grant_changes_are_all_kept(self, before, mocker):
         self.login(AdminFactory())
         bob = grantee(*before)
-
-        def grant(action):
-            return Grant(scope=Scope.PLATFORM, permission=action)
+        other = Grant(scope=Scope.PLATFORM, permission=Action.DELETE_DATASET)
 
         def other_admin_grants(*args, **kwargs):
-            User.objects(id=bob.id).update_one(set__grants=[grant(Action.DELETE_DATASET)])
-            return parse_grants(*args, **kwargs)
+            User.objects(id=bob.id).update_one(push__grants=other)
+            return check_grants_change(*args, **kwargs)
 
-        mocker.patch("udata.auth.permissions_api.parse_grants", other_admin_grants)
-        data = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
-        response = self.put(url_for("api.user_grants", user=bob), data)
-        assert response.status_code == 409
-        assert [g.permission for g in bob.reload().grants] == [Action.DELETE_DATASET]
+        mocker.patch("udata.auth.permissions_api.check_grants_change", other_admin_grants)
+        data = {"scope": "platform", "permission": "dataset:update"}
+        self.assert201(self.post(url_for("api.user_grants", user=bob), data))
+        assert [g.permission for g in bob.reload().grants] == [
+            *before,
+            Action.DELETE_DATASET,
+            Action.UPDATE_DATASET,
+        ]
+
+    def test_assigning_keeps_what_the_member_creates_meanwhile(self):
+        """An administrator assigns A with a page opened before Bob created B."""
+        admin, bob = UserFactory(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[bob])
+        picked = DatasetFactory(organization=org)
+        url = url_for("api.member_grants", org=org, user=bob)
+        self.login(bob)
+        data = DatasetFactory.as_dict() | {"organization": str(org.id), "resources": []}
+        created = self.post(url_for("api.datasets"), data)
+        self.assert201(created)
+        self.login(admin)
+        response = self.post(url, {"scope": f"dataset:{picked.id}", "role": "editor"})
+        self.assert201(response)
+        grants = self.get(url).json["grants"]
+        assert response.json in grants
+        assert {grant["scope"] for grant in grants} == {
+            f"dataset:{picked.id}",
+            f"dataset:{created.json['id']}",
+        }
+        self.assert204(self.delete(f"{url}{response.json['id']}/"))
+        [left] = org.reload().member(bob).grants
+        assert str(left.target) == created.json["id"]
+        self.assert404(self.delete(f"{url}{response.json['id']}/"))
+
+    def test_assignment_does_not_outlive_a_concurrent_promotion(self, mocker):
+        admin, bob = self.login(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[bob])
+        dataset = DatasetFactory(organization=org)
+
+        def promoted_meanwhile(*args):
+            Organization.objects(id=org.id, members__user=bob).update_one(
+                set__members__S__role="editor"
+            )
+            return check_delegation(*args)
+
+        mocker.patch("udata.auth.permissions_api.check_delegation", promoted_meanwhile)
+        response = self.post(
+            url_for("api.member_grants", org=org, user=bob),
+            {"scope": f"dataset:{dataset.id}", "role": "editor"},
+        )
+        assert (response.status_code, org.reload().member(bob).grants) == (409, [])
+
+    def test_only_partial_editors_of_the_organization_are_assigned_its_objects(self):
+        admin, partial, editor = self.login(), UserFactory(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[partial], editors=[editor])
+        own = f"dataset:{DatasetFactory(organization=org).id}"
+        elsewhere = f"dataset:{DatasetFactory(organization=OrganizationFactory()).id}"
+        for user, scope, role in (
+            (editor, own, "editor"),
+            (partial, elsewhere, "editor"),
+            (partial, f"organization:{org.id}", "editor"),
+            (partial, "platform", "moderator"),
+        ):
+            url = url_for("api.member_grants", org=org, user=user)
+            self.assert400(self.post(url, {"scope": scope, "role": role}))
+        assert not any(member.grants for member in org.reload().members)
+
+    @pytest.mark.options(
+        SECURITY_FRESHNESS=timedelta(hours=24), SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0)
+    )
+    def test_assigning_does_not_require_a_fresh_session(self):
+        admin, bob = self.login(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[bob])
+        dataset = DatasetFactory(organization=org)
+        individual = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MANAGE_KEYS)
+        org.member(bob).grants = [individual]
+        org.save()
+        url = url_for("api.member_grants", org=org, user=bob)
+        set_request_attr("fs_paa", 0)
+        response = self.post(url, {"scope": f"dataset:{dataset.id}", "role": "editor"})
+        self.assert201(response)
+        self.assert204(self.delete(f"{url}{response.json['id']}/"))
+        self.assert401(self.delete(f"{url}{individual.id}/"))
+        assert org.reload().member(bob).grants == [individual]

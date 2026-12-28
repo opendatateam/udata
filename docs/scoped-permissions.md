@@ -45,17 +45,23 @@ All paths below are relative to `/api/1/permissions/`.
 | Path | Methods | Access |
 | --- | --- | --- |
 | `/` | GET | Signed-in users can list roles, actions, scopes, membership restrictions and reserved extras. |
-| `users/<user>/` | GET, PUT | Super-admins manage direct grants, including for non-members. Users can read their own. |
+| `users/<user>/grants/` | GET, POST | Super-admins manage direct grants, including for non-members. Users can read their own. |
+| `users/<user>/grants/<id>/` | DELETE | Super-admins revoke a direct grant. |
 | `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a super-admin can inspect combined actions for a scope. The default is `platform`. |
-| `organizations/<org>/members/<user>/` | GET, PUT | Callers with `organization:manage_roles` manage additional permissions within this organization. Members can read their own. |
+| `organizations/<org>/members/<user>/grants/` | GET, POST | Callers with `organization:manage_roles` manage assignments and additional permissions within this organization. Members can read their own. |
+| `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke an assignment or an additional permission. |
 
-PUT requires a fresh session and replaces the complete list returned by GET.
-Send the original list as `previous_grants` alongside the new `grants` to
-detect concurrent edits. A 409 means the client must reload before retrying.
-Omitting `previous_grants` allows unconditional replacement.
-An empty list clears direct grants. Membership roles and assignments have their
-own endpoints and are preserved. Each grant specifies exactly one permission
-or role. Only user grants accept roles. Moderation is platform-wide.
+GET lists the grants with their `id`. POST adds one and DELETE revokes one, so
+concurrent edits never overwrite each other. Adding a grant already held returns
+it with a 200 instead of a 201. A 409 means the member changed in the meantime and
+the client must reload before retrying. POST and DELETE require a fresh session,
+except for assignments. Membership roles have their own endpoint.
+Each grant specifies exactly one permission or role. Moderation is platform-wide.
+The only role a member can receive this way is `editor` on a dataset, reuse,
+dataservice or organization page. This is an assignment, reserved for partial editors.
+
+`PUT /api/1/organizations/<org>/member/<user>/assignments/` is deprecated. It
+replaces every assignment, including those made since the client read them.
 `GET /api/1/me/` returns `platform_permissions` for the current credential.
 This list excludes ownership, membership and the implicit sysadmin bypass.
 Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, a grant on the platform triggers
@@ -65,14 +71,11 @@ to an organization or an object does not.
 Example user grant for Alice, substituting the actual organization ID.
 
 ```json
-{
-  "grants": [
-    {"scope": "organization:507f1f77bcf86cd799439011", "permission": "dataset:update"}
-  ]
-}
+{"scope": "organization:507f1f77bcf86cd799439011", "permission": "dataset:update"}
 ```
 
-For platform moderation, use `{"grants":[{"scope":"platform","role":"moderator"}]}`.
+For platform moderation, use `{"scope": "platform", "role": "moderator"}`.
+To assign a dataset to a partial editor, use `{"scope": "dataset:<id>", "role": "editor"}`.
 Only memberships confer the right to speak for an organization.
 
 ## Delegated administration
@@ -197,10 +200,9 @@ of that organization can fail with `FieldDoesNotExist`. New processes only
 read member grants, so starting them before the copy loses assignment visibility.
 
 1. Prepare the compatible frontend. It must handle service actors without a user
-   and preserve non-dataset assignments when editing the dataset selection.
+   and add or revoke assignments one by one through the grants endpoints.
    The key creation emails link to the organization profile and the platform
    key management page at `/admin/site/api-tokens`. Deploy both screens before issuing keys.
-   The assignment PUT replaces all assigned subjects across types.
 2. Stop traffic and scheduled jobs, drain workers, then stop all old web,
    worker and command processes that read or write this database. Prevent
    automatic restarts. Take a restorable database snapshot including migration

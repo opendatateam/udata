@@ -8,7 +8,7 @@ from udata.api import API, api, errors
 from udata.api_fields import patch
 from udata.auth import acting_user, current_user, current_user_or_none
 from udata.auth.access import Access
-from udata.auth.grant_api import check_grant_changes
+from udata.auth.grant_api import check_grants_change
 from udata.auth.grants import Action
 from udata.core import csv
 from udata.core.badges import api as badges_api
@@ -592,7 +592,7 @@ class MemberAPI(API):
         member = org.member(user)
         if member:
             check_delegation(org, member.role, (a.subject for a in assignments_for(org, user)))
-            check_grant_changes(member.grants, set(), org)
+            check_grants_change(member.grants, org, removed=True)
             removed = Organization.objects(
                 id=org.id, **member_save_condition(org, member)
             ).update_one(
@@ -631,12 +631,14 @@ class AssignmentListAPI(API):
 )
 class MemberAssignmentsAPI(API):
     @api.secure
+    @api.deprecated
     @api.doc("sync_member_assignments", responses={403: "Not Authorized"})
     @api.marshal_list_with(Assignment.__read_fields__)
     def put(self, org, user):
         """Sync assignments for a partial_editor member.
 
-        Replaces all current assignments with the provided list.
+        Replaces all current assignments with the provided list, including those made since
+        the caller read it. Use `/permissions/organizations/<org>/members/<user>/grants/` instead.
         """
         Access(org, Action.ROLES).test()
 

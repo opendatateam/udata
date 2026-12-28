@@ -75,10 +75,10 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         )
         dataset = DatasetFactory(organization=org)
         self.login(admin)
-        self.assert200(
-            self.put(
+        self.assert201(
+            self.post(
                 url_for("api.member_grants", org=org, user=target),
-                {"grants": [{"scope": f"dataset:{dataset.id}", "permission": "dataset:update"}]},
+                {"scope": f"dataset:{dataset.id}", "permission": "dataset:update"},
             )
         )
         feed = url_for("api.activity", organization=org.id)
@@ -214,8 +214,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         assert (response.status_code, Dataset.objects.count()) == (403, 1)
 
     @pytest.mark.parametrize("before", [[], [Action.ARCHIVE_DATASET]])
-    @pytest.mark.parametrize("endpoint", ["api.member_grants", "api.member_assignments"])
-    def test_concurrent_grant_changes_conflict(self, before, endpoint):
+    def test_concurrent_assignment_changes_conflict(self, before):
         admin, bob = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], partial_editors=[bob])
 
@@ -234,13 +233,9 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
                 set__members__S__grants=grants(Action.DELETE_DATASET)
             )
 
-        data = (
-            {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]}
-            if endpoint == "api.member_grants"
-            else [{"class": "Dataset", "id": str(dataset.id)}]
-        )
+        data = [{"class": "Dataset", "id": str(dataset.id)}]
         with pre_save.connected_to(other_admin_grants, sender=Organization):
-            response = self.put(url_for(endpoint, org=org, user=bob), data)
+            response = self.put(url_for("api.member_assignments", org=org, user=bob), data)
         stored = [g.permission for g in org.reload().member(bob).grants]
         assert (response.status_code, stored) == (409, [Action.DELETE_DATASET])
 
@@ -316,7 +311,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         dataset.save()
         assert key.reload().grants == []
 
-    def test_manager_can_preserve_but_not_remove_rights_they_lack(self):
+    def test_manager_can_add_rights_but_not_remove_those_they_lack(self):
         manager = grantee(Action.ROLES, Action.MEMBERS)
         target = UserFactory()
         org = OrganizationFactory(partial_editors=[manager, target])
@@ -329,10 +324,10 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         org.save()
         self.login(manager)
         url = url_for("api.member_grants", org=org, user=target)
-        self.assert403(self.put(url, {"grants": []}))
+        for grant in self.get(url).json["grants"]:
+            self.assert403(self.delete(f"{url}{grant['id']}/"))
         self.assert403(self.put(url_for("api.member_assignments", org=org, user=target), []))
-        data = self.get(url).json
-        data["grants"].append({"scope": f"organization:{org.id}", "permission": "dataset:create"})
-        self.assert200(self.put(url, data))
+        data = {"scope": f"organization:{org.id}", "permission": "dataset:create"}
+        self.assert201(self.post(url, data))
         assert len(org.reload().member(target).grants) == 3
         self.assert403(self.delete(url_for("api.member", org=org, user=target)))

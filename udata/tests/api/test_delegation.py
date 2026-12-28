@@ -59,9 +59,9 @@ class DelegationTest(PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[manager], partial_editors=[user])
         target = DatasetFactory(organization=org)
         url = url_for("api.member_grants", org=org, user=user)
-        data = {"grants": [{"scope": f"dataset:{target.id}", "permission": "dataset:update"}]}
-        self.assert200(self.put(url, data))
-        self.assert200(self.put(url_for("api.member_assignments", org=org, user=user), ref(target)))
+        data = {"scope": f"dataset:{target.id}", "permission": "dataset:update"}
+        self.assert201(self.post(url, data))
+        self.assert201(self.post(url, {"scope": f"dataset:{target.id}", "role": "editor"}))
         feed = url_for("api.activity", organization=org.id)
         keys = {"organization:member_permissions", "organization:assignments"}
         items = self.get(feed).json["data"]
@@ -71,7 +71,7 @@ class DelegationTest(PytestOnlyAPITestCase):
         assert not keys.intersection(item["key"] for item in public)
         assert all("grants" not in str(item["changes"]) for item in public)
         self.login(AdminFactory())
-        self.assert200(self.put(url_for("api.user_grants", user=user), data))
+        self.assert201(self.post(url_for("api.user_grants", user=user), data))
         assert "user:permissions" in {
             item["key"] for item in self.get(url_for("api.activity")).json["data"]
         }
@@ -85,12 +85,12 @@ class DelegationTest(PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[admin], partial_editors=[user])
         target = DatasetFactory(organization=org)
         url = url_for("api.member_grants", org=org, user=user)
-        data = {"grants": [{"scope": f"dataset:{target.id}", "permission": "dataset:update"}]}
-        self.assert200(self.put(url, data))
+        data = {"scope": f"dataset:{target.id}", "permission": "dataset:update"}
+        self.assert201(self.post(url, data))
         target.organization = OrganizationFactory()
         target.save()
         assert self.get(url).json["grants"] == []
-        self.assert400(self.put(url, data))
+        self.assert400(self.post(url, data))
 
     def test_role_manager_cannot_promote_themselves(self):
         manager = self.login()
@@ -200,13 +200,13 @@ class DelegationTest(PytestOnlyAPITestCase):
         if kind == "user":
             self.login(AdminFactory())
             url = url_for("api.user_grants", user=user)
-            data = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
+            data = {"scope": "platform", "permission": "dataset:update"}
         else:
             org = OrganizationFactory(admins=[self.login()], partial_editors=[user])
             url = url_for("api.member_grants", org=org, user=user)
-            data = {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]}
+            data = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
         set_request_attr("fs_paa", 0)
-        response = self.put(url, data)
+        response = self.post(url, data)
         stored = user.reload().grants if kind == "user" else org.reload().member(user).grants
         assert (response.status_code, len(stored)) == (401, 0)
 

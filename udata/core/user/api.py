@@ -9,7 +9,7 @@ from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import acting_user, admin_permission, current_user, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
-from udata.auth.grant_api import parse_grants
+from udata.auth.grant_api import parse_key_grants
 from udata.auth.grants import Action, Scope
 from udata.core.api_token.api import (
     apitoken_created_fields,
@@ -278,7 +278,7 @@ class ApiTokenListAPI(API):
             name=data.get("name"),
             expires_at=expires_at,
             scopes=scopes,
-            grants=parse_grants(data, key_owner="user") if "grants" in data else None,
+            grants=parse_key_grants(data, owner_type="user") if "grants" in data else None,
         )
         token._plaintext = plaintext
         # Queued: should SMTP fail, the plaintext, returned only once, would be lost.

@@ -1,7 +1,7 @@
 from udata.api import API, api, fields
 from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import describe_grants, parse_grants
+from udata.auth.grant_api import describe_grants, parse_key_grants
 from udata.auth.grants import Action
 from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
 from udata.core.user.models import User
@@ -108,7 +108,7 @@ class ServiceTokens(API):
             expires_at=parse_future_datetime(data["expires_at"])
             if data.get("expires_at")
             else None,
-            grants=parse_grants(data, organization=org, key_owner=owner_type),
+            grants=parse_key_grants(data, organization=org, owner_type=owner_type),
         )
         token._plaintext = secret
         ServiceKeyCreated.emit(

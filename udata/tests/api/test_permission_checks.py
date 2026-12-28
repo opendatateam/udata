@@ -135,18 +135,33 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_moderator_is_a_platform_role(self):
         self.login(AdminFactory())
         org, user = OrganizationFactory(), UserFactory()
-        response = self.put(
+        response = self.post(
             url_for("api.user_grants", user=user),
-            {"grants": [{"scope": f"organization:{org.id}", "role": "moderator"}]},
+            {"scope": f"organization:{org.id}", "role": "moderator"},
         )
         assert (response.status_code, len(user.reload().grants)) == (400, 0)
 
-    def test_duplicate_grants(self):
-        self.login(AdminFactory())
-        user = UserFactory()
-        grant = {"scope": "platform", "permission": "dataset:update"}
-        response = self.put(url_for("api.user_grants", user=user), {"grants": [grant, grant]})
-        assert (response.status_code, len(user.reload().grants)) == (400, 0)
+    @pytest.mark.parametrize("member", [False, True])
+    def test_granting_twice_keeps_one_grant(self, member):
+        admin, user = self.login(AdminFactory()), UserFactory()
+        org = OrganizationFactory(admins=[admin], editors=[user])
+        url = (
+            url_for("api.member_grants", org=org, user=user)
+            if member
+            else url_for("api.user_grants", user=user)
+        )
+        grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
+        first = self.post(url, grant)
+        self.assert201(first)
+        second = self.post(url, grant)
+        self.assert200(second)
+        assert self.get(url).json["grants"] == [first.json] == [second.json]
+
+    def test_duplicate_key_grants(self):
+        org = OrganizationFactory(admins=[self.login()])
+        grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
+        self.assert400(self.post(url_for("api.my_api_tokens"), {"grants": [grant, grant]}))
+        assert ApiToken.objects.count() == 0
 
     def test_contact_update_does_not_delete(self):
         contact = ContactPointFactory(organization=OrganizationFactory())
@@ -201,11 +216,11 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_grant_change_is_not_a_public_update(self):
         admin, user = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], partial_editors=[user])
-        data = {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]}
-        self.assert200(self.put(url_for("api.member_grants", org=org, user=user), data))
+        data = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
+        self.assert201(self.post(url_for("api.member_grants", org=org, user=user), data))
         keys = {a.key for a in Activity.objects}
         assert "organization:member_permissions" in keys
-        assert MemberPermissionsChanged.objects.get().extras["added"] == data["grants"]
+        assert MemberPermissionsChanged.objects.get().extras["added"] == [data]
         assert "organization:updated" not in keys
 
     def test_org_admin_sees_invitation_email(self):
@@ -299,32 +314,6 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         OrganizationFactory(admins=[user])
         assert self.get(url_for("api.me")).json["platform_permissions"] == ["topic:update"]
         assert "platform_permissions" not in self.get(url_for("api.user", user=user)).json
-
-    @pytest.mark.parametrize("member", [False, True])
-    def test_stale_grants(self, member):
-        admin = self.login(AdminFactory())
-        user = UserFactory()
-        org = OrganizationFactory(admins=[admin], editors=[user])
-        url = (
-            url_for("api.member_grants", org=org, user=user)
-            if member
-            else url_for("api.user_grants", user=user)
-        )
-        grants = [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]
-        self.assert200(self.put(url, {"grants": grants}))
-        self.assert200(self.put(url, {"grants": []}))
-        assert self.put(url, {"grants": grants, "previous_grants": grants}).status_code == 409
-        assert self.get(url).json["grants"] == []
-
-    def test_reordered_previous_grants_are_not_a_conflict(self):
-        user = grantee(Action.UPDATE_DATASET, Action.ARCHIVE_DATASET)
-        self.login(AdminFactory())
-        url = url_for("api.user_grants", user=user)
-        read = self.get(url).json["grants"]
-        self.assert200(self.put(url, {"grants": read, "previous_grants": read[::-1]}))
-        for stale in (read[:1], [read[0], read[0]], "grants"):
-            response = self.put(url, {"grants": [], "previous_grants": stale})
-            self.assertStatus(response, 409)
 
     def test_refusal_names_the_missing_permission(self):
         self.login(grantee(Action.UPDATE_REUSE))
