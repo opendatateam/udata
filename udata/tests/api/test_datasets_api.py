@@ -703,9 +703,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_create_ignores_reserved_extras(self):
         """A creation must drop platform-reserved extras, dataset and resources alike.
 
-        Regression: a POST builds the model straight from the form data instead
-        of going through populate_obj, so a guard living only there let anyone
-        forge platform-generated metadata on a brand new dataset.
+        Otherwise anyone could forge platform-generated metadata on a brand new dataset.
         """
         data = DatasetFactory.as_dict()
         data["extras"] = {"transport:url": "https://evil.example/x", "string": "value"}
@@ -1177,7 +1175,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_preserves_omitted_reserved_dataset_extra(self):
         """A full PUT that drops a reserved dataset extra must not erase it.
 
-        The form replaces the whole extras dict, so the stored reserved keys have
+        The payload replaces the whole extras dict, so the stored reserved keys have
         to be merged back in.
         """
         user = self.login()
@@ -1253,7 +1251,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_as_admin_erases_omitted_reserved_extra(self):
         """A sysadmin owns the reserved extras, so omitting one deletes it.
 
-        The merge in populate_obj only restores what the caller may not write:
+        `ExtrasField.merge_input` only restores what the caller may not write:
         for an admin nothing is restored, which is what lets a platform service
         clear a key it wrote.
         """
