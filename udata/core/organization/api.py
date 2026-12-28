@@ -21,11 +21,10 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.reuse.models import Reuse
-from udata.core.storages import images
+from udata.core.storages import delete_image_files, images, stored_image_files
 from udata.core.storages.api import (
     get_file_size,
     image_parser,
-    parse_uploaded_image,
     replace_uploaded_image,
     uploaded_image_fields,
 )
@@ -669,17 +668,8 @@ class OrganizationBannerAPI(API):
         org.permissions["edit"].test()
         if get_file_size(image_parser.parse_args()["file"]) > BANNER_MAX_SIZE:
             api.abort(413, "Image exceeds the maximum allowed size")
-        # Capture the stored files to delete the superseded ones
-        previous = (
-            {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
-        )
-        parse_uploaded_image(org.banner_image)
         org.banner_image_position = 50
-        org.save()
-        current = {org.banner_image.filename, org.banner_image.original}
-        for filename in previous - current:
-            if filename in images:
-                images.delete(filename)
+        replace_uploaded_image(org, "banner_image")
         return {"image": org.banner_image}
 
     @api.secure
@@ -688,16 +678,11 @@ class OrganizationBannerAPI(API):
     def delete(self, org):
         """Delete the custom banner image"""
         org.permissions["edit"].test()
-        # `original` may equal `filename` (unresized upload): dedupe and skip missing files
-        filenames = (
-            {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
-        )
+        dropped = stored_image_files(org.banner_image)
         org.banner_image = None
         org.banner_image_position = 50
         org.save()
-        for filename in filenames:
-            if filename in images:
-                images.delete(filename)
+        delete_image_files(dropped, storage=images)
         return "", 204
 
 
