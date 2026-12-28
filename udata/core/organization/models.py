@@ -159,7 +159,7 @@ class MembershipRequest(EmbeddedDocument):
     created = field(
         DateTimeField(default=lambda: datetime.now(UTC), required=True),
         readonly=True,
-        description="The request creation date",
+        description="The creation date of the request or invitation",
     )
 
     handled_on = DateTimeField()
