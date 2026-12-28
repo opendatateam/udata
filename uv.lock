@@ -3212,12 +3212,6 @@ wheels = [
 ]
 
 [[package]]
-name = "speaklater"
-version = "1.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/11/92/5ae1effe0ccb8561c034a0111d53c8788660ddb7ed4992f0da1bb5c525e5/speaklater-1.3.tar.gz", hash = "sha256:59fea336d0eed38c1f0bf3181ee1222d0ef45f3a9dd34ebe65e6bfffdd6a65a9", size = 3582, upload-time = "2012-07-01T18:01:30.306Z" }
-
-[[package]]
 name = "stack-data"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
@@ -3442,7 +3436,6 @@ dependencies = [
     { name = "requests" },
     { name = "saxonche" },
     { name = "sentry-sdk", extra = ["flask"] },
-    { name = "speaklater" },
     { name = "tlds" },
     { name = "typing-extensions" },
     { name = "tzdata" },
@@ -3536,7 +3529,6 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32.4,<3" },
     { name = "saxonche", specifier = ">=12.8.0,<13" },
     { name = "sentry-sdk", extras = ["flask"], specifier = ">=2.23.1,<3" },
-    { name = "speaklater", specifier = ">=1.3,<2" },
     { name = "tlds", specifier = ">=2025022800" },
     { name = "typing-extensions", specifier = ">=4.12.2,<5" },
     { name = "tzdata" },
