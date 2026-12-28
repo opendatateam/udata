@@ -241,6 +241,17 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         assert org.logo.filename in storages.avatars
         assert org.logo.original in storages.avatars
 
+    def test_organization_logo_upload_with_crop(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        response = self.post(
+            url_for("api.organization_logo", org=org),
+            {"file": (create_test_image(), "test.png"), "bbox": "10,10,40,40"},
+            json=False,
+        )
+        assert200(response)
+        assert org.reload().logo.bbox == [10, 10, 40, 40]
+
     def test_organization_logo_replacement_removes_previous_files(self):
         user = self.login()
         org = OrganizationFactory(members=[Member(user=user, role="admin")])

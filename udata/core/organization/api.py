@@ -656,16 +656,6 @@ class AvatarAPI(API):
         replace_uploaded_image(org, "logo")
         return {"image": org.logo}
 
-    @api.secure
-    @api.doc("resize_organization_logo")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
-    def put(self, org):
-        """Set the logo BBox"""
-        org.permissions["edit"].test()
-        parse_uploaded_image(org.logo)
-        return {"image": org.logo}
-
 
 @ns.route("/<org:org>/banner/", endpoint="organization_banner")
 @api.doc(**common_doc)
