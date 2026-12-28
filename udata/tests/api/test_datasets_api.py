@@ -593,8 +593,18 @@ class DatasetAPITest(APITestCase):
         self.assert200(response)
         assert response.json["frequency"]["id"] == UpdateFrequency.UNKNOWN.id
         assert response.json["frequency"]["label"] == UpdateFrequency.UNKNOWN.label
-        assert response.json["license"]["id"] == DEFAULT_LICENSE["id"]
-        assert response.json["license"]["title"] == DEFAULT_LICENSE["title"]
+        # Not in the database here: rendered from the constant, which leaves out some fields
+        assert response.json["license"] == {
+            "id": "notspecified",
+            "title": "License Not Specified",
+            "alternate_titles": None,
+            "url": None,
+            "alternate_urls": None,
+            "maintainer": None,
+            "flags": ["generic"],
+            "skos_exact_match": None,
+            "skos_narrow_match": None,
+        }
 
     def test_dataset_api_create(self):
         """It should create a dataset from the API"""
@@ -4285,6 +4295,36 @@ class DatasetReferencesAPITest(APITestCase):
         response = self.get(url_for("api.licenses"))
         self.assert200(response)
         self.assertEqual(len(response.json), len(licenses))
+
+    def test_dataset_licenses_list_content(self):
+        """It should render the public fields of a license, and nothing else"""
+        LicenseFactory(
+            id="lov2",
+            title="Licence Ouverte Version 2.0",
+            alternate_titles=["LOv2"],
+            url="https://example.com/lov2",
+            alternate_urls=["https://example.com/lov2-bis"],
+            maintainer="Etalab",
+            flags=["generic"],
+            skos_exact_match="https://example.com/exact",
+            skos_narrow_match="https://example.com/narrow",
+        )
+
+        response = self.get(url_for("api.licenses"))
+        self.assert200(response)
+        assert response.json == [
+            {
+                "id": "lov2",
+                "title": "Licence Ouverte Version 2.0",
+                "alternate_titles": ["LOv2"],
+                "url": "https://example.com/lov2",
+                "alternate_urls": ["https://example.com/lov2-bis"],
+                "maintainer": "Etalab",
+                "flags": ["generic"],
+                "skos_exact_match": "https://example.com/exact",
+                "skos_narrow_match": "https://example.com/narrow",
+            }
+        ]
 
     def test_dataset_licenses_list_exposes_skos_mapping(self):
         """It should expose the SKOS HVD mapping fields on the licenses API"""

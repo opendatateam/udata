@@ -84,7 +84,6 @@ from .models import (
     ResourceSchema,
     frequency_fields,
     get_resource,
-    license_fields,
 )
 from .rdf import dataset_to_rdf
 
@@ -1278,7 +1277,7 @@ class MimesSuggestAPI(API):
 @ns.route("/licenses/", endpoint="licenses")
 class LicensesAPI(API):
     @api.doc("list_licenses")
-    @api.marshal_list_with(license_fields)
+    @api.marshal_list_with(License.__read_fields__)
     def get(self):
         """List all available licenses"""
         return list(License.objects)

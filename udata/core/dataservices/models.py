@@ -265,9 +265,8 @@ class Dataservice(
 
     license = field(
         ReferenceField("License"),
-        allow_null=True,
-        attribute="license.id",
-        description="The ID of the license",
+        # The identifier alone, where a reference renders as a nested object by default
+        convert_to=fields.String(attribute="license.id", description="The ID of the license"),
     )
 
     tags = field(
