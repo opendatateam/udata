@@ -18,7 +18,6 @@ from udata.core.visualizations.factories import (
 )
 from udata.core.visualizations.models import (
     CIRCULAR_AGGREGATE,
-    CIRCULAR_DISCRETE_X,
     CIRCULAR_SINGLE_SERIES,
     INDICATOR_COLUMN_REQUIRED,
     VISUALIZATION_TYPES,
@@ -528,7 +527,7 @@ class ChartAPITest(PytestOnlyAPITestCase):
         response = self.get(url_for("api.visualization", visualization=Visualization.objects.get()))
         assert response.json["content"]["series"][0]["type"] == "pie"
 
-    def test_the_api_refuses_a_pie_on_a_continuous_axis(self):
+    def test_the_api_makes_the_x_axis_of_a_pie_discrete(self):
         user = self.login()
         chart = VisualizationFactory.build(
             owner=user, content__series__0__type="pie", content__x_axis__type="continuous"
@@ -537,9 +536,9 @@ class ChartAPITest(PytestOnlyAPITestCase):
 
         response = self.post(url_for("api.visualizations"), payload(chart))
 
-        assert response.status_code == 400
-        assert CIRCULAR_DISCRETE_X in str(response.json)
-        assert Visualization.objects.count() == 0
+        assert response.status_code == 201, response.json
+        assert response.json["content"]["x_axis"]["type"] == "discrete"
+        assert Visualization.objects.get().content.x_axis.type == "discrete"
 
     def test_the_api_reports_the_missing_x_axis_of_a_pie(self):
         user = self.login()

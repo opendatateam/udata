@@ -15,7 +15,6 @@ from udata.core.assistant.charts import (
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.models import (
     CIRCULAR_AGGREGATE,
-    CIRCULAR_DISCRETE_X,
     CIRCULAR_SINGLE_SERIES,
     Visualization,
 )
@@ -215,14 +214,6 @@ def test_a_pie_of_two_count_series_draws_one_and_is_valid():
             CIRCULAR_SINGLE_SERIES,
         ),
         ({"type": "pie"}, CIRCULAR_AGGREGATE),
-        (
-            {
-                "type": "donut",
-                "x_axis": {"column_x": "jour", "type": "continuous"},
-                "series": SUMMED,
-            },
-            CIRCULAR_DISCRETE_X,
-        ),
     ],
 )
 def test_a_broken_pie_is_refused(overrides, message):
@@ -384,3 +375,9 @@ class ChartOutputMatchesTheChartModelTest(PytestOnlyAPITestCase):
 
         assert response.status_code == 201, response.json
         assert Visualization.objects.count() == 1
+
+
+def test_a_pie_on_a_continuous_axis_is_drawn_on_a_discrete_one():
+    config = make(type="donut", x_axis={"column_x": "jour", "type": "continuous"}, series=SUMMED)
+    assert validate_create(config, COLUMNS) == []
+    assert to_chart_output(config, "rid").content.x_axis.type == "discrete"

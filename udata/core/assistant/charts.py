@@ -165,7 +165,7 @@ def validate_create(config: CreateChartInput, columns: dict[str, str]) -> list[s
     errors.extend(filter_errors(content.filters))
     drawn = drawn_series(content)
     if error := visualization_models.circular_chart_error(
-        content.type, len(drawn), content.x_axis.type, drawn[0].aggregate_y
+        content.type, len(drawn), drawn[0].aggregate_y
     ):
         errors.append(error)
     return errors
@@ -212,7 +212,9 @@ def to_chart_output(config: CreateChartInput, resource_id: str) -> ChartOutput:
         title=config.title,
         description=config.description,
         content=ChartContentOutput(
-            x_axis=content.x_axis,
+            x_axis=content.x_axis.model_copy(update={"type": "discrete"})
+            if content.type in visualization_models.CIRCULAR_SERIES_TYPES
+            else content.x_axis,
             y_axis=content.y_axis or YAxis(),
             series=[
                 DataSeries(

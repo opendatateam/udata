@@ -10,7 +10,6 @@ from udata.core.visualizations.factories import (
 )
 from udata.core.visualizations.models import (
     CIRCULAR_AGGREGATE,
-    CIRCULAR_DISCRETE_X,
     CIRCULAR_SINGLE_SERIES,
 )
 from udata.tests.api import PytestOnlyDBTestCase
@@ -64,11 +63,10 @@ class ChartTypesTest(PytestOnlyDBTestCase):
             content.validate()
         assert CIRCULAR_AGGREGATE in str(error.value)
 
-    def test_a_circular_chart_needs_a_discrete_x_axis(self):
+    def test_a_circular_chart_gets_a_discrete_x_axis(self):
         content = ChartFactory.build(
             x_axis=XAxisFactory.build(type="continuous"),
             series=[DataSeriesFactory.build(type="donut")],
         )
-        with pytest.raises(ValidationError) as error:
-            content.validate()
-        assert CIRCULAR_DISCRETE_X in str(error.value)
+        content.validate()
+        assert content.x_axis.type == "discrete"

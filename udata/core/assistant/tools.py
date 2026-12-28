@@ -589,9 +589,8 @@ def register_tools(agent: Agent) -> None:
         if current.cls != CHART_CLASS:
             return _refused(NO_CHART_TO_UPDATE)
         chart_type = patch.content.type if patch.content else None
-        # The X axis is left out: cdata makes it discrete when it turns a chart circular.
         if error := visualization_models.circular_chart_error(
-            chart_type, current.series_count, None, current.aggregate_y
+            chart_type, current.series_count, current.aggregate_y
         ):
             return _refused(f"{error} Change the series with create_chart.")
         if not (changes := to_update_output(patch)):

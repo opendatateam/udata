@@ -169,24 +169,20 @@ CIRCULAR_AGGREGATE = (
     "A pie or donut chart shows shares of a total: its values are raw"
     f" or aggregated by {' or '.join(CIRCULAR_AGGREGATES)}."
 )
-CIRCULAR_DISCRETE_X = "A pie or donut chart needs a discrete X axis."
 
 
 def circular_chart_error(
     chart_type: str | None,
     series_count: int | None,
-    x_axis_type: str | None,
     aggregate: str | None,
 ) -> str | None:
-    """Refusal of a pie or donut that cannot be drawn; a None count or axis type is not refused."""
+    """Refusal of a pie or donut that cannot be drawn; a None count or aggregate is not refused."""
     if chart_type not in CIRCULAR_SERIES_TYPES:
         return None
     if series_count is not None and series_count > 1:
         return CIRCULAR_SINGLE_SERIES
     if aggregate is not None and aggregate not in CIRCULAR_AGGREGATES:
         return CIRCULAR_AGGREGATE
-    if x_axis_type == "continuous":
-        return CIRCULAR_DISCRETE_X
     return None
 
 
@@ -203,13 +199,12 @@ class Chart(VisualizationContent):
         if not isinstance(self.series, list):
             return  # reported by the field validation
         circular = next((s for s in self.series if s.type in CIRCULAR_SERIES_TYPES), None)
-        # mongoengine runs clean() before the field validation, which reports a missing x_axis.
-        x_axis_type = getattr(self.x_axis, "type", None)
-        if circular and (
-            error := circular_chart_error(
-                circular.type, len(self.series), x_axis_type, circular.aggregate_y
-            )
-        ):
+        if not circular:
+            return
+        # A slice per X value; a missing x_axis is left to the field validation, which runs after.
+        if isinstance(self.x_axis, XAxis):
+            self.x_axis.type = "discrete"
+        if error := circular_chart_error(circular.type, len(self.series), circular.aggregate_y):
             raise ValidationError(error)
 
 
