@@ -7,6 +7,7 @@ from flask_security.forms import (
     ChangePasswordForm,
     ForgotPasswordForm,
     Form,
+    IsString,
     LoginForm,
     RegisterFormV2,
     ResetPasswordForm,
@@ -14,7 +15,7 @@ from flask_security.forms import (
     VerifyForm,
 )
 from wtforms import BooleanField, StringField, SubmitField
-from wtforms.validators import DataRequired, Email, EqualTo, StopValidation, ValidationError
+from wtforms.validators import DataRequired, Email, EqualTo, ValidationError
 
 from udata.auth import current_user
 from udata.auth.proconnect import LOGIN_KEY, PENDING_LOGIN_KEY, session_login
@@ -29,13 +30,6 @@ log = logging.getLogger(__name__)
 
 # WTForms alone reads a JSON `null` as a checked box.
 FALSE_VALUES = (*BooleanField.false_values, None)
-
-
-def is_string(form, field):
-    # A JSON body can hold any type, which WTForms leaves as is and the next validators
-    # would crash on.
-    if field.data is not None and not isinstance(field.data, str):
-        raise StopValidation(_("Expected a string"))
 
 
 def no_urls(form, field):
@@ -61,16 +55,16 @@ class WithCaptcha:
 class WithStringNext:
     def validate_next(self, field):
         # flask-security leaves this field without a type check, and crashes on a JSON number.
-        is_string(self, field)
+        IsString()(self, field)
         super().validate_next(field)
 
 
 class ExtendedRegisterForm(WithCaptcha, WithStringNext, RegisterFormV2):
     first_name = StringField(
-        _("First name"), [DataRequired(_("First name is required")), is_string, no_urls]
+        _("First name"), [DataRequired(_("First name is required")), IsString(), no_urls]
     )
     last_name = StringField(
-        _("Last name"), [DataRequired(_("Last name is required")), is_string, no_urls]
+        _("Last name"), [DataRequired(_("Last name is required")), IsString(), no_urls]
     )
     accept_conditions = BooleanField(
         _("J'accepte les conditions générales d'utilisation"),
@@ -134,7 +128,7 @@ class ExtendedChangePasswordForm(ChangePasswordForm):
     def validate_password(self, field):
         # The only password field flask-security leaves without a type check: it would crash
         # on a JSON number.
-        is_string(self, field)
+        IsString()(self, field)
 
     def validate(self, **kwargs):
         # flask-security lets an account without a password set one with a fresh session.
@@ -184,10 +178,10 @@ class ExtendedVerifyForm(WithStringNext, VerifyForm):
 
 
 class ChangeEmailForm(Form):
-    new_email = StringField(_("New email"), [DataRequired(), is_string, Email()])
+    new_email = StringField(_("New email"), [DataRequired(), IsString(), Email()])
     new_email_confirm = StringField(
         _("Retype email"),
-        [is_string, EqualTo("new_email", message=_("Email does not match")), Email()],
+        [IsString(), EqualTo("new_email", message=_("Email does not match")), Email()],
     )
     submit = SubmitField(_("Change email"))
 
