@@ -954,7 +954,7 @@ class Dataset(
         EmbeddedDocumentField(DateRange),
         allow_null=True,
         checks=[check_temporal_coverage_start],
-        description="The temporal coverage",
+        description="The temporal coverage, whose start date is required",
     )
     spatial = field(
         EmbeddedDocumentField(SpatialCoverage),
