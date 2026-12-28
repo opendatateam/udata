@@ -45,8 +45,10 @@ def delete_image_files(image) -> None:
     """
     for filename in stored_image_files(image):
         try:
-            if filename in image.fs:
-                image.fs.delete(filename)
+            # Not checked first: the S3 backend takes any error of the check for a missing file.
+            image.fs.delete(filename)
+        except FileNotFoundError:
+            pass
         except Exception:
             log.exception(
                 f"Could not delete the unreferenced image {filename} from the "

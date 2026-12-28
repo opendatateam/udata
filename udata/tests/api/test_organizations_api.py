@@ -311,6 +311,32 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
             f"Could not delete the unreferenced image {attempts[0]} from the avatars storage"
         ]
 
+    def test_organization_logo_replacement_deletes_files_the_storage_says_missing(
+        self, monkeypatch
+    ):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+
+        # The S3 backend answers this for any error of the check, an unavailable service included.
+        monkeypatch.setattr(storages.avatars.backend, "exists", lambda filename: False)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        current = storages.stored_image_files(org.reload().logo)
+        assert set(storages.avatars.list_files()) == current
+
+    def test_organization_logo_replacement_ignores_files_already_missing(self, caplog):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        storages.avatars.delete(org.reload().logo.original)
+
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        current = storages.stored_image_files(org.reload().logo)
+        assert set(storages.avatars.list_files()) == current
+        assert not [record for record in caplog.records if record.levelname == "ERROR"]
+
     def test_organization_logo_upload_forbidden_for_non_member(self):
         """It should forbid a non-member from uploading a logo"""
         self.login()
