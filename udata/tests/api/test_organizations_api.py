@@ -266,6 +266,23 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         current = storages.stored_image_files(org.reload().logo)
         assert set(storages.avatars.list_files()) == current
 
+    def test_organization_logo_replacement_survives_a_failing_cleanup(self, monkeypatch):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        previous = org.reload().logo.filename
+
+        def unavailable(filename):
+            raise ConnectionError("storage unavailable")
+
+        monkeypatch.setattr(storages.avatars, "delete", unavailable)
+        response = self.post(url, {"file": (create_test_image(), "test.png")}, json=False)
+        assert200(response)
+        current = org.reload().logo.filename
+        assert current != previous
+        assert response.json["image"] == storages.avatars.url(current, external=True)
+
     def test_organization_logo_upload_forbidden_for_non_member(self):
         """It should forbid a non-member from uploading a logo"""
         self.login()

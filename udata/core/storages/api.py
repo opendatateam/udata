@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import uuid
 from datetime import UTC, datetime
@@ -11,6 +12,8 @@ from werkzeug.datastructures import FileStorage
 from udata.api import API, api, fields
 
 from . import chunks, delete_image_files, images, stored_image_files, utils
+
+log = logging.getLogger(__name__)
 
 META = "meta.json"
 
@@ -300,7 +303,12 @@ def replace_uploaded_image(document, field_name: str = "image"):
     image = getattr(document, field_name)
     parse_uploaded_image(image)
     document.save()
-    delete_image_files(previous - stored_image_files(image), storage=image.fs)
+    replaced = previous - stored_image_files(image)
+    try:
+        delete_image_files(replaced, storage=image.fs)
+    except Exception:
+        # The new image is already saved: an error would tell the client that the upload failed.
+        log.exception(f"Replaced images left in the {image.fs.name} storage: {sorted(replaced)}")
 
 
 content_image_parser = api.parser()
