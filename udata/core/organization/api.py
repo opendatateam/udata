@@ -26,6 +26,7 @@ from udata.core.storages.api import (
     get_file_size,
     image_parser,
     parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 from udata.mongo import db
@@ -652,8 +653,7 @@ class AvatarAPI(API):
     def post(self, org):
         """Upload a new logo"""
         org.permissions["edit"].test()
-        parse_uploaded_image(org.logo)
-        org.save()
+        replace_uploaded_image(org, "logo")
         return {"image": org.logo}
 
     @api.secure

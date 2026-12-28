@@ -323,6 +323,20 @@ class UserAPITest(APITestCase):
         self.assertIn(user.avatar.filename, storages.avatars)
         self.assertIn(user.avatar.original, storages.avatars)
 
+    def test_change_avatar_user_removes_previous_files(self):
+        user = UserFactory(active=True)
+        self.login(AdminFactory())
+        for _ in range(2):
+            response = self.post(
+                url_for("api.user_avatar", user=user),
+                {"file": (create_test_image(), "test.png")},
+                json=False,
+            )
+            self.assert200(response)
+
+        current = storages.stored_image_files(user.reload().avatar)
+        self.assertEqual(set(storages.avatars.list_files()), current)
+
     def test_change_avatar_user_rejects_non_image(self):
         """It should reject a non-image file"""
         user = UserFactory(active=True)

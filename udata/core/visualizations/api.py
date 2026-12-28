@@ -7,7 +7,7 @@ from flask_restx.inputs import int_range
 from udata.api import API, api
 from udata.api_fields import patch
 from udata.auth import current_user
-from udata.core.storages import delete_image_files, stored_image_files
+from udata.core.storages import delete_image_files, images, stored_image_files
 from udata.core.storages.api import (
     image_parser,
     replace_uploaded_image,
@@ -128,7 +128,7 @@ class VisualizationAPI(API):
             dropped = stored_image_files(visualization.image)
             visualization.image = None
         visualization.save()
-        delete_image_files(dropped)
+        delete_image_files(dropped, storage=images)
         return visualization
 
     @api.secure

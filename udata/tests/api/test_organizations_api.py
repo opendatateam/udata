@@ -241,6 +241,20 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         assert org.logo.filename in storages.avatars
         assert org.logo.original in storages.avatars
 
+    def test_organization_logo_replacement_removes_previous_files(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        for _attempt in range(2):
+            response = self.post(
+                url_for("api.organization_logo", org=org),
+                {"file": (create_test_image(), "test.png")},
+                json=False,
+            )
+            assert200(response)
+
+        current = storages.stored_image_files(org.reload().logo)
+        assert set(storages.avatars.list_files()) == current
+
     def test_organization_logo_upload_forbidden_for_non_member(self):
         """It should forbid a non-member from uploading a logo"""
         self.login()

@@ -316,7 +316,7 @@ class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[Visua
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
         """Clean up image files when a visualization is deleted"""
-        delete_image_files(stored_image_files(document.image))
+        delete_image_files(stored_image_files(document.image), storage=images)
 
 
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

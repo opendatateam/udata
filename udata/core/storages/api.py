@@ -291,14 +291,16 @@ def parse_uploaded_image(field):
     field.save(image, bbox=bbox)
 
 
-def replace_uploaded_image(document):
-    """Keep the previous files until the new image is saved on the document."""
-    previous = stored_image_files(document.image)
+def replace_uploaded_image(document, field_name: str = "image"):
+    """Store the uploaded image in `field_name`, save the document, then delete the files it
+    replaces, kept until the save succeeds."""
+    previous = stored_image_files(getattr(document, field_name))
     # Start with a fresh reference so the new image cannot inherit an old original or thumbnail.
-    document.image = None
-    parse_uploaded_image(document.image)
+    setattr(document, field_name, None)
+    image = getattr(document, field_name)
+    parse_uploaded_image(image)
     document.save()
-    delete_image_files(previous - stored_image_files(document.image))
+    delete_image_files(previous - stored_image_files(image), storage=image.fs)
 
 
 content_image_parser = api.parser()
