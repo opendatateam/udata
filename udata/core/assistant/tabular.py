@@ -87,6 +87,10 @@ class TabularError(RuntimeError):
     """
 
 
+class TabularNotConfigured(TabularError):
+    """``TABULAR_API_URL`` is not set: no request was sent."""
+
+
 class TabularUnexpectedAnswer(TabularError):
     """api-tabular answered, but not in the shape the models read (invalid JSON included)."""
 
@@ -139,7 +143,7 @@ class TabularClient:
         """An api-tabular GET, read as `model`."""
         if not self.base_url:
             log.warning("api-tabular is not configured (TABULAR_API_URL is not set)")
-            raise TabularError("api-tabular is not configured (TABULAR_API_URL is not set)")
+            raise TabularNotConfigured("api-tabular is not configured (TABULAR_API_URL is not set)")
         url = f"{self.base_url}{route}"
         try:
             response = self.session.get(url, timeout=TABULAR_TIMEOUT)

@@ -695,6 +695,16 @@ class Defaults:
     ]
     # Tokens a user may spend per UTC day, over all their conversations; None for no limit.
     AI_MAX_TOKENS_PER_USER_PER_DAY = 1_000_000
+    # Langfuse tracing of the assistant: on only when all three are set (assistant.observability).
+    LANGFUSE_PUBLIC_KEY = None
+    LANGFUSE_SECRET_KEY = None
+    LANGFUSE_BASE_URL = None
+    # The Langfuse environment of the traces (lowercase letters, digits, `-` and `_`).
+    LANGFUSE_ENVIRONMENT = None
+    # An evaluation instance: turns are traced with their content unless a consent says
+    # otherwise, those tagged `eval` always, and a caller's `traceparent` may parent them.
+    # Off, a turn keeps only its metadata without a consent to more.
+    AI_TRACE_EVAL = False
 
     # JSON-LD settings
     ###########################################################################
@@ -797,6 +807,12 @@ class Testing:
     AI_BASE_URL = None
     AI_API_KEY = None
     TABULAR_API_URL = None
+    # Never trace tests to the Langfuse of a local udata.cfg.
+    LANGFUSE_PUBLIC_KEY = None
+    LANGFUSE_SECRET_KEY = None
+    LANGFUSE_BASE_URL = None
+    LANGFUSE_ENVIRONMENT = None
+    AI_TRACE_EVAL = False
 
 
 class Debug(Defaults):
