@@ -1,5 +1,12 @@
 # Changelog
 
+## 17.36.0 (2026-12-28)
+
+- feat: read-only API for parent/children dataset relations ([#4176](https://github.com/opendatateam/udata/pull/4176))
+- feat(visualizations): give every chart series a type ([#4199](https://github.com/opendatateam/udata/pull/4199))
+- fix(deps): update dependency flask-babel to v5 ([#4204](https://github.com/opendatateam/udata/pull/4204))
+
+
 ## 17.35.0 (2026-12-21)
 
 - chore(deps): update rustfs/rustfs docker tag to v1.1.0 ([#4194](https://github.com/opendatateam/udata/pull/4194))
