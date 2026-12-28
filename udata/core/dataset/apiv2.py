@@ -312,6 +312,7 @@ class ResourcesAPI(API):
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
         args = resources_parser.parse_args()
+
         # Filter the resources server-side so a dataset with many or heavy
         # resources isn't fully loaded just to serve a single page (the route
         # loads the dataset without its resources, see the converter).
