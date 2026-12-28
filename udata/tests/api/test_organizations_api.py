@@ -4,6 +4,7 @@ from io import BytesIO, StringIO
 import pytest
 from flask import url_for
 from mongoengine.context_managers import query_counter
+from PIL import Image
 
 import udata.core.organization.constants as org_constants
 from udata.core import csv, storages
@@ -278,6 +279,21 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         )
 
         assert400(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        assert storages.stored_image_files(org.reload().logo) == previous
+        assert set(storages.avatars.list_files()) == previous
+
+    def test_organization_logo_too_thin_for_a_thumbnail_leaves_the_files_unchanged(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        previous = storages.stored_image_files(org.reload().logo)
+
+        # Scaled down to 25 pixels wide, its height rounds to 0: refused after the first files.
+        thin = BytesIO()
+        Image.new("RGB", (600, 10)).save(thin, "png")
+        thin.seek(0)
+        assert400(self.post(url, {"file": (thin, "test.png")}, json=False))
         assert storages.stored_image_files(org.reload().logo) == previous
         assert set(storages.avatars.list_files()) == previous
 

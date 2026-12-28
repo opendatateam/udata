@@ -299,7 +299,13 @@ def replace_uploaded_image(document, field_name: str = "image"):
     setattr(document, field_name, None)
     # Before storing the files: an invalid document, refused by `save()`, would leave them behind.
     document.validate()
-    parse_uploaded_image(getattr(document, field_name))
+    image = getattr(document, field_name)
+    try:
+        parse_uploaded_image(image)
+    except Exception:
+        # The files are stored one by one: an error on a thumbnail comes after the first ones.
+        delete_image_files(image)
+        raise
     document.save()
     delete_image_files(previous)
 
