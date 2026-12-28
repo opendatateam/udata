@@ -416,14 +416,6 @@ geojson = api.model(
 )
 
 
-def marshal_page(page, page_fields):
-    return api.marshal(page, fields.pager(page_fields))
-
-
-def marshal_page_with(func):
-    pass
-
-
 def init_app(app):
     # Load all core APIs
     import udata.core.access_type.api  # noqa
