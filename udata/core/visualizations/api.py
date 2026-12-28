@@ -7,7 +7,7 @@ from flask_restx.inputs import int_range
 from udata.api import API, api
 from udata.api_fields import patch
 from udata.auth import current_user
-from udata.core.storages import delete_image_files, images, stored_image_files
+from udata.core.storages import delete_image_files
 from udata.core.storages.api import (
     image_parser,
     replace_uploaded_image,
@@ -122,13 +122,13 @@ class VisualizationAPI(API):
 
         previous_type = type(visualization.content)
         patch(visualization, request)
-        dropped = set()
+        dropped = None
         if visualization.image and type(visualization.content) is not previous_type:
             # The image is a picture of the previous type
-            dropped = stored_image_files(visualization.image)
+            dropped = visualization.image
             visualization.image = None
         visualization.save()
-        delete_image_files(dropped, storage=images)
+        delete_image_files(dropped)
         return visualization
 
     @api.secure

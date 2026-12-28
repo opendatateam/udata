@@ -297,18 +297,19 @@ def parse_uploaded_image(field):
 def replace_uploaded_image(document, field_name: str = "image"):
     """Store the uploaded image in `field_name`, save the document, then delete the files it
     replaces, kept until the save succeeds."""
-    previous = stored_image_files(getattr(document, field_name))
+    previous = getattr(document, field_name)
     # Start with a fresh reference so the new image cannot inherit an old original or thumbnail.
     setattr(document, field_name, None)
-    image = getattr(document, field_name)
-    parse_uploaded_image(image)
+    parse_uploaded_image(getattr(document, field_name))
     document.save()
-    replaced = previous - stored_image_files(image)
     try:
-        delete_image_files(replaced, storage=image.fs)
+        delete_image_files(previous)
     except Exception:
         # The new image is already saved: an error would tell the client that the upload failed.
-        log.exception(f"Replaced images left in the {image.fs.name} storage: {sorted(replaced)}")
+        log.exception(
+            f"Replaced images left in the {previous.fs.name} storage: "
+            f"{sorted(stored_image_files(previous))}"
+        )
 
 
 content_image_parser = api.parser()

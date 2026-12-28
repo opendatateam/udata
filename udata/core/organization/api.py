@@ -21,7 +21,7 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.reuse.models import Reuse
-from udata.core.storages import delete_image_files, images, stored_image_files
+from udata.core.storages import delete_image_files
 from udata.core.storages.api import (
     get_file_size,
     image_parser,
@@ -678,11 +678,11 @@ class OrganizationBannerAPI(API):
     def delete(self, org):
         """Delete the custom banner image"""
         org.permissions["edit"].test()
-        dropped = stored_image_files(org.banner_image)
+        dropped = org.banner_image
         org.banner_image = None
         org.banner_image_position = 50
         org.save()
-        delete_image_files(dropped, storage=images)
+        delete_image_files(dropped)
         return "", 204
 
 

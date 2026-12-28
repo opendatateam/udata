@@ -34,10 +34,10 @@ def stored_image_files(image) -> set[str]:
     return {image.filename, image.original, *image.thumbnails.values()}
 
 
-def delete_image_files(filenames: set[str], storage: fs.Storage) -> None:
-    for filename in filenames:
-        if filename in storage:
-            storage.delete(filename)
+def delete_image_files(image) -> None:
+    for filename in stored_image_files(image):
+        if filename in image.fs:
+            image.fs.delete(filename)
 
 
 def init_app(app):
