@@ -1172,7 +1172,7 @@ def patch(obj: _T, request) -> _T:
                 # without this the client picks which collection the lookup below
                 # queries — MongoEngine only enforces `choices` at save() time, long
                 # after that query ran. A field without `choices` accepts them all,
-                # by design (e.g. `Transfer.subject`).
+                # by design.
                 if (
                     model_attribute.choices
                     and document_type._class_name not in model_attribute.choices
