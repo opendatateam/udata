@@ -1,6 +1,6 @@
 from flask import abort
 
-from udata.auth.access import changed_fields, check_content_changes, same_timestamp
+from udata.auth.access import changed_fields, check_content_changes
 from udata.auth.grants import Action
 from udata.core.dataset.constants import DEFAULT_LICENSE, UpdateFrequency
 
@@ -28,10 +28,6 @@ CAPABILITIES = {
 
 def check_resource_change(dataset, before, after):
     changed = changed_fields(before, after)
-    # Optional text fields can round-trip through the form as either null or "".
-    changed = {
-        k for k in changed if not (before.get(k) in (None, "") and after.get(k) in (None, ""))
-    }
     if "url" in changed:
         dataset.permissions["replace_resource"].test()
     # Computed from the URL when the resource is validated.
@@ -42,9 +38,6 @@ def check_resource_change(dataset, before, after):
 def check_dataset_change(dataset, before):
     after = dataset.to_mongo()
     changed = changed_fields(before, after)
-    for name in ("archived", "frequency_date"):
-        if name in changed and same_timestamp(before.get(name), after.get(name)):
-            changed.remove(name)
     # Read as these defaults when unset, so clients send them back.
     for name, default in (
         ("license", DEFAULT_LICENSE["id"]),

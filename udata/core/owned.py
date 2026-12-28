@@ -4,7 +4,6 @@ from blinker import signal
 from flask import g
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
-from werkzeug.wrappers import Request
 
 from udata.api import api
 from udata.api_fields import field, patch
@@ -14,7 +13,6 @@ from udata.auth.access import (
     changed_fields,
     check_content_changes,
     reassign_permission,
-    same_timestamp,
     visible_query_for,
 )
 from udata.auth.grants import Action, Scope
@@ -127,12 +125,6 @@ def patch_content(obj, data):
     # Compare persisted values: patch() may replace a document with its DBRef
     # or rebuild an identical embedded document from the submitted JSON.
     before = obj.to_mongo()
-    data = api.json_payload() if isinstance(data, Request) else data.copy()
-    for name in ("archived", "archived_at"):
-        if name in data and same_timestamp(getattr(obj, name, None), data[name]):
-            data.pop(name)
-    if data.get("private") is False and getattr(obj, "private", False) is None:
-        data.pop("private")
     patch(obj, data)
     check_content_changes(obj, changed_fields(before, obj.to_mongo()))
 

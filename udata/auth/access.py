@@ -161,24 +161,19 @@ def content_permissions(obj):
     return permissions
 
 
-def same_timestamp(before, after):
-    if not before or not after:
-        return before == after
-    if isinstance(after, str):
-        try:
-            after = datetime.fromisoformat(after)
-        except ValueError:
-            return False
-    if not isinstance(after, datetime):
-        return False
-    # MongoDB returns UTC dates without a timezone.
-    return (before if before.tzinfo else before.replace(tzinfo=UTC)) == (
-        after if after.tzinfo else after.replace(tzinfo=UTC)
-    )
+def comparable(value):
+    """Blank values are all unset, and MongoDB returns UTC dates without a timezone."""
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value or None
 
 
 def changed_fields(before, after):
-    return {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    return {
+        k
+        for k in before.keys() | after.keys()
+        if comparable(before.get(k)) != comparable(after.get(k))
+    }
 
 
 def check_content_changes(obj, changes):

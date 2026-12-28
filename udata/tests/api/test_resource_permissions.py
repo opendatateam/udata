@@ -72,6 +72,25 @@ class DatasetPutTest(PytestOnlyAPITestCase):
         assert obj.reload().description == "Corrected"
         self.assert403(method(url, {field: None}))
 
+    @pytest.mark.parametrize(
+        "factory,endpoint,action",
+        [
+            (DatasetFactory, "api.dataset", Action.ARCHIVE_DATASET),
+            (DataserviceFactory, "api.dataservice", Action.ARCHIVE_DATASERVICE),
+        ],
+    )
+    def test_archive_key_can_echo_blank_values(self, factory, endpoint, action):
+        """Values stored blank are read back as null, which changes nothing."""
+        obj = factory(organization=OrganizationFactory())
+        type(obj)._get_collection().update_one({"_id": obj.id}, {"$set": {"acronym": ""}})
+        headers = org_key(obj.organization, action)[1]
+        url = url_for(endpoint, **{endpoint.removeprefix("api."): obj.id})
+        name = "archived_at" if factory is DataserviceFactory else "archived"
+        payload = {"acronym": self.get(url).json["acronym"], name: datetime.now(UTC).isoformat()}
+        method = self.patch if factory is DataserviceFactory else self.put
+        self.assert200(method(url, payload, headers=headers))
+        assert obj.reload()[name]
+
     def test_deleted_needs_restore(self):
         self.moderator()
         dataset = DatasetFactory(deleted=datetime.now(UTC), private=False)
