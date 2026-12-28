@@ -575,7 +575,11 @@ chat_fields = api.model(
         "messages": fields.List(
             fields.Raw,
             required=True,
-            description="The Vercel AI UI messages; only the user's new turn is read",
+            description=(
+                "The Vercel AI UI messages; only the user's new turn is read. A turn whose last"
+                " message has the id of the conversation's last question replaces that question"
+                " and its answer"
+            ),
         ),
         "resource_id": fields.String(description="The UUID of the resource the user explores"),
         "visualization": fields.Raw(description="The current state of the user's visualization"),
