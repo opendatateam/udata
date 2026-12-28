@@ -2,6 +2,7 @@ from flask import request
 
 from udata import search
 from udata.api import API, apiv2
+from udata.auth.grants import Action
 from udata.core.contact_point.models import ContactPoint
 from udata.core.user.models import user_with_email_ref_fields
 
@@ -50,7 +51,7 @@ class OrganizationExtrasAPI(API):
             apiv2.abort(410, "Organization has been deleted")
         return org.extras
 
-    @apiv2.secure
+    @apiv2.require("org", Action.UPDATE_ORGANIZATION)
     @apiv2.doc("update_organization_extras")
     def put(self, org):
         """Update a given organization extras"""
@@ -59,7 +60,6 @@ class OrganizationExtrasAPI(API):
             apiv2.abort(400, "Wrong payload format, dict expected")
         if org.deleted:
             apiv2.abort(410, "Organization has been deleted")
-        org.permissions["edit"].test()
         # first remove extras key associated to a None value in payload
         for key in [k for k in data if data[k] is None]:
             org.extras.pop(key, None)
@@ -70,7 +70,7 @@ class OrganizationExtrasAPI(API):
         org.save()
         return org.extras
 
-    @apiv2.secure
+    @apiv2.require("org", Action.UPDATE_ORGANIZATION)
     @apiv2.doc("delete_organization_extras")
     def delete(self, org):
         """Delete a given organization extras key on a given organization"""
@@ -79,7 +79,6 @@ class OrganizationExtrasAPI(API):
             apiv2.abort(400, "Wrong payload format, list expected")
         if org.deleted:
             apiv2.abort(410, "Organization has been deleted")
-        org.permissions["edit"].test()
         for key in data:
             try:
                 del org.extras[key]

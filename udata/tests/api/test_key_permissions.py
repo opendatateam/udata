@@ -76,6 +76,16 @@ class KeysTest(PytestOnlyAPITestCase):
             read = self.get(url_for("api.post", post=draft.id), headers=headers)
             self.assertStatus(read, 200 if expected else 404)
 
+    def test_organization_key_writes_the_extras_of_its_organization(self):
+        org = OrganizationFactory()
+        headers = org_key(org, Action.UPDATE_ORGANIZATION)[1]
+        url = url_for("apiv2.organization_extras", org=org)
+        self.assert200(self.put(url, {"key": "value"}, headers=headers))
+        assert org.reload().extras == {"key": "value"}
+        self.assert204(self.delete(url, ["key"], headers=headers))
+        other = url_for("apiv2.organization_extras", org=OrganizationFactory())
+        self.assert403(self.put(other, {"key": "value"}, headers=headers))
+
     def test_contact_permissions_are_independent_and_scoped(self):
         manager = self.login()
         org = OrganizationFactory(admins=[manager])
