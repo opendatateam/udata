@@ -2477,7 +2477,7 @@ class DiscussionExternalNotificationTest(APITestCase):
 
     def test_create_discussion_with_malformed_external_url_returns_400(self):
         # `urlparse("http://[invalid")` raises `ValueError: Invalid IPv6 URL`.
-        # The form must catch it and return 400, not bubble up as a 500.
+        # It must be a 400, not bubble up as a 500.
         self.login()
         topic = TopicFactory()
 
@@ -2554,11 +2554,8 @@ class DiscussionExternalNotificationTest(APITestCase):
         assert Discussion.objects(subject=topic).count() == 0
 
     def test_create_discussion_with_non_dict_notification_returns_400(self):
-        # `ExtrasField._parse_value` returns the raw value untouched for the
-        # `notification` key (NotificationExtra is not in KNOWN_TYPES). A
-        # non-dict value (string, list, int) used to crash the form validator
-        # with `AttributeError: 'str' object has no attribute 'get'` and
-        # surface as a 500. The form must reject it cleanly.
+        # `notification` is an embedded document: a string, a list or a number must be
+        # a 400, not crash the validation as a 500.
         self.login()
         topic = TopicFactory()
 

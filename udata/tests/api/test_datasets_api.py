@@ -787,7 +787,7 @@ class DatasetAPITest(APITestCase):
         response = self.post(url_for("api.datasets"), data)
         self.assert400(response)
         self.assertEqual(Dataset.objects.count(), 0)
-        # Verify error is properly captured in form validation errors
+        # Verify error is properly captured in the validation errors
         self.assertIn("errors", response.json)
         self.assertIn("spatial", response.json["errors"])
 
@@ -1123,10 +1123,10 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(resource.extras, {"extra:id": "id"})
 
     def test_dataset_api_update_ignores_reserved_resource_extra(self):
-        """A non-admin cannot forge a platform-reserved resource extra via the form.
+        """A non-admin cannot forge a platform-reserved resource extra through a dataset PUT.
 
-        Regression: analysis:parsing:*_url was user-writable through the dataset
-        PUT form path and rendered by the frontend as a download link (stored XSS).
+        Regression: analysis:parsing:*_url was user-writable this way, and rendered
+        by the frontend as a download link (stored XSS).
         """
         user = self.login()
         dataset = DatasetFactory(owner=user, nb_resources=1)
@@ -1141,7 +1141,7 @@ class DatasetAPITest(APITestCase):
         assert "analysis:parsing:parquet_url" not in dataset.resources[0].extras
 
     def test_dataset_api_update_ignores_reserved_dataset_extra(self):
-        """A non-admin cannot forge a platform-reserved dataset extra via the form."""
+        """A non-admin cannot forge a platform-reserved dataset extra through a PUT."""
         user = self.login()
         dataset = DatasetFactory(owner=user)
         data = dataset.to_dict()
@@ -3041,7 +3041,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_update_records_an_activity_naming_the_resource_and_the_changed_fields(self):
         """The recorded activity says which resource was touched, and how.
 
-        Going through the endpoint on purpose: the form repopulates every field of the
+        Going through the endpoint on purpose: a PUT writes back every field of the
         resource, so this is what says the activity reports the edited ones rather than
         all of them.
         """
