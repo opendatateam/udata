@@ -3,7 +3,7 @@ from flask_principal import Identity, RoleNeed
 
 from udata.api import api
 from udata.auth import current_user_or_none, identity_loaded
-from udata.auth.access import Access
+from udata.auth.access import Access, authorizes
 from udata.auth.grants import (
     CONTENT_ACTIONS,
     CREATE,
@@ -39,7 +39,11 @@ def check_delegation(org, role, assignments=()):
     for subject in assignments:
         scope = Scope.of(subject)
         for action in ROLES[Role.EDITOR]:
-            if scope.accepts(action) and not Access(subject, action).can():
+            # Not `Access`, which freezes the pages of a deleted organization: its members
+            # stay manageable.
+            if scope.accepts(action) and not authorizes(
+                g.identity, action, org.id, (scope, subject.id)
+            ):
                 api.abort(403, f"Assignment requires {action} on {scope}:{subject.id}")
 
 

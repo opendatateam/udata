@@ -125,12 +125,18 @@ def check_grant_changes(previous, requested, organization, *, personal=False):
             ):
                 continue
             if scope.targeted:
-                if not Access(targets[scope, target], action).can():
-                    api.abort(403, f"Cannot delegate {action} on {scope}:{target}")
+                # As in `check_delegation`, the pages of a deleted organization stay manageable.
+                held = (
+                    authorizes(g.identity, action, organization.id, (scope, target))
+                    if organization
+                    else Access(targets[scope, target], action).can()
+                )
+                if not held:
+                    api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
             elif not authorizes(
                 g.identity,
                 action,
                 organization=target,
                 owner=current_user().id if personal and not target else None,
             ):
-                api.abort(403, f"Cannot delegate {action} on {scope}")
+                api.abort(403, f"Cannot grant or remove {action} on {scope}")

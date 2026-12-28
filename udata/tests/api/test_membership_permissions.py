@@ -9,6 +9,7 @@ from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest, Organization
+from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import UserFactory
 from udata.tests.api import PytestOnlyAPITestCase
@@ -170,3 +171,38 @@ class OrganizationTest(PytestOnlyAPITestCase):
         org.members = [Member(user=UserFactory(), role="partial_editor", grants=[grant])]
         with pytest.raises(ValidationError, match="exactly one"):
             org.save()
+
+    @pytest.mark.parametrize("change", ["remove", "promote", "unassign"])
+    def test_admin_manages_page_editors_of_a_deleted_organization(self, change):
+        admin, bob = self.login(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[bob])
+        page, other = PostFactory.create_batch(2, organization_page=True, organization=org)
+        org.member(bob).grants = [
+            Grant.editor(page),
+            Grant(scope=Scope.POST, target=other.id, permission=Action.UPDATE_POST),
+        ]
+        org.deleted = datetime.now(UTC)
+        org.save()
+        member = url_for("api.member", org=org, user=bob)
+        if change == "remove":
+            self.assert204(self.delete(member))
+        elif change == "promote":
+            self.assert200(self.put(member, {"role": "editor"}))
+        else:
+            self.assert200(self.put(url_for("api.member_assignments", org=org, user=bob), []))
+
+    def test_manager_cannot_remove_a_member_with_individual_rights_they_lack(self):
+        manager, bob = self.login(), UserFactory()
+        org = OrganizationFactory(editors=[manager], partial_editors=[bob])
+
+        def grant(action):
+            return Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action)
+
+        org.member(manager).grants = [grant(Action.MEMBERS)]
+        org.member(bob).grants = [grant(Action.MANAGE_KEYS)]
+        org.save()
+        url = url_for("api.member", org=org, user=bob)
+        self.assert403(self.delete(url))
+        org.member(manager).grants.append(grant(Action.MANAGE_KEYS))
+        org.save()
+        self.assert204(self.delete(url))
