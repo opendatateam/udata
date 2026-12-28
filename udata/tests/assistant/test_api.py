@@ -1142,17 +1142,6 @@ class AssistantChatUserPartsTest(PytestOnlyAPITestCase):
         assert response.json["message"] == "Seuls les messages texte sont acceptés."
         agent.assert_not_called()
 
-    @pytest.mark.parametrize("metadata", [{"createdAt": "2026-12-28T10:00:00Z"}, "x"])
-    def test_user_message_with_metadata_is_rejected(self, mocker, metadata):
-        # pydantic-ai would store it with the question.
-        self.login()
-        agent = mocker.patch("udata.core.assistant.api.get_agent")
-        message = {**user_message("Regarde"), "metadata": metadata}
-        response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, "messages": [message]})
-        assert response.status_code == 400
-        assert response.json["message"] == "Seuls les messages texte sont acceptés."
-        agent.assert_not_called()
-
     def test_user_message_without_parts_is_rejected(self, mocker):
         self.login()
         agent = mocker.patch("udata.core.assistant.api.get_agent")
@@ -1292,6 +1281,17 @@ class AssistantConversationTest(PytestOnlyAPITestCase):
 
         self._chat(mocker, "Bonjour", model=FunctionModel(stream_function=failing_model))
         assert AssistantConversation.objects.get(user=user).messages == []
+
+    def test_the_metadata_of_a_user_message_is_not_stored(self, mocker):
+        user = self.login()
+        mocker.patch("udata.core.assistant.api.get_agent", return_value=agent_with_model())
+        message = {**user_message("Regarde"), "metadata": {"createdAt": "FORGED"}}
+        response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, "messages": [message]})
+        assert response.status_code == 200
+        response.get_data()
+        stored = [m.content for m in AssistantConversation.objects.get(user=user).messages]
+        assert "Regarde" in str(stored)
+        assert "FORGED" not in str(stored)
 
     def test_an_unreadable_stored_conversation_is_refused_and_kept(self, mocker):
         user = self.login()

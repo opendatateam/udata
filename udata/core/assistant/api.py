@@ -114,16 +114,14 @@ def _check_new_turn(messages: list[UIMessage]) -> list[UIMessage]:
     if not new_turn:
         api.abort(400, _("The conversation has no user message."))
     for message in new_turn:
-        # The length check below sees no metadata, and pydantic-ai stores a message's own.
-        if (
-            message.role != "user"
-            or message.metadata is not None
-            or not all(
-                isinstance(part, TextUIPart) and "pydantic_ai" not in (part.provider_metadata or {})
-                for part in message.parts
-            )
+        # Such metadata can carry content that the length check below would not see.
+        if message.role != "user" or not all(
+            isinstance(part, TextUIPart) and "pydantic_ai" not in (part.provider_metadata or {})
+            for part in message.parts
         ):
             api.abort(400, _("Only text messages are accepted."))
+        # pydantic-ai would store it with the question, past the length check.
+        message.metadata = None
         if not any(part.text.strip() for part in message.parts):
             api.abort(400, _("A user message cannot be empty."))
         length = sum(len(part.text) for part in message.parts)
