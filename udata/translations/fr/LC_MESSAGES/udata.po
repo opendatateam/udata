@@ -1171,6 +1171,15 @@ msgstr ""
 "La discussion à laquelle vous avez participé sur %(type)s %(object)s a "
 "été clôturée par %(user_or_org)s."
 
+#: udata/core/discussions/mails.py:60
+#, python-format
+msgid ""
+"The discussion you participated in on the %(type)s %(object)s has been "
+"closed."
+msgstr ""
+"La discussion à laquelle vous avez participé sur %(type)s %(object)s a "
+"été clôturée."
+
 #: udata/core/discussions/mails.py:62
 msgid "View the discussion"
 msgstr "Voir la discussion"

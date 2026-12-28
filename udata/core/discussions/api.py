@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from flask import g
 from flask_restx.inputs import boolean
 
 from udata.api import API, api, fields
@@ -131,7 +132,9 @@ class DiscussionAPI(API):
         if close:
             discussion.permissions["close"].test()
             discussion.closed_by = acting_user()
-            discussion.closed_by_organization = organization
+            key = getattr(g, "scoped_key", None)
+            # An organization key has no user to name as the author.
+            discussion.closed_by_organization = organization or (key and key.organization)
             discussion.closed = datetime.now(UTC)
 
         discussion.save()

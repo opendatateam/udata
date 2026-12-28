@@ -9,13 +9,14 @@ from udata.auth.grants import Action, Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.models import ContactPoint
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.discussions.factories import DiscussionFactory
+from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import datastore
 from udata.models import Dataset
 from udata.tests.api import PytestOnlyAPITestCase
+from udata.tests.helpers import capture_mails
 
 from .permission_helpers import grantee, org_key
 
@@ -30,14 +31,33 @@ class KeysTest(PytestOnlyAPITestCase):
             url = url_for("api.organization_token", org=target, api_token=token.id)
             self.assertStatus(self.delete(url, headers=headers), 204 if org == target else 403)
 
+    def discussion(self, subject):
+        author = UserFactory()
+        message = MessageDiscussionFactory(posted_by=author)
+        return DiscussionFactory(subject=subject, user=author, discussion=[message])
+
     def test_key_can_close_discussion_without_posting_as_a_user(self):
         org = OrganizationFactory()
-        discussion = DiscussionFactory(subject=DatasetFactory(organization=org))
+        discussion = self.discussion(DatasetFactory(organization=org))
         url = url_for("api.discussion", id=discussion.id)
         headers = org_key(org, Action.CLOSE)[1]
         self.assert403(self.post(url, {"comment": "Reply"}, headers=headers))
-        self.assert200(self.post(url, {"close": True}, headers=headers))
+        with capture_mails() as mails:
+            self.assert200(self.post(url, {"close": True}, headers=headers))
         assert discussion.reload().closed
+        assert discussion.closed_by_organization == org
+        assert mails and all(org.name in mail.body for mail in mails)
+
+    def test_platform_key_closes_a_discussion_without_an_author(self):
+        discussion = self.discussion(DatasetFactory())
+        _, secret = ApiToken.generate(
+            owner_type="platform",
+            grants=[Grant(scope=Scope.PLATFORM, permission=Action.CLOSE)],
+        )
+        url = url_for("api.discussion", id=discussion.id)
+        with capture_mails() as mails:
+            self.assert200(self.post(url, {"close": True}, headers={"X-API-KEY": secret}))
+        assert mails and not any("None." in mail.body for mail in mails)
 
     def test_contact_permissions_are_independent_and_scoped(self):
         manager = self.login()
