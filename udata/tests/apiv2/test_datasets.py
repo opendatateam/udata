@@ -14,6 +14,7 @@ from udata.core.dataset.constants import UpdateFrequency
 from udata.core.dataset.factories import (
     CommunityResourceFactory,
     DatasetFactory,
+    LicenseFactory,
     ResourceFactory,
 )
 from udata.core.dataset.models import ResourceMixin
@@ -1267,9 +1268,11 @@ class DatasetParentChildrenAPITest(PytestOnlyAPITestCase):
         """Only the harvesters write the parent."""
         user = self.login()
         parent = DatasetFactory()
-        child = DatasetFactory(parent=parent, owner=user)
+        child = DatasetFactory(parent=parent, owner=user, license=LicenseFactory())
         url = url_for("api.dataset", dataset=child.id)
         payload = self.get(url).json
+        assert "parent" not in payload
+        assert "children" not in payload
         payload["title"] = "New title"
         payload["parent"] = None if remove else str(DatasetFactory().id)
 

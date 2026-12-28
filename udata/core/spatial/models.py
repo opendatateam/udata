@@ -216,6 +216,13 @@ class GeoZonesField(ListField):
         return zones
 
 
+def check_granularity(coverage, field, **_kwargs):
+    if coverage and coverage.granularity not in dict(spatial_granularities):
+        raise FieldValidationError(
+            _("Unknown granularity: %(value)s", value=coverage.granularity), field=field
+        )
+
+
 def validate_geom(value):
     try:
         geometry = geojson.loads(geojson.dumps(value))

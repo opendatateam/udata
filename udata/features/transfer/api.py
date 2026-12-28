@@ -3,7 +3,6 @@ from flask import abort
 
 from udata.api import API, api, base_reference, fields
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.organization.models import Organization
 from udata.core.topic.models import Topic
 from udata.features.transfer.permissions import (
@@ -52,7 +51,7 @@ person_mapping = {
 
 subject_mapping = {
     Dataservice: Dataservice.__ref_fields__,
-    Dataset: dataset_ref_fields,
+    Dataset: Dataset.__ref_fields__,
     Reuse: Reuse.__ref_fields__,
     Topic: Topic.__ref_fields__,
 }
