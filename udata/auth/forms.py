@@ -13,20 +13,38 @@ from flask_security.forms import (
     TwoFactorSetupForm,
     VerifyForm,
 )
+from wtforms import BooleanField, StringField, SubmitField
+from wtforms.validators import DataRequired, Email, EqualTo, StopValidation, ValidationError
 
 from udata.auth import current_user
 from udata.auth.proconnect import LOGIN_KEY, PENDING_LOGIN_KEY, session_login
 from udata.core.captchetat import bearer_token
-from udata.forms import fields, validators
+from udata.core.checks import check_no_urls
 from udata.http import http_session
 from udata.i18n import lazy_gettext as _
+from udata.mongo.errors import FieldValidationError
 
 log = logging.getLogger(__name__)
 
 
+def is_string(form, field):
+    # A JSON body can hold any type, which WTForms leaves as is and the next validators
+    # would crash on.
+    if field.data is not None and not isinstance(field.data, str):
+        raise StopValidation(_("Expected a string"))
+
+
+def no_urls(form, field):
+    """`check_no_urls` as a WTForms validator, for the forms flask-security imposes."""
+    try:
+        check_no_urls(field.data, field=field.name)
+    except FieldValidationError as e:
+        raise ValidationError(e.raw_message)
+
+
 class WithCaptcha:
-    captcha_code = fields.StringField(_("Captcha code"))
-    captcha_uuid = fields.StringField(_("Captcha ID"))
+    captcha_code = StringField(_("Captcha code"))
+    captcha_uuid = StringField(_("Captcha ID"))
 
     def validate_captcha(self):
         if check_captchetat(self.captcha_uuid.data, self.captcha_code.data):
@@ -37,25 +55,15 @@ class WithCaptcha:
 
 
 class ExtendedRegisterForm(WithCaptcha, RegisterFormV2):
-    first_name = fields.StringField(
-        _("First name"),
-        [
-            validators.DataRequired(_("First name is required")),
-            validators.NoURLs(_("URLs not allowed in this field")),
-        ],
+    first_name = StringField(
+        _("First name"), [DataRequired(_("First name is required")), is_string, no_urls]
     )
-    last_name = fields.StringField(
-        _("Last name"),
-        [
-            validators.DataRequired(_("Last name is required")),
-            validators.NoURLs(_("URLs not allowed in this field")),
-        ],
+    last_name = StringField(
+        _("Last name"), [DataRequired(_("Last name is required")), is_string, no_urls]
     )
-    accept_conditions = fields.BooleanField(
+    accept_conditions = BooleanField(
         _("J'accepte les conditions générales d'utilisation"),
-        validators=[
-            validators.DataRequired(message=_("You must accept the terms of use to continue."))
-        ],
+        [DataRequired(_("You must accept the terms of use to continue."))],
     )
 
     def validate(self, **kwargs):
@@ -155,12 +163,12 @@ class ExtendedVerifyForm(VerifyForm):
 
 
 class ChangeEmailForm(Form):
-    new_email = fields.StringField(_("New email"), [validators.DataRequired(), validators.Email()])
-    new_email_confirm = fields.StringField(
+    new_email = StringField(_("New email"), [DataRequired(), is_string, Email()])
+    new_email_confirm = StringField(
         _("Retype email"),
-        [validators.EqualTo("new_email", message=_("Email does not match")), validators.Email()],
+        [is_string, EqualTo("new_email", message=_("Email does not match")), Email()],
     )
-    submit = fields.SubmitField(_("Change email"))
+    submit = SubmitField(_("Change email"))
 
     def validate(self, **kwargs):
         if not super().validate(**kwargs):

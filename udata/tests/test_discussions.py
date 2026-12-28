@@ -366,11 +366,7 @@ class DiscussionsTest(APITestCase):
             )
 
     def test_write_endpoints_reject_a_non_json_content_type(self):
-        """These handlers read their body through `json_payload()`, not `api.validate()`.
-
-        `request.json` answers a non-JSON content type with a 415, where the form endpoints
-        going through `api.validate()` answer a 400 (see `JSONFormRequestTest`).
-        """
+        """`request.json` answers a non-JSON content type with a 415."""
         user = self.login()
         dataset = DatasetFactory()
         discussion = DiscussionFactory(

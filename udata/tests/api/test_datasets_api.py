@@ -1237,12 +1237,7 @@ class DatasetAPITest(APITestCase):
         assert "check:status" not in dataset.resources[0].extras
 
     def test_dataset_api_update_without_extras_keeps_stored_reserved_extra(self):
-        """A payload that omits `extras` entirely keeps the reserved keys in place.
-
-        wtforms calls process_formdata with an empty valuelist, which falls back on
-        the stored dict: that branch has its own path through the filter and the
-        restore, and no other test goes through it.
-        """
+        """A payload that omits `extras` entirely keeps the reserved keys in place."""
         user = self.login()
         dataset = DatasetFactory(owner=user, extras={"recommendations:sources": ["x"]})
         data = dataset.to_dict()
@@ -3494,26 +3489,43 @@ class DatasetResourceAPITest(APITestCase):
 
         response = self.put(
             url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
-            {"extras": {"check:available": "false", "check:status": "200"}},
+            {
+                "extras": {
+                    "check:available": "false",
+                    "check:status": "200",
+                    "apidocUrl": " https://example.org/doc ",
+                }
+            },
         )
 
         self.assert200(response)
         self.dataset.reload()
-        assert self.dataset.resources[0].extras == {"check:available": False, "check:status": 200}
+        assert self.dataset.resources[0].extras == {
+            "check:available": False,
+            "check:status": 200,
+            "apidocUrl": "https://example.org/doc",
+        }
 
-    def test_update_as_admin_with_an_invalid_date_extra_names_the_value(self):
+    def test_update_as_admin_with_an_invalid_registered_extra_names_the_value(self):
         self.login(AdminFactory())
         resource = ResourceFactory(filetype="remote")
         self.dataset.resources.append(resource)
         self.dataset.save()
 
-        response = self.put(
-            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
-            {"extras": {"check:date": "garbage"}},
-        )
+        for key, value in [
+            ("check:date", "garbage"),
+            ("check:date", "9" * 30),
+            ("check:status", "garbage"),
+            ("check:status", ["garbage"]),
+            ("apidocUrl", 424242),
+        ]:
+            response = self.put(
+                url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+                {"extras": {key: value}},
+            )
 
-        self.assert400(response)
-        assert "garbage" in str(response.json["errors"]["extras"])
+            self.assert400(response)
+            assert str(value) in response.json["errors"]["extras"][key]
 
     def test_reorder_cannot_turn_remote_resource_into_file(self):
         """A remote link must not be turned into a hosted file without any upload"""

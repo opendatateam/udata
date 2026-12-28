@@ -2111,6 +2111,10 @@ msgstr "N'est pas un UUID"
 msgid "Not a valid URL"
 msgstr "URL invalide"
 
+#: udata/core/dataset/api.py
+msgid "Not a valid integer"
+msgstr "Nombre entier invalide"
+
 #: udata/forms/fields.py:322 udata/mongo/taglist_field.py:39
 #, python-format
 msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
