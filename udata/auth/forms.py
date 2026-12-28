@@ -58,7 +58,14 @@ class WithCaptcha:
         return False
 
 
-class ExtendedRegisterForm(WithCaptcha, RegisterFormV2):
+class WithStringNext:
+    def validate_next(self, field):
+        # flask-security leaves this field without a type check, and crashes on a JSON number.
+        is_string(self, field)
+        super().validate_next(field)
+
+
+class ExtendedRegisterForm(WithCaptcha, WithStringNext, RegisterFormV2):
     first_name = StringField(
         _("First name"), [DataRequired(_("First name is required")), is_string, no_urls]
     )
@@ -86,7 +93,7 @@ class ExtendedRegisterForm(WithCaptcha, RegisterFormV2):
 PROCONNECT_ONLY = _("This account signs in with ProConnect only.")
 
 
-class ExtendedLoginForm(LoginForm):
+class ExtendedLoginForm(WithStringNext, LoginForm):
     remember = BooleanField(
         *LoginForm.remember.args, **LoginForm.remember.kwargs, false_values=FALSE_VALUES
     )
@@ -161,7 +168,7 @@ class ExtendedTwoFactorSetupForm(TwoFactorSetupForm):
         return False
 
 
-class ExtendedVerifyForm(VerifyForm):
+class ExtendedVerifyForm(WithStringNext, VerifyForm):
     def validate(self, **kwargs):
         if not self.user.password:
             # passlib raises on a null hash: answer before flask-security compares to it.

@@ -159,6 +159,7 @@ class SecurityAPITest(PytestOnlyAPITestCase):
             ("password", 42),
             ("accept_conditions", False),
             ("accept_conditions", None),
+            ("next", 42),
         ],
     )
     def test_register_refuses_an_invalid_value(self, field, value):
@@ -213,13 +214,15 @@ class SecurityAPITest(PytestOnlyAPITestCase):
             security_gettext("Password not provided")
         ]
 
-    @pytest.mark.parametrize("credentials", [{"email": 42}, {"password": 42}, {"password": None}])
-    def test_login_refuses_a_non_string_credential(self, credentials):
+    @pytest.mark.parametrize(
+        "values", [{"email": 42}, {"password": 42}, {"password": None}, {"next": 42}]
+    )
+    def test_login_refuses_a_non_string_value(self, values):
         user = UserFactory(password="password", confirmed_at=datetime.now(UTC))
 
         response = self.post(
             url_for("security.login"),
-            {"email": user.email, "password": "password", **credentials},
+            {"email": user.email, "password": "password", **values},
         )
 
         self.assert400(response)
@@ -230,6 +233,7 @@ class SecurityAPITest(PytestOnlyAPITestCase):
         [
             ("security.forgot_password", {"email": 42}),
             ("security.verify", {"password": 42}),
+            ("security.verify", {"password": "password", "next": 42}),
             (
                 "security.change_password",
                 {"password": 42, "new_password": 42, "new_password_confirm": 42},
