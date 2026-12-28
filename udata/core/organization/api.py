@@ -429,8 +429,6 @@ class MembershipAcceptAPI(MembershipAPI):
         if membership_request.kind == "invitation":
             api.abort(400, "Use the cancel endpoint for invitations")
 
-        if membership_request.user == current_user() or membership_request.role == "admin":
-            Access(org, Action.ROLES).test()
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
         if membership_request.status != "pending":
@@ -523,15 +521,6 @@ class MemberInviteAPI(API):
             if not user:
                 raise FieldValidationError(field="user", message=f"Unknown user '{user_id}'")
 
-        if (
-            data.get("role") == "admin"
-            or user == current_user()
-            or (
-                isinstance(data.get("email"), str)
-                and data["email"].casefold() == current_user().email.casefold()
-            )
-        ):
-            Access(org, Action.ROLES).test()
         raw_assignments = data.get("assignments") or []
         assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
         check_delegation(org, data.get("role") or DEFAULT_ROLE, assignment_subjects)
@@ -602,8 +591,6 @@ class MemberAPI(API):
         org.permissions["members"].test()
         member = org.member(user)
         if member:
-            if member.role == "admin":
-                Access(org, Action.ROLES).test()
             check_delegation(org, member.role, (a.subject for a in assignments_for(org, user)))
             check_grant_changes(member.grants, set(), org)
             removed = Organization.objects(
