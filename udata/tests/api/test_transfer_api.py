@@ -364,8 +364,8 @@ class TransferAPITest(APITestCase):
         self.assertEqual(response.json["subject"]["class"], "Topic")
         self.assertEqual(response.json["subject"]["id"], str(topic.id))
 
-        # The listing marshals the subject with a `Polymorph`, which raises on a class it
-        # does not know about — so reading the transfer back is a distinct guarantee.
+        # The listing marshals the subject with a `GenericField`, which raises on a class
+        # missing from its `choices`, so reading the transfer back is a distinct guarantee.
         response = self.get(url_for("api.transfers", subject=str(topic.id)))
         self.assert200(response)
         self.assertEqual(len(response.json), 1)
