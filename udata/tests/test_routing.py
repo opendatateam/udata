@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 from bson import ObjectId
-from flask import url_for
+from flask import request, url_for
 from mongoengine.fields import StringField
 
 from udata import routing
@@ -12,7 +12,7 @@ from udata.core.spatial.models import GeoZone
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.slug_fields import SlugField, SlugFollow
 from udata.tests import PytestOnlyTestCase
-from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.api import PytestOnlyAPITestCase, PytestOnlyDBTestCase
 from udata.tests.helpers import assert200, assert404, assert_redirects
 
 
@@ -317,15 +317,18 @@ class SlugAsSLugFieldWithFollowTest(AsSlugMixin):
         assert SlugFollow.objects.count() == 0
 
 
-class DatasetWithoutResourcesConverterTest(PytestOnlyDBTestCase):
-    def test_resources_are_not_loaded(self, app):
+class DatasetWithoutResourcesConverterTest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize("endpoint", ["apiv2.dataset", "apiv2.resources"])
+    @pytest.mark.parametrize("identifier", ["id", "slug"])
+    def test_resources_are_not_loaded(self, endpoint, identifier):
         dataset = DatasetFactory(nb_resources=2)
-        converter = routing.DatasetWithoutResourcesConverter(app.url_map)
 
-        for value in (str(dataset.id), dataset.slug):
-            found = converter.to_python(value)
-            assert found.id == dataset.id
-            assert found.resources == []
+        with self.client:
+            assert200(self.get(url_for(endpoint, dataset=getattr(dataset, identifier))))
+            loaded = request.view_args["dataset"]
+
+        assert loaded.id == dataset.id
+        assert loaded.resources == []
 
 
 @pytest.mark.options(TERRITORY_DEFAULT_PREFIX="fr")  # Not implemented
