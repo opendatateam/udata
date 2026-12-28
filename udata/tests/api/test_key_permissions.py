@@ -11,6 +11,7 @@ from udata.core.contact_point.models import ContactPoint
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.post.factories import PostFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import datastore
@@ -58,6 +59,22 @@ class KeysTest(PytestOnlyAPITestCase):
         with capture_mails() as mails:
             self.assert200(self.post(url, {"close": True}, headers={"X-API-KEY": secret}))
         assert mails and not any("None." in mail.body for mail in mails)
+
+    def test_article_key_reads_the_drafts_of_its_holder(self):
+        holder = grantee(Action.CREATE_ARTICLE)
+        grants = [Grant(scope=Scope.PLATFORM, permission=Action.CREATE_ARTICLE)]
+        PostFactory(published=None)
+        draft = PostFactory(published=None, owner=holder)
+        for owner, expected in (
+            ({"user": holder}, [str(draft.id)]),
+            ({"owner_type": "platform"}, []),
+        ):
+            headers = {"X-API-KEY": ApiToken.generate(grants=grants, **owner)[1]}
+            listed = self.get(url_for("api.posts", with_drafts=True), headers=headers)
+            self.assert200(listed)
+            assert [post["id"] for post in listed.json["data"]] == expected
+            read = self.get(url_for("api.post", post=draft.id), headers=headers)
+            self.assertStatus(read, 200 if expected else 404)
 
     def test_contact_permissions_are_independent_and_scoped(self):
         manager = self.login()

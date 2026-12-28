@@ -15,6 +15,17 @@ ARTICLE_ACTIONS = {
 }
 
 
+def key_holder(identity):
+    """The holder of the restricted personal key behind the request, if `identity` is its own.
+
+    Such a key holds explicit rights only, not the identity of its holder.
+    """
+    if not has_request_context() or identity is not getattr(g, "identity", None):
+        return None
+    key = getattr(g, "scoped_key", None)
+    return key.user if key else None
+
+
 def rights(identity):
     return (right for right in identity.provides if isinstance(right, Entitlement))
 
@@ -99,10 +110,9 @@ class Access(Permission):
             if Access(org or obj.owner).allows(identity):
                 return False
             # A personal key loses membership privileges, but not conflicts of interest.
-            if has_request_context() and identity is getattr(g, "identity", None):
-                key = getattr(g, "scoped_key", None)
-                if key and key.user and (org.is_member(key.user) if org else obj.owner == key.user):
-                    return False
+            holder = key_holder(identity)
+            if holder and (org.is_member(holder) if org else obj.owner == holder):
+                return False
         scope = Scope.for_model(type(obj))
         subject = (scope, obj.id)
         if self.organization is not None:
@@ -119,7 +129,8 @@ class Access(Permission):
                 # Site article ownership alone carries no moderation rights.
                 if (
                     self.action is None
-                    and Access(obj.owner).allows(identity)
+                    and obj.owner
+                    and (Access(obj.owner).allows(identity) or key_holder(identity) == obj.owner)
                     and authorizes(identity, Action.CREATE_ARTICLE)
                 ):
                     return True

@@ -7,7 +7,7 @@ from mongoengine import Q
 
 from udata.api import API, api
 from udata.api_fields import patch_and_save
-from udata.auth import current_user
+from udata.auth import acting_user
 from udata.auth.access import Access
 from udata.auth.grants import Action, Scope
 from udata.core.discussions.models import Discussion
@@ -66,7 +66,11 @@ class PostsAPI(API):
                 posts = posts.visible()
             elif not Access(Scope.PLATFORM, Action.UPDATE_ARTICLE).can():
                 if Access(Scope.PLATFORM, Action.CREATE_ARTICLE).can():
-                    posts = posts(Q(published__ne=None) | Q(owner=current_user()))
+                    readable = Q(published__ne=None)
+                    # A platform key has no holder, hence no drafts of its own.
+                    if author := acting_user():
+                        readable |= Q(owner=author)
+                    posts = posts(readable)
                 else:
                     posts = posts.visible()
 
