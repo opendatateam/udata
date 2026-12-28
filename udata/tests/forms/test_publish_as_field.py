@@ -258,7 +258,7 @@ class PublishFieldTest(DBTestCase):
         self.assertIn("organization", form.errors)
         self.assertEqual(len(form.errors["organization"]), 1)
 
-    def test_editor_must_transfer_an_existing_personal_object(self):
+    def test_set_organization_if_permissions(self):
         Ownable, OwnableForm = self.factory()
         user = UserFactory()
         member = Member(user=user, role="editor")
@@ -269,8 +269,12 @@ class PublishFieldTest(DBTestCase):
 
         form = OwnableForm(MultiDict({"organization": str(org.id)}), obj=ownable)
 
-        self.assertFalse(form.validate())
-        self.assertIn("organization", form.errors)
+        self.assertTrue(form.validate())
+        self.assertEqual(form.errors, {})
+
+        form.populate_obj(ownable)
+        self.assertIsNone(ownable.owner)
+        self.assertEqual(ownable.organization, org)
 
     def test_admin_can_set_owner(self):
         Ownable, OwnableForm = self.factory()

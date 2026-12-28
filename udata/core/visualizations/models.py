@@ -114,7 +114,7 @@ def filters_field():
 
 @generate_fields()
 class DataSeries(EmbeddedDocument):
-    type = field(StringField(choices=["line", "histogram"]))
+    type = field(StringField(required=True, choices=["line", "histogram"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
     aggregate_y = field(StringField(choices=AGGREGATES, required=False))

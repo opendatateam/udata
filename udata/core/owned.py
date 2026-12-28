@@ -56,8 +56,15 @@ def ownership_filter(owner: Organization | User) -> dict:
     }
 
 
-def check_producer_change(value, is_update, field, **kwargs):
+def check_producer_change(value, is_update, field, obj, **kwargs):
+    # The transfer module imports this one.
+    from udata.features.transfer.models import TRANSFERABLE_SUBJECTS
+
     if is_update and not reassign_permission.can():
+        if type(obj).__name__ in TRANSFERABLE_SUBJECTS:
+            raise FieldValidationError(
+                _("Cannot change owner after creation. Please use transfer feature."), field=field
+            )
         only_creation(value, is_update=True, field=field, **kwargs)
 
 

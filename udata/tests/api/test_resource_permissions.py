@@ -7,7 +7,8 @@ from flask import url_for
 
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataset.factories import DatasetFactory, ResourceFactory
+from udata.core.dataset.constants import DEFAULT_LICENSE
+from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -18,7 +19,9 @@ from .permission_helpers import org_key
 
 class DatasetPutTest(PytestOnlyAPITestCase):
     def test_replace_only_key_on_full_dataset(self):
-        dataset = self.dataset(1, frequency_date=datetime.now(UTC))
+        LicenseFactory(id=DEFAULT_LICENSE["id"])
+        # Read as their defaults, which the client sends back.
+        dataset = self.dataset(1, frequency_date=datetime.now(UTC), license=None, frequency=None)
         url = url_for("api.dataset", dataset=dataset)
         headers = org_key(dataset.organization, Action.REPLACE_RESOURCE)[1]
         body = self.get(url, headers=headers).json

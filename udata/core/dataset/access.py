@@ -2,6 +2,7 @@ from flask import abort
 
 from udata.auth.access import changed_fields, check_content_changes, same_timestamp
 from udata.auth.grants import Action
+from udata.core.dataset.constants import DEFAULT_LICENSE, UpdateFrequency
 
 CAPABILITIES = {
     "edit": Action.UPDATE_DATASET,
@@ -33,7 +34,8 @@ def check_resource_change(dataset, before, after):
     }
     if "url" in changed:
         dataset.permissions["replace_resource"].test()
-    if changed - {"url"}:
+    # Computed from the URL when the resource is validated.
+    if changed - {"url", "urlhash"}:
         dataset.permissions["update_resource_metadata"].test()
 
 
@@ -42,6 +44,13 @@ def check_dataset_change(dataset, before):
     changed = changed_fields(before, after)
     for name in ("archived", "frequency_date"):
         if name in changed and same_timestamp(before.get(name), after.get(name)):
+            changed.remove(name)
+    # Read as these defaults when unset, so clients send them back.
+    for name, default in (
+        ("license", DEFAULT_LICENSE["id"]),
+        ("frequency", UpdateFrequency.UNKNOWN),
+    ):
+        if name in changed and not before.get(name) and after.get(name) == default:
             changed.remove(name)
     target = check_content_changes(dataset, changed - {"resources"})
     if "resources" not in changed:

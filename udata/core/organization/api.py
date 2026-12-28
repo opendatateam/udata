@@ -18,7 +18,6 @@ from udata.core.dataservices.csv import DataserviceCsvAdapter
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataservices.search import parse_dataservice_filters
 from udata.core.dataset.api import DatasetApiParser, catalog_parser
-from udata.core.dataset.api_fields import dataset_page_fields
 from udata.core.dataset.csv import DatasetCsvAdapter, ResourcesCsvAdapter
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.csv import DiscussionCsvAdapter
@@ -776,7 +775,7 @@ dataset_parser = DatasetApiParser()
 class OrgDatasetsAPI(API):
     @api.doc("list_organization_datasets")
     @api.expect(dataset_parser.parser)
-    @api.marshal_with(dataset_page_fields)
+    @api.marshal_with(Dataset.__page_fields__)
     def get(self, org):
         """List organization datasets visible to the caller."""
         args = dataset_parser.parse()

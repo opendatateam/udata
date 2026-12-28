@@ -9,6 +9,7 @@ from mongoengine.connection import get_db
 from udata.auth.access import Access
 from udata.auth.grants import Action, Grant, Scope
 from udata.core.api_token.models import ApiToken
+from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assignments_for
@@ -243,7 +244,7 @@ class DelegationTest(PytestOnlyAPITestCase):
         response = self.put(url_for("apiv2.topic", topic=topic), {"elements": []})
         assert (response.status_code, topic.elements.no_cache().count()) == (403, before)
 
-    @pytest.mark.parametrize("kind", ["dataset", "reuse", "dataservice", "topic"])
+    @pytest.mark.parametrize("kind", ["dataset", "reuse", "dataservice", "topic", "contact_point"])
     @pytest.mark.parametrize("change", ["to_org", "to_me", "clear"])
     @pytest.mark.parametrize("owned", ["org", "user"])
     def test_producer_cannot_change_without_reassign(self, kind, change, owned):
@@ -255,6 +256,7 @@ class DelegationTest(PytestOnlyAPITestCase):
             "reuse": (ReuseFactory, "api.reuse", self.put),
             "dataservice": (DataserviceFactory, "api.dataservice", self.patch),
             "topic": (TopicFactory, "apiv2.topic", self.put),
+            "contact_point": (ContactPointFactory, "api.contact_point", self.put),
         }[kind]
         obj = factory(organization=source) if owned == "org" else factory(owner=user)
         obj.reload()
@@ -265,10 +267,14 @@ class DelegationTest(PytestOnlyAPITestCase):
             "clear": {"owner": None, "organization": None},
         }[change]
         response = method(url_for(endpoint, **{kind: obj}), data)
+        # A contact point refuses any write on its producer, even the same one.
         unchanged = owned == "user" and (
-            change == "to_me" or (change == "clear" and kind == "dataset")
+            (change == "to_me" and kind != "contact_point")
+            or (change == "clear" and kind == "dataset")
         )
         assert response.status_code == (200 if unchanged else 400)
+        if not unchanged:
+            assert ("transfer" in response.get_data(as_text=True)) == (kind != "contact_point")
         obj.reload()
         assert (obj.owner, obj.organization) == before
 

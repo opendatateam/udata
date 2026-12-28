@@ -482,6 +482,25 @@ class ScopedDatasetTest(APITestCase):
         assert self.dataset.resources[0].extras["analysis:checksum"] == "original"
         assert self.dataset.resources[0].extras["check:status"] == 202
 
+    def test_reserved_extras_on_creation_follow_the_producer(self):
+        org, other = OrganizationFactory(), OrganizationFactory()
+        writer = self.login(UserFactory())
+        for target, action in (
+            (org, Action.CREATE_DATASET),
+            (org, Action.DATASET_TRANSPORT),
+            (other, Action.CREATE_DATASET),
+        ):
+            writer.grants.append(
+                Grant(scope=Scope.ORGANIZATION, target=target.id, permission=action)
+            )
+        writer.save()
+        for producer, expected in ((org, {"transport:mode": "bus", "own": 1}), (other, {"own": 1})):
+            payload = DatasetFactory.as_dict()
+            payload |= {"extras": {"transport:mode": "bus", "own": 1}, "organization": producer.id}
+            response = self.post(url_for("api.datasets"), payload)
+            self.assert201(response)
+            assert response.json["extras"] == expected
+
     def test_personal_key_creation_checks_current_rights(self):
         self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
         url = url_for("api.my_api_tokens")

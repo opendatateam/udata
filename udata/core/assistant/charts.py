@@ -167,7 +167,7 @@ def validate_create(config: CreateChartInput, columns: dict[str, str]) -> list[s
 
 
 class DataSeries(APIModel):
-    type: ChartType | None = None
+    type: ChartType
     column_y: str | None = None
     aggregate_y: Aggregate | None = None
     resource_id: str

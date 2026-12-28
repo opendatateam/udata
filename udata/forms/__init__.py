@@ -8,8 +8,6 @@ wtforms_json.init()
 
 from flask_wtf import FlaskForm  # noqa
 
-from udata import i18n  # noqa
-
 log = logging.getLogger(__name__)
 
 
@@ -26,6 +24,3 @@ class Form(CommonFormMixin, FlaskForm):
 
 class ModelForm(CommonFormMixin, MEModelForm):
     model_class = None
-
-    def _get_translations(self):
-        return i18n.domain.get_translations()

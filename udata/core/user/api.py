@@ -18,7 +18,6 @@ from udata.core.api_token.api import (
     token_payload,
 )
 from udata.core.api_token.models import ApiToken, parse_future_datetime
-from udata.core.dataset.api_fields import dataset_fields
 from udata.core.discussions.actions import discussions_for
 from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
@@ -147,7 +146,7 @@ class MyReusesAPI(API):
 class MyDatasetsAPI(API):
     @api.secure
     @api.doc("my_datasets")
-    @api.marshal_list_with(dataset_fields)
+    @api.marshal_list_with(Dataset.__read_fields__)
     def get(self):
         """List all my datasets (including private ones)"""
         return list(Dataset.objects.owned_by(current_user().id))
@@ -168,7 +167,7 @@ class MyOrgDatasetsAPI(API):
     @api.secure
     @api.doc("my_org_datasets")
     @api.expect(filter_parser)
-    @api.marshal_list_with(dataset_fields)
+    @api.marshal_list_with(Dataset.__read_fields__)
     def get(self):
         """List all datasets related to me and my organizations."""
         q = filter_parser.parse_args().get("q")
