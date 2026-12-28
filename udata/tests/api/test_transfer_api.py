@@ -60,6 +60,19 @@ class TransferAPITest(APITestCase):
             "response_comment": "No thanks",
         }
 
+    def test_transfer_without_requester(self):
+        """Old transfers did not record who requested them."""
+        recipient = self.login()
+        owner = UserFactory()
+        transfer = TransferFactory(
+            owner=owner, recipient=recipient, subject=DatasetFactory(owner=owner)
+        )
+
+        response = self.get(url_for("api.transfer", id=transfer.id))
+
+        self.assert200(response)
+        assert response.json["user"] is None
+
     def test_request_dataset_transfer(self):
         user = self.login()
         recipient_user = UserFactory()
