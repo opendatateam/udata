@@ -63,8 +63,7 @@ reuse_fields = apiv2.clone(
     },
 )
 
-reuse_page_fields = apiv2.model("ReusePage", fields.pager(reuse_fields))
-reuse_search_page_fields = apiv2.model("ReuseSearchPage", fields.search_pager(reuse_fields))
+reuse_page_fields, reuse_search_page_fields = apiv2.page_models("Reuse", reuse_fields)
 
 ns = apiv2.namespace("reuses", "Reuse related operations")
 

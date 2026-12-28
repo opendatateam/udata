@@ -742,17 +742,8 @@ def generate_fields(**kwargs) -> Callable:
             )
         elif page_mask is not None:
             page_mask = f"data{{{page_mask}}},*"
-        cls.__page_fields__ = api.model(
-            f"{cls.__name__}Page",
-            custom_restx_fields.pager(cls.__read_fields__),
-            mask=page_mask,
-            **kwargs,
-        )
-        cls.__search_page_fields__ = api.model(
-            f"{cls.__name__}SearchPage",
-            custom_restx_fields.search_pager(cls.__read_fields__),
-            mask=page_mask,
-            **kwargs,
+        cls.__page_fields__, cls.__search_page_fields__ = api.page_models(
+            cls.__name__, cls.__read_fields__, mask=page_mask, **kwargs
         )
 
         # Parser for index sort/filters

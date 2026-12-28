@@ -315,7 +315,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["page_size"] == DEFAULT_PAGE_SIZE
         assert data["next_page"] == url_for(
             "apiv2.resources",
-            dataset=dataset.id,
+            dataset=dataset,
             page=2,
             page_size=DEFAULT_PAGE_SIZE,
             _external=True,
@@ -332,7 +332,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["next_page"] is None
         assert data["previous_page"] == url_for(
             "apiv2.resources",
-            dataset=dataset.id,
+            dataset=dataset,
             page=1,
             page_size=DEFAULT_PAGE_SIZE,
             _external=True,
@@ -356,7 +356,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["page_size"] == DEFAULT_PAGE_SIZE
         assert data["next_page"] == url_for(
             "apiv2.resources",
-            dataset=dataset.id,
+            dataset=dataset,
             page=2,
             page_size=DEFAULT_PAGE_SIZE,
             _external=True,
@@ -381,7 +381,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["page_size"] == DEFAULT_PAGE_SIZE
         assert data["next_page"] == url_for(
             "apiv2.resources",
-            dataset=dataset.id,
+            dataset=dataset,
             page=2,
             page_size=DEFAULT_PAGE_SIZE,
             type="main",
@@ -399,7 +399,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["next_page"] is None
         assert data["previous_page"] == url_for(
             "apiv2.resources",
-            dataset=dataset.id,
+            dataset=dataset,
             page=1,
             page_size=DEFAULT_PAGE_SIZE,
             type="main",
@@ -430,7 +430,7 @@ class DatasetResourceAPIV2Test(APITestCase):
         assert data["page_size"] == DEFAULT_PAGE_SIZE
         assert data["next_page"] == url_for(
             "apiv2.resources",
-            dataset=dataset.id,
+            dataset=dataset,
             page=2,
             page_size=DEFAULT_PAGE_SIZE,
             _external=True,
@@ -488,6 +488,23 @@ class DatasetResourceAPIV2Test(APITestCase):
         # A naive regex would treat "(2024)" as a group and match both titles
         assert data["total"] == 1
         assert data["data"][0]["title"] == "Total (2024)"
+
+    def test_next_page_keeps_the_query_string_filter(self):
+        resources = [ResourceFactory(title=f"R&D {i}", type="main") for i in range(3)]
+        dataset = DatasetFactory(
+            resources=[*resources, ResourceFactory(title="Report", type="main")]
+        )
+
+        response = self.get(
+            url_for("apiv2.resources", dataset=dataset.id, page_size=2, q="R&D", type="main")
+        )
+        self.assert200(response)
+        assert response.json["total"] == 3
+
+        response = self.get(response.json["next_page"])
+        self.assert200(response)
+        assert response.json["total"] == 3
+        assert [r["title"] for r in response.json["data"]] == ["R&D 2"]
 
     def test_get_with_type_and_query_string(self):
         """The type and query string filters combine (AND)"""
