@@ -19,8 +19,8 @@ invite_fields = api.model(
     },
 )
 
-# The invited user knows who they are, but not which organization invites them: a request is
-# embedded in its organization, which it does not reference.
+# A request is embedded in its organization and has no reference to it, so `organization` is
+# added here. `user` is left out: it is always the user reading their own invitations.
 pending_invitation_fields = api.model(
     "PendingInvitation",
     {
