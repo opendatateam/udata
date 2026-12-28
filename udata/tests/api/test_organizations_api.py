@@ -281,22 +281,35 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         assert storages.stored_image_files(org.reload().logo) == previous
         assert previous <= set(storages.avatars.list_files())
 
-    def test_organization_logo_replacement_survives_a_failing_cleanup(self, monkeypatch):
+    def test_organization_logo_replacement_survives_a_failing_cleanup(self, monkeypatch, caplog):
         user = self.login()
         org = OrganizationFactory(members=[Member(user=user, role="admin")])
         url = url_for("api.organization_logo", org=org)
         assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
         previous = org.reload().logo.filename
+        previous_files = storages.stored_image_files(org.logo)
 
-        def unavailable(filename):
-            raise ConnectionError("storage unavailable")
+        delete = storages.avatars.delete
+        attempts = []
 
-        monkeypatch.setattr(storages.avatars, "delete", unavailable)
+        def fail_first(filename):
+            attempts.append(filename)
+            if len(attempts) == 1:
+                raise ConnectionError("storage unavailable")
+            delete(filename)
+
+        monkeypatch.setattr(storages.avatars, "delete", fail_first)
         response = self.post(url, {"file": (create_test_image(), "test.png")}, json=False)
         assert200(response)
         current = org.reload().logo.filename
         assert current != previous
         assert response.json["image"] == storages.avatars.url(current, external=True)
+        # Only the file that could not be deleted is left, and the log names it.
+        assert previous_files & set(storages.avatars.list_files()) == {attempts[0]}
+        errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+        assert errors == [
+            f"Could not delete the unreferenced image {attempts[0]} from the avatars storage"
+        ]
 
     def test_organization_logo_upload_forbidden_for_non_member(self):
         """It should forbid a non-member from uploading a logo"""
@@ -698,6 +711,19 @@ class OrganizationBannerAPITest(PytestOnlyAPITestCase):
         assert not any(filename in storages.images for filename in filenames), (
             "the files should be removed from storage"
         )
+
+    def test_organization_banner_delete_survives_a_failing_cleanup(self, monkeypatch):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        self.upload_banner(org)
+
+        def unavailable(filename):
+            raise ConnectionError("storage unavailable")
+
+        monkeypatch.setattr(storages.images, "delete", unavailable)
+        response = self.delete(url_for("api.organization_banner", org=org))
+        assert_status(response, 204)
+        assert not org.reload().banner_image
 
     def test_organization_banner_delete_without_banner(self):
         """Deleting when no banner is set is a no-op, not an error"""

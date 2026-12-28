@@ -1,7 +1,10 @@
+import logging
 from uuid import uuid4
 
 import flask_storage as fs
 from flask import current_app
+
+log = logging.getLogger(__name__)
 
 AUTHORIZED_TYPES = fs.AllExcept(fs.SCRIPTS + fs.EXECUTABLES)
 
@@ -35,9 +38,20 @@ def stored_image_files(image) -> set[str]:
 
 
 def delete_image_files(image) -> None:
+    """Delete the files of an image that no document references anymore.
+
+    Errors are logged, not raised: the change is already in the database, and failing would tell
+    the client the opposite.
+    """
     for filename in stored_image_files(image):
-        if filename in image.fs:
-            image.fs.delete(filename)
+        try:
+            if filename in image.fs:
+                image.fs.delete(filename)
+        except Exception:
+            log.exception(
+                f"Could not delete the unreferenced image {filename} from the "
+                f"{image.fs.name} storage"
+            )
 
 
 def init_app(app):
