@@ -32,14 +32,6 @@
 {% endmacro %}
 
 {% macro radio(field) %}
-{% if field.stacked %}
-{{ radio_stacked(field) }}
-{% else %}
-{{ radio_inline(field) }}
-{% endif %}
-{% endmacro %}
-
-{% macro radio_inline(field) %}
 {% for value, label, selected, _attrs in field.iter_choices() %}
 <label class="radio-inline">
     <input type="radio" name="{{ field.name }}" id="{{ field.id }}-{{ loop.index }}" value="{{ value }}"
@@ -49,39 +41,9 @@
 {% endfor %}
 {% endmacro %}
 
-{% macro radio_stacked(field) %}
-{% for value, label, selected, _attrs in field.iter_choices() %}
-<div class="radio">
-    <label>
-        <input type="radio" name="{{ field.name }}" id="{{ field.id }}-{{ loop.index }}" value="{{ value }}"
-            {% if selected %}checked="checked"{% endif %}>
-        {{ label }}
-    </label>
-</div>
-{% endfor %}
-{% endmacro %}
-
-
 {% macro checkbox(field) %}
-{% if field.stacked %}
-{{ checkbox_stacked(field) }}
-{% else %}
-{{ checkbox_inline(field) }}
-{% endif %}
-{% endmacro %}
-
-{% macro checkbox_inline(field) %}
 <label class="checkbox-inline">
     {{ field() }}
     {{ _(label) }}
 </label>
-{% endmacro %}
-
-{% macro checkbox_stacked(field) %}
-<div class="checkbox">
-    <label>
-        {{ field() }}
-        {{ _(label) }}
-    </label>
-</div>
 {% endmacro %}
