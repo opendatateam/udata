@@ -21,11 +21,11 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.reuse.models import Reuse
-from udata.core.storages import images
+from udata.core.storages import delete_image_files
 from udata.core.storages.api import (
     get_file_size,
     image_parser,
-    parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 from udata.mongo import db
@@ -652,18 +652,7 @@ class AvatarAPI(API):
     def post(self, org):
         """Upload a new logo"""
         org.permissions["edit"].test()
-        parse_uploaded_image(org.logo)
-        org.save()
-        return {"image": org.logo}
-
-    @api.secure
-    @api.doc("resize_organization_logo")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
-    def put(self, org):
-        """Set the logo BBox"""
-        org.permissions["edit"].test()
-        parse_uploaded_image(org.logo)
+        replace_uploaded_image(org, "logo")
         return {"image": org.logo}
 
 
@@ -679,17 +668,8 @@ class OrganizationBannerAPI(API):
         org.permissions["edit"].test()
         if get_file_size(image_parser.parse_args()["file"]) > BANNER_MAX_SIZE:
             api.abort(413, "Image exceeds the maximum allowed size")
-        # Capture the stored files to delete the superseded ones
-        previous = (
-            {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
-        )
-        parse_uploaded_image(org.banner_image)
         org.banner_image_position = 50
-        org.save()
-        current = {org.banner_image.filename, org.banner_image.original}
-        for filename in previous - current:
-            if filename in images:
-                images.delete(filename)
+        replace_uploaded_image(org, "banner_image")
         return {"image": org.banner_image}
 
     @api.secure
@@ -698,16 +678,11 @@ class OrganizationBannerAPI(API):
     def delete(self, org):
         """Delete the custom banner image"""
         org.permissions["edit"].test()
-        # `original` may equal `filename` (unresized upload): dedupe and skip missing files
-        filenames = (
-            {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
-        )
+        dropped = org.banner_image
         org.banner_image = None
         org.banner_image_position = 50
         org.save()
-        for filename in filenames:
-            if filename in images:
-                images.delete(filename)
+        delete_image_files(dropped)
         return "", 204
 
 

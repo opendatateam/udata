@@ -103,7 +103,10 @@ class ModelConverter(BaseConverter):
             return NotFound()
         else:
             if obj.slug != value:
-                return LazyRedirect(quoted)
+                # The value can be the old slug of another object: `budget--ods` renamed to
+                # `budget-ods-1` because `budget-ods` was taken.
+                latest = self.model.slug.latest(value) if self.has_redirected_slug else None
+                return LazyRedirect(latest or quoted)
         return obj
 
     def to_url(self, obj):

@@ -24,6 +24,7 @@ from .models import (
     Dataset,
     HarvestDatasetMetadata,
     HarvestResourceMetadata,
+    License,
     Resource,
     Schema,
     community_resource_permissions_fields,
@@ -31,7 +32,6 @@ from .models import (
     dataset_permissions_fields,
     frequency_fields,
     get_dataset_and_resource_by_id,
-    license_fields,
     resource_internal_fields,
     temporal_coverage_fields,
 )
@@ -168,7 +168,7 @@ apiv2.inherit("HarvestDatasetMetadata (read)", HarvestDatasetMetadata.__read_fie
 apiv2.inherit("HarvestResourceMetadata (read)", HarvestResourceMetadata.__read_fields__)
 apiv2.inherit("GeopfDatasetMetadata (read)", GeopfDatasetMetadata.__read_fields__)
 apiv2.inherit("GeopfResourceMetadata (read)", GeopfResourceMetadata.__read_fields__)
-apiv2.inherit("License", license_fields)
+apiv2.inherit("License (read)", License.__read_fields__)
 apiv2.inherit("Frequency", frequency_fields)
 apiv2.inherit("DatasetInternals", dataset_internal_fields)
 apiv2.inherit("ResourceInternals", resource_internal_fields)
@@ -241,7 +241,7 @@ def check_extras_are_writable(extras_field, keys) -> None:
     These endpoints write exactly the keys they are given — a partial merge for the
     PUTs, a list of keys to drop for the DELETEs — so every key is an explicit write
     intent. Silently dropping one would answer 200/204 to a caller whose write was
-    discarded, unlike the form path where a full-object update echoes what it read.
+    discarded, unlike a full-object update, which echoes what it read.
     """
     if admin_permission.can():
         return

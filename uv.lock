@@ -3444,7 +3444,6 @@ dependencies = [
     { name = "voluptuous" },
     { name = "werkzeug" },
     { name = "wtforms", extra = ["email"] },
-    { name = "wtforms-json" },
 ]
 
 [package.dev-dependencies]
@@ -3537,7 +3536,6 @@ requires-dist = [
     { name = "voluptuous", specifier = ">=0.15.2,<1" },
     { name = "werkzeug", specifier = ">=3.0.0,<4" },
     { name = "wtforms", extras = ["email"], specifier = ">=3.2.1,<4" },
-    { name = "wtforms-json", specifier = ">=0.3.5,<1" },
 ]
 
 [package.metadata.requires-dev]
@@ -3744,13 +3742,3 @@ wheels = [
 email = [
     { name = "email-validator" },
 ]
-
-[[package]]
-name = "wtforms-json"
-version = "0.3.5"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "six" },
-    { name = "wtforms" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/24/20/4e88bb8417b2f8d63385da8eaedb0a591fed9e7fe72fd883d119319a6b50/WTForms-JSON-0.3.5.tar.gz", hash = "sha256:782728526a3963e9cd85948894185bff55233f3d068155175465cecec09d2234", size = 12797, upload-time = "2022-04-16T19:27:35.17Z" }

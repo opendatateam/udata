@@ -22,12 +22,7 @@ from udata.core.dataset.permissions import OwnablePermission, OwnableReadPermiss
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
-from udata.core.storages import (
-    default_image_basename,
-    delete_image_files,
-    images,
-    stored_image_files,
-)
+from udata.core.storages import default_image_basename, delete_image_files, images
 from udata.i18n import lazy_gettext as _
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument
@@ -114,7 +109,7 @@ def filters_field():
 
 @generate_fields()
 class DataSeries(EmbeddedDocument):
-    type = field(StringField(required=True, choices=["line", "histogram"]))
+    type = field(StringField(required=True, choices=["line", "histogram", "area", "pie", "donut"]))
     # if not column y, we count the number of x. Could it be non int/float values?
     column_y = field(StringField(required=False))
     aggregate_y = field(StringField(choices=AGGREGATES, required=False))
@@ -161,6 +156,31 @@ class VisualizationContent(EmbeddedDocument):
     meta = {"allow_inheritance": True}
 
 
+CIRCULAR_SERIES_TYPES = ("pie", "donut")
+# A share of a total only exists for values that add up.
+CIRCULAR_AGGREGATES = ("sum", "count")
+CIRCULAR_SINGLE_SERIES = "A pie or donut chart has exactly one series."
+CIRCULAR_AGGREGATE = (
+    "A pie or donut chart shows shares of a total: its values are raw"
+    f" or aggregated by {' or '.join(CIRCULAR_AGGREGATES)}."
+)
+
+
+def circular_chart_error(
+    chart_type: str | None,
+    series_count: int | None,
+    aggregate: str | None,
+) -> str | None:
+    """Refusal of a pie or donut that cannot be drawn; a None count or aggregate is not refused."""
+    if chart_type not in CIRCULAR_SERIES_TYPES:
+        return None
+    if series_count is not None and series_count > 1:
+        return CIRCULAR_SINGLE_SERIES
+    if aggregate is not None and aggregate not in CIRCULAR_AGGREGATES:
+        return CIRCULAR_AGGREGATE
+    return None
+
+
 @generate_fields()
 class Chart(VisualizationContent):
     x_axis = field(EmbeddedDocumentField(XAxis, required=True))
@@ -168,6 +188,19 @@ class Chart(VisualizationContent):
     series = field(
         EmbeddedDocumentListField(DataSeries, required=True, max_length=MAX_CHART_SERIES)
     )
+
+    def clean(self):
+        super().clean()
+        if not isinstance(self.series, list):
+            return  # reported by the field validation
+        circular = next((s for s in self.series if s.type in CIRCULAR_SERIES_TYPES), None)
+        if not circular:
+            return
+        # A slice per X value; a missing x_axis is left to the field validation, which runs after.
+        if isinstance(self.x_axis, XAxis):
+            self.x_axis.type = "discrete"
+        if error := circular_chart_error(circular.type, len(self.series), circular.aggregate_y):
+            raise ValidationError(error)
 
 
 INDICATOR_COLUMN_REQUIRED = f"The {', '.join(COLUMN_AGGREGATES)} aggregates need a column."
@@ -316,7 +349,7 @@ class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[Visua
     @classmethod
     def clean_image_on_delete(cls, sender, document, **kwargs):
         """Clean up image files when a visualization is deleted"""
-        delete_image_files(stored_image_files(document.image))
+        delete_image_files(document.image)
 
 
 post_delete.connect(Visualization.clean_image_on_delete, sender=Visualization)

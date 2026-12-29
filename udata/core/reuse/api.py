@@ -17,7 +17,7 @@ from udata.core.organization.models import Organization
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
 from udata.core.storages.api import (
     image_parser,
-    parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 from udata.frontend.markdown import md
@@ -344,8 +344,7 @@ class ReuseImageAPI(API):
     def post(self, reuse):
         """Upload a new reuse image"""
         reuse.permissions["edit"].test()
-        parse_uploaded_image(reuse.image)
-        reuse.save()
+        replace_uploaded_image(reuse)
 
         return reuse
 

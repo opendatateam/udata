@@ -213,14 +213,20 @@ def populate_slug(instance, field):
         def exists(slug):
             return qs(**{field.db_field: slug}).clear_cls_query().limit(1).count(True) > 0
 
+        # URLs are built and resolved with `slugify(slug)`, so the slug with its suffix must
+        # stay unchanged by `slugify`: no `--1`, and no `-1` when the base slug is empty.
+        def add_suffix(slug, suffix):
+            return f"{slug}-{suffix}" if slug else str(suffix)
+
         def get_existing_slug_suffixes(slug):
-            qs_suffix = qs(slug__regex=rf"^{slug}-\d*$").clear_cls_query().only(field.db_field)
+            pattern = add_suffix(slug, r"\d*")
+            qs_suffix = qs(slug__regex=f"^{pattern}$").clear_cls_query().only(field.db_field)
             return [getattr(obj, field.db_field) for obj in qs_suffix]
 
         def trim_base_slug(base_slug, index):
-            slug_overflow = len(f"{base_slug}-{index}") - field.max_length
+            slug_overflow = len(add_suffix(base_slug, index)) - field.max_length
             if slug_overflow >= 1:
-                base_slug = base_slug[:-slug_overflow]
+                base_slug = base_slug[:-slug_overflow].rstrip("-")
             return base_slug
 
         if exists(base_slug):
@@ -234,7 +240,7 @@ def populate_slug(instance, field):
                 if existing_slugs is None or trimmed_slug != base_slug:
                     base_slug = trimmed_slug
                     existing_slugs = set(get_existing_slug_suffixes(base_slug))
-                slug = f"{base_slug}-{index}"
+                slug = add_suffix(base_slug, index)
                 if slug not in existing_slugs:
                     break
                 index += 1
