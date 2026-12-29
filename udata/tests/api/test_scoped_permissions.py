@@ -3,7 +3,6 @@ from datetime import UTC, datetime
 import pytest
 from flask import url_for
 from mongoengine import ValidationError
-from mongoengine.signals import pre_save
 
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
@@ -11,7 +10,7 @@ from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member, MembershipRequest, Organization
+from udata.core.organization.models import Member, MembershipRequest
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.topic.factories import TopicFactory
@@ -585,27 +584,7 @@ class ScopedContentTest(APITestCase):
         self.assert403(self.patch(url, {"private": False}))
         self.assert403(self.delete(url))
 
-    def test_sync_survives_removal_of_an_earlier_member(self):
-        admin = self.login()
-        alice, bob, chloe = UserFactory(), UserFactory(), UserFactory()
-        org = OrganizationFactory(editors=[alice], readers=[bob, chloe], admins=[admin])
-        first, second = DatasetFactory(organization=org), DatasetFactory(organization=org)
-        org.member(chloe).set_assignments([first])
-        org.save()
-
-        def remove_alice(sender, document, **kwargs):
-            Organization.objects(id=org.id).update_one(pull__members__user=alice)
-
-        url = url_for("api.member_assignments", org=org, user=bob)
-        data = [{"class": "Dataset", "id": str(second.id)}]
-        with pre_save.connected_to(remove_alice, sender=Organization):
-            self.assertStatus(self.put(url, data), 409)
-        self.assert200(self.put(url, data))
-        org.reload()
-        assert [g.target for g in org.member(bob).grants] == [second.id]
-        assert [g.target for g in org.member(chloe).grants] == [first.id]
-
-    def test_sync_preserves_individual_grants_and_assignment_identity(self):
+    def test_assignments_are_idempotent_and_preserve_individual_grants(self):
         admin = self.login()
         user = UserFactory()
         org = OrganizationFactory(admins=[admin], contributors=[user])
@@ -615,17 +594,15 @@ class ScopedContentTest(APITestCase):
             Grant(scope=Scope.DATASERVICE, target=service.id, permission=Action.UPDATE_DATASERVICE)
         ]
         org.save()
-        url = url_for("api.member_assignments", org=org, user=user)
-        items = [
-            {"class": "Reuse", "id": str(reuse.id)},
-            {"class": "Dataservice", "id": str(service.id)},
-        ]
-        initial = self.put(url, items)
-        self.assert200(initial)
-        assert len(initial.json) == 2
-        assert initial.json[0]["id"]
-        assert self.put(url, items).json == initial.json
-        self.assert200(self.put(url, []))
+        url = url_for("api.member_grants", org=org, user=user)
+        for scope in (f"reuse:{reuse.id}", f"dataservice:{service.id}"):
+            assignment = {"scope": scope, "role": "editor"}
+            initial = self.post(url, assignment)
+            self.assert201(initial)
+            repeated = self.post(url, assignment)
+            self.assert200(repeated)
+            assert repeated.json == initial.json
+            self.assert204(self.delete(f"{url}{initial.json['id']}/"))
         self.login(user)
         self.assert403(self.put(url_for("api.reuse", reuse=reuse), {"title": "Denied"}))
         self.assert200(

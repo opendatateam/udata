@@ -58,7 +58,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory(organization=org)
         # Cache the departing user's memberships before the concurrent assignment.
         assert list(departing.organizations) == [org]
-        org.member(partial).set_assignments([dataset])
+        org.member(partial).grants.append(Grant.editor(dataset))
         org.save()
         departing.mark_as_deleted(notify=False)
         assert org.reload().member(departing) is None
@@ -81,11 +81,13 @@ class OrganizationTest(PytestOnlyAPITestCase):
             requests=[MembershipRequest(user=applicant, comment="Join")],
         )
         dataset = DatasetFactory(organization=org)
+        initial = list(org.member(partial).grants)
+        assignment = Grant.editor(dataset)
         if revoke:
-            org.member(partial).set_assignments([dataset])
+            org.member(partial).grants.append(assignment)
             org.save()
         stale = Organization.objects.get(id=org.id)
-        org.member(partial).set_assignments([] if revoke else [dataset])
+        org.member(partial).grants = initial if revoke else [*initial, assignment]
         org.save()
         stale.accept_membership_request(stale.requests[0], handled_by=admin)
         assert org.reload().is_member(applicant)
@@ -371,7 +373,6 @@ class OrganizationTest(PytestOnlyAPITestCase):
         self.assert401(response)
         self.assert401(self.delete(f"{url}{assignment.id}/"))
         self.assert401(self.delete(f"{url}{individual.id}/"))
-        self.assert401(self.put(url_for("api.member_assignments", org=org, user=bob), []))
         self.assert200(self.get(url))
         assert org.reload().member(bob).grants == before
 

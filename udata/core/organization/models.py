@@ -115,15 +115,6 @@ class Member(EmbeddedDocument):
     )
     since = field(DateTimeField(default=lambda: datetime.now(UTC), required=True), readonly=True)
 
-    def set_assignments(self, subjects):
-        existing = {
-            (grant.scope, grant.target): grant for grant in self.grants if grant.is_assignment
-        }
-        desired = {(Scope.of(subject), subject.id): subject for subject in subjects}
-        self.grants = [grant for grant in self.grants if not grant.is_assignment] + [
-            existing.get(key) or Grant.editor(subject) for key, subject in desired.items()
-        ]
-
     @property
     @field(readonly=True)
     def roles(self) -> list[str]:

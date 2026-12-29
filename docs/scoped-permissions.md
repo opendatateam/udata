@@ -93,9 +93,9 @@ preserves any rights migrated with a pending request, while `[]` clears them.
 Grants take effect on acceptance. Objects that have been purged or
 transferred outside the organization are skipped.
 
-`GET /api/1/organizations/<org>/assignments/` and
-`PUT /api/1/organizations/<org>/member/<user>/assignments/` are deprecated. The
-PUT replaces every assignment, including those made since the client read them.
+`GET /api/1/organizations/<org>/assignments/` is deprecated. Manage individual
+assignments through the member grants API with the `editor` role on an object.
+
 `GET /api/1/me/` returns `platform_permissions` for the current credential.
 This list excludes ownership and membership. A sysadmin has every platform action.
 Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, a grant on the platform triggers

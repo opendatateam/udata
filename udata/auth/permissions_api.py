@@ -127,7 +127,7 @@ class UserGrants(API):
             push__grants=grant
         ):
             api.abort(409, "Permissions changed. Reload before editing.")
-        UserPermissionsChanged.record(user, [], [grant])
+        UserPermissionsChanged.record(user, added=[grant])
         return present(grant), 201
 
 
@@ -144,7 +144,7 @@ class UserGrant(API):
             __raw__={"$pull": {"grants": {"id": grant.id}}}, full_result=True
         )
         if result.modified_count:
-            UserPermissionsChanged.record(user, [grant], [])
+            UserPermissionsChanged.record(user, removed=[grant])
         return "", 204
 
 
@@ -207,7 +207,7 @@ class MemberGrants(API):
         recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": grant.identity}}}
         if not update_member_grants(org, "$push", grant.to_mongo(), recipient):
             api.abort(409, "Membership changed. Reload the organization and try again.")
-        MemberPermissionsChanged.record(user, [], [grant], org)
+        MemberPermissionsChanged.record(user, org, added=[grant])
         return present(grant), 201
 
 
@@ -225,5 +225,5 @@ class MemberGrant(API):
         grant = find_grant(member.grants, id)
         check_grants_change([grant], org, removed=True)
         if update_member_grants(org, "$pull", {"id": grant.id}, {"user": user.id}):
-            MemberPermissionsChanged.record(user, [grant], [], org)
+            MemberPermissionsChanged.record(user, org, removed=[grant])
         return "", 204

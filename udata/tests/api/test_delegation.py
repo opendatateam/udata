@@ -34,10 +34,6 @@ def org_with(actor, role, *actions, **kwargs):
     return org
 
 
-def ref(dataset):
-    return [{"class": "Dataset", "id": str(dataset.id)}]
-
-
 class DelegationTest(PytestOnlyAPITestCase):
     @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
     def test_changing_platform_roles_requires_a_fresh_session(self):
@@ -117,16 +113,16 @@ class DelegationTest(PytestOnlyAPITestCase):
         # A contributor is automatically assigned what they create.
         dataset = DatasetFactory(organization=org)
         self.login(manager)
-        url = url_for("api.member_assignments", org=org, user=target)
-        response = self.put(url, ref(dataset))
+        url = url_for("api.member_grants", org=org, user=target)
+        response = self.post(url, {"scope": f"dataset:{dataset.id}", "role": "editor"})
         assert (response.status_code, len(org.reload().member(target).grants)) == (403, 0)
 
     def test_member_manager_cannot_assign(self):
         manager, target = self.login(), UserFactory()
         org = org_with(manager, "editor", Action.MEMBERS, readers=[target])
         dataset = DatasetFactory(organization=org)
-        url = url_for("api.member_assignments", org=org, user=target)
-        response = self.put(url, ref(dataset))
+        url = url_for("api.member_grants", org=org, user=target)
+        response = self.post(url, {"scope": f"dataset:{dataset.id}", "role": "editor"})
         assert (response.status_code, len(org.reload().member(target).grants)) == (403, 0)
 
     def test_invitation_assignments_are_bounded(self):

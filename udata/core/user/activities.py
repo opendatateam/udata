@@ -24,12 +24,10 @@ __all__ = (
 
 class GrantChanges:
     @classmethod
-    def record(cls, user, before, after, org=None):
-        old, new = describe_grants(before), describe_grants(after)
-        added = [grant for grant in new if grant not in old]
-        removed = [grant for grant in old if grant not in new]
+    def record(cls, user, org=None, *, added=(), removed=()):
         if added or removed:
-            cls.emit(user, org, extras={"added": added, "removed": removed})
+            extras = {"added": describe_grants(added), "removed": describe_grants(removed)}
+            cls.emit(user, org, extras=extras)
 
 
 class UserPermissionsChanged(GrantChanges, Activity):
@@ -47,7 +45,7 @@ class MemberPermissionsChanged(GrantChanges, Activity):
 @MembershipRequest.after_handle.connect
 def record_membership_grants(request, org, **kwargs):
     if request.status == "accepted" and request.grants:
-        MemberPermissionsChanged.record(request.user, [], org.member(request.user).grants, org)
+        MemberPermissionsChanged.record(request.user, org, added=org.member(request.user).grants)
 
 
 class ServiceKeyCreated(Activity):

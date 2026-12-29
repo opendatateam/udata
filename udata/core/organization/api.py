@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 
 from bson import ObjectId
 from flask import make_response, redirect, request, url_for
-from mongoengine.errors import SaveConditionError
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
@@ -34,7 +33,6 @@ from udata.core.storages.api import (
     uploaded_image_fields,
 )
 from udata.core.user.activities import MemberPermissionsChanged
-from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 
@@ -46,7 +44,7 @@ from .api_fields import (
     request_fields,
 )
 from .assignment import Assignment, assignments_for
-from .constants import ASSIGNABLE_OBJECT_TYPES, BANNER_MAX_SIZE
+from .constants import BANNER_MAX_SIZE
 from .models import Member, MembershipRequest, Organization
 from .rdf import build_org_catalog
 from .tasks import (
@@ -56,39 +54,6 @@ from .tasks import (
 )
 
 SUGGEST_SORTING = "-metrics.followers"
-
-
-def resolve_assignment_subjects(raw_assignments, org):
-    """Resolve raw {class, id} dicts into model instances belonging to org."""
-    if not isinstance(raw_assignments, list) or not all(
-        isinstance(raw, dict) for raw in raw_assignments
-    ):
-        raise FieldValidationError(
-            field="assignments",
-            message="Expected a list of {class, id} objects",
-        )
-
-    subjects = []
-    for raw in raw_assignments:
-        cls_name = raw.get("class")
-        obj_id = raw.get("id")
-        if cls_name not in ASSIGNABLE_OBJECT_TYPES:
-            raise FieldValidationError(
-                field="assignments", message=f"Invalid object class '{cls_name}'"
-            )
-        model_cls = db.resolve_model(cls_name)
-        obj = model_cls.objects(id=obj_id).first()
-        if not obj:
-            raise FieldValidationError(
-                field="assignments", message=f"{cls_name} '{obj_id}' not found"
-            )
-        if not hasattr(obj, "organization") or obj.organization != org:
-            raise FieldValidationError(
-                field="assignments",
-                message=f"{cls_name} '{obj_id}' does not belong to this organization",
-            )
-        subjects.append(obj)
-    return subjects
 
 
 ns = api.namespace("organizations", "Organization related operations")
@@ -553,13 +518,6 @@ def member_save_condition(org, member):
     return {"__raw__": condition}
 
 
-def save_member(org, condition):
-    try:
-        org.save(save_condition=condition)
-    except SaveConditionError:
-        api.abort(409, "Membership changed. Reload the organization and try again.")
-
-
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
     @api.secure
@@ -581,7 +539,7 @@ class MemberAPI(API):
                 api.abort(409, "Membership changed. Reload the organization and try again.")
             org.reload()
             org.count_members()
-            MemberPermissionsChanged.record(user, member.grants, [], org)
+            MemberPermissionsChanged.record(user, org, removed=member.grants)
             return "", 204
         else:
             api.abort(404)
@@ -596,41 +554,6 @@ class AssignmentListAPI(API):
     def get(self, org):
         """List assignments for this organization"""
         return list(assignments_for(org))
-
-
-@ns.route(
-    "/<org:org>/member/<user:user>/assignments/",
-    endpoint="member_assignments",
-    doc=common_doc,
-)
-class MemberAssignmentsAPI(API):
-    @api.secure
-    @fresh_session_required
-    @api.deprecated
-    @api.doc("sync_member_assignments", responses={403: "Not Authorized"})
-    @api.marshal_list_with(Assignment.__read_fields__)
-    def put(self, org, user):
-        """Sync assignments for a member without organization-wide editing rights.
-
-        Replaces all current assignments with the provided list, including those made since
-        the caller read it. Use `/permissions/organizations/<org>/members/<user>/grants/` instead.
-        """
-        Access(org, Action.ROLES).test()
-
-        member = org.member(user)
-        if not member or member.edits_all:
-            api.abort(400, "Expected a member without organization-wide editing rights")
-
-        subjects = resolve_assignment_subjects(request.json or [], org)
-        previous = {a.subject for a in assignments_for(org, user)}
-        check_grants_change([Grant.editor(s) for s in previous.symmetric_difference(subjects)], org)
-        condition = member_save_condition(org, member)
-        before = list(member.grants)
-        member.set_assignments(subjects)
-        if member.grants != before:
-            save_member(org, condition)
-            MemberPermissionsChanged.record(user, before, member.grants, org)
-        return list(assignments_for(org, user))
 
 
 @ns.route("/<id>/followers/", endpoint="organization_followers")

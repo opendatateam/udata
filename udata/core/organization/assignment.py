@@ -49,11 +49,10 @@ def assign(user, organization, subject):
     ).update_one(push__members__S__grants=grant)
 
 
-def assignments_for(organization, user=None):
+def assignments_for(organization):
     entries = [
         (member.user, grant)
         for member in organization.members
-        if user is None or member.user == user
         for grant in member.grants
         if grant.is_assignment
     ]
