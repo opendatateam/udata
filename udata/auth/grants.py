@@ -414,21 +414,12 @@ def intersect(requested, available):
             actions = limit.actions & right.actions
             if not actions:
                 continue
-            if (limit.owner and right.organization) or (limit.organization and right.owner):
+            organization = limit.organization or right.organization
+            owner = limit.owner or right.owner
+            if organization and owner:
                 continue
-            if limit.owner and right.owner and limit.owner != right.owner:
-                continue
-            if (
-                limit.organization
-                and right.organization
-                and limit.organization != right.organization
+            subject = limit.subject or right.subject
+            if limit.covers(organization, subject, owner) and right.covers(
+                organization, subject, owner
             ):
-                continue
-            if limit.subject and right.subject and limit.subject != right.subject:
-                continue
-            yield Entitlement(
-                actions,
-                limit.organization or right.organization,
-                limit.subject or right.subject,
-                limit.owner or right.owner,
-            )
+                yield Entitlement(actions, organization, subject, owner)
