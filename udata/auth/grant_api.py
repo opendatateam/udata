@@ -104,7 +104,7 @@ def parse_grants(items, *, organization=None, member=False):
     seen = set()
     for item in items:
         grant = parse_grant(item, organization=organization, member=member)
-        key = (grant.scope, grant.target, grant.permission, grant.role)
+        key = frozenset(grant.identity.items())
         if key in seen:
             api.abort(
                 400, f"Duplicate grant {grant.permission or grant.role} on {item['scope'][:100]}"

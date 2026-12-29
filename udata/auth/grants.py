@@ -329,6 +329,11 @@ class Grant(EmbeddedDocument):
     role = EnumField(Role)
     permission = EnumField(Action)
 
+    @property
+    def identity(self):
+        """Concurrent requests for the same right differ only in their ID and timestamp."""
+        return self.to_mongo(fields=("scope", "target", "permission", "role"))
+
     def clean(self):
         if self.role in {Role.SYSADMIN, Role.MODERATOR} and self.scope != Scope.PLATFORM:
             raise ValidationError(f"{self.role} requires platform scope")

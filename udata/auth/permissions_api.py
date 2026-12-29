@@ -58,15 +58,9 @@ def find_grant(grants, id):
     return grant
 
 
-def value_of(grant):
-    """Concurrent requests for the same right differ only in their ID and timestamp."""
-    return {
-        key: value for key, value in grant.to_mongo().items() if key not in {"id", "created_at"}
-    }
-
-
 def same_grant(grants, grant):
-    return next((held for held in grants if describe_grant(held) == describe_grant(grant)), None)
+    identity = grant.identity
+    return next((held for held in grants if held.identity == identity), None)
 
 
 catalogue = api.model(
@@ -121,7 +115,7 @@ class UserGrants(API):
         if held := same_grant(user.grants, grant):
             return present(held)
         check_grants_change([grant], None)
-        absent = {"grants": {"$not": {"$elemMatch": value_of(grant)}}}
+        absent = {"grants": {"$not": {"$elemMatch": grant.identity}}}
         if not User.objects(id=user.id, deleted=None, __raw__=absent).update_one(
             push__grants=grant
         ):
@@ -210,7 +204,7 @@ class MemberGrants(API):
         if held := same_grant(member.grants, grant):
             return present(held)
         check_grants_change([grant], org)
-        recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": value_of(grant)}}}
+        recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": grant.identity}}}
         if not update_member_grants(org, "$push", grant.to_mongo(), recipient):
             api.abort(409, "Membership changed. Reload the organization and try again.")
         MemberPermissionsChanged.record(user, [], [grant], org)
