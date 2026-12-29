@@ -379,14 +379,13 @@ class MembershipAPI(API):
 
 @ns.route("/<org:org>/membership/<uuid:id>/accept/", endpoint="accept_membership")
 class MembershipAcceptAPI(MembershipAPI):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @fresh_session_required
     @api.doc("accept_membership", **common_doc)
     @api.expect(accept_membership_fields)
     @api.marshal_with(Member.__read_fields__)
     def post(self, org, id):
         """Accept user membership to a given organization."""
-        Access(org, Action.MEMBERS).test()
         membership_request = self.get_or_404(org, id)
 
         if membership_request.kind == "invitation":
@@ -467,7 +466,7 @@ class MembershipCancelAPI(MembershipAPI):
 
 @ns.route("/<org:org>/member/", endpoint="invite_member", doc=common_doc)
 class MemberInviteAPI(API):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @fresh_session_required
     @api.expect(invite_fields)
     @api.marshal_with(request_fields, code=201)
@@ -478,7 +477,6 @@ class MemberInviteAPI(API):
         """Invite a user or email to join the organization."""
         from udata.core.user.models import User
 
-        Access(org, Action.MEMBERS).test()
         data = api.json_payload()
 
         user_id = data.get("user")
@@ -506,12 +504,11 @@ class MemberInviteAPI(API):
 
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
-    @api.secure
+    @api.require("org", Action.MEMBERS)
     @fresh_session_required
     @api.doc("delete_organization_member", responses={403: "Not Authorized"})
     def delete(self, org, user):
         """Delete member from an organization"""
-        Access(org, Action.MEMBERS).test()
         member = org.member(user)
         if not member:
             api.abort(404)

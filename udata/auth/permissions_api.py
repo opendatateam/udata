@@ -166,14 +166,13 @@ class MemberGrants(API):
             Access(org, Action.ROLES).test()
         return {"grants": [present(grant) for grant in member_or_404(org, user).grants]}
 
-    @api.secure
+    @api.require("org", Action.ROLES)
     @fresh_session_required
     @api.expect(new_grant_fields)
     @api.response(200, "Already granted", grant_fields)
     @api.response(201, "Granted", grant_fields)
     def post(self, org, user):
         """Grant a member one permission or role."""
-        Access(org, Action.ROLES).test()
         if org.deleted:
             api.abort(410)
         member = member_or_404(org, user)
@@ -191,12 +190,11 @@ class MemberGrants(API):
     "/organizations/<org:org>/members/<user:user>/grants/<string:id>/", endpoint="member_grant"
 )
 class MemberGrant(API):
-    @api.secure
+    @api.require("org", Action.ROLES)
     @fresh_session_required
     @api.response(204, "Revoked")
     def delete(self, org, user, id):
         """Revoke one permission or assignment."""
-        Access(org, Action.ROLES).test()
         member = member_or_404(org, user)
         grant = find_grant(member.grants, id)
         check_grants_change([grant], org, removed=True)

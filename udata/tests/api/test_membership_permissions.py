@@ -408,19 +408,23 @@ class OrganizationTest(PytestOnlyAPITestCase):
         assert org.reload().member(bob).grants == before
 
     @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
-    def test_membership_changes_require_a_fresh_session(self):
-        admin, bob, jane = self.login(), UserFactory(), UserFactory()
+    @pytest.mark.parametrize("is_admin, status", [(True, 401), (False, 403)])
+    def test_membership_changes_check_permissions_before_session_freshness(self, is_admin, status):
+        actor, bob, jane = self.login(), UserFactory(), UserFactory()
         pending = MembershipRequest(user=jane, comment="Join")
-        org = OrganizationFactory(admins=[admin], editors=[bob], requests=[pending])
+        admins = [actor] if is_admin else []
+        org = OrganizationFactory(admins=admins, editors=[bob], requests=[pending])
         set_request_attr("fs_paa", 0)
-        url = url_for("api.member", org=org, user=bob)
+        url = url_for("api.member_grants", org=org, user=bob)
         grant = {"scope": f"organization:{org.id}", "role": "admin"}
-        self.assert401(self.post(url_for("api.member_grants", org=org, user=bob), grant))
-        self.assert401(self.delete(url))
-        self.assert401(
-            self.post(url_for("api.invite_member", org=org), {"email": "new@example.org"})
+        self.assertStatus(self.post(url, grant), status)
+        self.assertStatus(self.delete(f"{url}{org.member(bob).grants[0].id}/"), status)
+        self.assertStatus(self.delete(url_for("api.member", org=org, user=bob)), status)
+        self.assertStatus(
+            self.post(url_for("api.invite_member", org=org), {"email": "new@example.org"}), status
         )
-        self.assert401(self.post(url_for("api.accept_membership", org=org, id=pending.id)))
+        accept = url_for("api.accept_membership", org=org, id=pending.id)
+        self.assertStatus(self.post(accept), status)
         [held] = org.reload().member(bob).grants
         assert held.role == Role.EDITOR
         assert not org.is_member(jane)
