@@ -42,8 +42,7 @@ topic_fields = apiv2.clone(
     },
 )
 
-topic_page_fields = apiv2.model("TopicPage", fields.pager(topic_fields))
-topic_search_page_fields = apiv2.model("TopicSearchPage", fields.search_pager(topic_fields))
+topic_page_fields, topic_search_page_fields = apiv2.page_models("Topic", topic_fields)
 apiv2.inherit("TopicElementPage", TopicElement.__page_fields__)
 
 topic_input_fields = apiv2.clone(
@@ -239,11 +238,7 @@ class TopicElementsAPI(API):
     @apiv2.response(404, "Topic not found")
     @apiv2.response(403, "Forbidden")
     def delete(self, topic):
-        """Delete all elements from a Topic
-
-        This a workaround for https://github.com/kvesteri/wtforms-json/issues/43
-        -> we can't use PUT /api/2/topics/{topic}/ with an empty list of elements
-        """
+        """Delete all elements from a Topic"""
         if not topic.permissions["edit"].can():
             apiv2.abort(403, "Forbidden")
 

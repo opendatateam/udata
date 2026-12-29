@@ -355,13 +355,15 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
                 nested_info,
             )
 
-        # A `ListField(ReferenceField)` may hold dangling `DBRef`s pointing to
-        # deleted documents (e.g. a hard delete that bypassed `reverse_delete_rule`).
-        # MongoEngine leaves them as raw `DBRef`s on access, which crashes nested
-        # marshalling, so we filter them out at read time.
+        # A list of references may hold dangling ones pointing to deleted documents (e.g. a
+        # hard delete that bypassed `reverse_delete_rule`, which generic references do not
+        # have). MongoEngine leaves them raw on access, as a `DBRef` or, for a generic
+        # reference, as a `{"_cls", "_ref"}` dict, so we filter them out at read time.
         inner_is_reference = isinstance(
             field.field,
-            mongo_fields.ReferenceField | mongo_fields.LazyReferenceField,
+            mongo_fields.ReferenceField
+            | mongo_fields.LazyReferenceField
+            | mongo_fields.GenericReferenceField,
         )
 
         if constructor_read is None:
@@ -371,8 +373,9 @@ def convert_db_to_field(key, field, info) -> tuple[Callable | None, Callable | N
                 if inner_is_reference and "attribute" not in kwargs:
                     kwargs["attribute"] = lambda obj, _key=key: [
                         ref
-                        for ref in (getattr(obj, _key, None) or [])
-                        if not isinstance(ref, DBRef)
+                        # `get_value` because an endpoint may marshal a dict.
+                        for ref in (restx_fields.get_value(_key, obj) or [])
+                        if not isinstance(ref, DBRef | dict)
                     ]
                 if prefetch is not None:
                     return PrefetchingList(field_read, prefetch=prefetch, **kwargs)
@@ -742,17 +745,8 @@ def generate_fields(**kwargs) -> Callable:
             )
         elif page_mask is not None:
             page_mask = f"data{{{page_mask}}},*"
-        cls.__page_fields__ = api.model(
-            f"{cls.__name__}Page",
-            custom_restx_fields.pager(cls.__read_fields__),
-            mask=page_mask,
-            **kwargs,
-        )
-        cls.__search_page_fields__ = api.model(
-            f"{cls.__name__}SearchPage",
-            custom_restx_fields.search_pager(cls.__read_fields__),
-            mask=page_mask,
-            **kwargs,
+        cls.__page_fields__, cls.__search_page_fields__ = api.page_models(
+            cls.__name__, cls.__read_fields__, mask=page_mask, **kwargs
         )
 
         # Parser for index sort/filters
@@ -1080,6 +1074,18 @@ def _expect_list(value, field: str) -> list:
     return value
 
 
+def read_boolean(value):
+    """Read the integer or the string some clients serialize a boolean as.
+
+    Any other value is returned as is, for the validation of the model to refuse.
+    """
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    return value
+
+
 def patch(obj: _T, request) -> _T:
     """Patch the object with the data from the request.
 
@@ -1107,12 +1113,8 @@ def patch(obj: _T, request) -> _T:
                 and not value.strip()
             ):
                 value = None
-            # Some clients serialize a boolean as an integer or a string.
             if isinstance(model_attribute, mongo_fields.BooleanField):
-                if type(value) is int and value in (0, 1):
-                    value = bool(value)
-                elif isinstance(value, str) and value.lower() in ("true", "false"):
-                    value = value.lower() == "true"
+                value = read_boolean(value)
             # MongoEngine only checks the type at validation, after `clean()` and the
             # pre-save signals read the value (e.g. a slug built from a number), as a 500.
             if (
@@ -1169,7 +1171,7 @@ def patch(obj: _T, request) -> _T:
                 # without this the client picks which collection the lookup below
                 # queries — MongoEngine only enforces `choices` at save() time, long
                 # after that query ran. A field without `choices` accepts them all,
-                # by design (e.g. `Transfer.subject`).
+                # by design.
                 if (
                     model_attribute.choices
                     and document_type._class_name not in model_attribute.choices

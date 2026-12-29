@@ -2,9 +2,11 @@ from datetime import UTC, datetime
 
 from bson import ObjectId
 from flask import url_for
+from flask_restx import marshal
 
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory
+from udata.core.dataset.models import Dataset
 from udata.core.dataset.tasks import purge_datasets
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
@@ -23,6 +25,54 @@ from . import APITestCase
 
 
 class TransferAPITest(APITestCase):
+    def test_answered_transfer_json(self):
+        recipient = self.login()
+        organization = OrganizationFactory()
+        dataset = DatasetFactory(organization=organization)
+        requester = UserFactory()
+        transfer = TransferFactory(
+            user=requester,
+            owner=organization,
+            recipient=recipient,
+            subject=dataset,
+            comment="Yours",
+        )
+
+        response = self.post(
+            url_for("api.transfer", id=transfer.id), {"response": "refuse", "comment": "No thanks"}
+        )
+
+        self.assert200(response)
+
+        response = self.get(url_for("api.transfer", id=transfer.id))
+        self.assert200(response)
+        transfer.reload()
+        assert response.json == {
+            "id": str(transfer.id),
+            "user": marshal(requester, User.__ref_fields__),
+            "owner": marshal(organization, Organization.__ref_fields__),
+            "recipient": marshal(recipient, User.__ref_fields__),
+            "subject": marshal(dataset, Dataset.__ref_fields__),
+            "comment": "Yours",
+            "created": f"{transfer.created.isoformat()}+00:00",
+            "status": "refused",
+            "responded": f"{transfer.responded.isoformat()}+00:00",
+            "response_comment": "No thanks",
+        }
+
+    def test_transfer_without_requester(self):
+        """Old transfers did not record who requested them."""
+        recipient = self.login()
+        owner = UserFactory()
+        transfer = TransferFactory(
+            owner=owner, recipient=recipient, subject=DatasetFactory(owner=owner)
+        )
+
+        response = self.get(url_for("api.transfer", id=transfer.id))
+
+        self.assert200(response)
+        assert response.json["user"] is None
+
     def test_request_dataset_transfer(self):
         user = self.login()
         recipient_user = UserFactory()
@@ -314,8 +364,8 @@ class TransferAPITest(APITestCase):
         self.assertEqual(response.json["subject"]["class"], "Topic")
         self.assertEqual(response.json["subject"]["id"], str(topic.id))
 
-        # The listing marshals the subject with a `Polymorph`, which raises on a class it
-        # does not know about — so reading the transfer back is a distinct guarantee.
+        # The listing marshals the subject with a `GenericField`, which raises on a class
+        # missing from its `choices`, so reading the transfer back is a distinct guarantee.
         response = self.get(url_for("api.transfers", subject=str(topic.id)))
         self.assert200(response)
         self.assertEqual(len(response.json), 1)

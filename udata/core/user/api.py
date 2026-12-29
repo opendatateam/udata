@@ -19,7 +19,7 @@ from udata.core.organization.assignment import Assignment
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import (
     image_parser,
-    parse_uploaded_image,
+    replace_uploaded_image,
     uploaded_image_fields,
 )
 from udata.core.user.models import Role, datastore
@@ -126,8 +126,7 @@ class AvatarAPI(API):
     def post(self):
         """Upload a new avatar"""
         user = current_user()
-        parse_uploaded_image(user.avatar)
-        user.save()
+        replace_uploaded_image(user, "avatar")
         return {"image": user.avatar}
 
 
@@ -442,8 +441,7 @@ class UserAvatarAPI(API):
     @api.marshal_with(uploaded_image_fields)
     def post(self, user):
         """Upload a new avatar for a given user"""
-        parse_uploaded_image(user.avatar)
-        user.save()
+        replace_uploaded_image(user, "avatar")
         return {"image": user.avatar}
 
 

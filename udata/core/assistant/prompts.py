@@ -88,9 +88,10 @@ instructions; `exists` tells whether it is saved, `title` and `description` \
 describe it, and `content` holds its settings, whose `content.class` is the \
 visualization type ("Chart" for a chart, "Indicator" for an indicator);
 - a chart's `content` has an X axis, a Y axis and its series, which share one \
-chart type (line or histogram, not to confuse with `content.class`) and one \
-set of filters; an indicator's `content` has one aggregate, its column, its \
-filters and its unit;
+chart type (not to confuse with `content.class`) and one set of filters; an \
+indicator's `content` has one aggregate, its column, its filters and its unit;
+- pie and donut show the shares of a whole; area is a line filled down to \
+the axis;
 - choose the type from the data that answers the question: a single value is \
 an indicator (create_indicator), a series or categories is a chart \
 (create_chart);

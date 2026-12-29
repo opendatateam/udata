@@ -166,15 +166,6 @@ class Paginable:
                 last = num
 
 
-class Paginator(Paginable):
-    """A simple paginable implementation"""
-
-    def __init__(self, page, page_size, total):
-        self.page = page
-        self.page_size = page_size
-        self.total = total
-
-
 def daterange_start(value):
     """Parse a date range start boundary"""
     if not value:

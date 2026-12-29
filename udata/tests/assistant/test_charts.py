@@ -13,7 +13,11 @@ from udata.core.assistant.charts import (
     validate_create,
 )
 from udata.core.visualizations.constants import MAX_CHART_SERIES
-from udata.core.visualizations.models import Visualization
+from udata.core.visualizations.models import (
+    CIRCULAR_AGGREGATE,
+    CIRCULAR_SINGLE_SERIES,
+    Visualization,
+)
 from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.assistant import make_chart_input as make
 
@@ -177,6 +181,45 @@ def test_unknown_column_errors_are_deduplicated_in_order_and_skip_empty_names():
     ]
 
 
+SUMMED = [{"column_y": "n_cum_dose1", "aggregate_y": "sum"}]
+
+
+@pytest.mark.parametrize("chart_type", ["area", "pie"])
+def test_a_chart_of_a_new_type_is_valid(chart_type):
+    assert validate_create(make(type=chart_type, series=SUMMED), COLUMNS) == []
+
+
+def test_a_pie_of_two_count_series_draws_one_and_is_valid():
+    counts = [
+        {"column_y": "dep", "aggregate_y": "count"},
+        {"column_y": "jour", "aggregate_y": "count"},
+    ]
+    config = make(type="pie", series=counts)
+
+    assert validate_create(config, COLUMNS) == []
+    assert len(to_chart_output(config, "rid").content.series) == 1
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (
+            {
+                "type": "pie",
+                "series": [
+                    {"column_y": "n_cum_dose1", "aggregate_y": "max"},
+                    {"column_y": "n_cum_dose1", "aggregate_y": "sum"},
+                ],
+            },
+            CIRCULAR_SINGLE_SERIES,
+        ),
+        ({"type": "pie"}, CIRCULAR_AGGREGATE),
+    ],
+)
+def test_a_broken_pie_is_refused(overrides, message):
+    assert message in validate_create(make(**overrides), COLUMNS)
+
+
 def test_output_without_filters_has_none():
     assert to_chart_output(make(), "rid").model_dump()["content"]["series"][0]["filters"] is None
 
@@ -332,3 +375,9 @@ class ChartOutputMatchesTheChartModelTest(PytestOnlyAPITestCase):
 
         assert response.status_code == 201, response.json
         assert Visualization.objects.count() == 1
+
+
+def test_a_pie_on_a_continuous_axis_is_drawn_on_a_discrete_one():
+    config = make(type="donut", x_axis={"column_x": "jour", "type": "continuous"}, series=SUMMED)
+    assert validate_create(config, COLUMNS) == []
+    assert to_chart_output(config, "rid").content.x_axis.type == "discrete"

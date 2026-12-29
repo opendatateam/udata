@@ -29,7 +29,7 @@ class ExtrasField(DictField):
     def is_reserved(self, key: str) -> bool:
         """Whether this key is written by platform services rather than by users.
 
-        Enforced by the write paths that know the caller (forms, apiv2 extras
+        Enforced by the write paths that know the caller (`merge_input`, apiv2 extras
         endpoints), not by `validate`, which sees neither the identity nor the
         previous value.
         """

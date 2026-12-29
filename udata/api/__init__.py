@@ -1,5 +1,6 @@
 import logging
 from functools import wraps
+from typing import NamedTuple
 
 import mongoengine
 from babel import Locale, UnknownLocaleError
@@ -14,7 +15,7 @@ from flask import (
     request,
     url_for,
 )
-from flask_restx import Api, Resource
+from flask_restx import Api, Model, Resource
 from flask_restx.inputs import int_range, positive
 from flask_restx.reqparse import RequestParser
 from flask_storage import UnauthorizedFileType
@@ -62,6 +63,11 @@ def add_pagination_arguments(
         help="The page size to fetch",
     )
     return parser
+
+
+class PageModels(NamedTuple):
+    page: Model
+    search_page: Model
 
 
 class UDataApi(Api):
@@ -198,18 +204,6 @@ class UDataApi(Api):
         except model.DoesNotExist:
             self.abort(400, errors={field_name: f'Unknown {field_name} id "{object_id}"'})
 
-    def validate(self, form_cls, obj=None):
-        """Validate a form from the request and handle errors"""
-        if "application/json" not in request.headers.get("Content-Type", ""):
-            errors = {"Content-Type": "expecting application/json"}
-            self.abort(400, errors=errors)
-        if not isinstance(request.json, dict):
-            self.abort(400, errors={"request": "expecting a JSON object"})
-        form = form_cls.from_json(request.json, obj=obj, instance=obj, meta={"csrf": False})
-        if not form.validate():
-            self.abort(400, errors=form.errors)
-        return form
-
     def render_ui(self):
         return redirect(current_app.config["API_DOC_EXTERNAL_LINK"])
 
@@ -223,6 +217,13 @@ class UDataApi(Api):
 
     def page_parser(self) -> RequestParser:
         return add_pagination_arguments(self.parser())
+
+    def page_models(self, name: str, item_fields: Model, **kwargs) -> PageModels:
+        """The models of a listing and of a search returning `item_fields`."""
+        return PageModels(
+            page=self.model(f"{name}Page", fields.pager(item_fields), **kwargs),
+            search_page=self.model(f"{name}SearchPage", fields.search_pager(item_fields), **kwargs),
+        )
 
     @property
     def __schema__(self) -> dict:
@@ -401,14 +402,6 @@ geojson = api.model(
         ),
     },
 )
-
-
-def marshal_page(page, page_fields):
-    return api.marshal(page, fields.pager(page_fields))
-
-
-def marshal_page_with(func):
-    pass
 
 
 def init_app(app):

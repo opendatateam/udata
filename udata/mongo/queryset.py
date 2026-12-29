@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 
 from bson import DBRef, ObjectId
 from mongoengine.signals import post_save
@@ -36,6 +37,16 @@ class DBPaginator(Paginable):
     @property
     def objects(self):
         return self.queryset.items
+
+
+@dataclass
+class EmbeddedPage(Paginable):
+    """A page of the embedded documents of a document"""
+
+    objects: list
+    page: int
+    page_size: int
+    total: int
 
 
 class UDataQuerySet(BaseQuerySet):
@@ -121,15 +132,14 @@ class UDataQuerySet(BaseQuerySet):
 
 def paginate_embedded_list(
     document_cls, document_id, field, embedded_cls, *, page, page_size, condition=None
-):
+) -> EmbeddedPage:
     """Filter and slice an embedded-document ``ListField`` server-side via an
     aggregation, so a document with a huge list isn't fully loaded just to serve
     a single page.
 
     ``condition`` is an optional aggregation boolean expression over the
-    ``$$item`` variable (e.g. ``{"$eq": ["$$item.type", "main"]}``). Returns a
-    ``(items, total)`` tuple where ``items`` are rebuilt ``embedded_cls``
-    instances and ``total`` is the count after filtering.
+    ``$$item`` variable (e.g. ``{"$eq": ["$$item.type", "main"]}``). The objects of the
+    page are rebuilt ``embedded_cls`` instances, and its total is the count after filtering.
     """
     # A document stored without the field has no items rather than failing `$size`.
     source = {"$ifNull": [f"${field}", []]}
@@ -148,6 +158,9 @@ def paginate_embedded_list(
         },
     ]
     result = next(document_cls.objects.aggregate(*pipeline), None)
-    if not result:
-        return [], 0
-    return [embedded_cls._from_son(item) for item in result["data"]], result["total"]
+    return EmbeddedPage(
+        objects=[embedded_cls._from_son(item) for item in result["data"]] if result else [],
+        page=page,
+        page_size=page_size,
+        total=result["total"] if result else 0,
+    )
