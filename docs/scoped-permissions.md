@@ -66,9 +66,10 @@ Each grant specifies exactly one permission or role. Both `moderator` and
 Revoke the returned grant by ID to demote them without removing other grants.
 The user and profile APIs no longer expose `roles`. The user creation and update
 endpoints reject that field. The permission catalogue replaces `/api/1/users/roles/`.
-The only role a member can receive this way is `editor` on a dataset, reuse,
-dataservice or organization page. This assignment is independent of the member's
-organization role.
+An `editor` grant on any individually targetable object in the organization
+is an assignment, independent of the member's organization role. Partial editors
+automatically receive this grant on objects they create for the organization.
+Community resources only support producer scopes.
 
 Invitations accept an optional `grants` list using the same format as member
 grants. For example, invite a partial editor with

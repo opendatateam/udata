@@ -1,6 +1,6 @@
 from typing import NamedTuple
 
-from udata.auth.grants import ASSIGNABLE
+from udata.auth.grants import Scope
 from udata.i18n import lazy_gettext as _
 
 
@@ -65,7 +65,7 @@ PRODUCER_TYPES = frozenset(
 )
 
 
-ASSIGNABLE_OBJECT_TYPES = {scope.model_name for scope in ASSIGNABLE}
+ASSIGNABLE_OBJECT_TYPES = {scope.model_name for scope in Scope if scope.targeted}
 
 TITLE_SIZE_LIMIT = 350
 DESCRIPTION_SIZE_LIMIT = 100000

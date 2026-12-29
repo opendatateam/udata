@@ -17,6 +17,7 @@ from udata.core.reuse.factories import ReuseFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.visualizations.factories import VisualizationFactory
+from udata.features.notifications.events import responsible_recipients
 from udata.models import Dataset
 from udata.tests.helpers import capture_mails
 
@@ -175,6 +176,30 @@ class GrantManagementTest(APITestCase):
         ):
             self.assert400(self.post(url, item))
         assert [grant.role for grant in user.reload().grants] == [Role.MODERATOR]
+
+    def test_member_can_be_assigned_a_topic(self):
+        admin, editor = UserFactory(), UserFactory()
+        org = OrganizationFactory(admins=[admin], partial_editors=[editor])
+        topic = TopicFactory(organization=org)
+        other = TopicFactory(organization=org)
+        self.login(admin)
+        grant = {"scope": f"topic:{topic.id}", "role": "editor"}
+        self.assert201(self.post(url_for("api.member_grants", org=org, user=editor), grant))
+        self.login(editor)
+        self.assert200(self.put(url_for("apiv2.topic", topic=topic), {"name": "Edited"}))
+        self.assert403(self.put(url_for("apiv2.topic", topic=other), {"name": "Denied"}))
+        assert editor in [r.user for r in responsible_recipients(topic.reload())]
+        assert editor not in [r.user for r in responsible_recipients(other.reload())]
+
+    def test_partial_editor_is_assigned_the_visualization_they_create(self):
+        editor = self.login()
+        org = OrganizationFactory(partial_editors=[editor])
+        chart = VisualizationFactory(organization=org)
+        (grant,) = org.reload().member(editor).grants
+        assert grant.is_assignment and grant.target == chart.id
+        self.login(editor)
+        url = url_for("api.visualization", visualization=chart.id)
+        self.assert200(self.patch(url, {"title": "Edited"}))
 
     def test_member_grants_are_bounded_and_keep_assignments(self):
         admin = UserFactory()

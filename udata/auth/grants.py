@@ -209,7 +209,8 @@ class Scope(StrEnum):
 
     @property
     def targeted(self):
-        return self not in (Scope.PLATFORM, Scope.ORGANIZATION, Scope.USER)
+        """Whether grants can target one object of this type."""
+        return self not in (Scope.PLATFORM, Scope.ORGANIZATION, Scope.USER, Scope.COMMUNITY)
 
     def accepts(self, action):
         if self == Scope.PLATFORM:
@@ -302,12 +303,12 @@ ROLES = {
     ),
 }
 CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
+    Scope.COMMUNITY,
     "resource",
     "transfer",
     "discussion",
 }
 ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
-ASSIGNABLE = {Scope.DATASET, Scope.REUSE, Scope.DATASERVICE, Scope.POST}
 RESOURCE_EXTRAS = {
     "analysis:*": Action.RESOURCE_ANALYSIS,
     "check:*": Action.RESOURCE_CHECKS,
@@ -355,7 +356,7 @@ class Grant(EmbeddedDocument):
 
     @property
     def is_assignment(self):
-        return self.scope in ASSIGNABLE and self.role == Role.EDITOR
+        return self.scope.targeted and self.role == Role.EDITOR
 
     @classmethod
     def editor(cls, subject):
