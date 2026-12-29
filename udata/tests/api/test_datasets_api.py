@@ -1415,11 +1415,12 @@ class DatasetAPITest(APITestCase):
         }
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
+            self.assert201(response)
 
-        dataset = Dataset.objects.first()
-        data = dataset.to_dict()
-        del data["extras"]
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
+            dataset = Dataset.objects.first()
+            data = dataset.to_dict()
+            del data["extras"]
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         self.assertEqual(Dataset.objects.count(), 1)
 
@@ -1441,11 +1442,12 @@ class DatasetAPITest(APITestCase):
         }
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
+            self.assert201(response)
 
-        dataset = Dataset.objects.first()
-        data = dataset.to_dict()
-        data["extras"] = {}
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
+            dataset = Dataset.objects.first()
+            data = dataset.to_dict()
+            data["extras"] = {}
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         self.assertEqual(Dataset.objects.count(), 1)
 
