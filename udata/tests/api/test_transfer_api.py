@@ -649,6 +649,23 @@ class TransferAPITest(APITestCase):
         self.login(later_owner)
         self._assert_cannot_read(transfer_id, dataset)
 
+    def test_only_the_recipient_answers_a_transfer(self):
+        owner = UserFactory()
+        dataset = DatasetFactory(owner=owner)
+        transfer = TransferFactory(owner=owner, recipient=UserFactory(), subject=dataset)
+
+        for user in (owner, UserFactory()):
+            self.login(user)
+            for answer in ("accept", "refuse"):
+                self.assert403(
+                    self.post(url_for("api.transfer", id=transfer.id), {"response": answer})
+                )
+
+        transfer.reload()
+        self.assertEqual(transfer.status, "pending")
+        dataset.reload()
+        self.assertEqual(dataset.owner, owner)
+
     def _assert_can_read(self, transfer_id: str, subject: Owned):
         self.assert200(self.get(url_for("api.transfer", id=transfer_id)))
         response = self.get(url_for("api.transfers", subject=str(subject.id)))
