@@ -393,15 +393,7 @@ class TransferAPITest(APITestCase):
     def request_transfer_to_an_organization(self, subject):
         recipient_admin = UserFactory()
         recipient_org = OrganizationFactory(admins=[recipient_admin])
-        response = self.post(
-            url_for("api.transfers"),
-            {
-                "subject": {"class": subject.__class__.__name__, "id": str(subject.id)},
-                "recipient": {"class": "Organization", "id": str(recipient_org.id)},
-                "comment": faker.sentence(),
-            },
-        )
-        self.assert201(response)
+        self.assert201(self._create_transfer(subject, recipient_org))
         return recipient_org, recipient_admin
 
     def test_purging_a_dataset_drops_the_notifications_of_its_transfers(self):
