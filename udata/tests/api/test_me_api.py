@@ -262,6 +262,12 @@ class MeAPITest(APITestCase):
         self.user.reload()
         self.assertEqual(self.user.email, previous_email)
 
+    def test_sysadmin_profile_cannot_bypass_email_confirmation(self):
+        admin = self.login(AdminFactory())
+        previous_email = admin.email
+        self.assert400(self.put(url_for("api.me"), {"email": "new@example.org"}))
+        assert admin.reload().email == previous_email
+
     def test_update_profile_ignores_roles_and_active(self):
         """A non-admin must not grant themselves roles or toggle active via /me"""
         self.login()

@@ -24,9 +24,9 @@ from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action
-from udata.core.checks import only_creation
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
+from udata.core.owned import check_producer_change
 from udata.core.spam.models import SpamMixin, spam_protected
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
@@ -282,7 +282,7 @@ class Discussion(SpamMixin, Linkable, Document):
         ReferenceField("Organization"),
         allow_null=True,
         description="The organization to publish on behalf of",
-        checks=[check_organization_voice, only_creation],
+        checks=[check_organization_voice, check_producer_change],
     )
 
     subject = field(

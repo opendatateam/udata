@@ -39,6 +39,7 @@ from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
+from udata.core.checks import only_creation
 from udata.core.constants import HVD
 from udata.core.contact_point.models import ContactPoint, validate_contact_points_ownership
 from udata.core.dataset.access import CAPABILITIES
@@ -547,17 +548,6 @@ def check_schema_in_catalog(value, field, **_kwargs):
             raise FieldValidationError(err.raw_message, field=field)
 
 
-def check_filetype_unchanged(_value, is_update, field, **_kwargs):
-    # Only an upload turns a link into a hosted file: it sets the filetype itself, before
-    # `patch` writes the metadata sent with the file. Checks only run on a value that differs
-    # from the stored one, so a client echoing back the filetype it read is accepted.
-    # Creations are checked by the API, as an absent filetype must be rejected too.
-    if is_update:
-        raise FieldValidationError(
-            _("Cannot modify %(field)s after creation", field=field), field=field
-        )
-
-
 def check_given(value, field, **_kwargs):
     # For a required field with a default, which the forms refused empty: MongoEngine turns
     # the `None` into the default before `required` is checked, so a client sending `null`
@@ -581,7 +571,8 @@ class ResourceMixin:
     )
     filetype = field(
         StringField(choices=list(RESOURCE_FILETYPES), default="file", required=True),
-        checks=[check_filetype_unchanged],
+        # Only an upload can turn a link into a hosted file, before patching metadata.
+        checks=[only_creation],
         description="Whether the resource is an uploaded file, a remote file or an API",
     )
     type = field(

@@ -894,7 +894,7 @@ class UploadMixin:
             metadata = None
         if not isinstance(metadata, dict):
             api.abort(400, errors={"metadata": _("Expecting a JSON object")})
-        # `check_filetype_unchanged` only runs on an update: on a new resource, this is
+        # `only_creation` only rejects updates: on a new resource, this is
         # what keeps a hosted file from being recorded as a link. On a re-upload, it
         # would answer that the filetype cannot change, while turning a link into a
         # hosted file is precisely what the upload does.
