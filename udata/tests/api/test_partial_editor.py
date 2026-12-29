@@ -5,7 +5,7 @@ from udata.auth import login_user
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import assign, assignments_for
+from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
 from udata.core.user.activities import MemberPermissionsChanged
@@ -439,7 +439,7 @@ class AssignmentIntegrityTest(APITestCase):
         self.partial_editor = UserFactory()
         self.org = OrganizationFactory(admins=[self.admin_user], contributors=[self.partial_editor])
         self.dataset = DatasetFactory(organization=self.org)
-        assign(self.partial_editor, self.org, self.dataset)
+        self.org.add_member_grant(self.partial_editor, Grant.editor(self.dataset))
 
     def test_transfer_to_other_org_cleans_assignments(self):
         other_admin = UserFactory()

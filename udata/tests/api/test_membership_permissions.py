@@ -143,6 +143,23 @@ class OrganizationTest(PytestOnlyAPITestCase):
         assert org.is_admin(bob)
         assert not org.is_admin(chloe)
 
+    def test_concurrent_assignment_preserves_the_original_grant(self, mocker):
+        admin, bob = self.login(), UserFactory()
+        org = OrganizationFactory(admins=[admin], contributors=[bob])
+        dataset = DatasetFactory(organization=org)
+        assignment = Grant.editor(dataset)
+
+        def assign_during_request(*args, **kwargs):
+            org.add_member_grant(bob, assignment, automatic=True)
+            return check_grants_change(*args, **kwargs)
+
+        mocker.patch("udata.auth.permissions_api.check_grants_change", assign_during_request)
+        url = url_for("api.member_grants", org=org, user=bob)
+        self.assertStatus(self.post(url, {"scope": f"dataset:{dataset.id}", "role": "editor"}), 409)
+        grants = org.reload().member(bob).grants
+        assert [grant.id for grant in grants if grant.is_assignment] == [assignment.id]
+        assert not MemberPermissionsChanged.objects(related_to=bob)
+
     def test_member_removal_conflicts_with_a_concurrent_role_change(self, mocker):
         admin = self.login()
         bob = UserFactory()

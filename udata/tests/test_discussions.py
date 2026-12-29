@@ -7,6 +7,7 @@ from mongoengine.connection import get_db
 from mongoengine.errors import ValidationError
 from werkzeug.test import TestResponse
 
+from udata.auth.grants import Grant
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.constants import COMMENT_SIZE_LIMIT, DISCUSSION_SUBJECTS
@@ -26,7 +27,6 @@ from udata.core.discussions.tasks import (
     notify_new_discussion_comment,
 )
 from udata.core.linkable import Linkable
-from udata.core.organization.assignment import assign
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
 from udata.core.post.factories import PostFactory
@@ -1697,7 +1697,7 @@ class DiscussionOnBehalfOfOrgAsPartialEditorTest(APITestCase):
         self.org = OrganizationFactory(contributors=[self.partial_editor], editors=[self.editor])
         self.assigned_dataset = DatasetFactory(organization=self.org)
         self.unassigned_dataset = DatasetFactory(organization=self.org)
-        assign(self.partial_editor, self.org, self.assigned_dataset)
+        self.org.add_member_grant(self.partial_editor, Grant.editor(self.assigned_dataset))
 
     def start_discussion(self, dataset, organization=None):
         payload = {

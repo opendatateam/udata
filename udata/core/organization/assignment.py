@@ -5,7 +5,7 @@ from mongoengine.signals import post_delete, post_save
 from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
 from udata.auth.grant_api import grant_targets
-from udata.auth.grants import Grant, Role, Scope
+from udata.auth.grants import Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
 from udata.core.owned import Owned
@@ -24,19 +24,6 @@ class Assignment(db.EmbeddedDocument):
     organization = field(db.ReferenceField("Organization", required=True), readonly=True)
     subject = field(db.GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES, required=True))
     created_at = field(db.DateTimeField(), readonly=True)
-
-
-def assign(user, organization, subject):
-    grant = Grant.editor(subject)
-    # The member may have become an editor since the object was created.
-    editors = {"scope": Scope.ORGANIZATION, "role": {"$in": [Role.ADMIN, Role.EDITOR]}}
-    recipient = {
-        "user": user.id,
-        "grants": {"$not": {"$elemMatch": {"$or": [editors, grant.identity]}}},
-    }
-    Organization.objects(
-        id=organization.id, __raw__={"members": {"$elemMatch": recipient}}
-    ).update_one(push__members__S__grants=grant)
 
 
 def assignments_for(organization):
@@ -64,7 +51,7 @@ def auto_assign(sender, document, created=False, **kwargs):
         return
     user = current_user_or_none()
     if user and (member := document.organization.member(user)) and not member.edits_all:
-        assign(user, document.organization, document)
+        document.organization.add_member_grant(user, Grant.editor(document), automatic=True)
 
 
 @Owned.on_owner_change.connect

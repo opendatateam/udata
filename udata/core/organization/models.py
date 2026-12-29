@@ -474,6 +474,16 @@ class Organization(
     def is_member(self, user):
         return self.member(user) is not None
 
+    def add_member_grant(self, user, grant: Grant, *, automatic=False) -> bool:
+        conflict = grant.identity
+        if automatic:
+            # The creator may have become an editor since the object was created.
+            editors = {"scope": Scope.ORGANIZATION, "role": {"$in": [Role.ADMIN, Role.EDITOR]}}
+            conflict = {"$or": [editors, conflict]}
+        recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": conflict}}}
+        matched = Organization.objects(id=self.id, __raw__={"members": {"$elemMatch": recipient}})
+        return bool(matched.update_one(push__members__S__grants=grant))
+
     def is_admin(self, user):
         member = self.member(user)
         return member is not None and Role.ADMIN in member.roles

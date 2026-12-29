@@ -156,16 +156,6 @@ def member_or_404(org, user):
     return member
 
 
-def update_member_grants(org, operator, value, member_filter):
-    """Change the grants of one member atomically. False when no member matches anymore."""
-    result = Organization.objects(id=org.id).update_one(
-        __raw__={operator: {"members.$[member].grants": value}},
-        array_filters=[{f"member.{key}": value for key, value in member_filter.items()}],
-        full_result=True,
-    )
-    return bool(result.modified_count)
-
-
 @ns.route("/organizations/<org:org>/members/<user:user>/grants/", endpoint="member_grants")
 class MemberGrants(API):
     @api.secure
@@ -191,8 +181,7 @@ class MemberGrants(API):
         if held := same_grant(member.grants, grant):
             return present(held)
         check_grants_change([grant], org)
-        recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": grant.identity}}}
-        if not update_member_grants(org, "$push", grant.to_mongo(), recipient):
+        if not org.add_member_grant(user, grant):
             api.abort(409, "Membership changed. Reload the organization and try again.")
         MemberPermissionsChanged.record(user, org, added=[grant])
         return present(grant), 201
@@ -211,6 +200,9 @@ class MemberGrant(API):
         member = member_or_404(org, user)
         grant = find_grant(member.grants, id)
         check_grants_change([grant], org, removed=True)
-        if update_member_grants(org, "$pull", {"id": grant.id}, {"user": user.id}):
+        result = Organization.objects(id=org.id, members__user=user).update_one(
+            __raw__={"$pull": {"members.$.grants": {"id": grant.id}}}, full_result=True
+        )
+        if result.modified_count:
             MemberPermissionsChanged.record(user, org, removed=[grant])
         return "", 204

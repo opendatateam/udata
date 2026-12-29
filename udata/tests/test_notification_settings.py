@@ -20,7 +20,6 @@ from udata.core.dataset.activities import UserUpdatedDataset
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.discussions.models import Discussion
-from udata.core.organization.assignment import assign
 from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import MembershipRequest
@@ -192,7 +191,7 @@ class PersonaTest(APITestCase):
         organization = OrganizationFactory(contributors=[lea])
         assigned = DatasetFactory(organization=organization)
         not_assigned = DatasetFactory(organization=organization)
-        assign(lea, organization, assigned)
+        organization.add_member_grant(lea, Grant.editor(assigned))
         assigned.reload()
 
         open_discussion(assigned)
@@ -224,7 +223,7 @@ class PersonaTest(APITestCase):
         editor = UserFactory()
         organization = OrganizationFactory(contributors=[lea], editors=[editor])
         assigned = DatasetFactory(organization=organization)
-        assign(lea, organization, assigned)
+        organization.add_member_grant(lea, Grant.editor(assigned))
         assigned.reload()
 
         ReuseFactory(datasets=[assigned])
