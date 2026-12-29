@@ -378,7 +378,12 @@ class KeysTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory()
         self.login(grantee(Action.UPDATE_DATASET, scope=Scope.DATASET, target=dataset.id))
         grant = {"scope": f"dataset:{dataset.id}", "role": "editor"}
-        self.assert403(self.post(url_for("api.my_api_tokens"), {"grants": [grant]}))
+        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        self.assert403(response)
+        message = response.json["message"]
+        assert grant["scope"] in message
+        assert "dataset:delete" in message and "resource:delete" in message
+        assert "dataset:update" not in message
 
     def test_user_scope_requires_rights_on_that_owner(self):
         alice = self.login()

@@ -1,9 +1,8 @@
 from flask import g
 
-from udata.api import api
 from udata.auth import current_api_key, current_user_or_none, identity_loaded
-from udata.auth.access import Access
-from udata.auth.grant_api import check_object_grant
+from udata.auth.access import Access, current_rights
+from udata.auth.grant_api import check_grant, require_delegable
 from udata.auth.grants import (
     CONTENT_ACTIONS,
     CREATE,
@@ -29,14 +28,13 @@ def membership_actions(role):
 
 def check_delegation(org, role, assignments=()):
     # Use the request identity throughout. The member being edited may be the caller.
-    missing = sorted(action for action in membership_actions(role) if not Access(org, action).can())
-    if missing:
-        api.abort(
-            403,
-            f"Managing the {role} role requires these missing permissions: {', '.join(missing)}",
-        )
+    require_delegable(
+        membership_actions(role),
+        f"organization:{org.id} ({role})",
+        lambda action: Access(org, action).can(),
+    )
     for subject in assignments:
-        check_object_grant(Grant.editor(subject), org)
+        check_grant(Grant.editor(subject), current_rights(), organization=org.id)
 
 
 def user_rights(user, *, grants=None) -> set[Entitlement]:

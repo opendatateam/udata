@@ -363,6 +363,14 @@ class Grant(EmbeddedDocument):
     def editor(cls, subject):
         return cls(scope=Scope.of(subject), target=subject.id, role=Role.EDITOR)
 
+    def entitlement(self, organization=None):
+        return Entitlement(
+            self.actions,
+            organization=self.target if self.scope == Scope.ORGANIZATION else organization,
+            owner=self.target if self.scope == Scope.USER else None,
+            subject=(self.scope, self.target) if self.scope.targeted else None,
+        )
+
 
 @dataclass(frozen=True)
 class Entitlement:
@@ -386,24 +394,17 @@ def resolve(grants, organization=None):
     rights = set()
     for grant in grants:
         grant.clean()
-        actions = grant.actions
+        right = grant.entitlement(organization)
         if organization is not None:
             if grant.scope in (Scope.PLATFORM, Scope.USER) or (
                 grant.scope == Scope.ORGANIZATION and grant.target != organization
             ):
                 raise ValidationError(f"Grant outside the issuing organization {organization}")
-            if forbidden := actions - ORGANIZATION_ACTIONS:
+            if forbidden := right.actions - ORGANIZATION_ACTIONS:
                 raise ValidationError(
                     f"Organization {organization} cannot grant {', '.join(sorted(forbidden))}"
                 )
-        rights.add(
-            Entitlement(
-                actions,
-                organization=grant.target if grant.scope == Scope.ORGANIZATION else organization,
-                owner=grant.target if grant.scope == Scope.USER else None,
-                subject=(grant.scope, grant.target) if grant.scope.targeted else None,
-            )
-        )
+        rights.add(right)
     return rights
 
 

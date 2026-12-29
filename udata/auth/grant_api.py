@@ -122,11 +122,23 @@ def parse_key_grants(data, *, owner_type, organization=None):
     return grants
 
 
-def check_object_grant(grant, organization):
-    # Access freezes pages of a deleted organization, but admins can still remove members.
-    for action in grant.actions:
-        if not authorizes(current_rights(), action, organization.id, (grant.scope, grant.target)):
-            api.abort(403, f"Cannot grant or remove {action} on {grant.scope}:{grant.target}")
+def require_delegable(actions, scope, allows):
+    missing = sorted(action for action in actions if not allows(action))
+    if missing:
+        api.abort(403, f"Missing permissions on {scope}: {', '.join(missing)}")
+
+
+def check_grant(grant, rights, *, organization=None, owner=None):
+    # Compare scopes directly: Access freezes pages of a deleted organization,
+    # but admins can still remove their members.
+    requested = grant.entitlement(organization)
+
+    def allows(action):
+        return authorizes(
+            rights, action, requested.organization, requested.subject, requested.owner or owner
+        )
+
+    require_delegable(requested.actions, describe_grant(grant)["scope"], allows)
 
 
 def check_grants_change(grants, organization, *, personal=False, removed=False):
@@ -135,13 +147,8 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
         # A platform grant survives leaving an organization. Membership alone
         # must not be enough to turn its permissions into permanent rights.
         available = resolve(current_user().grants)
-        for requested in resolve(grants):
-            missing = set(requested.actions)
-            for right in available:
-                if right.covers(requested.organization, requested.subject, requested.owner):
-                    missing.difference_update(right.actions)
-            if missing:
-                api.abort(403, f"Cannot grant or remove {', '.join(sorted(missing))}")
+        for grant in grants:
+            check_grant(grant, available)
     targets = grant_targets(grants, organization)
     for grant in grants:
         scope, target = grant.scope, grant.target
@@ -150,20 +157,16 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
             if removed:
                 continue
             api.abort(400, f"Invalid target {scope}:{target}")
-        if scope.targeted:
-            if organization:
-                check_object_grant(grant, organization)
-            elif personal:
-                if not Access(obj).can():
-                    api.abort(400, f"Invalid target {scope}:{target}")
-                for action in grant.actions:
-                    if not Access(obj, action).can():
-                        api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
-        elif personal or organization is not None:
-            owner = target if scope == Scope.USER else None
-            if personal and scope == Scope.PLATFORM:
-                owner = current_user().id
-            org_id = target if scope == Scope.ORGANIZATION else None
-            for action in grant.actions:
-                if not authorizes(current_rights(), action, organization=org_id, owner=owner):
-                    api.abort(403, f"Cannot grant or remove {action} on {scope}")
+        if organization:
+            check_grant(grant, current_rights(), organization=organization.id)
+        elif personal and scope.targeted:
+            if not Access(obj).can():
+                api.abort(400, f"Invalid target {scope}:{target}")
+            require_delegable(
+                grant.actions,
+                f"{scope}:{target}",
+                lambda action, obj=obj: Access(obj, action).can(),
+            )
+        elif personal:
+            owner = current_user().id if scope == Scope.PLATFORM else None
+            check_grant(grant, current_rights(), owner=owner)
