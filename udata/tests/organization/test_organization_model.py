@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from unittest.mock import patch
 
 import pytest
 from flask import current_app
@@ -122,16 +121,10 @@ class OrganizationModelTest(DBTestCase):
             org.save()
 
 
-# Model badges can be extended in plugins, for example in our previous plugin udata-front
-# for french only badges.
-@patch.dict(Organization.__badges__, {"new": "new"})
 class OrganizationBadgeTest(DBTestCase):
     def test_validation(self):
-        """It should validate default badges as well as extended ones"""
+        """It should only validate the badges of the organizations"""
         badge = OrganizationBadge(kind="public-service")
-        badge.validate()
-
-        badge = OrganizationBadge(kind="new")
         badge.validate()
 
         with self.assertRaises(ValidationError):

@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 from mongoengine.errors import ValidationError
 from mongoengine.fields import StringField
 
@@ -161,19 +159,13 @@ class BadgeMixinTest(DBTestCase):
             fake.add_badge("unknown")
 
     def test_validation(self):
-        """It should validate default badges as well as extended ones"""
-        # Model badges can be extended in plugins, for example in our previous plugin udata-front
-        # for french only badges.
-        with patch.dict(Fake.__badges__, {"new": "new"}):
-            fake = FakeBadge(kind="test")
-            fake.validate()
+        """It should only validate the badges of the model"""
+        fake = FakeBadge(kind=TEST)
+        fake.validate()
 
-            fake = FakeBadge(kind="new")
+        with self.assertRaises(ValidationError):
+            fake = FakeBadge(kind="doesnotexist")
             fake.validate()
-
-            with self.assertRaises(ValidationError):
-                fake = FakeBadge(kind="doesnotexist")
-                fake.validate()
 
     def test_badge_label(self):
         """Should return the label for a given badge."""

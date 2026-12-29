@@ -135,12 +135,11 @@ class ReuseModelTest(DBTestCase):
             ReuseFactory(url="not-an-url")
 
 
-# Model badges can be extended in plugins, for example in our previous plugin udata-front
-# for french only badges.
+# Reuses have no badge of their own to validate
 @patch.dict(Reuse.__badges__, {"new": "new"})
 class ReuseBadgeTest(DBTestCase):
     def test_validation(self):
-        """It should validate default badges as well as extended ones"""
+        """It should only validate the badges of the reuses"""
         badge = ReuseBadge(kind="new")
         badge.validate()
 
