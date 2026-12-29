@@ -10,16 +10,6 @@ from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
 from udata.core.owned import Owned
 from udata.core.user.models import User
-from udata.models import (
-    ContactPoint,
-    Dataservice,
-    Dataset,
-    Harvest,
-    Post,
-    Reuse,
-    Topic,
-    Visualization,
-)
 from udata.mongo import db
 
 from .constants import ASSIGNABLE_OBJECT_TYPES
@@ -81,7 +71,7 @@ def auto_assign(sender, document, created=False, **kwargs):
 def revoke_on_transfer(document, previous, **kwargs):
     if not isinstance(previous, Organization) or not (scope := Scope.for_model(type(document))):
         return
-    target = {"scope": scope.value, "target": document.id}
+    target = {"scope": scope.value, "target": Grant.target.to_mongo(document.id)}
     Organization.objects(id=previous.id, members__grants__target=document.id).update_one(
         __raw__={"$pull": {"members.$[].grants": target}}
     )
@@ -91,7 +81,7 @@ def revoke_on_transfer(document, previous, **kwargs):
 
 
 def revoke_on_purge(sender, document, **kwargs):
-    target = {"scope": Scope.of(document).value, "target": document.id}
+    target = {"scope": Scope.of(document).value, "target": Grant.target.to_mongo(document.id)}
     Organization.objects(members__grants__target=document.id).update(
         __raw__={"$pull": {"members.$[].grants": target}}
     )
@@ -100,16 +90,6 @@ def revoke_on_purge(sender, document, **kwargs):
 
 
 # A global receiver disables MongoEngine bulk deletion even for unrelated models.
-for model in (
-    ContactPoint,
-    Dataset,
-    Dataservice,
-    Harvest,
-    Organization,
-    Post,
-    Reuse,
-    Topic,
-    User,
-    Visualization,
-):
-    post_delete.connect(revoke_on_purge, sender=model)
+for scope in Scope:
+    if scope != Scope.PLATFORM:
+        post_delete.connect(revoke_on_purge, sender=db.resolve_model(scope.model_name))

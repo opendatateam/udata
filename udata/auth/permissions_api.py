@@ -11,7 +11,7 @@ from udata.auth.grant_api import (
     parse_grant,
     parse_scope,
 )
-from udata.auth.grants import GRANT_SCOPES, ORGANIZATION_ACTIONS, ROLES, Action
+from udata.auth.grants import ORGANIZATION_ACTIONS, ROLES, Action, Scope
 from udata.core.organization.models import Organization
 from udata.core.organization.permissions import user_rights
 from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
@@ -83,9 +83,7 @@ class Catalogue(API):
         """List actions by scope and the permissions and valid scopes of each role."""
         return {
             "roles": ROLES,
-            "scopes": {
-                scope: sorted(a for a in Action if scope.accepts(a)) for scope in GRANT_SCOPES
-            },
+            "scopes": {scope: sorted(a for a in Action if scope.accepts(a)) for scope in Scope},
             "member_permissions": sorted(ORGANIZATION_ACTIONS),
         }
 

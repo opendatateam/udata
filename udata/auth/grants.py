@@ -4,10 +4,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
+from uuid import UUID
 
 from bson import ObjectId
 from mongoengine import EmbeddedDocument, ValidationError
-from mongoengine.fields import DateTimeField, EnumField, ObjectIdField
+from mongoengine.fields import BaseField, DateTimeField, EnumField, ObjectIdField
 
 from udata.i18n import lazy_gettext as _
 from udata.utils import camel_to_lodash
@@ -208,7 +209,11 @@ class Scope(StrEnum):
     @property
     def targeted(self):
         """Whether grants can target one object of this type."""
-        return self not in (Scope.PLATFORM, Scope.ORGANIZATION, Scope.USER, Scope.COMMUNITY)
+        return self not in (Scope.PLATFORM, Scope.ORGANIZATION, Scope.USER)
+
+    @property
+    def target_type(self):
+        return UUID if self == Scope.COMMUNITY else ObjectId
 
     def accepts(self, action):
         if self == Scope.PLATFORM:
@@ -288,7 +293,6 @@ ADMIN = PRODUCER | {
 }
 EDITOR = CONTENT_ACTIONS | CREATE | {Action.SPEAK}
 ORGANIZATION_ACTIONS = EDITOR | ADMIN
-GRANT_SCOPES = tuple(scope for scope in Scope if scope != Scope.COMMUNITY)
 
 
 @dataclass(frozen=True)
@@ -316,7 +320,7 @@ ROLES = {
         _("Editor"),
         _("Can create and edit content."),
         EDITOR,
-        GRANT_SCOPES,
+        tuple(Scope),
     ),
     Role.CONTRIBUTOR: RoleDefinition(
         _("Contributor"),
@@ -341,18 +345,32 @@ ROLES = {
     ),
 }
 CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
-    Scope.COMMUNITY,
     "resource",
     "transfer",
     "discussion",
 }
 
 
+class GrantTargetField(BaseField):
+    """Keep ObjectIds native and store UUIDs as strings, like AutoUUIDField."""
+
+    def to_python(self, value):
+        if isinstance(value, str):
+            return ObjectId(value) if ObjectId.is_valid(value) else UUID(value)
+        return value
+
+    def to_mongo(self, value):
+        return str(value) if isinstance(value, UUID) else value
+
+    def prepare_query_value(self, op, value):
+        return self.to_mongo(value)
+
+
 class Grant(EmbeddedDocument):
     id = ObjectIdField(default=ObjectId)
     created_at = DateTimeField(default=lambda: datetime.now(UTC), required=True)
     scope = EnumField(Scope, required=True)
-    target = ObjectIdField()
+    target = GrantTargetField()
     role = EnumField(Role)
     permission = EnumField(Action)
 
@@ -362,10 +380,10 @@ class Grant(EmbeddedDocument):
         return self.to_mongo(fields=("scope", "target", "permission", "role"))
 
     def clean(self, organization=None):
-        if self.scope == Scope.COMMUNITY:
-            raise ValidationError("Community resources use producer scopes only")
         if (self.scope == Scope.PLATFORM) != (self.target is None):
             raise ValidationError("Only platform grants have no target")
+        if self.target is not None and not isinstance(self.target, self.scope.target_type):
+            raise ValidationError(f"Invalid target {self.target} for scope {self.scope}")
         if (self.role is None) == (self.permission is None):
             raise ValidationError("A grant needs exactly one role or permission")
         if (self.role and self.scope not in ROLES[self.role].scopes) or (
@@ -416,7 +434,7 @@ class Entitlement:
 
     actions: frozenset[Action]
     organization: ObjectId | None = None
-    subject: tuple[Scope, ObjectId] | None = None
+    subject: tuple[Scope, ObjectId | UUID] | None = None
     owner: ObjectId | None = None
     producer: bool = False
 

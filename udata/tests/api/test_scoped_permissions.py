@@ -7,7 +7,7 @@ from mongoengine import ValidationError
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataset.factories import DatasetFactory, ResourceFactory
+from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
@@ -140,6 +140,7 @@ class GrantManagementTest(APITestCase):
         assert "harvest_error:read_details" in catalogue["scopes"]["platform"]
         assert "harvest_error:read_details" not in catalogue["scopes"]["organization"]
         assert "community_resource:update" in catalogue["scopes"]["organization"]
+        assert "community_resource:update" in catalogue["scopes"]["community_resource"]
         assert "me:read" in catalogue["scopes"]["platform"]
         assert "api_token:manage" in catalogue["scopes"]["organization"]
         assert "api_token:manage" not in catalogue["scopes"]["user"]
@@ -197,10 +198,43 @@ class GrantManagementTest(APITestCase):
             {"scope": "platform", "role": "moderator", "created_at": "2025-06-12T00:00:00Z"},
             {"scope": "platform", "permission": "dataset:update", "role": "moderator"},
             {"scope": "dataset:bad", "permission": "dataset:update"},
+            {"scope": f"dataset:{CommunityResourceFactory().id}", "permission": "dataset:update"},
+            {"scope": f"community_resource:{user.id}", "permission": "community_resource:update"},
             {"scope": f"dataset:{DatasetFactory().id}", "permission": "reuse:update"},
         ):
             self.assert400(self.post(url, item))
         assert [grant.role for grant in user.reload().grants] == [Role.MODERATOR]
+
+    def test_community_resource_grant_targets_only_one_uuid(self):
+        self.login(AdminFactory())
+        user = UserFactory()
+        resource = CommunityResourceFactory()
+        other = CommunityResourceFactory(dataset=resource.dataset)
+        scope = f"community_resource:{resource.id}"
+        grant = {"scope": scope, "permission": "community_resource:update"}
+        url = url_for("api.user_grants", user=user)
+        self.assert201(self.post(url, grant))
+        assert self.get(url).json["grants"][0]["scope"] == scope
+        self.login(user.reload())
+        effective = url_for("api.effective_permissions", user=user, scope=scope)
+        assert self.get(effective).json["permissions"] == ["community_resource:update"]
+        data = {"description": "Edited"}
+        self.assert200(self.put(url_for("api.community_resource", community=resource), data))
+        self.assert403(self.put(url_for("api.community_resource", community=other), data))
+        resource.delete()
+        assert not user.reload().grants
+
+    def test_community_resource_assignment_is_listed_and_purged(self):
+        contributor = self.login()
+        admin = UserFactory()
+        org = OrganizationFactory(admins=[admin], contributors=[contributor])
+        resource = CommunityResourceFactory(organization=org)
+        self.login(admin)
+        url = url_for("api.organization_assignments", org=org)
+        (assignment,) = self.get(url).json
+        assert assignment["subject"]["id"] == str(resource.id)
+        resource.delete()
+        assert not any(grant.is_assignment for grant in org.reload().member(contributor).grants)
 
     def test_member_can_be_assigned_a_topic(self):
         admin, editor = UserFactory(), UserFactory()

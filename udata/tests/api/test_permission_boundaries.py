@@ -10,7 +10,7 @@ from udata.auth.grant_api import check_grants_change
 from udata.auth.grants import CREATE, Action, Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataset.factories import DatasetFactory, ResourceFactory
+from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest, Organization
@@ -302,6 +302,29 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         response = self.post(url_for("api.posts"), data, headers=headers)
         self.assert201(response)
         assert response.json["organization"]["id"] == str(org.id)
+
+    def test_organization_key_targets_one_community_resource_until_transfer(self):
+        org = OrganizationFactory(admins=[self.login()])
+        resource = CommunityResourceFactory(organization=org)
+        other = CommunityResourceFactory(organization=org, dataset=resource.dataset)
+        grant = {
+            "scope": f"community_resource:{resource.id}",
+            "permission": "community_resource:update",
+        }
+        response = self.post(url_for("api.organization_tokens", org=org), {"grants": [grant]})
+        self.assert201(response)
+        self.logout()
+        headers = {"X-API-KEY": response.json["token"]}
+        url = url_for("api.community_resource", community=resource)
+        other_url = url_for("api.community_resource", community=other)
+        self.assert200(self.put(url, {"title": "Updated"}, headers=headers))
+        assert resource.reload().title == "Updated"
+        self.assert403(self.put(other_url, {"title": "Forbidden"}, headers=headers))
+
+        resource.organization = OrganizationFactory()
+        resource.save()
+        assert ApiToken.objects.get(id=response.json["id"]).grants == []
+        self.assert403(self.put(url, {"title": "Transferred"}, headers=headers))
 
     def test_transfer_from_organization_without_members(self):
         org = OrganizationFactory()

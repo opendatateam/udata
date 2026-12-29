@@ -87,7 +87,8 @@ on an individual object is an assignment. Members without an organization-wide
 `editor` or `admin` role receive it automatically on objects they create.
 The read-only `roles` list on a member shows their organization-wide roles.
 Use the grant endpoints instead of the former member PUT to change a role.
-Community resources only support producer scopes.
+To target a single community resource, use `community_resource:<uuid>` with
+the resource's own UUID. Other individual scopes use ObjectIds.
 
 Invitations and membership approvals accept an optional `grants` list.
 For example, invite a member with
@@ -358,5 +359,3 @@ window are complete. Remove it in a separate cleanup migration.
   grants on users, organization members and keys in the same release.
 - External search and exports need separate review. Permanent purges remove targeted grants from all former producers,
   users and keys across multiple collections.
-- Community resources use UUIDs. Their rights are granted at producer or platform
-  level. Individual targets currently use ObjectIds.

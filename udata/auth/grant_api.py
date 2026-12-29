@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from bson import ObjectId
+from bson.errors import InvalidId
 from mongoengine import ValidationError
 
 from udata.api import api, fields
@@ -42,11 +42,14 @@ def parse_scope(value):
         scope = Scope(kind)
     except ValueError:
         api.abort(400, f"Unknown scope {kind[:80]}")
-    if scope == Scope.PLATFORM and not separator:
+    if scope == Scope.PLATFORM:
+        if separator:
+            api.abort(400, "Platform scope takes no target")
         return scope, None
-    if scope in {Scope.PLATFORM, Scope.COMMUNITY} or not ObjectId.is_valid(identifier):
+    try:
+        return scope, scope.target_type(identifier)
+    except (InvalidId, ValueError):
         api.abort(400, f"Invalid scope target {value[:100]}")
-    return scope, ObjectId(identifier)
 
 
 def load_target(scope, target):
