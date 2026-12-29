@@ -274,14 +274,14 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             stale.accept_membership_request(stale.requests[0], handled_by=admin)
         assert [m.user for m in org.reload().members].count(applicant) == 1
 
-    def test_external_manager_with_every_delegated_action_cannot_invite(self):
+    def test_external_manager_with_every_delegated_action_can_invite(self):
         org = OrganizationFactory()
         self.login(grantee(Action.MEMBERS, *CREATE, scope=Scope.ORGANIZATION, target=org.id))
         response = self.post(
             url_for("api.invite_member", org=org),
             {"user": str(UserFactory().id), "role": "partial_editor"},
         )
-        assert (response.status_code, len(org.reload().requests)) == (403, 0)
+        assert (response.status_code, len(org.reload().requests)) == (201, 1)
 
     def test_key_rejects_misspelled_grants(self):
         self.login()

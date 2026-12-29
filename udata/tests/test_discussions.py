@@ -1392,12 +1392,12 @@ class DiscussionsTest(APITestCase):
 
         self.login(admin)
         response = self.get(url_for("api.discussion", id=discussion.id))
-        assert response.json["permissions"]["edit"]
+        assert not response.json["permissions"]["edit"]
         assert response.json["permissions"]["close"]
         assert response.json["permissions"]["delete"]
-        assert response.json["discussion"][0]["permissions"]["edit"]
+        assert not response.json["discussion"][0]["permissions"]["edit"]
         assert response.json["discussion"][0]["permissions"]["delete"]
-        assert response.json["discussion"][1]["permissions"]["edit"]
+        assert not response.json["discussion"][1]["permissions"]["edit"]
         assert response.json["discussion"][1]["permissions"]["delete"]
         assert response.json["discussion"][2]["permissions"]["edit"]
         assert response.json["discussion"][2]["permissions"]["delete"]
@@ -1499,8 +1499,7 @@ class DiscussionsTest(APITestCase):
         assert not response.json["discussion"][0]["permissions"]["delete"]
 
     def test_edit_discussion_title(self):
-        admin = self.login(AdminFactory())
-        user1 = UserFactory()
+        user1 = self.login()
         user2 = UserFactory()
         dataset = Dataset.objects.create(title="Test dataset", owner=user1)
         message = Message(content="bla bla", posted_by=user1)
@@ -1515,14 +1514,13 @@ class DiscussionsTest(APITestCase):
         discussion.reload()
         assert discussion.title == "new title"
 
-        self.login(admin)
+        self.login(AdminFactory())
         response = self.put(
             url_for("api.discussion", id=discussion.id),
             {"title": "edit by admin"},
         )
-        self.assertStatus(response, 200)
-        discussion.reload()
-        assert discussion.title == "edit by admin"
+        self.assert403(response)
+        assert discussion.reload().title == "new title"
 
         self.login(user2)
         response = self.put(
@@ -1550,8 +1548,8 @@ class DiscussionsTest(APITestCase):
         assert discussion.title == "test discussion"
 
     def test_edit_discussion_comment(self):
-        admin = self.login(AdminFactory())
-        user = UserFactory()
+        admin = AdminFactory()
+        user = self.login()
         dataset = Dataset.objects.create(title="Test dataset", owner=admin)
         message = Message(content="bla bla", posted_by=user)
         message2 = Message(content="bla bla bla", posted_by=user)
@@ -1572,9 +1570,8 @@ class DiscussionsTest(APITestCase):
             url_for("api.discussion_comment", id=discussion.id, cidx=1),
             {"comment": "edit by admin"},
         )
-        self.assertStatus(response, 200)
-        discussion.reload()
-        assert discussion.discussion[1].content == "edit by admin"
+        self.assert403(response)
+        assert discussion.reload().discussion[1].content == "bla bla bla"
 
         response = self.put(
             url_for("api.discussion_comment", id=discussion.id, cidx=3),
@@ -1590,8 +1587,8 @@ class DiscussionsTest(APITestCase):
         self.assertStatus(response, 403)
 
     def test_edit_discussion_comment_by_uuid(self):
-        admin = self.login(AdminFactory())
-        user = UserFactory()
+        admin = AdminFactory()
+        user = self.login()
         dataset = Dataset.objects.create(title="Test dataset", owner=admin)
         message = Message(content="bla bla", posted_by=user)
         message2 = Message(content="bla bla bla", posted_by=user)

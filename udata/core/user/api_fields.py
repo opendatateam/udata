@@ -34,7 +34,7 @@ me_fields = api.inherit(
                     for action in right.actions
                 }
             ),
-            description="Explicit platform permissions for the active credential, excluding role-based sysadmin access.",
+            description="Platform permissions for the active credential.",
         ),
     },
 )

@@ -4,10 +4,8 @@ from functools import wraps
 
 from flask import abort, current_app, g, has_request_context, render_template
 from flask_mail import Message
-from flask_principal import Identity, identity_changed
-from flask_principal import Permission as BasePermission
+from flask_principal import Identity, Permission, identity_changed
 from flask_principal import PermissionDenied as PermissionDenied
-from flask_principal import RoleNeed as RoleNeed
 from flask_principal import identity_loaded as identity_loaded
 from flask_security import Security as Security
 from flask_security import current_user as _current_user_proxy  # noqa: TID251
@@ -16,6 +14,7 @@ from flask_security import login_user as login_user
 from flask_security import mail_util
 from flask_security.utils import check_and_update_authn_fresh
 
+from udata.auth.grants import SYSADMIN
 from udata.mail import mail_sent
 
 from . import mails
@@ -66,13 +65,7 @@ def render_security_template(template_name_or_list, **kwargs):
     return render_template(template_name_or_list, **kwargs)
 
 
-class Permission(BasePermission):
-    def __init__(self, *needs):
-        """Let administrator bypass all permissions"""
-        super().__init__(RoleNeed("admin"), *needs)
-
-
-admin_permission = Permission()
+admin_permission = Permission(SYSADMIN)
 
 
 def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
@@ -99,7 +92,7 @@ def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
     g.external_credential = True
     identity_changed.send(current_app._get_current_object(), identity=Identity(user.fs_uniquifier))
     if drop_sysadmin_permission:
-        g.identity.provides.discard(RoleNeed("admin"))
+        g.identity.provides.discard(SYSADMIN)
     return True
 
 

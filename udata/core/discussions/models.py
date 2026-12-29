@@ -27,7 +27,6 @@ from udata.auth.grants import Action
 from udata.core.checks import only_creation
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
-from udata.core.owned import check_organization_is_valid_for_current_user
 from udata.core.spam.models import SpamMixin, spam_protected
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
@@ -235,7 +234,8 @@ def check_organization_voice(organization, obj, **_kwargs):
 
     Also run on replies, whose organization is not a `Discussion` field.
     """
-    check_organization_is_valid_for_current_user(organization)
+    if organization and not Organization.objects(id=organization.id).first():
+        raise FieldValidationError(_("Unknown organization"), field="organization")
     if organization and not Access(obj.subject, Action.SPEAK, organization=organization).can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"

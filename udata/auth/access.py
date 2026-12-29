@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from flask import g, has_request_context
-from flask_principal import Permission, RoleNeed
+from flask_principal import Permission
 from mongoengine import Q
 
 from udata.auth.grants import CREATE, SUBJECT_ACTIONS, Action, Entitlement, Scope
@@ -31,8 +31,6 @@ def rights(identity):
 
 
 def authorizes(identity, action, organization=None, subject=None, owner=None):
-    if RoleNeed("admin") in identity.provides:
-        return True
     return any(
         action in r.actions and r.covers(organization, subject, owner) for r in rights(identity)
     )
@@ -87,8 +85,6 @@ class Access(Permission):
         raise TypeError("Access cannot be inverted as Flask-Principal needs")
 
     def allows(self, identity):
-        if RoleNeed("admin") in identity.provides:
-            return True
         if self.alternative is not None and self.alternative.allows(identity):
             return True
         obj = self.obj
@@ -106,13 +102,6 @@ class Access(Permission):
                 return any(r.producer and r.organization == obj.id for r in rights(identity))
             return authorizes(identity, self.action, obj.id)
         org = obj.organization
-        if self.action == Action.VALIDATE:
-            if Access(org or obj.owner).allows(identity):
-                return False
-            # A personal key loses membership privileges, but not conflicts of interest.
-            holder = key_holder(identity)
-            if holder and (org.is_member(holder) if org else obj.owner == holder):
-                return False
         scope = Scope.for_model(type(obj))
         subject = (scope, obj.id)
         if self.organization is not None:
@@ -211,8 +200,6 @@ def check_content_changes(obj, changes):
 
 def visible_query_for(model, public):
     identity = g.identity
-    if RoleNeed("admin") in identity.provides:
-        return Q()
     scope = Scope.for_model(model)
     deleted = next((name for name in ("deleted", "deleted_at") if name in model._fields), None)
     available = list(rights(identity))

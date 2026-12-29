@@ -23,7 +23,6 @@ from udata.app import csrf
 from udata.auth import (
     Permission,
     PermissionDenied,
-    RoleNeed,
     admin_permission,
     authenticate_request,
     current_user_or_none,
@@ -75,9 +74,7 @@ class UDataApi(Api):
         """Enforce authentication on a given method/verb
         and optionally check a given permission
         """
-        if isinstance(func, str):
-            return self._apply_permission(Permission(RoleNeed(func)))
-        elif isinstance(func, Permission):
+        if isinstance(func, Permission):
             return self._apply_permission(func)
         else:
             return self._apply_secure(func)

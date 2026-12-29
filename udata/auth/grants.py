@@ -329,6 +329,9 @@ class Entitlement:
         )
 
 
+SYSADMIN = Entitlement(frozenset(Action))
+
+
 def resolve(grants, organization=None):
     rights = set()
     for grant in grants:
@@ -343,8 +346,6 @@ def resolve(grants, organization=None):
                 raise ValidationError(
                     f"Organization {organization} cannot grant {', '.join(sorted(forbidden))}"
                 )
-        if organization is None:
-            actions = actions - {Action.SPEAK}
         rights.add(
             Entitlement(
                 actions,

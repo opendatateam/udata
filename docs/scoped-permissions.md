@@ -13,7 +13,7 @@
 
 Roles live in `udata/auth/grants.py`. The moderator role covers metadata
 on datasets, reuses, dataservices and topics. Moderators can preview saved harvest
-sources and validate sources outside their own accounts and organizations.
+sources and validate them, including their own.
 Resource metadata and reports require separate grants. The role grants no
 membership, role or key management. Existing ownership and membership rights
 still apply.
@@ -23,8 +23,8 @@ keys require the issuer to hold the rights they delegate on the same targets.
 Membership includes access to organization drafts. Direct grants on a user's
 account do not make that user a member. For example, `organization:manage_members`
 alone allows reviewing membership requests, but invitations, approvals and removals
-also require membership. Role changes with `organization:manage_roles` require
-membership and the rights of both roles. Managers can preserve a permission
+also require the rights of the role being added or removed. Role changes with
+`organization:manage_roles` require the rights of both roles. Managers can preserve a permission
 they lack when editing a member, but cannot add or remove it.
 
 Drafts are unpublished work. Most actions on a dataset include access to its
@@ -69,7 +69,7 @@ organization role.
 `PUT /api/1/organizations/<org>/member/<user>/assignments/` are deprecated. The
 PUT replaces every assignment, including those made since the client read them.
 `GET /api/1/me/` returns `platform_permissions` for the current credential.
-This list excludes ownership, membership and the implicit sysadmin bypass.
+This list excludes ownership and membership. A sysadmin has every platform action.
 Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, a grant on the platform triggers
 the same second-factor policy at sign-in as super-admin accounts. A grant limited
 to an organization or an object does not.
@@ -82,7 +82,9 @@ Example user grant for Alice, substituting the actual organization ID.
 
 For platform moderation, use `{"scope": "platform", "role": "moderator"}`.
 To assign a dataset to a member, use `{"scope": "dataset:<id>", "role": "editor"}`.
-Only memberships confer the right to speak for an organization.
+`discussion:speak_as_organization` grants the right to speak for an organization
+without requiring membership. An object grant applies only to its producer.
+Only authors can edit discussions and messages posted in their own name.
 
 ## Delegated administration
 

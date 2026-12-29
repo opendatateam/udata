@@ -2494,7 +2494,7 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert permissions["private"] is True
 
     def test_get_organization_permissions_as_superadmin(self):
-        """It should return all permissions as True for admin users"""
+        """Platform permissions do not imply membership."""
         self.login(AdminFactory())
         organization = OrganizationFactory()
 
@@ -2507,7 +2507,7 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert permissions["delete"] is True
         assert permissions["members"] is True
         assert permissions["harvest"] is True
-        assert permissions["private"] is True
+        assert permissions["private"] is False
 
     def test_get_organization_permissions_as_other_user(self):
         """It should return all permissions as False for non-member users"""

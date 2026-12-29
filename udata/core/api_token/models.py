@@ -202,8 +202,9 @@ class ApiToken(db.Document):
 
         requested = self._validated_rights()
         # A later promotion must not elevate an existing personal key.
-        if self.user and not (self.issued_as_sysadmin and self.user.sysadmin):
-            return set(intersect(requested, user_rights(self.user)))
+        if self.user:
+            available = user_rights(self.user, include_sysadmin=self.issued_as_sysadmin)
+            return set(intersect(requested, available))
         return requested
 
     def revoke(self):

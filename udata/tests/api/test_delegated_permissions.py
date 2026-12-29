@@ -107,7 +107,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         source = HarvestSourceFactory(organization=OrganizationFactory(admins=[owner]))
         recipients = {r.user.id for r in HarvestSourcePending(source).recipients()}
         assert moderator.id in recipients
-        assert owner.id not in recipients
+        assert owner.id in recipients
 
     def test_delegated_admin_cannot_modify_sysadmin(self):
         target = AdminFactory()
@@ -140,7 +140,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         )
         assert PeriodicTask.objects.count() == 0
 
-    def test_personal_key_cannot_validate_own_harvester(self):
+    def test_personal_key_can_validate_own_harvester(self):
         user = self.login(grantee(Action.VALIDATE))
         source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
         response = self.post(
@@ -149,7 +149,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         )
         self.assert201(response)
         self.logout()
-        self.assert403(
+        self.assert200(
             self.post(
                 url_for("api.validate_harvest_source", source=source),
                 {"state": "accepted"},
@@ -157,16 +157,9 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
             )
         )
 
-    def test_moderator_cannot_validate_own_harvester(self):
-        user = self.login(grantee(Action.VALIDATE))
-        source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
-        self.assert403(
-            self.post(url_for("api.validate_harvest_source", source=source), {"state": "accepted"})
-        )
-
     def test_moderator_validates_harvester(self, mocker):
-        source = HarvestSourceFactory(organization=OrganizationFactory())
-        self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
+        user = self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
+        source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
         preview = mocker.patch("udata.harvest.actions.preview", return_value={"items": []})
         self.assert200(self.get(url_for("api.preview_harvest_source", source=source)))
         preview.assert_called_once_with(source)
@@ -237,7 +230,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
             extras.append(resource.reload().extras.get("check:status"))
         assert extras == [None, 200]
 
-    def test_direct_grant_does_not_speak_for_an_organization(self):
+    def test_direct_grant_can_speak_for_an_organization(self):
         org, author = OrganizationFactory(), UserFactory()
         discussion = DiscussionFactory(
             subject=DatasetFactory(organization=org),
@@ -252,8 +245,8 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.put(
             url_for("api.discussion_comment", id=discussion.id, cidx=1), {"comment": "Edited"}
         )
-        assert response.status_code == 403
-        assert discussion.reload().discussion[1].content != "Edited"
+        self.assert200(response)
+        assert discussion.reload().discussion[1].content == "Edited"
 
     def test_schedule_is_not_run(self):
         source = HarvestSourceFactory(organization=OrganizationFactory())

@@ -6,6 +6,7 @@ from mongoengine.fields import BooleanField, ReferenceField, StringField
 
 from udata.auth.access import Access
 from udata.core import owned
+from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -467,12 +468,11 @@ class ReadAccessTest(APITestCase):
         self.login(member)
         assert Access(obj).can() is False
 
-    def test_private_object_visible_by_admin(self):
-        """Private objects should be visible by sysadmins."""
-        admin = AdminFactory()
-        obj = Owned.objects.create(owner=UserFactory(), private=True)
-        self.login(admin)
-        assert Access(obj).can() is True
+    def test_sysadmin_reads_drafts_through_catalogue_permissions(self):
+        self.login(AdminFactory())
+        owner = UserFactory()
+        assert Access(DatasetFactory(owner=owner, private=True)).can()
+        assert not Access(Owned.objects.create(owner=owner, private=True)).can()
 
     def test_object_without_private_attribute(self):
         """Objects without private attribute should be visible by everyone."""

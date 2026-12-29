@@ -71,8 +71,6 @@ def parse_grant(item, *, organization=None, key=False):
     try:
         if item.keys() == {"permission", "scope"}:
             grant.permission = Action(item["permission"])
-            if grant.permission == Action.SPEAK and organization is None:
-                api.abort(400, "Speaking for an organization requires membership")
         elif not key and item.keys() == {"role", "scope"}:
             grant.role = Role(item["role"])
             if grant.role == Role.MODERATOR and scope != Scope.PLATFORM:

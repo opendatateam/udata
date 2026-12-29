@@ -25,6 +25,10 @@ from .permission_helpers import grantee
 
 
 class GrantManagementTest(APITestCase):
+    def test_sysadmin_has_all_platform_actions_without_membership(self):
+        self.login(AdminFactory())
+        assert self.get(url_for("api.me")).json["platform_permissions"] == sorted(Action)
+
     def test_individual_grants_round_trip_on_the_same_scope(self):
         self.login(AdminFactory())
         user = UserFactory()
@@ -102,7 +106,6 @@ class GrantManagementTest(APITestCase):
         for item in (
             {"scope": "platform", "role": "admin"},
             {"scope": "platform", "role": "moderator", "created_at": "2025-06-12T00:00:00Z"},
-            {"scope": "platform", "permission": "discussion:speak_as_organization"},
             {"scope": "platform", "permission": "dataset:update", "role": "moderator"},
             {"scope": "dataset:bad", "permission": "dataset:update"},
             {"scope": f"dataset:{DatasetFactory().id}", "permission": "reuse:update"},

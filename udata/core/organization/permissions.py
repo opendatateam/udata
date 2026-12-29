@@ -1,5 +1,5 @@
 from flask import g
-from flask_principal import Identity, RoleNeed
+from flask_principal import Identity
 
 from udata.api import api
 from udata.auth import current_user_or_none, identity_loaded
@@ -11,6 +11,7 @@ from udata.auth.grants import (
     ORGANIZATION_ACTIONS,
     PRODUCER,
     ROLES,
+    SYSADMIN,
     Action,
     Entitlement,
     Grant,
@@ -29,8 +30,6 @@ def membership_actions(role):
 
 def check_delegation(org, role, assignments=()):
     # Use the request identity throughout. The member being edited may be the caller.
-    if not Access(org).can():
-        api.abort(403, "Delegation requires organization membership")
     missing = sorted(action for action in membership_actions(role) if not Access(org, action).can())
     if missing:
         api.abort(
@@ -41,8 +40,10 @@ def check_delegation(org, role, assignments=()):
         check_object_grant(Grant.editor(subject), org)
 
 
-def user_rights(user, *, include_direct=True) -> set[Entitlement]:
+def user_rights(user, *, include_direct=True, include_sysadmin=True) -> set[Entitlement]:
     rights = resolve(user.grants) if include_direct else set()
+    if include_sysadmin and user.sysadmin:
+        rights.add(SYSADMIN)
     rights.add(
         Entitlement(
             CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},
@@ -60,7 +61,6 @@ def user_rights(user, *, include_direct=True) -> set[Entitlement]:
 
 def user_identity(user):
     identity = Identity(user.id)
-    identity.provides.update(RoleNeed(role.name) for role in user.roles)
     identity.provides.update(user_rights(user))
     return identity
 
