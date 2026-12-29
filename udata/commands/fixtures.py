@@ -10,9 +10,11 @@ import pathlib
 from collections.abc import Callable
 
 import click
+from bson import ObjectId
 from flask import current_app
 
 from udata.api_fields import patch
+from udata.auth.grants import Grant, Role
 from udata.commands import cli
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.contact_point.models import ContactPoint
@@ -353,7 +355,16 @@ def import_fixtures(source):
             if fixture.get("organization"):
                 organization = fixture["organization"]
                 organization["members"] = [
-                    Member(user=get_or_create_user(member), role=member["role"])
+                    Member(
+                        user=get_or_create_user(member),
+                        grants=[
+                            Grant.organization_role(
+                                ObjectId(organization["id"]),
+                                Role.CONTRIBUTOR if role == "partial_editor" else Role(role),
+                            )
+                            for role in member.get("roles", [member.get("role", "editor")])
+                        ],
+                    )
                     for member in organization["members"]
                 ]
                 fixture["organization"] = organization

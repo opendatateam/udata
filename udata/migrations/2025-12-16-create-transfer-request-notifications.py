@@ -31,9 +31,7 @@ def migrate(db):
                 # For organizations, we need to find admins who should receive notifications
                 if recipient._cls == "Organization":
                     # Get all admin users for this organization
-                    recipient_users = [
-                        member.user for member in recipient.members if member.role == "admin"
-                    ]
+                    recipient_users = [member.user for member in recipient.by_role("admin")]
                 else:
                     # For users, just use the recipient directly
                     recipient_users = [recipient]

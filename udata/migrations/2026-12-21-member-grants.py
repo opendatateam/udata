@@ -1,4 +1,4 @@
-"""Copy editor assignments into the owning organization's membership records.
+"""Move organization roles and editor assignments into membership grants.
 
 Stop old web and worker processes before running this migration. Their Member
 model rejects the new field even on reads. See docs/scoped-permissions.md for rollback.
@@ -8,30 +8,41 @@ import logging
 
 from udata.auth.grants import Grant, Role, Scope
 from udata.core.organization.constants import ASSIGNABLE_OBJECT_TYPES
-from udata.core.organization.models import Organization
 from udata.mongo import db as models
 from udata.utils import camel_to_lodash
 
 log = logging.getLogger(__name__)
 
 
-def migrate(db):
-    # Older membership requests also stored an empty assignments array.
-    for org in db.organization.find({"requests.assignments": {"$exists": True}}, {"requests": 1}):
-        for request in org["requests"]:
-            assignments = request.pop("assignments", [])
-            if assignments:
-                request["grants"] = [
-                    Grant(
-                        scope=Scope(camel_to_lodash(ref["_cls"])),
-                        target=ref["_ref"].id,
-                        role=Role.EDITOR,
-                        created_at=request.get("created"),
-                    ).to_mongo()
-                    for ref in assignments
-                ]
-        db.organization.update_one({"_id": org["_id"]}, {"$set": {"requests": org["requests"]}})
+def convert(record, organization_id):
+    # Older records without a stored role defaulted to editor. An explicit
+    # grants array without a role has already been migrated, even when empty.
+    legacy = "role" in record or "grants" not in record
+    grants = record.setdefault("grants", [])
+    created = record.get("since") or record.get("created")
+    if legacy:
+        role = record.pop("role", None) or "editor"
+        grant = Grant.organization_role(
+            organization_id, Role.CONTRIBUTOR if role == "partial_editor" else Role(role)
+        )
+        if created:
+            grant.created_at = created
+        if not any(
+            g.get("scope") == Scope.ORGANIZATION and g.get("role") == grant.role for g in grants
+        ):
+            grants.append(grant.to_mongo())
+    for ref in record.pop("assignments", []):
+        grants.append(
+            Grant(
+                scope=Scope(camel_to_lodash(ref["_cls"])),
+                target=ref["_ref"].id,
+                role=Role.EDITOR,
+                created_at=created,
+            ).to_mongo()
+        )
 
+
+def migrate(db):
     copied = stale = existing = 0
     for row in db.assignment.find():
         subject = row["subject"]
@@ -53,22 +64,14 @@ def migrate(db):
             target=target,
             role=Role.EDITOR,
         )
-        result = Organization._get_collection().update_one(
+        member = {"user": row["user"], "role": "partial_editor"}
+        result = db.organization.update_one(
             {
                 "_id": row["organization"],
                 "members": {
                     "$elemMatch": {
-                        "user": row["user"],
-                        "role": "partial_editor",
-                        "grants": {
-                            "$not": {
-                                "$elemMatch": {
-                                    "scope": grant.scope.value,
-                                    "target": target,
-                                    "role": "editor",
-                                }
-                            }
-                        },
+                        **member,
+                        "grants": {"$not": {"$elemMatch": grant.identity}},
                     }
                 },
             },
@@ -76,11 +79,18 @@ def migrate(db):
         )
         copied += result.modified_count
         if not result.modified_count:
-            if Organization.objects(
-                id=row["organization"],
-                members__match={"user": row["user"], "role": "partial_editor"},
-            ).first():
+            if db.organization.find_one(
+                {"_id": row["organization"], "members": {"$elemMatch": member}}, {"_id": 1}
+            ):
                 existing += 1
             else:
                 stale += 1
     log.info("Assignments copied %d, already present %d, stale %d", copied, existing, stale)
+
+    for org in db.organization.find({}, {"members": 1, "requests": 1}):
+        for field in ("members", "requests"):
+            for record in org.get(field, []):
+                convert(record, org["_id"])
+        fields = {k: v for k, v in org.items() if k != "_id" and v}
+        if fields:
+            db.organization.update_one({"_id": org["_id"]}, {"$set": fields})

@@ -10,6 +10,7 @@ from mongoengine import EmbeddedDocument, ValidationError
 from mongoengine.fields import DateTimeField, EnumField, ObjectIdField
 
 from udata.core.dataset.constants import DCAT_EXTRAS_KEY
+from udata.i18n import lazy_gettext as _
 from udata.utils import camel_to_lodash
 
 
@@ -170,6 +171,8 @@ SUBJECT_ACTIONS = frozenset(
 
 class Role(StrEnum):
     SYSADMIN = "sysadmin"
+    ADMIN = "admin"
+    CONTRIBUTOR = "contributor"
     EDITOR = "editor"
     MODERATOR = "moderator"
 
@@ -284,18 +287,51 @@ ADMIN = PRODUCER | {
     Action.RESTORE_ORGANIZATION,
     Action.CREATE_SOURCE,
 }
+EDITOR = CONTENT_ACTIONS | CREATE | {Action.SPEAK}
+ORGANIZATION_ACTIONS = EDITOR | ADMIN
+
+
+@dataclass(frozen=True)
+class RoleDefinition:
+    label: str
+    description: str
+    permissions: frozenset[Action]
+
+
 ROLES = {
-    Role.SYSADMIN: frozenset(Action),
-    Role.EDITOR: CONTENT_ACTIONS | CREATE | {Action.SPEAK},
-    Role.MODERATOR: frozenset(
-        {
-            Action.UPDATE_DATASET,
-            Action.UPDATE_REUSE,
-            Action.UPDATE_DATASERVICE,
-            Action.UPDATE_TOPIC,
-            Action.PREVIEW,
-            Action.VALIDATE,
-        }
+    Role.SYSADMIN: RoleDefinition(
+        _("Platform administrator"),
+        _("Can manage the entire platform."),
+        frozenset(Action),
+    ),
+    Role.ADMIN: RoleDefinition(
+        _("Administrator"),
+        _("Can manage the organization, its members and all its content."),
+        ORGANIZATION_ACTIONS,
+    ),
+    Role.EDITOR: RoleDefinition(
+        _("Editor"),
+        _("Can create and edit content."),
+        EDITOR,
+    ),
+    Role.CONTRIBUTOR: RoleDefinition(
+        _("Contributor"),
+        _("Can create content."),
+        CREATE,
+    ),
+    Role.MODERATOR: RoleDefinition(
+        _("Moderator"),
+        _("Can edit catalogue metadata and review harvest sources."),
+        frozenset(
+            {
+                Action.UPDATE_DATASET,
+                Action.UPDATE_REUSE,
+                Action.UPDATE_DATASERVICE,
+                Action.UPDATE_TOPIC,
+                Action.PREVIEW,
+                Action.VALIDATE,
+            }
+        ),
     ),
 }
 CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
@@ -304,7 +340,6 @@ CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
     "transfer",
     "discussion",
 }
-ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
 RESOURCE_EXTRAS = {
     "analysis:*": Action.RESOURCE_ANALYSIS,
     "check:*": Action.RESOURCE_CHECKS,
@@ -335,8 +370,10 @@ class Grant(EmbeddedDocument):
         return self.to_mongo(fields=("scope", "target", "permission", "role"))
 
     def clean(self, organization=None):
-        if self.role and self.role != Role.EDITOR and self.scope != Scope.PLATFORM:
+        if self.role in (Role.SYSADMIN, Role.MODERATOR) and self.scope != Scope.PLATFORM:
             raise ValidationError(f"{self.role} requires platform scope")
+        if self.role in (Role.ADMIN, Role.CONTRIBUTOR) and self.scope != Scope.ORGANIZATION:
+            raise ValidationError(f"{self.role} requires organization scope")
         if self.scope == Scope.COMMUNITY:
             raise ValidationError("Community resources use producer scopes only")
         if (self.scope == Scope.PLATFORM) != (self.target is None):
@@ -352,7 +389,6 @@ class Grant(EmbeddedDocument):
                 self.scope == Scope.ORGANIZATION and self.target != organization
             ):
                 raise ValidationError(f"Grant outside the issuing organization {organization}")
-            # The only non-platform role is editor, already included in ORGANIZATION_ACTIONS.
             if self.permission and self.permission not in ORGANIZATION_ACTIONS:
                 raise ValidationError(f"Organization {organization} cannot grant {self.permission}")
 
@@ -360,12 +396,16 @@ class Grant(EmbeddedDocument):
     def actions(self):
         if self.permission:
             return frozenset({self.permission})
-        actions = ROLES[self.role]
+        actions = ROLES[self.role].permissions
         return frozenset(action for action in actions if self.scope.accepts(action))
 
     @property
     def is_assignment(self):
         return self.scope.targeted and self.role == Role.EDITOR
+
+    @classmethod
+    def organization_role(cls, organization_id, role):
+        return cls(scope=Scope.ORGANIZATION, target=organization_id, role=role)
 
     @classmethod
     def editor(cls, subject):

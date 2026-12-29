@@ -114,13 +114,20 @@ class GrantManagementTest(APITestCase):
         org = OrganizationFactory(admins=[bob])
         self.assert400(self.post(url_for("api.organization_tokens", org=org), {"grants": [grant]}))
 
-    def test_catalogue(self):
-        url = url_for("api.permission_catalogue")
-        self.assert401(self.get(url))
-        self.login()
-        catalogue = self.get(url).json
-        assert "dataset:update" in catalogue["roles"]["moderator"]
-        assert "dataset:delete" not in catalogue["roles"]["moderator"]
+    def test_public_permission_catalogue(self):
+        response = self.get(url_for("api.permission_catalogue"))
+        self.assert200(response)
+        catalogue = response.json
+        roles = catalogue["roles"]
+        assert set(roles) == set(Role)
+        for role in roles.values():
+            assert role["label"] and role["description"] and role["permissions"]
+        assert roles["admin"]["label"] == "Administrateur"
+        assert roles["contributor"]["description"] == "Peut créer des contenus."
+        assert "dataset:create" in roles["contributor"]["permissions"]
+        assert "dataset:update" not in roles["contributor"]["permissions"]
+        assert "dataset:update" in roles["moderator"]["permissions"]
+        assert "dataset:delete" not in roles["moderator"]["permissions"]
         assert catalogue["reserved_extras"]["resource"]["check:*"] == "resource:write_checks"
         assert "resource:write_checks" in catalogue["scopes"]["dataset"]
         assert "contact_point:create" in catalogue["scopes"]["organization"]
@@ -137,6 +144,13 @@ class GrantManagementTest(APITestCase):
         assert "user:delete" not in catalogue["scopes"]["organization"]
         assert "key_permissions" not in catalogue and "key_scopes" not in catalogue
         assert "resource:write_checks" not in catalogue["member_permissions"]
+
+    def test_grants_and_effective_permissions_still_require_authentication(self):
+        user = UserFactory()
+        org = OrganizationFactory(editors=[user])
+        self.assert401(self.get(url_for("api.user_grants", user=user)))
+        self.assert401(self.get(url_for("api.member_grants", org=org, user=user)))
+        self.assert401(self.get(url_for("api.effective_permissions", user=user)))
 
     @pytest.mark.options(
         SECURITY_TWO_FACTOR_REQUIRED=False, SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN=True
@@ -187,7 +201,7 @@ class GrantManagementTest(APITestCase):
 
     def test_member_can_be_assigned_a_topic(self):
         admin, editor = UserFactory(), UserFactory()
-        org = OrganizationFactory(admins=[admin], partial_editors=[editor])
+        org = OrganizationFactory(admins=[admin], contributors=[editor])
         topic = TopicFactory(organization=org)
         other = TopicFactory(organization=org)
         self.login(admin)
@@ -201,9 +215,9 @@ class GrantManagementTest(APITestCase):
 
     def test_partial_editor_is_assigned_the_visualization_they_create(self):
         editor = self.login()
-        org = OrganizationFactory(partial_editors=[editor])
+        org = OrganizationFactory(contributors=[editor])
         chart = VisualizationFactory(organization=org)
-        (grant,) = org.reload().member(editor).grants
+        (grant,) = [g for g in org.reload().member(editor).grants if g.is_assignment]
         assert grant.is_assignment and grant.target == chart.id
         self.login(editor)
         url = url_for("api.visualization", visualization=chart.id)
@@ -218,8 +232,8 @@ class GrantManagementTest(APITestCase):
         assignment = Grant.editor(assigned)
         assignment.created_at = datetime(2025, 6, 12, tzinfo=UTC)
         org.members = [
-            Member(user=admin, role="admin"),
-            Member(user=user, role="partial_editor", grants=[assignment]),
+            Member(user=admin, grants=[Grant.organization_role(org.id, Role.ADMIN)]),
+            Member(user=user, grants=[assignment]),
         ]
         org.save()
         url = url_for("api.member_grants", org=org, user=user)
@@ -478,14 +492,19 @@ class ScopedContentTest(APITestCase):
         org = OrganizationFactory(admins=[admin], requests=[pending, own])
         self.assert403(self.post(url_for("api.accept_membership", org=org, id=pending.id)))
         self.assert403(self.post(url_for("api.accept_membership", org=org, id=own.id)))
-        self.assert403(self.put(url_for("api.member", org=org, user=applicant), {"role": "admin"}))
+        self.assert403(
+            self.post(
+                url_for("api.member_grants", org=org, user=applicant),
+                {"scope": f"organization:{org.id}", "role": "admin"},
+            )
+        )
         self.assert403(self.delete(url_for("api.member", org=org, user=admin)))
         self.assert403(
             self.post(url_for("api.invite_member", org=org), {"email": moderator.email.upper()})
         )
         self.assert403(self.get(url_for("api.organization_tokens", org=org)))
         assert not org.reload().member(applicant)
-        assert org.member(admin).role == "admin"
+        assert org.is_admin(admin)
         assert not org.member(moderator)
 
     def test_moderator_can_correct_content_without_changing_lifecycle(self):
@@ -565,14 +584,7 @@ class ScopedContentTest(APITestCase):
     def test_sync_survives_removal_of_an_earlier_member(self):
         admin = self.login()
         alice, bob, chloe = UserFactory(), UserFactory(), UserFactory()
-        org = OrganizationFactory(
-            members=[
-                Member(user=alice, role="editor"),
-                Member(user=bob, role="partial_editor"),
-                Member(user=chloe, role="partial_editor"),
-                Member(user=admin, role="admin"),
-            ]
-        )
+        org = OrganizationFactory(editors=[alice], readers=[bob, chloe], admins=[admin])
         first, second = DatasetFactory(organization=org), DatasetFactory(organization=org)
         org.member(chloe).set_assignments([first])
         org.save()
@@ -592,7 +604,7 @@ class ScopedContentTest(APITestCase):
     def test_sync_preserves_individual_grants_and_assignment_identity(self):
         admin = self.login()
         user = UserFactory()
-        org = OrganizationFactory(admins=[admin], partial_editors=[user])
+        org = OrganizationFactory(admins=[admin], contributors=[user])
         reuse = ReuseFactory(organization=org)
         service = DataserviceFactory(organization=org)
         org.member(user).grants = [
@@ -748,9 +760,9 @@ class ScopedDatasetTest(APITestCase):
         user = self.login()
         other_admin = UserFactory()
         self.org.members = [
-            Member(user=user, role="admin"),
-            Member(user=other_admin, role="admin"),
-            Member(user=UserFactory(), role="editor"),
+            Member(user=user, grants=[Grant.organization_role(self.org.id, Role.ADMIN)]),
+            Member(user=other_admin, grants=[Grant.organization_role(self.org.id, Role.ADMIN)]),
+            Member(user=UserFactory(), grants=[Grant.organization_role(self.org.id, Role.EDITOR)]),
         ]
         self.org.save()
         url = url_for("api.organization_tokens", org=self.org)
@@ -938,7 +950,6 @@ class ScopedDatasetTest(APITestCase):
         self.org.members = [
             Member(
                 user=user,
-                role="partial_editor",
                 grants=[
                     Grant(scope=Scope.DATASET, target=self.dataset.id, permission=Action.SPEAK),
                     Grant(scope=Scope.DATASET, target=other.id, permission=Action.UPDATE_DATASET),
@@ -966,7 +977,6 @@ class ScopedDatasetTest(APITestCase):
         self.org.members = [
             Member(
                 user=user,
-                role="partial_editor",
                 grants=[
                     Grant(scope=Scope.DATASET, target=self.dataset.id, role=Role.EDITOR),
                 ],
@@ -991,7 +1001,9 @@ class ScopedDatasetTest(APITestCase):
 
     def test_personal_key_is_bounded_by_current_membership(self):
         user = UserFactory()
-        self.org.members = [Member(user=user, role="editor")]
+        self.org.members = [
+            Member(user=user, grants=[Grant.organization_role(self.org.id, Role.EDITOR)])
+        ]
         self.org.save()
         _, secret = ApiToken.generate(
             user,
@@ -1013,7 +1025,9 @@ class ScopedDatasetTest(APITestCase):
 
     def test_organization_key_survives_creator_and_stops_at_transfer(self):
         user = UserFactory()
-        self.org.members = [Member(user=user, role="admin")]
+        self.org.members = [
+            Member(user=user, grants=[Grant.organization_role(self.org.id, Role.ADMIN)])
+        ]
         self.org.save()
         _, secret = ApiToken.generate(
             owner_type="organization",
@@ -1176,7 +1190,7 @@ class ScopedDatasetTest(APITestCase):
         grant = Grant(
             scope=Scope.DATASET, target=self.dataset.id, permission=Action.FEATURE_DATASET
         )
-        self.org.members = [Member(user=UserFactory(), role="partial_editor", grants=[grant])]
+        self.org.members = [Member(user=UserFactory(), grants=[grant])]
         with pytest.raises(ValidationError, match=f"cannot grant {Action.FEATURE_DATASET}"):
             self.org.save()
         with pytest.raises(ValidationError):

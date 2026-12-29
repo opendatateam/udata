@@ -5,8 +5,9 @@ from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.organization import tasks
+from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import AdminFactory
-from udata.models import ContactPoint, Dataset, Discussion, Member, Organization, Transfer
+from udata.models import ContactPoint, Dataset, Discussion, Organization, Transfer
 from udata.tests.api import APITestCase
 from udata.tests.helpers import create_test_image
 
@@ -14,8 +15,7 @@ from udata.tests.helpers import create_test_image
 class OrganizationTasksTest(APITestCase):
     def test_purge_organizations(self):
         self.login()
-        member = Member(user=self.user, role="admin")
-        org = Organization.objects.create(name="delete me", description="XXX", members=[member])
+        org = OrganizationFactory(admins=[self.user])
         data = {
             "email": "mooneywayne@cobb-cochran.com",
             "name": "Martin Schultz",

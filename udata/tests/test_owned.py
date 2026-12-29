@@ -12,7 +12,6 @@ from udata.core.organization.models import Organization
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
 from udata.i18n import gettext as _
-from udata.models import Member
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.errors import FieldValidationError
 from udata.tests.api import APITestCase, DBTestCase
@@ -305,9 +304,8 @@ class VisibleByCurrentUserTest(APITestCase):
     def test_visible_by_current_user(self) -> None:
         admin: User = AdminFactory()
         user: User = UserFactory()
-        member = Member(user=user, role="editor")
         other_user: User = UserFactory()
-        org: Organization = OrganizationFactory(members=[member])
+        org: Organization = OrganizationFactory(editors=[user])
         other_org: Organization = OrganizationFactory()
         owned_by_user: Owned = Owned.objects.create(owner=user, name="owned_by_user")
         owned_by_org: Owned = Owned.objects.create(organization=org, name="owned_by_org")
@@ -454,7 +452,7 @@ class ReadAccessTest(APITestCase):
     def test_private_object_visible_by_org_admin(self):
         """Private objects should be visible by organization admins."""
         admin = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
         obj = Owned.objects.create(organization=org, private=True)
         self.login(admin)
         assert Access(obj).can() is True
@@ -462,7 +460,7 @@ class ReadAccessTest(APITestCase):
     def test_private_object_visible_by_org_editor(self):
         """Private objects should be visible by organization editors."""
         editor = UserFactory()
-        org = OrganizationFactory(members=[Member(user=editor, role="editor")])
+        org = OrganizationFactory(editors=[editor])
         obj = Owned.objects.create(organization=org, private=True)
         self.login(editor)
         assert Access(obj).can() is True
@@ -470,7 +468,7 @@ class ReadAccessTest(APITestCase):
     def test_private_object_not_visible_by_other_org_member(self):
         """Private objects should not be visible by members of other organizations."""
         member = UserFactory()
-        OrganizationFactory(members=[Member(user=member, role="admin")])
+        OrganizationFactory(admins=[member])
         org = OrganizationFactory()
         obj = Owned.objects.create(organization=org, private=True)
         self.login(member)

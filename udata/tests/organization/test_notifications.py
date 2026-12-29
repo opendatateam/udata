@@ -20,12 +20,7 @@ class MembershipRequestNotificationTest(DBTestCase):
         admin2 = UserFactory()
         editor = UserFactory()
         applicant = UserFactory()
-        members = [
-            Member(user=editor, role="editor"),
-            Member(user=admin1, role="admin"),
-            Member(user=admin2, role="admin"),
-        ]
-        org = OrganizationFactory(members=members)
+        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2])
 
         request = MembershipRequest(user=applicant, comment="test")
         org.add_membership_request(request)
@@ -46,7 +41,7 @@ class MembershipRequestNotificationTest(DBTestCase):
         """Duplicate notifications are not created on subsequent saves"""
         admin = UserFactory()
         applicant = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
 
         request = MembershipRequest(user=applicant, comment="test")
         org.add_membership_request(request)
@@ -59,7 +54,7 @@ class MembershipRequestNotificationTest(DBTestCase):
         admin = UserFactory()
         applicant1 = UserFactory()
         applicant2 = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
 
         request1 = MembershipRequest(user=applicant1, comment="test 1")
         org.add_membership_request(request1)
@@ -83,9 +78,7 @@ class MembershipResponseNotificationTest(PytestOnlyAPITestCase):
         admin = UserFactory()
         self.login(admin)
         membership_request = MembershipRequest(user=applicant, comment="test", status="pending")
-        org = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[membership_request]
-        )
+        org = OrganizationFactory(admins=[admin], requests=[membership_request])
 
         # Accept the membership request and notify
         membership_request.status = "accepted"
@@ -107,9 +100,7 @@ class MembershipResponseNotificationTest(PytestOnlyAPITestCase):
         admin = UserFactory()
         self.login(admin)
         membership_request = MembershipRequest(user=applicant, comment="test", status="pending")
-        org = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[membership_request]
-        )
+        org = OrganizationFactory(admins=[admin], requests=[membership_request])
 
         # Refuse the membership request and notify
         membership_request.status = "refused"
@@ -129,7 +120,7 @@ class MembershipResponseNotificationTest(PytestOnlyAPITestCase):
 
         applicant = UserFactory()
         admin = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
 
         # Step 1: Applicant requests membership
         first_request = MembershipRequest(user=applicant, comment="I want to join")
@@ -190,7 +181,7 @@ class MembershipResponseNotificationTest(PytestOnlyAPITestCase):
         second_request.status = "accepted"
         second_request.handled_by = admin
         second_request.handled_on = datetime.now(UTC)
-        member = Member(user=applicant, role="editor")
+        member = Member(user=applicant)
         org.members.append(member)
         org.save()
         MembershipRequest.after_handle.send(second_request, org=org)

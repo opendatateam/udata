@@ -89,11 +89,14 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
 
     def test_member_manager_cannot_change_roles(self):
         manager, target = self.login(), UserFactory()
-        org = OrganizationFactory(editors=[manager], partial_editors=[target])
+        org = OrganizationFactory(editors=[manager], contributors=[target])
         org.member(manager).grants = [on_org(org, Action.MEMBERS)]
         org.save()
-        response = self.put(url_for("api.member", org=org, user=target), {"role": "editor"})
-        assert (response.status_code, org.reload().member(target).role) == (403, "partial_editor")
+        response = self.post(
+            url_for("api.member_grants", org=org, user=target),
+            {"scope": f"organization:{org.id}", "role": "editor"},
+        )
+        assert (response.status_code, org.reload().member(target).roles) == (403, ["contributor"])
 
     def test_discussion_right_does_not_open_drafts(self):
         dataset = DatasetFactory(organization=OrganizationFactory(), private=True)
@@ -141,7 +144,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     @pytest.mark.parametrize("member", [False, True])
     def test_granting_twice_keeps_one_grant(self, member):
         admin, user = self.login(AdminFactory()), UserFactory()
-        org = OrganizationFactory(admins=[admin], editors=[user])
+        org = OrganizationFactory(admins=[admin], readers=[user])
         url = (
             url_for("api.member_grants", org=org, user=user)
             if member
@@ -212,7 +215,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
 
     def test_grant_change_is_not_a_public_update(self):
         admin, user = self.login(), UserFactory()
-        org = OrganizationFactory(admins=[admin], partial_editors=[user])
+        org = OrganizationFactory(admins=[admin], contributors=[user])
         data = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
         self.assert201(self.post(url_for("api.member_grants", org=org, user=user), data))
         keys = {a.key for a in Activity.objects}

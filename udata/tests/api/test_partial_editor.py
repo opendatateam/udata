@@ -2,7 +2,7 @@ from flask import url_for
 
 import udata.models  # noqa: F401
 from udata.auth import login_user
-from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assign, assignments_for
@@ -75,11 +75,9 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.partial_editor_user = UserFactory()
 
         self.org = OrganizationFactory(
-            members=[
-                Member(user=self.admin_user, role="admin"),
-                Member(user=self.editor_user, role="editor"),
-                Member(user=self.partial_editor_user, role="partial_editor"),
-            ]
+            admins=[self.admin_user],
+            editors=[self.editor_user],
+            contributors=[self.partial_editor_user],
         )
 
         self.dataset_assigned = DatasetFactory(organization=self.org)
@@ -118,6 +116,33 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.login(self.partial_editor_user)
         url = url_for("api.dataset", dataset=response.json["id"])
         self.assert200(self.put(url, {"title": "Updated in session"}))
+
+    def test_reader_can_be_granted_dataset_creation_alone(self):
+        user = UserFactory()
+        org = OrganizationFactory(readers=[user], admins=[self.admin_user])
+        draft = DatasetFactory(organization=org, private=True)
+        self.login(user)
+        url = url_for("api.dataset", dataset=draft)
+        self.assert200(self.get(url))
+        self.assert403(self.put(url, {"title": "Changed"}))
+        data = DatasetFactory.as_dict()
+        data.update(organization=str(org.id), resources=[])
+        self.assert403(self.post(url_for("api.datasets"), data))
+        self.login(self.admin_user)
+        self.assert201(
+            self.post(
+                url_for("api.member_grants", org=org, user=user),
+                {"scope": f"organization:{org.id}", "permission": "dataset:create"},
+            )
+        )
+        self.login(user)
+        created = self.post(url_for("api.datasets"), data)
+        self.assert201(created)
+        self.assert200(
+            self.put(url_for("api.dataset", dataset=created.json["id"]), {"title": "Mine"})
+        )
+        self.assert403(self.put(url, {"title": "Other"}))
+        assert org.reload().member(user).roles == []
 
     def test_partial_editor_can_create_dataset_and_is_auto_assigned(self):
         """A partial_editor can create a dataset and gets auto-assigned to it."""
@@ -292,7 +317,7 @@ class PartialEditorDatasetAPITest(APITestCase):
             response = self.put(url, payload)
             self.assert400(response)
 
-        assert not self.org.reload().member(self.partial_editor_user).grants
+        assert not list(assignments_for(self.org.reload(), self.partial_editor_user))
 
     def test_assignment_with_invalid_id_is_rejected(self):
         """An id that isn't a valid ObjectId returns 400, not 500."""
@@ -340,7 +365,7 @@ class InvitationGrantsTest(APITestCase):
     def setUp(self):
         super().setUp()
         self.admin_user = UserFactory()
-        self.org = OrganizationFactory(members=[Member(user=self.admin_user, role="admin")])
+        self.org = OrganizationFactory(admins=[self.admin_user])
         self.dataset1 = DatasetFactory(organization=self.org)
         self.dataset2 = DatasetFactory(organization=self.org)
 
@@ -355,7 +380,6 @@ class InvitationGrantsTest(APITestCase):
             url_for("api.invite_member", org=self.org),
             {
                 "user": str(invited_user.id),
-                "role": "partial_editor",
                 "grants": grants,
             },
         )
@@ -389,7 +413,6 @@ class InvitationGrantsTest(APITestCase):
             url_for("api.invite_member", org=self.org),
             {
                 "user": str(invited_user.id),
-                "role": "editor",
                 "assignments": [{"class": "Dataset", "id": str(self.dataset1.id)}],
             },
         )
@@ -406,7 +429,6 @@ class InvitationGrantsTest(APITestCase):
             url_for("api.invite_member", org=self.org),
             {
                 "user": str(invited_user.id),
-                "role": "partial_editor",
                 "grants": [{"scope": f"dataset:{other_dataset.id}", "role": "editor"}],
             },
         )
@@ -419,7 +441,6 @@ class InvitationGrantsTest(APITestCase):
             url_for("api.invite_member", org=self.org),
             {
                 "user": str(invited_user.id),
-                "role": "partial_editor",
             },
         )
         self.assert201(response)
@@ -431,7 +452,7 @@ class InvitationGrantsTest(APITestCase):
         grant = {"scope": f"organization:{self.org.id}", "permission": "organization:update"}
         response = self.post(
             url_for("api.invite_member", org=self.org),
-            {"user": str(invited.id), "role": "editor", "grants": [grant]},
+            {"user": str(invited.id), "grants": [grant]},
         )
         self.assert201(response)
         self.login(invited)
@@ -445,7 +466,6 @@ class InvitationGrantsTest(APITestCase):
             kind="invitation",
             user=invited_user,
             created_by=self.admin_user,
-            role="partial_editor",
             grants=[Grant.editor(self.dataset1)],
         )
         self.org.requests.append(invitation)
@@ -466,7 +486,6 @@ class InvitationGrantsTest(APITestCase):
             kind="invitation",
             user=invited_user,
             created_by=self.admin_user,
-            role="partial_editor",
             grants=[Grant.editor(self.dataset1), Grant.editor(self.dataset2)],
         )
         self.org.requests.append(invitation)
@@ -490,7 +509,6 @@ class InvitationGrantsTest(APITestCase):
             kind="invitation",
             user=invited_user,
             created_by=self.admin_user,
-            role="partial_editor",
             grants=[Grant.editor(self.dataset1), Grant.editor(self.dataset2)],
         )
         self.org.requests.append(invitation)
@@ -515,18 +533,13 @@ class AssignmentIntegrityTest(APITestCase):
         super().setUp()
         self.admin_user = UserFactory()
         self.partial_editor = UserFactory()
-        self.org = OrganizationFactory(
-            members=[
-                Member(user=self.admin_user, role="admin"),
-                Member(user=self.partial_editor, role="partial_editor"),
-            ]
-        )
+        self.org = OrganizationFactory(admins=[self.admin_user], contributors=[self.partial_editor])
         self.dataset = DatasetFactory(organization=self.org)
         assign(self.partial_editor, self.org, self.dataset)
 
     def test_transfer_to_other_org_cleans_assignments(self):
         other_admin = UserFactory()
-        other_org = OrganizationFactory(members=[Member(user=other_admin, role="admin")])
+        other_org = OrganizationFactory(admins=[other_admin])
         transfer = TransferFactory(owner=self.org, recipient=other_org, subject=self.dataset)
 
         login_user(other_admin)
@@ -552,30 +565,30 @@ class AssignmentIntegrityTest(APITestCase):
 
     def test_role_changes_preserve_explicit_grants(self):
         other = DatasetFactory(organization=self.org)
-        before = self.org.reload().member(self.partial_editor).grants[0]
+        before = self.org.reload().member(self.partial_editor).grants
         self.login(self.admin_user)
-        url = url_for("api.member", org=self.org, user=self.partial_editor)
-        for role in ("editor", "partial_editor"):
-            self.assert200(self.put(url, {"role": role}))
-            grants = self.org.reload().member(self.partial_editor).grants
-            assert [grant.to_mongo() for grant in grants] == [before.to_mongo()]
-        assert not MemberPermissionsChanged.objects(related_to=self.partial_editor)
+        url = url_for("api.member_grants", org=self.org, user=self.partial_editor)
+        response = self.post(url, {"role": "editor", "scope": f"organization:{self.org.id}"})
+        self.assert201(response)
+        self.assert204(self.delete(f"{url}{response.json['id']}/"))
+        grants = self.org.reload().member(self.partial_editor).grants
+        assert [grant.to_mongo() for grant in grants] == [grant.to_mongo() for grant in before]
+        assert MemberPermissionsChanged.objects(related_to=self.partial_editor).count() == 2
         self.logout()
         self.login(self.partial_editor)
         self.assert200(self.put(url_for("api.dataset", dataset=self.dataset), {"title": "Mine"}))
         self.assert403(self.put(url_for("api.dataset", dataset=other), {"title": "Other"}))
 
-    def test_role_change_to_partial_editor_keeps_no_assignments(self):
-        """When an editor becomes partial_editor, they start with no assignments."""
+    def test_revoking_editor_does_not_leave_automatic_assignments(self):
         editor = UserFactory()
-        self.org.members.append(Member(user=editor, role="editor"))
+        grant = Grant.organization_role(self.org.id, Role.EDITOR)
+        self.org.members.append(Member(user=editor, grants=[grant]))
         self.org.save()
-
+        self.login(editor)
+        DatasetFactory(organization=self.org)
         self.login(self.admin_user)
-        response = self.put(
-            url_for("api.member", org=self.org, user=editor),
-            {"role": "partial_editor"},
+        self.assert204(
+            self.delete(url_for("api.member_grant", org=self.org, user=editor, id=grant.id))
         )
-        self.assert200(response)
 
         assert not self.org.reload().member(editor).grants

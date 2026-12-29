@@ -188,10 +188,8 @@ def heard_by_default(reason: NotificationReason, events: Sequence[str]) -> bool:
     touched, and mailing them every discussion of a 400-dataset organization is what
     this whole thing is meant to stop.
 
-    Partial editors are heard, which only looks inconsistent: on a dataset, a reuse or an
-    API, they are only given this reason when it was assigned to them, so "everything
-    concerning me" is already a short list. On the organization itself (a badge), every
-    member is concerned, partial editors included.
+    Members without organization-wide editing rights only hear about assigned
+    content. Events on the organization itself, such as badges, concern all members.
     """
     if reason == NotificationReason.ORGANIZATION_EDITOR:
         return HEARD_BY_EDITORS in events

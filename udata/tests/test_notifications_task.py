@@ -3,7 +3,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from flask import current_app
 
-from udata.core.organization.models import Member, MembershipRequest, Organization
+from udata.core.organization.factories import OrganizationFactory
+from udata.core.organization.models import MembershipRequest
 from udata.core.user.factories import UserFactory
 from udata.features.notifications import tasks
 from udata.features.notifications.models import Notification
@@ -14,10 +15,7 @@ class UserTasksTest(APITestCase):
     @pytest.mark.options(DAYS_AFTER_NOTIFICATION_EXPIRED=3)
     def test_notify_inactive_users(self):
         self.login()
-        member = Member(user=self.user, role="admin")
-        org = Organization.objects.create(
-            name="with transfert", description="XXX", members=[member]
-        )
+        org = OrganizationFactory(admins=[self.user])
 
         notification_handled_date = (
             datetime.now(UTC)

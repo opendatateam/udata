@@ -24,7 +24,7 @@ def migrate(db):
     ) as organizations:
         for org in organizations:
             # Get all admin users for this organization
-            admin_users = [member.user for member in org.members if member.role == "admin"]
+            admin_users = [member.user for member in org.by_role("admin")]
 
             # Process each pending request
             for request in org.pending_requests:

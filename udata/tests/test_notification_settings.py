@@ -21,7 +21,7 @@ from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
 from udata.core.discussions.models import Discussion
 from udata.core.organization.assignment import assign
-from udata.core.organization.constants import CERTIFIED, ORG_ROLES
+from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import MembershipRequest
 from udata.core.reuse.activities import UserUpdatedReuse
@@ -189,7 +189,7 @@ class PersonaTest(APITestCase):
         the assignment, so she needs no setting at all — and must not receive the
         rest of the organization either."""
         lea = UserFactory()
-        organization = OrganizationFactory(partial_editors=[lea])
+        organization = OrganizationFactory(contributors=[lea])
         assigned = DatasetFactory(organization=organization)
         not_assigned = DatasetFactory(organization=organization)
         assign(lea, organization, assigned)
@@ -205,7 +205,7 @@ class PersonaTest(APITestCase):
 
     def test_only_the_targeted_editor_role_subscribes_a_member_by_default(self):
         lea = UserFactory()
-        organization = OrganizationFactory(partial_editors=[lea])
+        organization = OrganizationFactory(contributors=[lea])
         assigned = DatasetFactory(organization=organization)
         editable = DatasetFactory(organization=organization)
         organization.member(lea).grants = [
@@ -222,7 +222,7 @@ class PersonaTest(APITestCase):
         editor, who never touched the dataset, keeps out of it."""
         lea = UserFactory()
         editor = UserFactory()
-        organization = OrganizationFactory(partial_editors=[lea], editors=[editor])
+        organization = OrganizationFactory(contributors=[lea], editors=[editor])
         assigned = DatasetFactory(organization=organization)
         assign(lea, organization, assigned)
         assigned.reload()
@@ -440,7 +440,7 @@ class NotificationTablesTest:
             assert event_for_type(notification_type).label is not None, notification_type
 
     def test_every_organization_role_maps_to_a_reason(self):
-        assert set(REASON_BY_ORGANIZATION_ROLE) == set(ORG_ROLES)
+        assert set(REASON_BY_ORGANIZATION_ROLE) == {Role.ADMIN, Role.EDITOR, Role.CONTRIBUTOR}
 
     def test_every_reason_is_explained_in_a_mail(self):
         """A reason with no sentence leaves the footer without its explanation."""
@@ -820,13 +820,13 @@ class DispatchTest(APITestCase):
     def test_a_badge_tells_a_partial_editor_why_without_assigning_them_the_organization(self):
         """A badge is about the organization as a whole: nothing of it was assigned."""
         lea = UserFactory()
-        organization = OrganizationFactory(partial_editors=[lea])
+        organization = OrganizationFactory(contributors=[lea])
 
         with capture_mails() as mails:
             organization.add_badge(CERTIFIED)
 
         [mail] = mailed(mails, lea)
-        assert f"you are a partial editor of {organization.name}" in mail.body
+        assert f"you are a member of {organization.name}" in mail.body
         assert "is assigned to you" not in mail.body
 
     @pytest.mark.options(DEFAULT_LANGUAGE="en")
@@ -1086,7 +1086,7 @@ class OrganizationSettingsTest(APITestCase):
         """Not only what is assigned to them: their membership lets them read the private
         datasets too."""
         lea = UserFactory()
-        organization = OrganizationFactory(partial_editors=[lea])
+        organization = OrganizationFactory(contributors=[lea])
         follow(lea, organization)
 
         open_discussion(DatasetFactory(organization=organization))
@@ -1934,7 +1934,7 @@ class NotificationFollowAPITest(APITestCase):
     def test_a_partial_editor_does_not_hear_every_discussion_of_their_organization(self):
         """Only those of what was assigned to them, as at dispatch."""
         partial_editor = self.login()
-        organization = OrganizationFactory(partial_editors=[partial_editor])
+        organization = OrganizationFactory(contributors=[partial_editor])
 
         [answer] = self.get(
             "/api/1/notifications/resolved/",
@@ -2198,7 +2198,7 @@ class FollowWhatOneWorksOnTest(APITestCase):
         self.login(admin)
 
         self.assert200(self.edit(dataset))
-        organization.members[0].role = "editor"
+        organization.members[0].grants = [Grant.organization_role(organization.id, Role.EDITOR)]
         organization.save()
         open_discussion(dataset)
 

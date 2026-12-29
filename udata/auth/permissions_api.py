@@ -63,11 +63,20 @@ def same_grant(grants, grant):
     return next((held for held in grants if held.identity == identity), None)
 
 
+role_fields = api.model(
+    "PermissionRole",
+    {
+        "label": fields.String(),
+        "description": fields.String(),
+        "permissions": fields.List(fields.String, attribute=lambda role: sorted(role.permissions)),
+    },
+)
+catalogue_roles = api.model("PermissionRoles", {role: fields.Nested(role_fields) for role in ROLES})
 catalogue = api.model(
     "PermissionCatalogue",
     {
         "permissions": fields.List(fields.String),
-        "roles": fields.Raw(),
+        "roles": fields.Nested(catalogue_roles),
         "scopes": fields.Raw(),
         "member_permissions": fields.List(fields.String),
         "reserved_extras": fields.Raw(),
@@ -77,13 +86,12 @@ catalogue = api.model(
 
 @ns.route("/", endpoint="permission_catalogue")
 class Catalogue(API):
-    @api.secure
     @api.marshal_with(catalogue)
     def get(self):
         """List actions by scope and the permissions included in each role."""
         return {
             "permissions": sorted(Action),
-            "roles": {role: sorted(actions) for role, actions in ROLES.items()},
+            "roles": ROLES,
             "scopes": {
                 scope: sorted(a for a in Action if scope.accepts(a))
                 for scope in Scope
@@ -177,7 +185,7 @@ class MemberGrants(API):
     @api.secure
     @api.marshal_with(grant_list)
     def get(self, org, user):
-        """List the assignments and additional permissions of a member, without their role."""
+        """List a member's organization roles, assignments and individual permissions."""
         if not Access(user, Action.READ_PROFILE).can():
             Access(org, Action.ROLES).test()
         return {"grants": [present(grant) for grant in member_or_404(org, user).grants]}
@@ -188,12 +196,12 @@ class MemberGrants(API):
     @api.response(200, "Already granted", grant_fields)
     @api.response(201, "Granted", grant_fields)
     def post(self, org, user):
-        """Grant a member one permission or an editor role on one object."""
+        """Grant a member one permission or role."""
         Access(org, Action.ROLES).test()
         if org.deleted:
             api.abort(410)
         member = member_or_404(org, user)
-        grant = parse_grant(api.json_payload(), organization=org, member=True)
+        grant = parse_grant(api.json_payload(), organization=org)
         if held := same_grant(member.grants, grant):
             return present(held)
         check_grants_change([grant], org)

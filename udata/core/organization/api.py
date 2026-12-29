@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from bson import ObjectId
 from flask import make_response, redirect, request, url_for
 from mongoengine.errors import SaveConditionError
 from mongoengine.queryset.visitor import Q
@@ -9,7 +10,7 @@ from udata.api_fields import patch
 from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access
 from udata.auth.grant_api import check_grants_change, parse_grants
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Grant, Role
 from udata.core import csv
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
@@ -38,21 +39,15 @@ from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 
 from .api_fields import (
+    accept_membership_fields,
     invite_fields,
-    org_role_fields,
     org_suggestion_fields,
     refuse_membership_fields,
     request_fields,
 )
 from .assignment import Assignment, assignments_for
-from .constants import (
-    ASSIGNABLE_OBJECT_TYPES,
-    BANNER_MAX_SIZE,
-    DEFAULT_ROLE,
-    ORG_ROLES,
-)
+from .constants import ASSIGNABLE_OBJECT_TYPES, BANNER_MAX_SIZE
 from .models import Member, MembershipRequest, Organization
-from .permissions import check_delegation
 from .rdf import build_org_catalog
 from .tasks import (
     notify_membership_invitation_canceled,
@@ -119,9 +114,9 @@ class OrganizationListAPI(API):
     @api.marshal_with(Organization.__read_fields__, code=201)
     def post(self):
         """Create a new organization"""
-        organization = patch(Organization(), request)
+        organization = patch(Organization(id=ObjectId()), request)
         user = current_user()
-        member = Member(user=user, role="admin")
+        member = Member(user=user, grants=[Grant.organization_role(organization.id, Role.ADMIN)])
         organization.members.append(member)
         organization.count_members()
         organization.save()
@@ -422,6 +417,7 @@ class MembershipAcceptAPI(MembershipAPI):
     @api.secure
     @fresh_session_required
     @api.doc("accept_membership", **common_doc)
+    @api.expect(accept_membership_fields)
     @api.marshal_with(Member.__read_fields__)
     def post(self, org, id):
         """Accept user membership to a given organization."""
@@ -436,7 +432,10 @@ class MembershipAcceptAPI(MembershipAPI):
         if membership_request.status != "pending":
             api.abort(400, f"Membership request is {membership_request.status}, not pending")
 
-        check_delegation(org, membership_request.role)
+        data = api.json_payload() if request.data else {}
+        if "grants" in data:
+            membership_request.grants = parse_grants(data["grants"], organization=org)
+        check_grants_change(membership_request.grants, org)
         member = org.accept_membership_request(membership_request, handled_by=current_user())
 
         notify_membership_response.delay(str(org.id), str(membership_request.id))
@@ -524,18 +523,15 @@ class MemberInviteAPI(API):
             if not user:
                 raise FieldValidationError(field="user", message=f"Unknown user '{user_id}'")
 
-        if "assignments" in data:
-            api.abort(400, "Use grants instead of assignments when inviting a member")
-        role = data.get("role") or DEFAULT_ROLE
-        check_delegation(org, role)
-        grants = parse_grants(data.get("grants", []), organization=org, member=True)
+        if "assignments" in data or "role" in data:
+            api.abort(400, "Use grants instead of role or assignments when inviting a member")
+        grants = parse_grants(data.get("grants", []), organization=org)
         check_grants_change(grants, org)
 
         invitation = org.create_invitation(
             invited_by=current_user(),
             user=user,
             email=data.get("email"),
-            role=role,
             comment=data.get("comment"),
             grants=grants,
         )
@@ -548,7 +544,7 @@ def member_save_condition(org, member):
     # can shift another member into this slot, even if the target still belongs to the org.
     prefix = f"members.{org.members.index(member)}"
     grants = [grant.to_mongo() for grant in member.grants]
-    condition = {f"{prefix}.user": member.user.id, f"{prefix}.role": member.role}
+    condition = {f"{prefix}.user": member.user.id}
     if grants:
         condition[f"{prefix}.grants"] = grants
     else:
@@ -568,37 +564,17 @@ def save_member(org, condition):
 class MemberAPI(API):
     @api.secure
     @fresh_session_required
-    @api.expect(Member.__write_fields__)
-    @api.marshal_with(Member.__read_fields__)
-    @api.doc("update_organization_member", responses={403: "Not Authorized"})
-    def put(self, org, user):
-        """Update member status into a given organization."""
-        Access(org, Action.ROLES).test()
-        member = org.member(user)
-        if not member:
-            api.abort(404)
-        condition = member_save_condition(org, member)
-        check_delegation(org, member.role)
-        patch(member, request)
-        check_delegation(org, member.role)
-        save_member(org, condition)
-
-        return member
-
-    @api.secure
-    @fresh_session_required
     @api.doc("delete_organization_member", responses={403: "Not Authorized"})
     def delete(self, org, user):
         """Delete member from an organization"""
         Access(org, Action.MEMBERS).test()
         member = org.member(user)
         if member:
-            check_delegation(org, member.role)
             check_grants_change(member.grants, org, removed=True)
             removed = Organization.objects(
                 id=org.id, **member_save_condition(org, member)
             ).update_one(
-                __raw__={"$pull": {"members": {"user": user.id, "role": member.role}}},
+                __raw__={"$pull": {"members": {"user": user.id}}},
                 full_result=True,
             )
             if not removed.modified_count:
@@ -634,7 +610,7 @@ class MemberAssignmentsAPI(API):
     @api.doc("sync_member_assignments", responses={403: "Not Authorized"})
     @api.marshal_list_with(Assignment.__read_fields__)
     def put(self, org, user):
-        """Sync assignments for a partial_editor member.
+        """Sync assignments for a member without organization-wide editing rights.
 
         Replaces all current assignments with the provided list, including those made since
         the caller read it. Use `/permissions/organizations/<org>/members/<user>/grants/` instead.
@@ -642,12 +618,12 @@ class MemberAssignmentsAPI(API):
         Access(org, Action.ROLES).test()
 
         member = org.member(user)
-        if not member or member.role != "partial_editor":
-            api.abort(400, "User must be a partial_editor member of this organization")
+        if not member or member.edits_all:
+            api.abort(400, "Expected a member without organization-wide editing rights")
 
         subjects = resolve_assignment_subjects(request.json or [], org)
         previous = {a.subject for a in assignments_for(org, user)}
-        check_delegation(org, member.role, previous.symmetric_difference(subjects))
+        check_grants_change([Grant.editor(s) for s in previous.symmetric_difference(subjects)], org)
         condition = member_save_condition(org, member)
         before = list(member.grants)
         member.set_assignments(subjects)
@@ -794,15 +770,3 @@ class OrgDiscussionsAPI(API):
         subjects = list(reuses) + list(datasets)
         qs = Discussion.objects(subject__in=subjects).order_by("-created")
         return list(qs)
-
-
-@ns.route("/roles/", endpoint="org_roles")
-class OrgRolesAPI(API):
-    @api.doc("org_roles")
-    @api.marshal_list_with(org_role_fields)
-    def get(self):
-        """List all possible organization roles"""
-        return [
-            {"id": key, "label": role.label, "description": role.description}
-            for (key, role) in ORG_ROLES.items()
-        ]

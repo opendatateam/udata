@@ -57,7 +57,12 @@ class Recipient:
     @classmethod
     def from_member(cls, member) -> "Recipient":
         """An organization member, concerned on the ground of their role."""
-        return cls(member.user, frozenset({REASON_BY_ORGANIZATION_ROLE[member.role]}))
+        roles = member.roles
+        reason = next(
+            (reason for role, reason in REASON_BY_ORGANIZATION_ROLE.items() if role in roles),
+            NotificationReason.ORGANIZATION_MEMBER,
+        )
+        return cls(member.user, frozenset({reason}))
 
     @property
     def key(self) -> ObjectId | str:
@@ -91,7 +96,7 @@ def responsible_recipients(subject) -> list[Recipient]:
     """Who is answerable for a subject, and on what ground: its owner, or the members of
     its organization, or of the organization it is.
 
-    Partial editors are scoped to the objects handed to them: belonging to an
+    Members without edit rights across the organization hear about assigned objects: belonging to an
     organization whose datasets one cannot even edit is not a reason to hear about
     them. Everybody else, editors included, is concerned by the whole organization;
     whether that makes them hear about it is for their rules to say.
@@ -107,7 +112,7 @@ def responsible_recipients(subject) -> list[Recipient]:
         return [
             Recipient.from_member(member)
             for member in organization.members
-            if member.role != "partial_editor"
+            if member.edits_all
             or any(
                 grant.is_assignment and grant.scope == scope and grant.target == subject.id
                 for grant in member.grants

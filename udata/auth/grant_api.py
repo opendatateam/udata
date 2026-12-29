@@ -73,7 +73,7 @@ def grant_targets(grants, organization):
     return targets
 
 
-def parse_grant(item, *, organization=None, member=False):
+def parse_grant(item, *, organization=None):
     if not isinstance(item, dict):
         api.abort(400, "Expected a grant")
     scope, target = parse_scope(item.get("scope"))
@@ -92,18 +92,16 @@ def parse_grant(item, *, organization=None, member=False):
         grant.clean(organization.id if organization else None)
     except ValidationError as error:
         api.abort(400, str(error))
-    if member and grant.role and not grant.is_assignment:
-        api.abort(400, f"Members cannot receive the {grant.role} role on {grant.scope}")
     return grant
 
 
-def parse_grants(items, *, organization=None, member=False):
+def parse_grants(items, *, organization=None):
     if not isinstance(items, list):
         api.abort(400, "Expected a list of grants")
     grants = []
     seen = set()
     for item in items:
-        grant = parse_grant(item, organization=organization, member=member)
+        grant = parse_grant(item, organization=organization)
         key = frozenset(grant.identity.items())
         if key in seen:
             api.abort(

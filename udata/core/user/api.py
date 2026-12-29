@@ -303,7 +303,6 @@ class MyOrgInvitationsAPI(API):
                         {
                             "id": str(req.id),
                             "organization": org,
-                            "role": req.role,
                             "comment": req.comment,
                             "created": req.created,
                             "grants": describe_grants(req.grants),

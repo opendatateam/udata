@@ -7,7 +7,7 @@ from udata.auth.grant_api import describe_grants, new_grant_fields
 from udata.auth.grants import Action, Scope
 from udata.core.user.models import user_with_email_ref_fields
 
-from .constants import BIGGEST_LOGO_SIZE, DEFAULT_ROLE, MEMBERSHIP_STATUS, ORG_ROLES, REQUEST_TYPES
+from .constants import BIGGEST_LOGO_SIZE, MEMBERSHIP_STATUS, REQUEST_TYPES
 from .models import Organization
 
 
@@ -39,9 +39,6 @@ request_fields = api.model(
         "status": fields.String(
             description="The current request status", required=True, enum=list(MEMBERSHIP_STATUS)
         ),
-        "role": fields.String(
-            description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
-        ),
         "comment": fields.String(description="A request comment from the user"),
         "grants": fields.List(
             fields.Nested(new_grant_fields, skip_none=True),
@@ -55,9 +52,6 @@ invite_fields = api.model(
     {
         "user": fields.String(description="User ID to invite"),
         "email": fields.String(description="Email to invite (if user not registered)"),
-        "role": fields.String(
-            description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
-        ),
         "comment": fields.String(description="Invitation message"),
         "grants": fields.List(fields.Nested(new_grant_fields)),
     },
@@ -68,29 +62,20 @@ pending_invitation_fields = api.model(
     {
         "id": fields.String(readonly=True),
         "organization": fields.Nested(Organization.__ref_fields__),
-        "role": fields.String(
-            description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
-        ),
         "comment": fields.String(description="Invitation message"),
         "created": fields.ISODateTime(description="The invitation creation date", readonly=True),
         "grants": fields.List(fields.Nested(new_grant_fields, skip_none=True)),
     },
 )
 
+accept_membership_fields = api.model(
+    "AcceptMembership", {"grants": fields.List(fields.Nested(new_grant_fields))}
+)
+
 refuse_membership_fields = api.model(
     "RefuseMembership",
     {
         "comment": fields.String(description="The refusal comment."),
-    },
-)
-
-
-org_role_fields = api.model(
-    "OrganizationRole",
-    {
-        "id": fields.String(description="The role identifier"),
-        "label": fields.String(description="The role label"),
-        "description": fields.String(description="What the role allows, for display in the UI"),
     },
 )
 

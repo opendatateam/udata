@@ -62,7 +62,9 @@ class HarvestSourcePending(HarvestSourceEvent):
     type = NotificationType.HARVEST_SOURCE_PENDING
 
     def recipients(self):
-        reviewers = [role for role, actions in ROLES.items() if Action.VALIDATE in actions]
+        reviewers = [
+            role for role, definition in ROLES.items() if Action.VALIDATE in definition.permissions
+        ]
         candidates = Q(grants__role__in=reviewers) | Q(grants__permission=Action.VALIDATE)
         validate = Access(self.source, Action.VALIDATE)
         return [

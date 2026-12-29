@@ -2,15 +2,13 @@ from flask import url_for
 
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.topic.factories import TopicFactory
-from udata.models import Member
 from udata.tests.api import APITestCase
 
 
 class MeAPIv2Test(APITestCase):
     def test_my_org_topics(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         topics = [
             TopicFactory(organization=organization, private=False, tags=["energy"]),
             TopicFactory(organization=organization, private=True),

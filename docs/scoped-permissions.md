@@ -5,8 +5,8 @@
 | Scenario | Expected result |
 | --- | --- |
 | Give Alice `dataset:update` on organization A through her user account | She can list and edit A's drafts without joining A. She cannot publish, archive or delete them. |
-| Give a partial editor the editor role on D and a direct update permission on E | Both are editable. Only D makes the member responsible for notifications by default. |
-| Grant a partial editor `discussion:speak_as_organization` on D | They can speak for D's organization on D independently of metadata changes. |
+| Give a reader the editor role on D and a direct update permission on E | Both are editable. Only D makes the member responsible for notifications by default. |
+| Grant a reader `discussion:speak_as_organization` on D | They can speak for D's organization on D independently of metadata changes. |
 | Transfer D from A to B and back | Platform-issued grants follow D. A's assignments and object-specific grants on members and organization keys are removed when D leaves A. Organization-wide rights apply again if D returns. |
 | Remove a member who issued two keys | Their personal key loses membership rights. A's own key continues to work. |
 | Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
@@ -23,9 +23,8 @@ keys require the issuer to hold the rights they delegate on the same targets.
 Membership includes access to organization drafts. Direct grants on a user's
 account do not make that user a member. For example, `organization:manage_members`
 alone allows reviewing membership requests, but invitations, approvals and removals
-also require the rights of the role being added or removed. Role changes with
-`organization:manage_roles` require the rights of both roles. Managers can preserve a permission
-they lack when editing a member, but cannot add or remove it.
+also require all rights being added or removed. With `organization:manage_roles`,
+managers can add or revoke grants they hold while preserving unrelated grants.
 
 Drafts are unpublished work. Most actions on a dataset include access to its
 draft, including for keys. Topic drafts can be shared by link and discussed.
@@ -45,37 +44,50 @@ All paths below are relative to `/api/1/permissions/`.
 
 | Path | Methods | Access |
 | --- | --- | --- |
-| `/` | GET | Signed-in users can list roles, actions, scopes, membership restrictions and reserved extras. |
+| `/` | GET | Anyone can list roles, actions, scopes, membership restrictions and reserved extras. |
 | `users/<user>/grants/` | GET, POST | `user:manage_permissions` manages direct grants. Users can read their own. |
 | `users/<user>/grants/<id>/` | DELETE | `user:manage_permissions` revokes a direct grant. |
 | `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a permission manager can inspect combined actions for a scope. The default is `platform`. |
-| `organizations/<org>/members/<user>/grants/` | GET, POST | Callers with `organization:manage_roles` manage assignments and additional permissions within this organization. Members can read their own. |
-| `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke an assignment or an additional permission. |
+| `organizations/<org>/members/<user>/grants/` | GET, POST | Callers with `organization:manage_roles` manage roles, assignments and individual permissions within this organization. Members can read their own. |
+| `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke one grant. |
 
-GET and POST return each grant with its read-only `id` and `created_at` timestamp in UTC.
+The public catalogue lists role definitions under `roles`, keyed by role name.
+Each definition includes a localized `label` and `description` and the list of
+`permissions` it grants. It contains no account or membership data.
+
+On the grant endpoints, GET and POST return each grant with its read-only `id`
+and `created_at` timestamp in UTC.
 POST adds one and DELETE revokes one, so
 concurrent edits never overwrite each other. Adding a grant already held returns
 it with a 200 instead of a 201. A 409 means the member changed in the meantime and
 the client must reload before retrying. Adding or removing any grant, including an
 assignment, requires a fresh session. The same applies to inviting members, accepting
 invitations or membership requests, changing organization or platform roles and
-removing members. Membership roles have their own endpoint.
+removing members.
 Each grant specifies exactly one permission or role. Both `moderator` and
 `sysadmin` require platform scope. To promote a user, post
 `{"scope": "platform", "role": "sysadmin"}` to `users/<user>/grants/`.
 Revoke the returned grant by ID to demote them without removing other grants.
 The user and profile APIs no longer expose `roles`. The user creation and update
-endpoints reject that field. The permission catalogue replaces `/api/1/users/roles/`.
-An `editor` grant on any individually targetable object in the organization
-is an assignment, independent of the member's organization role. Partial editors
-automatically receive this grant on objects they create for the organization.
+endpoints reject that field. The permission catalogue replaces `/api/1/users/roles/`
+and `/api/1/organizations/roles/`.
+Membership alone gives read access. Grant `contributor` on the organization to
+allow creating all supported content types, or just `dataset:create` for datasets.
+The organization-wide `editor` role includes creation and editing across the
+organization. The `admin` role adds organization management. An `editor` grant
+on an individual object is an assignment. Members without an organization-wide
+`editor` or `admin` role receive it automatically on objects they create.
+The read-only `roles` list on a member shows their organization-wide roles.
+Use the grant endpoints instead of the former member PUT to change a role.
 Community resources only support producer scopes.
 
-Invitations accept an optional `grants` list using the same format as member
-grants. For example, invite a partial editor with
-`{"user": "<id>", "role": "partial_editor", "grants": [{"scope": "dataset:<id>", "permission": "dataset:update"}]}`
-to allow metadata edits on one dataset. The API rejects the old `assignments`
-field. Grants take effect on acceptance. Objects that have been purged or
+Invitations and membership approvals accept an optional `grants` list.
+For example, invite a member with
+`{"user": "<id>", "grants": [{"scope": "dataset:<id>", "permission": "dataset:update"}]}`
+to allow metadata edits on one dataset. New requests and invitations default to
+read access. Only the approver can select grants for a request. Omitting `grants`
+preserves any rights migrated with a pending request, while `[]` clears them.
+Grants take effect on acceptance. Objects that have been purged or
 transferred outside the organization are skipped.
 
 `GET /api/1/organizations/<org>/assignments/` and
@@ -107,7 +119,11 @@ For platform moderation, use `{"scope": "platform", "role": "moderator"}`.
 To assign a dataset to a member, use `{"scope": "dataset:<id>", "role": "editor"}`.
 `discussion:speak_as_organization` grants the right to speak for an organization
 without requiring membership. An object grant applies only to its producer.
-Only authors can edit discussions and messages posted in their own name.
+Discussions and messages expose their own list of actions in `permissions`.
+`discussion:update` (title) and `discussion:update_message` (text) are available
+only to the author or to anyone authorized to speak for the organization that
+signed the contribution. Neither action can be granted independently.
+The first message can only be deleted with the entire thread.
 
 ## Delegated administration
 
@@ -277,11 +293,11 @@ issuer and, for organization keys, the organization's administrators.
 
 ## Existing assignments
 
-The migration `2026-12-21-member-grants.py` copies the editor
-role onto the matching partial editor for each dataset, reuse, dataservice and
-organization page that still belongs to the issuing organization. It preserves
-IDs and creation times. Repeating the copy skips roles already present.
-The same migration converts existing invitation assignments into editor grants.
+The migration `2026-12-21-member-grants.py` converts membership and request
+roles to organization grants, mapping `partial_editor` to `contributor` and
+preserving the historical `editor` default. It converts invitation assignments
+and copies current assignments on objects still owned by the organization,
+preserving their IDs and creation times.
 
 ### Deployment and rollback
 
@@ -310,7 +326,7 @@ read member grants, so starting them before the copy loses assignment visibility
    and rerun the migration before accepting writes. Never replay the copy after
    writes resume, as it could restore revoked assignments.
 4. Start only the new release with external traffic and background work still
-   paused. Check an existing administrator's profile, a partial editor's
+   paused. Check an existing administrator's profile, a contributor's
    assignments and the organization lists against the pre-migration state.
    Reopen traffic and resume workers and scheduled jobs after verification.
 
@@ -324,8 +340,8 @@ window are complete. Remove it in a separate cleanup migration.
 
 ## Maintenance
 
-- The dataset PUT checks resource and lifecycle changes before saving. A partial
-  editor can create resources with a new dataset because creation assigns it
+- The dataset PUT checks resource and lifecycle changes before saving. A contributor
+  can create resources with a new dataset because creation assigns it
   to them. A scoped key must explicitly include both creation permissions.
 - Renaming or removing stored roles, scopes or permissions requires migrating
   grants on users, organization members and keys in the same release.

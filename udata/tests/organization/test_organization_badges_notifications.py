@@ -8,7 +8,6 @@ from udata.core.organization.constants import (
     PUBLIC_SERVICE,
 )
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member
 from udata.core.organization.notifications import BADGE_NOTIFICATION_TYPES
 from udata.core.user.factories import UserFactory
 from udata.features.notifications.models import Notification
@@ -29,9 +28,7 @@ class NotifyBadgeTest(PytestOnlyAPITestCase):
         user2 = UserFactory()
 
         # Create organization with members
-        organization = OrganizationFactory(
-            members=[Member(user=user1, role="admin"), Member(user=user2, role="editor")]
-        )
+        organization = OrganizationFactory(admins=[user1], editors=[user2])
         org_mails = [user1.email, user2.email]
 
         with capture_mails() as mails:
@@ -60,7 +57,7 @@ class NotifyBadgeTest(PytestOnlyAPITestCase):
         """
         # Create users and organization
         user = UserFactory()
-        organization = OrganizationFactory(members=[Member(user=user, role="admin")])
+        organization = OrganizationFactory(admins=[user])
 
         with capture_mails():
             # Add badge to organization

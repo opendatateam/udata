@@ -17,21 +17,28 @@ from udata.tests.api import PytestOnlyDBTestCase
 
 class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
     def test_invitation_assignments_become_grants_once(self):
-        invitation = MembershipRequest(kind="invitation", role="partial_editor", user=UserFactory())
+        invitation = MembershipRequest(kind="invitation", user=UserFactory())
         org = OrganizationFactory(requests=[invitation])
         dataset = DatasetFactory(organization=org)
         db = get_db()
         ref = {"_cls": "Dataset", "_ref": DBRef("dataset", dataset.id)}
-        db.organization.update_one({"_id": org.id}, {"$set": {"requests.0.assignments": [ref]}})
+        db.organization.update_one(
+            {"_id": org.id},
+            {"$set": {"requests.0.assignments": [ref], "requests.0.role": "partial_editor"}},
+        )
         migration = migrations.get("2026-12-21-member-grants.py")
         migration.migrate(db)
         migration.migrate(db)
-        (grant,) = org.reload().requests[0].grants
+        contributor, grant = org.reload().requests[0].grants
+        assert (contributor.target, contributor.role) == (org.id, Role.CONTRIBUTOR)
         assert (grant.scope, grant.target, grant.role) == (Scope.DATASET, dataset.id, Role.EDITOR)
 
     def test_assignment_without_a_date_is_dated_when_migrated(self):
         user = UserFactory()
-        org = OrganizationFactory(partial_editors=[user])
+        org = OrganizationFactory(readers=[user])
+        get_db().organization.update_one(
+            {"_id": org.id}, {"$set": {"members.0.role": "partial_editor"}}
+        )
         dataset = DatasetFactory(organization=org)
         get_db().assignment.insert_one(
             {
@@ -50,10 +57,11 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
     def test_only_current_assignments_are_copied_once(self):
         user = UserFactory()
         other = UserFactory()
-        org = OrganizationFactory(partial_editors=[user, other])
+        org = OrganizationFactory(contributors=[user, other])
         # Existing members predate the embedded field, including those without assignments.
         result = org._get_collection().update_one(
-            {"_id": org.id}, {"$unset": {"members.$[].grants": ""}}
+            {"_id": org.id},
+            {"$unset": {"members.$[].grants": ""}, "$set": {"members.$[].role": "partial_editor"}},
         )
         assert result.modified_count == 1
         dataset = DatasetFactory(organization=org)
@@ -88,4 +96,17 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
             rows[1]["_id"]: reuse,
             rows[2]["_id"]: contact,
         }
-        assert not org.member(other).grants
+        assert org.member(other).roles == ["contributor"]
+
+    def test_only_legacy_members_default_to_editor(self):
+        admin, editor, reader = UserFactory.create_batch(3)
+        org = OrganizationFactory(readers=[admin, editor, reader])
+        db = get_db()
+        db.organization.update_one(
+            {"_id": org.id},
+            {"$set": {"members.0.role": "admin"}, "$unset": {"members.1.grants": ""}},
+        )
+        migration = migrations.get("2026-12-21-member-grants.py")
+        migration.migrate(db)
+        migration.migrate(db)
+        assert [m.roles for m in org.reload().members] == [["admin"], ["editor"], []]

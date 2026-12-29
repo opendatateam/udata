@@ -45,8 +45,8 @@ class MemberPermissionsChanged(GrantChanges, Activity):
 
 
 @MembershipRequest.after_handle.connect
-def record_invited_grants(request, org, **kwargs):
-    if request.kind == "invitation" and request.status == "accepted":
+def record_membership_grants(request, org, **kwargs):
+    if request.status == "accepted" and request.grants:
         MemberPermissionsChanged.record(request.user, [], org.member(request.user).grants, org)
 
 

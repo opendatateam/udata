@@ -25,7 +25,7 @@ from werkzeug.utils import cached_property
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth.access import Access, current_rights, effective_permissions
 from udata.auth.grant_api import grant_targets
-from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import check_is_email
@@ -53,13 +53,11 @@ from .constants import (
     BIGGEST_LOGO_SIZE,
     CERTIFIED,
     COMPANY,
-    DEFAULT_ROLE,
     LOCAL_AUTHORITY,
     LOGO_MAX_SIZE,
     LOGO_SIZES,
     MEMBERSHIP_STATUS,
     ORG_BID_SIZE_LIMIT,
-    ORG_ROLES,
     PUBLIC_SERVICE,
     REQUEST_TYPES,
 )
@@ -115,7 +113,6 @@ class Member(EmbeddedDocument):
         nested_fields=user_with_email_ref_fields,
         readonly=True,
     )
-    role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE))
     since = field(DateTimeField(default=lambda: datetime.now(UTC), required=True), readonly=True)
 
     def set_assignments(self, subjects):
@@ -129,8 +126,12 @@ class Member(EmbeddedDocument):
 
     @property
     @field(readonly=True)
-    def label(self):
-        return ORG_ROLES[self.role].label
+    def roles(self) -> list[str]:
+        return [g.role for g in self.grants if g.scope == Scope.ORGANIZATION and g.role]
+
+    @property
+    def edits_all(self):
+        return any(role in (Role.ADMIN, Role.EDITOR) for role in self.roles)
 
 
 @generate_fields()
@@ -173,7 +174,6 @@ class MembershipRequest(EmbeddedDocument):
     )
     email = field(StringField(), readonly=True)
     created_by = field(ReferenceField(User), allow_null=True, readonly=True)
-    role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE), readonly=True)
     grants = EmbeddedDocumentListField(Grant)
 
     after_create = Signal()
@@ -485,11 +485,7 @@ class Organization(
 
     def is_admin(self, user):
         member = self.member(user)
-        return member is not None and member.role == "admin"
-
-    def is_partial_editor(self, user):
-        member = self.member(user)
-        return member is not None and member.role == "partial_editor"
+        return member is not None and Role.ADMIN in member.roles
 
     def pending_request(self, user):
         for request in self.requests:
@@ -511,7 +507,7 @@ class Organization(
         return obj or cls.objects.get_or_404(id=id_or_slug)
 
     def by_role(self, role):
-        return filter(lambda m: m.role == role, self.members)
+        return filter(lambda m: role in m.roles, self.members)
 
     def check_availability(self):
         from udata.models import Dataset  # Circular imports.
@@ -556,8 +552,8 @@ class Organization(
         membership_request.status = "accepted"
         membership_request.handled_by = handled_by
         membership_request.handled_on = datetime.now(UTC)
-        member = Member(user=membership_request.user, role=membership_request.role)
-        if membership_request.kind == "invitation" and membership_request.grants:
+        member = Member(user=membership_request.user)
+        if membership_request.grants:
             # Objects may have moved or been purged since the invitation was sent.
             targets = grant_targets(membership_request.grants, self)
             member.grants = [
@@ -571,6 +567,7 @@ class Organization(
             requests__match={"id": membership_request.id, "status": "pending"},
         ).update_one(
             push__members=member,
+            set__requests__S__grants=member.grants,
             set__requests__S__status="accepted",
             set__requests__S__handled_by=handled_by,
             set__requests__S__handled_on=membership_request.handled_on,
@@ -591,7 +588,6 @@ class Organization(
         invited_by,
         user=None,
         email=None,
-        role=DEFAULT_ROLE,
         comment=None,
         grants=None,
     ):
@@ -607,9 +603,6 @@ class Organization(
 
         if email:
             check_is_email(email, field="email")
-
-        if role not in ORG_ROLES:
-            raise FieldValidationError(field="role", message=f"Invalid role '{role}'")
 
         # Resolve email to existing user
         if email and not user:
@@ -640,7 +633,6 @@ class Organization(
             user=user,
             email=email_lower,
             created_by=invited_by,
-            role=role,
             comment=comment,
             grants=grants or [],
         )

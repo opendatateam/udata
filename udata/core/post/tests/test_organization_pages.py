@@ -215,7 +215,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
     def test_partial_editor_manages_only_their_own_pages(self):
         partial_editor = UserFactory()
         editor = UserFactory()
-        org = OrganizationFactory(editors=[editor], partial_editors=[partial_editor])
+        org = OrganizationFactory(editors=[editor], contributors=[partial_editor])
         self.login(editor)
         assert201(self.post(url_for("api.posts"), page_data(org, name="Budget")))
         colleague_page = Post.objects.get()
@@ -237,7 +237,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert403(self.post(url_for("api.publish_post", post=colleague_page)))
         assert403(self.delete(url_for("api.post", post=colleague_page)))
         assert204(self.delete(url))
-        assert not org.reload().member(partial_editor).grants
+        assert not any(grant.is_assignment for grant in org.reload().member(partial_editor).grants)
 
     def test_site_post_creation_is_refused_before_validation(self):
         # Validating first would answer 400 on a slug taken by a site draft and 403 otherwise.
