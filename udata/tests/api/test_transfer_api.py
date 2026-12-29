@@ -612,7 +612,9 @@ class TransferAPITest(APITestCase):
 
         def assert_only_the_parties_read_it():
             self.logout()
-            self._assert_cannot_read(transfer_id, dataset)
+            self.assert401(self.get(url_for("api.transfer", id=transfer_id)))
+            response = self.get(url_for("api.transfers", subject=str(dataset.id)))
+            self.assertEqual(response.json, [])
             for stranger in (UserFactory(), editor, recipient_editor):
                 self.login(stranger)
                 self._assert_cannot_read(transfer_id, dataset)

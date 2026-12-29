@@ -110,6 +110,7 @@ class TransferRequestsAPI(API):
 
 @ns.route("/<id>/", endpoint="transfer")
 class TransferRequestAPI(API):
+    @api.secure
     @api.doc("get_transfer")
     @api.response(403, "Not Authorized")
     @api.marshal_with(Transfer.__read_fields__)
