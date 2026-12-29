@@ -1,12 +1,7 @@
 from udata.api import API, api, fields
 from udata.auth import current_user, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import (
-    check_grants_change,
-    describe_grants,
-    new_grant_fields,
-    parse_key_grants,
-)
+from udata.auth.grant_api import describe_grants, new_grant_fields, parse_key_grants
 from udata.auth.grants import Action, Scope
 from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
 from udata.core.user.models import User
@@ -128,8 +123,6 @@ class ServiceToken(API):
             api.abort(404)
         if api_token.revoked_at:
             api.abort(410)
-        if org is None:
-            check_grants_change(api_token.grants, None, removed=True)
         api_token.revoke()
         ServiceKeyRevoked.emit(org or current_user(), org, extras={"token_id": str(api_token.id)})
         return "", 204

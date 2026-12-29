@@ -194,8 +194,9 @@ Use it as `X-API-KEY` without a session cookie.
 | `/api/1/api_tokens/organizations/<org>/` | `api_token:manage` on this organization or the platform |
 | `/api/1/api_tokens/platform/` | `api_token:manage` on the platform |
 
-Issuing or revoking a direct user grant or a platform key also requires holding
-all the affected actions through direct grants covering the same scope.
+Key managers can revoke any service key in their scope, even when they cannot
+issue it. To create a platform key or change a user's direct grants, you must
+hold all the affected actions through direct grants covering the same scope.
 Ownership and membership rights cannot be delegated this way because the
 result would outlive the membership or follow a transferred object.
 

@@ -725,7 +725,7 @@ class ScopedDatasetTest(APITestCase):
         self.assert200(self.get(other_keys))
         self.assert200(self.get(platform_keys))
 
-    def test_platform_key_requires_management_and_delegated_actions(self):
+    def test_platform_key_requires_delegated_actions_only_at_creation(self):
         url = url_for("api.platform_tokens")
         payload = {"grants": [{"scope": "platform", "permission": "resource:write_checks"}]}
         self.login()
@@ -733,15 +733,15 @@ class ScopedDatasetTest(APITestCase):
         self.logout()
         manager = self.login(grantee(Action.MANAGE_KEYS))
         self.assert403(self.post(url, payload))
-        issuer = self.login(grantee(Action.MANAGE_KEYS, Action.RESOURCE_CHECKS))
+        self.login(grantee(Action.MANAGE_KEYS, Action.RESOURCE_CHECKS))
         result = self.post(url, payload)
         self.assert201(result)
         assert result.json["owner_type"] == "platform"
         assert self.get(url).json[0]["grants"] == payload["grants"]
         revoke = url_for("api.platform_token", api_token=result.json["id"])
-        self.login(manager)
+        self.login(grantee(Action.RESOURCE_CHECKS))
         self.assert403(self.delete(revoke))
-        self.login(issuer)
+        self.login(manager)
         self.assert204(self.delete(revoke))
 
     def test_org_lists_include_only_accessible_drafts(self):
