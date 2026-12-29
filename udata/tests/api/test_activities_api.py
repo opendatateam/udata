@@ -202,8 +202,7 @@ class ActivityAPITest(APITestCase):
         org = OrganizationFactory(admins=[manager])
         dataset = DatasetFactory(organization=org)
         token, secret = ApiToken.generate(
-            owner_type="organization",
-            organization=org,
+            org,
             name="CI prod",
             grants=[
                 Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.UPDATE_DATASET)

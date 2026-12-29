@@ -472,7 +472,7 @@ class ScopedContentTest(APITestCase):
     def test_platform_editor_key_can_manage_site_posts(self):
         post = PostFactory(published=None)
         grant = Grant(scope=Scope.PLATFORM, role=Role.EDITOR)
-        _, secret = ApiToken.generate(owner_type="platform", grants=[grant])
+        _, secret = ApiToken.generate(Scope.PLATFORM, grants=[grant])
         headers = {"X-API-KEY": secret}
         url = url_for("api.post", post=post.id)
         self.assert200(self.get(url, headers=headers))
@@ -503,8 +503,7 @@ class ScopedContentTest(APITestCase):
     def test_organization_key_creates_reuses_in_its_own_catalogue(self):
         org = OrganizationFactory()
         _, secret = ApiToken.generate(
-            owner_type="organization",
-            organization=org,
+            org,
             grants=[Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.CREATE_REUSE)],
         )
         headers = {"X-API-KEY": secret}
@@ -574,8 +573,7 @@ class ScopedContentTest(APITestCase):
         other = ReuseFactory(organization=OrganizationFactory(), private=True)
         dataset = DatasetFactory(organization=org, private=True)
         _, secret = ApiToken.generate(
-            owner_type="organization",
-            organization=org,
+            org,
             grants=[Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.UPDATE_REUSE)],
         )
         headers = {"X-API-KEY": secret}
@@ -998,7 +996,7 @@ class ScopedDatasetTest(APITestCase):
             )
         ]
         self.org.save()
-        token, secret = ApiToken.generate(owner_type="platform", grants=[grant])
+        token, secret = ApiToken.generate(Scope.PLATFORM, grants=[grant])
         headers = {"X-API-KEY": secret}
         self.assert200(self.put(self.url, {"description": "Allowed"}, headers=headers))
         self.dataset.reload()
@@ -1045,8 +1043,7 @@ class ScopedDatasetTest(APITestCase):
         ]
         self.org.save()
         _, secret = ApiToken.generate(
-            owner_type="organization",
-            organization=self.org,
+            self.org,
             created_by=user,
             grants=[
                 Grant(
@@ -1079,8 +1076,7 @@ class ScopedDatasetTest(APITestCase):
 
     def test_organization_key_is_suspended_only_while_deleted(self):
         token, secret = ApiToken.generate(
-            owner_type="organization",
-            organization=self.org,
+            self.org,
             grants=[
                 Grant(
                     scope=Scope.ORGANIZATION,
@@ -1110,7 +1106,7 @@ class ScopedDatasetTest(APITestCase):
 
     def test_service_key_only_writes_its_dataset_namespace(self):
         _, secret = ApiToken.generate(
-            owner_type="platform",
+            Scope.PLATFORM,
             grants=[Grant(scope=Scope.PLATFORM, permission=Action.DATASET_RECOMMENDATIONS)],
         )
         headers = {"X-API-KEY": secret}
@@ -1124,7 +1120,7 @@ class ScopedDatasetTest(APITestCase):
 
     def test_service_key_only_writes_reserved_extras(self):
         token, secret = ApiToken.generate(
-            owner_type="platform",
+            Scope.PLATFORM,
             grants=[
                 Grant(scope=Scope.PLATFORM, permission=Action.RESOURCE_CHECKS),
                 Grant(scope=Scope.PLATFORM, permission=Action.RESOURCE_ANALYSIS),
@@ -1148,8 +1144,7 @@ class ScopedDatasetTest(APITestCase):
 
     def test_organization_key_creates_for_its_organization(self):
         _, secret = ApiToken.generate(
-            owner_type="organization",
-            organization=self.org,
+            self.org,
             grants=[
                 Grant(
                     scope=Scope.ORGANIZATION,
@@ -1173,7 +1168,7 @@ class ScopedDatasetTest(APITestCase):
             Grant(scope=Scope.ORGANIZATION, target=self.org.id, permission=Action.RESOURCE_CHECKS),
         ):
             with pytest.raises(ValidationError):
-                ApiToken.generate(owner_type="organization", organization=self.org, grants=[grant])
+                ApiToken.generate(self.org, grants=[grant])
 
     def test_organization_editor_key_is_limited_to_the_organization(self):
         self.login(AdminFactory())
@@ -1209,8 +1204,8 @@ class ScopedDatasetTest(APITestCase):
         with pytest.raises(ValidationError, match=f"cannot grant {Action.FEATURE_DATASET}"):
             self.org.save()
         with pytest.raises(ValidationError):
-            ApiToken.generate(owner_type="organization", organization=self.org, grants=[grant])
-        _, secret = ApiToken.generate(owner_type="platform", grants=[grant])
+            ApiToken.generate(self.org, grants=[grant])
+        _, secret = ApiToken.generate(Scope.PLATFORM, grants=[grant])
         headers = {"X-API-KEY": secret}
         self.assert200(
             self.post(url_for("api.dataset_featured", dataset=self.dataset), headers=headers)

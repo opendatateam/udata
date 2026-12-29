@@ -90,16 +90,15 @@ class ServiceTokens(API):
         """Create an organization or platform API key and return its secret once."""
         check_manager(org)
         data = token_payload(service_token_input)
-        owner_type = "organization" if org else "platform"
+        owner = org or Scope.PLATFORM
         token, secret = ApiToken.generate(
+            owner,
             name=data.get("name"),
-            owner_type=owner_type,
-            organization=org,
             created_by=current_user(),
             expires_at=parse_future_datetime(data["expires_at"])
             if data.get("expires_at")
             else None,
-            grants=parse_key_grants(data, organization=org, owner_type=owner_type),
+            grants=parse_key_grants(data, owner),
         )
         token._plaintext = secret
         ServiceKeyCreated.emit(

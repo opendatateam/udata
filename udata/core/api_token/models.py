@@ -1,5 +1,6 @@
 import secrets
 from datetime import UTC, datetime
+from typing import Literal
 
 from flask import current_app
 from mongoengine import ValidationError
@@ -10,6 +11,8 @@ from udata.api_fields import field, generate_fields
 from udata.auth.access import Access
 from udata.auth.grants import Action, Grant, Scope, intersect, resolve
 from udata.core.api_token.hashing import hash_token
+from udata.core.organization.models import Organization
+from udata.core.user.models import User
 from udata.models import db
 
 TOKEN_BYTE_LENGTH = 48
@@ -141,13 +144,11 @@ class ApiToken(db.Document):
     @classmethod
     def generate(
         cls,
-        user=None,
+        owner: User | Organization | Literal[Scope.PLATFORM],
         name=None,
         expires_at=None,
         *,
         grants=None,
-        organization=None,
-        owner_type="user",
         created_by=None,
     ):
         """Create a new token. Returns (ApiToken, plaintext_token)."""
@@ -159,15 +160,21 @@ class ApiToken(db.Document):
         token = cls(
             token_hash=token_hash,
             token_prefix=display_prefix,
-            user=user,
-            organization=organization,
-            owner_type=owner_type,
             created_by=created_by,
             inherit_permissions=grants is None,
             grants=grants or [],
             name=name,
             expires_at=expires_at,
         )
+        if isinstance(owner, User):
+            token.user = owner
+        elif isinstance(owner, Organization):
+            token.owner_type = "organization"
+            token.organization = owner
+        elif owner is Scope.PLATFORM:
+            token.owner_type = "platform"
+        else:
+            raise TypeError("Expected a user, an organization or Scope.PLATFORM")
         token.save()
         return token, plaintext
 

@@ -258,7 +258,7 @@ class ApiTokenListAPI(API):
             user,
             name=data.get("name"),
             expires_at=expires_at,
-            grants=parse_key_grants(data, owner_type="user") if "grants" in data else None,
+            grants=parse_key_grants(data, user) if "grants" in data else None,
         )
         token._plaintext = plaintext
         # Queued: should SMTP fail, the plaintext, returned only once, would be lost.

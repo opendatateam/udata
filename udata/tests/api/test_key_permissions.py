@@ -147,10 +147,14 @@ class KeysTest(PytestOnlyAPITestCase):
         assert discussion.closed_by_organization == org
         assert mails and all(org.name in mail.body for mail in mails)
 
+    def test_missing_owner_cannot_issue_a_platform_key(self):
+        with pytest.raises(TypeError, match="Scope.PLATFORM"):
+            ApiToken.generate(None, grants=[Grant(scope=Scope.PLATFORM, permission=Action.CLOSE)])
+
     def test_platform_key_closes_a_discussion_without_an_author(self):
         discussion = self.discussion(DatasetFactory())
         _, secret = ApiToken.generate(
-            owner_type="platform",
+            Scope.PLATFORM,
             grants=[Grant(scope=Scope.PLATFORM, permission=Action.CLOSE)],
         )
         url = url_for("api.discussion", id=discussion.id)
@@ -163,11 +167,8 @@ class KeysTest(PytestOnlyAPITestCase):
         grants = [Grant(scope=Scope.PLATFORM, permission=Action.CREATE_POST)]
         PostFactory(published=None)
         draft = PostFactory(published=None, owner=holder)
-        for owner, expected in (
-            ({"user": holder}, [str(draft.id)]),
-            ({"owner_type": "platform"}, []),
-        ):
-            headers = {"X-API-KEY": ApiToken.generate(grants=grants, **owner)[1]}
+        for owner, expected in ((holder, [str(draft.id)]), (Scope.PLATFORM, [])):
+            headers = {"X-API-KEY": ApiToken.generate(owner, grants=grants)[1]}
             listed = self.get(url_for("api.posts", with_drafts=True), headers=headers)
             self.assert200(listed)
             assert [post["id"] for post in listed.json["data"]] == expected

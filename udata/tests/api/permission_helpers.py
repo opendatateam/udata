@@ -9,8 +9,7 @@ def grantee(*actions, scope=Scope.PLATFORM, target=None):
 
 def org_key(org, *actions, scope=Scope.ORGANIZATION, target=None):
     token, secret = ApiToken.generate(
-        owner_type="organization",
-        organization=org,
+        org,
         grants=[Grant(scope=scope, target=target or org.id, permission=a) for a in actions],
     )
     return token, {"X-API-KEY": secret}

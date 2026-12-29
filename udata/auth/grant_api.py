@@ -115,16 +115,19 @@ def parse_grants(items, *, organization=None):
     return grants
 
 
-def parse_key_grants(data, *, owner_type, organization=None):
+def parse_key_grants(data, owner):
+    from udata.core.organization.models import Organization
+
+    organization = owner if isinstance(owner, Organization) else None
     grants = parse_grants(data.get("grants"), organization=organization)
     if not grants:
         api.abort(400, "A restricted API key requires at least one grant")
-    if owner_type == "user":
-        check_personal_key_grants(grants)
+    if owner is Scope.PLATFORM:
+        check_platform_grants(grants)
     elif organization:
         check_organization_grants(grants, organization)
     else:
-        check_platform_grants(grants)
+        check_personal_key_grants(grants)
     return grants
 
 
