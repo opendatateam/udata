@@ -17,3 +17,16 @@ def test_api_decorators_share_the_models_they_document():
         assert documentation["responses"]["200"][1] is model
     finally:
         del api.models["DocMergeTest"]
+
+
+def test_documenting_a_subclass_leaves_its_parent_unchanged():
+    @api.doc(responses={404: "Not found"})
+    class Parent:
+        pass
+
+    @api.doc(responses={400: "Invalid"})
+    class Child(Parent):
+        pass
+
+    assert Parent.__apidoc__ == {"responses": {404: "Not found"}}
+    assert Child.__apidoc__ == {"responses": {404: "Not found", 400: "Invalid"}}
