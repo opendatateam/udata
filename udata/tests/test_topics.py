@@ -31,12 +31,14 @@ def job_reindex(mocker):
 
 class TopicReindexTest(PytestOnlyAPITestCase):
     @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
-    def test_pre_save_reindex(self, mocker):
-        """This will call the real reindex method and thus bubble up errors"""
+    def test_save_indexes_topic_with_its_elements(self, mocker):
+        """The document sent to Elasticsearch holds the titles of the elements"""
         client = mocker.patch("udata.search.get_elastic_client").return_value
 
         topic = TopicWithElementsFactory()
 
+        # reindex only logs the errors of the consumer and of the client
+        client.index_topic.assert_called()
         indexed = client.index_topic.call_args.args[0]
         assert indexed.id == str(topic.id)
         assert indexed.elements_titles == [element.title for element in topic.elements]
