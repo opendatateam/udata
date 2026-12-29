@@ -429,8 +429,6 @@ class UserAvatarAPI(API):
     @api.marshal_with(uploaded_image_fields)
     def post(self, user):
         """Upload a new avatar for a given user"""
-        if user.sysadmin:
-            admin_permission.test()
         parse_uploaded_image(user.avatar)
         user.save()
         return {"image": user.avatar}
@@ -478,8 +476,6 @@ class UserAPI(API):
     @api.response(400, "Validation error")
     def put(self, user):
         """Update a user given its identifier"""
-        if user.sysadmin:
-            admin_permission.test()
         data = api.json_payload().copy()
         if not admin_permission.can():
             # A delegate receives null placeholders for private preferences on GET.
@@ -505,8 +501,6 @@ class UserAPI(API):
     @api.response(403, "When trying to delete yourself")
     def delete(self, user):
         """Delete a user given its identifier"""
-        if user.sysadmin:
-            admin_permission.test()
         args = delete_parser.parse_args()
         if args["delete_comments"] or args["no_mail"]:
             admin_permission.test()
@@ -534,8 +528,6 @@ class UserRotatePasswordAPI(API):
     @api.response(204, "Password rotation requested")
     def post(self, user):
         """Force a password rotation on the user's next login and reset their current sessions."""
-        if user.sysadmin:
-            admin_permission.test()
         user.request_password_rotation()
         return "", 204
 

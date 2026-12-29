@@ -106,6 +106,7 @@ been removed can still be disabled.
 `site:bypass_read_only` allows otherwise authorized operations during read-only mode.
 `user:read_private` exposes account preferences, sign-in details and personal key
 labels. Email addresses require `user:read_email` separately.
+Account management permissions apply to all accounts, including sysadmins.
 Support staff can replace an account's email without confirming the new address
 with both `user:update` and `user:change_email_without_verification` on the platform.
 This does not grant access to the previous address.

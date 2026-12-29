@@ -24,6 +24,7 @@ from udata.harvest.tests.factories import (
     MockBackendsMixin,
 )
 from udata.tests.api import PytestOnlyAPITestCase
+from udata.tests.helpers import create_test_image
 
 from .permission_helpers import grantee, org_key
 
@@ -63,9 +64,16 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
             assert self.get(url_for("api.users", q=query)).json["total"] == 0
         assert self.get(url_for("api.users", q="Olivia")).json["data"][0]["id"] == str(target.id)
 
-    def test_cannot_change_sysadmin_avatar(self):
+    def test_update_user_allows_changing_a_sysadmin_avatar(self):
         self.login(grantee(Action.UPDATE_USER))
-        self.assert403(self.post(url_for("api.user_avatar", user=AdminFactory())))
+        target = AdminFactory()
+        response = self.post(
+            url_for("api.user_avatar", user=target),
+            {"file": (create_test_image(), "test.png")},
+            json=False,
+        )
+        self.assert200(response)
+        assert target.reload().avatar
 
     def test_disable_obsolete_job(self):
         task = PeriodicTask(
@@ -109,18 +117,24 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert moderator.id in recipients
         assert owner.id in recipients
 
-    def test_delegated_admin_cannot_modify_sysadmin(self):
+    def test_account_permissions_apply_to_sysadmins(self):
         target = AdminFactory()
-        self.login(
-            grantee(
-                Action.UPDATE_USER, Action.CHANGE_STATUS, Action.DELETE_USER, Action.ROTATE_PASSWORD
-            )
-        )
         url = url_for("api.user", user=target)
+        rotate = url_for("api.rotate_user_password", user=target)
+        self.login(grantee(Action.UPDATE_USER))
         self.assert403(self.put(url, {"active": False}))
-        self.assert403(self.post(url_for("api.rotate_user_password", user=target)))
+        self.assert403(self.post(rotate))
         self.assert403(self.delete(url))
-        assert target.reload().active and not target.deleted
+
+        self.login(grantee(Action.ROTATE_PASSWORD))
+        self.assert204(self.post(rotate))
+        assert target.reload().password_rotation_demanded
+        self.login(grantee(Action.UPDATE_USER, Action.CHANGE_STATUS))
+        self.assert200(self.put(url, {"active": False}))
+        assert not target.reload().active
+        self.login(grantee(Action.DELETE_USER))
+        self.assert204(self.delete(url))
+        assert target.reload().deleted
 
     def test_account_update_ignores_unchanged_status(self):
         target = UserFactory()
