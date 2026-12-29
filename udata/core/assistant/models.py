@@ -24,7 +24,7 @@ __all__ = ("AssistantConversation", "AssistantMessage")
 @cache
 def message_adapter() -> "TypeAdapter[ModelMessage]":
     """One message, with the settings of pydantic-ai's ModelMessagesTypeAdapter."""
-    # Imported here: this model is loaded by every command and worker, and pydantic-ai takes
+    # Imported here: this module is loaded by every command and worker, and pydantic-ai takes
     # half a second to import.
     from pydantic_ai.messages import ModelMessage
 
