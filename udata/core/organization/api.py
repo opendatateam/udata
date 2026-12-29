@@ -504,20 +504,6 @@ class MemberInviteAPI(API):
         return invitation, 201
 
 
-def member_save_condition(org, member):
-    # MongoEngine updates embedded documents by array index. A concurrent removal
-    # can shift another member into this slot, even if the target still belongs to the org.
-    prefix = f"members.{org.members.index(member)}"
-    grants = [grant.to_mongo() for grant in member.grants]
-    condition = {f"{prefix}.user": member.user.id}
-    if grants:
-        condition[f"{prefix}.grants"] = grants
-    else:
-        # Match missing and empty lists without matching an element of a non-empty list.
-        condition[f"{prefix}.grants.0"] = {"$exists": False}
-    return {"__raw__": condition}
-
-
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
     @api.secure
@@ -527,22 +513,23 @@ class MemberAPI(API):
         """Delete member from an organization"""
         Access(org, Action.MEMBERS).test()
         member = org.member(user)
-        if member:
-            check_grants_change(member.grants, org, removed=True)
-            removed = Organization.objects(
-                id=org.id, **member_save_condition(org, member)
-            ).update_one(
-                __raw__={"$pull": {"members": {"user": user.id}}},
-                full_result=True,
-            )
-            if not removed.modified_count:
-                api.abort(409, "Membership changed. Reload the organization and try again.")
-            org.reload()
-            org.count_members()
-            MemberPermissionsChanged.record(user, org, removed=member.grants)
-            return "", 204
-        else:
+        if not member:
             api.abort(404)
+        check_grants_change(member.grants, org, removed=True)
+        target = {"user": user.id}
+        if member.grants:
+            target["grants"] = [grant.to_mongo() for grant in member.grants]
+        else:
+            # Members without grants can have an empty list or no field at all.
+            target["grants.0"] = {"$exists": False}
+        removed = Organization.objects(id=org.id).update_one(
+            __raw__={"$pull": {"members": target}}, full_result=True
+        )
+        if not removed.modified_count:
+            api.abort(409, "Membership changed. Reload the organization and try again.")
+        org.reload().count_members()
+        MemberPermissionsChanged.record(user, org, removed=member.grants)
+        return "", 204
 
 
 @ns.route("/<org:org>/assignments/", endpoint="organization_assignments", doc=common_doc)

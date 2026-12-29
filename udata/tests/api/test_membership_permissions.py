@@ -160,10 +160,24 @@ class OrganizationTest(PytestOnlyAPITestCase):
         assert [grant.id for grant in grants if grant.is_assignment] == [assignment.id]
         assert not MemberPermissionsChanged.objects(related_to=bob)
 
-    def test_member_removal_conflicts_with_a_concurrent_role_change(self, mocker):
+    def test_member_removal_survives_another_member_leaving(self, mocker):
+        admin = self.login()
+        alice, bob, chloe = UserFactory(), UserFactory(), UserFactory()
+        org = OrganizationFactory(admins=[admin], editors=[alice, bob, chloe])
+
+        def remove_alice(*args, **kwargs):
+            Organization.objects(id=org.id).update_one(pull__members__user=alice)
+            return check_grants_change(*args, **kwargs)
+
+        mocker.patch("udata.core.organization.api.check_grants_change", remove_alice)
+        self.assert204(self.delete(url_for("api.member", org=org, user=bob)))
+        assert {member.user.id for member in org.reload().members} == {admin.id, chloe.id}
+
+    @pytest.mark.parametrize("membership", ["editors", "readers"])
+    def test_member_removal_conflicts_with_a_concurrent_role_change(self, mocker, membership):
         admin = self.login()
         bob = UserFactory()
-        org = OrganizationFactory(admins=[admin], editors=[bob])
+        org = OrganizationFactory(admins=[admin], **{membership: [bob]})
         read_member = Organization.member
 
         def promoted_after_read(self, user):
