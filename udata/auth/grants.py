@@ -179,6 +179,7 @@ class Role(StrEnum):
 
 class Scope(StrEnum):
     PLATFORM = "platform"
+    USER = "user"
     ORGANIZATION = "organization"
     DATASET = "dataset"
     REUSE = "reuse"
@@ -208,7 +209,7 @@ class Scope(StrEnum):
 
     @property
     def targeted(self):
-        return self not in (Scope.PLATFORM, Scope.ORGANIZATION)
+        return self not in (Scope.PLATFORM, Scope.ORGANIZATION, Scope.USER)
 
     def accepts(self, action):
         if self == Scope.PLATFORM:
@@ -216,8 +217,10 @@ class Scope(StrEnum):
         if action in PERSONAL_ACTIONS:
             return False
         prefix, verb = action.split(":")
+        if self == Scope.USER:
+            return prefix in CONTENT_PREFIXES and action != Action.SPEAK
         if self == Scope.ORGANIZATION:
-            return prefix in ORGANIZATION_PREFIXES
+            return prefix == "organization" or prefix in CONTENT_PREFIXES
         if prefix == "resource":
             return self == Scope.DATASET
         return (prefix == self and verb != "create") or action in SUBJECT_ACTIONS
@@ -298,7 +301,11 @@ ROLES = {
         }
     ),
 }
-ORGANIZATION_PREFIXES = set(Scope) | {"resource", "transfer", "discussion"}
+CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
+    "resource",
+    "transfer",
+    "discussion",
+}
 ORGANIZATION_ACTIONS = ROLES[Role.EDITOR] | ADMIN
 ASSIGNABLE = {Scope.DATASET, Scope.REUSE, Scope.DATASERVICE, Scope.POST}
 RESOURCE_EXTRAS = {
@@ -344,9 +351,7 @@ class Grant(EmbeddedDocument):
         if self.permission:
             return frozenset({self.permission})
         actions = ROLES[self.role]
-        if self.scope.targeted:
-            return frozenset(action for action in actions if self.scope.accepts(action))
-        return actions
+        return frozenset(action for action in actions if self.scope.accepts(action))
 
     @property
     def is_assignment(self):
@@ -384,7 +389,7 @@ def resolve(grants, organization=None):
         grant.clean()
         actions = grant.actions
         if organization is not None:
-            if grant.scope == Scope.PLATFORM or (
+            if grant.scope in (Scope.PLATFORM, Scope.USER) or (
                 grant.scope == Scope.ORGANIZATION and grant.target != organization
             ):
                 raise ValidationError(f"Grant outside the issuing organization {organization}")
@@ -396,6 +401,7 @@ def resolve(grants, organization=None):
             Entitlement(
                 actions,
                 organization=grant.target if grant.scope == Scope.ORGANIZATION else organization,
+                owner=grant.target if grant.scope == Scope.USER else None,
                 subject=(grant.scope, grant.target) if grant.scope.targeted else None,
             )
         )
@@ -407,6 +413,10 @@ def intersect(requested, available):
         for right in available:
             actions = limit.actions & right.actions
             if not actions:
+                continue
+            if (limit.owner and right.organization) or (limit.organization and right.owner):
+                continue
+            if limit.owner and right.owner and limit.owner != right.owner:
                 continue
             if (
                 limit.organization
@@ -420,5 +430,5 @@ def intersect(requested, available):
                 actions,
                 limit.organization or right.organization,
                 limit.subject or right.subject,
-                right.owner,
+                limit.owner or right.owner,
             )

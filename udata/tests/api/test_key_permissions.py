@@ -335,6 +335,55 @@ class KeysTest(PytestOnlyAPITestCase):
         self.login()
         self.assertStatus(self.get(url_for("api.datasets"), headers={"X-API-KEY": "invalid"}), 401)
 
+    def test_user_scope_excludes_organizations_even_for_sysadmins(self):
+        alice = self.login(AdminFactory())
+        org = OrganizationFactory(editors=[alice])
+        own = DatasetFactory(owner=alice, private=True)
+        others = [DatasetFactory(organization=org, private=True), DatasetFactory(private=True)]
+        grants = [
+            {"scope": f"user:{alice.id}", "permission": action}
+            for action in ("dataset:update", "dataset:create")
+        ]
+        result = self.post(url_for("api.my_api_tokens"), {"grants": grants})
+        self.assert201(result)
+        self.logout()
+        headers = {"X-API-KEY": result.json["token"]}
+        url = url_for("api.datasets")
+        drafts = self.get(url, headers=headers)
+        assert [row["id"] for row in drafts.json["data"]] == [str(own.id)]
+        self.assert201(self.post(url, DatasetFactory.as_dict(), headers=headers))
+        payload = {"title": "Changed"}
+        self.assert200(self.put(url_for("api.dataset", dataset=own), payload, headers=headers))
+        for dataset in others:
+            dataset.update(set__private=False)
+            self.assert403(
+                self.put(url_for("api.dataset", dataset=dataset), payload, headers=headers)
+            )
+
+    def test_user_scope_requires_rights_on_that_owner(self):
+        alice = self.login()
+        bob = UserFactory()
+        url = url_for("api.my_api_tokens")
+        grant = {"scope": f"user:{bob.id}", "permission": "dataset:update"}
+        self.assert403(self.post(url, {"grants": [grant]}))
+        grant["scope"] = f"user:{alice.id}"
+        self.assert201(self.post(url, {"grants": [grant]}))
+
+    def test_user_scope_key_loses_delegated_access_on_revocation(self):
+        alice = UserFactory()
+        bob = self.login(grantee(Action.UPDATE_DATASET, scope=Scope.USER, target=alice.id))
+        grant = {"scope": f"user:{alice.id}", "permission": "dataset:update"}
+        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        self.assert201(response)
+        self.logout()
+        headers = {"X-API-KEY": response.json["token"]}
+        url = url_for("api.dataset", dataset=DatasetFactory(owner=alice).id)
+        self.assert200(self.put(url, {"title": "Before"}, headers=headers))
+        bob.update(set__grants=[])
+        self.assert403(self.put(url, {"title": "After"}, headers=headers))
+        own = url_for("api.dataset", dataset=DatasetFactory(owner=bob))
+        self.assert403(self.put(own, {"title": "After"}, headers=headers))
+
     def test_personal_key_on_own_catalogue(self):
         user = self.login()
         data = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}

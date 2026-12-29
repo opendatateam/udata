@@ -121,7 +121,7 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
         for requested in resolve(grants):
             missing = set(requested.actions)
             for right in available:
-                if right.covers(requested.organization, requested.subject):
+                if right.covers(requested.organization, requested.subject, requested.owner):
                     missing.difference_update(right.actions)
             if missing:
                 api.abort(403, f"Cannot grant or remove {', '.join(sorted(missing))}")
@@ -150,10 +150,13 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
                 and obj.is_partial_editor(current_user())
             ):
                 continue
+            owner = target if scope == Scope.USER else None
+            if personal and scope == Scope.PLATFORM:
+                owner = current_user().id
             if not authorizes(
                 g.identity,
                 action,
-                organization=target,
-                owner=current_user().id if personal and not target else None,
+                organization=target if scope == Scope.ORGANIZATION else None,
+                owner=owner,
             ):
                 api.abort(403, f"Cannot grant or remove {action} on {scope}")

@@ -98,6 +98,21 @@ class GrantManagementTest(APITestCase):
         assert self.get(url).json["grants"] == [created[0], created[2]]
         self.assert404(self.delete(f"{url}{created[1]['id']}/"))
 
+    def test_user_scope_delegates_only_one_personal_catalogue(self):
+        alice, bob = UserFactory(), UserFactory()
+        self.login(AdminFactory())
+        grant = {"scope": f"user:{alice.id}", "permission": "dataset:update"}
+        self.assert201(self.post(url_for("api.user_grants", user=bob), grant))
+        self.logout()
+        self.login(bob.reload())
+        payload = {"title": "Changed"}
+        own = DatasetFactory(owner=alice)
+        self.assert200(self.put(url_for("api.dataset", dataset=own), payload))
+        other = DatasetFactory(organization=OrganizationFactory(editors=[alice]))
+        self.assert403(self.put(url_for("api.dataset", dataset=other), payload))
+        org = OrganizationFactory(admins=[bob])
+        self.assert400(self.post(url_for("api.organization_tokens", org=org), {"grants": [grant]}))
+
     def test_catalogue(self):
         url = url_for("api.permission_catalogue")
         self.assert401(self.get(url))
@@ -108,6 +123,9 @@ class GrantManagementTest(APITestCase):
         assert catalogue["reserved_extras"]["resource"]["check:*"] == "resource:write_checks"
         assert "resource:write_checks" in catalogue["scopes"]["dataset"]
         assert "contactpoint:create" in catalogue["scopes"]["organization"]
+        assert "dataset:update" in catalogue["scopes"]["user"]
+        assert "user:delete" not in catalogue["scopes"]["user"]
+        assert "user:delete" not in catalogue["scopes"]["organization"]
         assert "key_permissions" not in catalogue and "key_scopes" not in catalogue
         assert "resource:write_checks" not in catalogue["member_permissions"]
 

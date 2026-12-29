@@ -104,6 +104,7 @@ for model in (
     Post,
     Reuse,
     Topic,
+    User,
     Visualization,
 ):
     post_delete.connect(revoke_on_purge, sender=model)

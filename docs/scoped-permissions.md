@@ -198,6 +198,12 @@ Both kinds of personal key authenticate their holder for one request. A restrict
 key receives the intersection of its explicit permissions and the holder's current
 rights. A service key acts without a user. No key provides a fresh session.
 
+Use `{"scope": "user:<id>", "permission": "dataset:update"}` to limit a key
+to datasets owned personally by that user. This excludes every organization
+they belong to. A platform grant with the same permission also covers datasets
+the holder can edit through their organizations. The `user:<id>` scope can
+also delegate edits to another person. It never grants account management rights.
+
 Users have the following permissions on their own account by default. A restricted
 personal key must request them explicitly with `"scope": "platform"`. For example,
 `{"scope": "platform", "permission": "profile:read"}` allows reading the holder's
