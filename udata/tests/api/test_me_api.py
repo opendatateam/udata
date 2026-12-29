@@ -69,6 +69,19 @@ class MeAPITest(APITestCase):
             response.json["image"], storages.avatars.url(user.avatar.filename, external=True)
         )
 
+    def test_my_avatar_replacement_removes_previous_files(self):
+        user = self.login()
+        for _attempt in range(2):
+            response = self.post(
+                url_for("api.my_avatar"),
+                {"file": (create_test_image(), "test.png")},
+                json=False,
+            )
+            self.assert200(response)
+
+        current = storages.stored_image_files(user.reload().avatar)
+        self.assertEqual(set(storages.avatars.list_files()), current)
+
     def test_my_avatar_upload_with_crop(self):
         """It should upload a cropped avatar using the bbox parameter"""
         user = self.login()

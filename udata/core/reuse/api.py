@@ -15,7 +15,7 @@ from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
-from udata.core.storages.api import image_upload, parse_uploaded_image
+from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.frontend.markdown import md
 from udata.i18n import gettext as _
 from udata.models import Dataset
@@ -339,8 +339,7 @@ class ReuseImageAPI(API):
     def post(self, reuse):
         """Upload a new reuse image"""
         reuse.permissions["edit"].test()
-        parse_uploaded_image(reuse.image)
-        reuse.save()
+        replace_uploaded_image(reuse)
 
         return reuse
 

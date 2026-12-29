@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-16 15:23+0000\n"
+"POT-Creation-Date: 2026-12-29 14:18+0100\n"
 "PO-Revision-Date: 2025-11-19 12:59+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: es\n"
@@ -14,15 +14,17 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: udata/api_fields.py:1063
+#: udata/api_fields.py:1070 udata/core/dataset/api.py:652
+#: udata/core/dataset/api.py:706 udata/tests/api/test_datasets_api.py:1845
 msgid "Expected an object"
 msgstr ""
 
-#: udata/api_fields.py:1072
+#: udata/api_fields.py:1079 udata/core/dataset/api.py:645
+#: udata/core/spatial/models.py:192 udata/tests/apiv2/test_topics.py:638
 msgid "Expected a list"
 msgstr ""
 
-#: udata/api_fields.py:1117
+#: udata/api_fields.py:1132
 msgid "Expected a string"
 msgstr ""
 
@@ -59,7 +61,7 @@ msgstr ""
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr ""
 
-#: udata/tests/api/test_datasets_api.py:1699 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:2048 udata/tests/test_model.py:442
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -115,77 +117,73 @@ msgstr "El ámbito predeterminado"
 msgid "System administrator rights"
 msgstr "Derechos del administrador del sistema"
 
-#: udata/auth/forms.py:28
+#: udata/auth/forms.py:44
 msgid "Captcha code"
 msgstr ""
 
-#: udata/auth/forms.py:29
+#: udata/auth/forms.py:45
 msgid "Captcha ID"
 msgstr ""
 
-#: udata/auth/forms.py:35
+#: udata/auth/forms.py:51
 msgid "Invalid Captcha"
 msgstr ""
 
-#: udata/auth/forms.py:41
+#: udata/auth/forms.py:64
 msgid "First name"
 msgstr "Nombre"
 
-#: udata/auth/forms.py:43
+#: udata/auth/forms.py:64
 msgid "First name is required"
 msgstr ""
 
-#: udata/auth/forms.py:44 udata/auth/forms.py:51 udata/core/checks.py:13
-msgid "URLs not allowed in this field"
-msgstr ""
-
-#: udata/auth/forms.py:48
+#: udata/auth/forms.py:67
 msgid "Last name"
 msgstr "Apellido"
 
-#: udata/auth/forms.py:50
+#: udata/auth/forms.py:67
 msgid "Last name is required"
 msgstr ""
 
-#: udata/auth/forms.py:55
+#: udata/auth/forms.py:70
 msgid "J'accepte les conditions générales d'utilisation"
 msgstr ""
 
-#: udata/auth/forms.py:57
+#: udata/auth/forms.py:71
 msgid "You must accept the terms of use to continue."
 msgstr ""
 
-#: udata/auth/forms.py:73
+#: udata/auth/forms.py:87
 msgid "This account signs in with ProConnect only."
 msgstr ""
 
-#: udata/auth/forms.py:86 udata/tests/forms/test_current_user_field.py:194
+#: udata/auth/forms.py:104 udata/tests/api/test_security_api.py:283
 msgid "Password must be changed for security reasons"
 msgstr ""
 
-#: udata/auth/forms.py:140 udata/tests/api/test_proconnect_api.py:87
+#: udata/auth/forms.py:163 udata/tests/api/test_proconnect_api.py:87
 msgid ""
 "Your account is protected by the two-factor authentication of ProConnect:"
 " sign in with ProConnect to set up another one."
 msgstr ""
 
-#: udata/auth/forms.py:151 udata/tests/api/test_security_api.py:145
+#: udata/auth/forms.py:174 udata/tests/api/test_security_api.py:145
 msgid "This account has no password."
 msgstr ""
 
-#: udata/auth/forms.py:158
+#: udata/auth/forms.py:181
 msgid "New email"
 msgstr ""
 
-#: udata/auth/forms.py:160
+#: udata/auth/forms.py:183
 msgid "Retype email"
 msgstr ""
 
-#: udata/auth/forms.py:161
+#: udata/auth/forms.py:184
 msgid "Email does not match"
 msgstr ""
 
-#: udata/auth/forms.py:163 udata/templates/security/change_email.html:10
+#: udata/auth/forms.py:186 udata/templates/security/change_email.html:10
 #: udata/templates/security/change_email.html:16
 msgid "Change email"
 msgstr ""
@@ -350,8 +348,11 @@ msgstr ""
 msgid "Your udata instance is ready!"
 msgstr ""
 
-#: udata/core/checks.py:25 udata/core/dataset/forms.py:110
-#: udata/core/dataset/models.py:497
+#: udata/core/checks.py:13
+msgid "URLs not allowed in this field"
+msgstr ""
+
+#: udata/core/checks.py:25 udata/core/dataset/models.py:557
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr ""
@@ -360,8 +361,7 @@ msgstr ""
 msgid "Invalid email address"
 msgstr ""
 
-#: udata/core/owned.py:65 udata/forms/fields.py:667
-#: udata/tests/api/test_dataservices_api.py:643
+#: udata/core/owned.py:65 udata/tests/api/test_dataservices_api.py:643
 msgid "You can only set yourself as owner"
 msgstr "Sólo puede establecerse usted mismo como propietario"
 
@@ -370,8 +370,7 @@ msgid "Unknown organization"
 msgstr ""
 
 #: udata/core/discussions/models.py:237 udata/core/owned.py:82
-#: udata/forms/fields.py:698 udata/tests/api/test_dataservices_api.py:656
-#: udata/tests/test_owned.py:405
+#: udata/tests/api/test_dataservices_api.py:656 udata/tests/test_owned.py:405
 msgid "Permission denied for this organization"
 msgstr "Permiso negado para esta organización"
 
@@ -497,7 +496,7 @@ msgstr ""
 msgid "This conversation can no longer be read. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:151 udata/core/assistant/api.py:275
+#: udata/core/assistant/api.py:151 udata/core/assistant/api.py:276
 msgid "Unknown assistant model."
 msgstr ""
 
@@ -517,70 +516,70 @@ msgid ""
 "one."
 msgstr ""
 
-#: udata/core/assistant/api.py:204
+#: udata/core/assistant/api.py:203
 #, python-format
 msgid ""
 "You have reached the assistant's usage limit for today. Try again in "
 "%(delay)s."
 msgstr ""
 
-#: udata/core/assistant/api.py:273
+#: udata/core/assistant/api.py:274
 msgid "Invalid resource_id: a resource UUID is expected."
 msgstr ""
 
-#: udata/core/assistant/api.py:276
+#: udata/core/assistant/api.py:277
 msgid "Invalid visualization context."
 msgstr ""
 
-#: udata/core/assistant/api.py:365
+#: udata/core/assistant/api.py:366
 #, python-format
 msgid "The AI service is receiving too many requests. Try again in %(delay)s."
 msgstr ""
 
-#: udata/core/assistant/api.py:368
+#: udata/core/assistant/api.py:369
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr ""
 
-#: udata/core/assistant/api.py:371 udata/core/assistant/api.py:608
-#: udata/core/assistant/api.py:611
+#: udata/core/assistant/api.py:372 udata/core/assistant/api.py:613
+#: udata/core/assistant/api.py:616
 msgid "The assistant is not available."
 msgstr ""
 
-#: udata/core/assistant/api.py:373
+#: udata/core/assistant/api.py:374
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 
-#: udata/core/assistant/api.py:376
+#: udata/core/assistant/api.py:377
 msgid ""
 "The request needed too many steps. Rephrase it or split it into simpler "
 "ones."
 msgstr ""
 
-#: udata/core/assistant/api.py:380
+#: udata/core/assistant/api.py:381
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr ""
 
-#: udata/core/assistant/api.py:382
+#: udata/core/assistant/api.py:383
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:383 udata/core/assistant/api.py:519
+#: udata/core/assistant/api.py:384 udata/core/assistant/api.py:520
 msgid "An error occurred while generating the response."
 msgstr ""
 
-#: udata/core/assistant/api.py:433
+#: udata/core/assistant/api.py:434
 msgid "The response took too long and was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:435
+#: udata/core/assistant/api.py:436
 msgid "The response was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:623
+#: udata/core/assistant/api.py:628
 msgid "Invalid request body."
 msgstr ""
 
-#: udata/core/assistant/api.py:628
+#: udata/core/assistant/api.py:633
 msgid "Invalid conversation id."
 msgstr ""
 
@@ -647,7 +646,7 @@ msgid "A contact point cannot change owner."
 msgstr ""
 
 #: udata/core/contact_point/models.py:114
-#: udata/tests/api/test_datasets_api.py:1609
+#: udata/tests/api/test_datasets_api.py:1956
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr ""
@@ -668,25 +667,25 @@ msgstr ""
 msgid "Latest APIs"
 msgstr ""
 
-#: udata/core/dataservices/models.py:49
+#: udata/core/dataservices/models.py:48
 msgid "Dataservice serving high value datasets"
 msgstr ""
 
-#: udata/core/dataservices/models.py:220
+#: udata/core/dataservices/models.py:219
 msgid "dataservice"
 msgstr ""
 
-#: udata/core/dataservices/models.py:313 udata/core/dataset/models.py:857
-#: udata/mongo/datetime_fields.py:62
+#: udata/core/dataservices/models.py:312 udata/core/dataset/models.py:1046
+#: udata/mongo/datetime_fields.py:76
 msgid "Creation date"
 msgstr "Fecha de creación"
 
-#: udata/core/dataservices/models.py:320 udata/core/dataset/models.py:863
-#: udata/mongo/datetime_fields.py:69
+#: udata/core/dataservices/models.py:319 udata/core/dataset/models.py:1049
+#: udata/mongo/datetime_fields.py:83
 msgid "Last modification date"
 msgstr "Ultima fecha de creación "
 
-#: udata/core/dataservices/notifications.py:42
+#: udata/core/dataservices/notifications.py:40
 msgid "New APIs"
 msgstr ""
 
@@ -714,36 +713,48 @@ msgstr ""
 msgid "removed a resource from a dataset"
 msgstr ""
 
-#: udata/core/dataset/api.py:370
+#: udata/core/dataset/api.py:378
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr ""
 
-#: udata/core/dataset/api.py:372
+#: udata/core/dataset/api.py:380
 msgid "Filtered datasets"
 msgstr ""
 
-#: udata/core/dataset/api.py:374
+#: udata/core/dataset/api.py:382
 msgid "Latest datasets"
 msgstr ""
 
-#: udata/core/dataset/api.py:652 udata/core/dataset/forms.py:106
+#: udata/core/dataset/api.py:682
+msgid "Invalid resource identifier"
+msgstr ""
+
+#: udata/core/dataset/api.py:689 udata/core/dataset/api.py:781
 msgid "Only remote resources can be created without an upload"
 msgstr ""
 
-#: udata/core/dataset/api.py:743
+#: udata/core/dataset/api.py:719
+msgid "Not a valid integer"
+msgstr ""
+
+#: udata/core/dataset/api.py:730
+msgid "Not a valid URL"
+msgstr ""
+
+#: udata/core/dataset/api.py:872
 msgid "Expecting a form field, not a file"
 msgstr ""
 
-#: udata/core/dataset/api.py:752
+#: udata/core/dataset/api.py:881
 msgid "Expecting a JSON object"
 msgstr ""
 
-#: udata/core/dataset/api.py:762
+#: udata/core/dataset/api.py:891
 msgid "An upload always makes a hosted file: filetype can only be 'file'"
 msgstr ""
 
-#: udata/core/dataset/api.py:850
+#: udata/core/dataset/api.py:979
 msgid "The dataset must be the one of the upload URL"
 msgstr ""
 
@@ -799,7 +810,7 @@ msgstr "Tres veces al día"
 msgid "Twice a day"
 msgstr ""
 
-#: udata/core/dataset/constants.py:40 udata/harvest/models.py:46
+#: udata/core/dataset/constants.py:40 udata/harvest/models.py:45
 msgid "Daily"
 msgstr "Diario"
 
@@ -815,7 +826,7 @@ msgstr "Tres veces por semana"
 msgid "Twice a week"
 msgstr ""
 
-#: udata/core/dataset/constants.py:48 udata/harvest/models.py:45
+#: udata/core/dataset/constants.py:48 udata/harvest/models.py:44
 msgid "Weekly"
 msgstr "Semanal"
 
@@ -831,7 +842,7 @@ msgstr ""
 msgid "Twice a month"
 msgstr ""
 
-#: udata/core/dataset/constants.py:56 udata/harvest/models.py:44
+#: udata/core/dataset/constants.py:56 udata/harvest/models.py:43
 msgid "Monthly"
 msgstr "Mensual"
 
@@ -940,231 +951,83 @@ msgstr "Archivo cargado"
 msgid "Remote file"
 msgstr "Archivo eliminado"
 
-#: udata/core/dataset/forms.py:38
-msgid "Checksum value"
-msgstr ""
-
-#: udata/core/dataset/forms.py:43
-msgid "URL of the schema"
-msgstr ""
-
-#: udata/core/dataset/forms.py:44
-msgid "Name of the schema"
-msgstr ""
-
-#: udata/core/dataset/forms.py:45
-msgid "Version of the schema"
-msgstr ""
-
-#: udata/core/dataset/forms.py:64 udata/core/dataset/forms.py:150
-msgid "Title"
-msgstr "Título"
-
-#: udata/core/dataset/forms.py:67 udata/core/dataset/forms.py:154
-msgid "Description"
-msgstr "Descripción"
-
-#: udata/core/dataset/forms.py:70
-msgid "File type"
-msgstr ""
-
-#: udata/core/dataset/forms.py:73
-msgid "Whether the resource is an uploaded file, a remote file or an API"
-msgstr "Bien sea el recurso un archivo cargado, un archivo remoto o una API"
-
-#: udata/core/dataset/forms.py:76
-msgid "Type"
-msgstr "Tipo"
-
-#: udata/core/dataset/forms.py:80
-msgid "Resource type (documentation, API...)"
-msgstr ""
-
-#: udata/core/dataset/forms.py:82
-msgid "URL"
-msgstr "URL"
-
-#: udata/core/dataset/forms.py:84
-msgid "Format"
-msgstr "Formato"
-
-#: udata/core/dataset/forms.py:89
-msgid "Mime type"
-msgstr "Tipo mime"
-
-#: udata/core/dataset/forms.py:90
-msgid "The mime type associated to the extension. (ex: text/plain)"
-msgstr "El tipo mime asociado a la extensión. (ej: texto / completo)"
-
-#: udata/core/dataset/forms.py:93
-msgid "Size"
-msgstr "Tamaño"
-
-#: udata/core/dataset/forms.py:93
-msgid "The file size in bytes"
-msgstr "Tamño del archivo en bytes"
-
-#: udata/core/dataset/forms.py:152
-msgid "Acronym"
-msgstr "Acrónimo"
-
-#: udata/core/dataset/forms.py:152
-msgid "An optional acronym"
-msgstr ""
-
-#: udata/core/dataset/forms.py:156
-msgid "The details about the dataset (collection process, specifics...)."
-msgstr ""
-"Los detalles sobre el conjunto de datos (proceso de colección, "
-"específicos...)."
-
-#: udata/core/dataset/forms.py:159
-msgid "Short description"
-msgstr ""
-
-#: udata/core/dataset/forms.py:161
-msgid "A short description of the dataset."
-msgstr ""
-
-#: udata/core/dataset/forms.py:163
-msgid "License"
-msgstr "Licencia"
-
-#: udata/core/dataset/forms.py:170
-msgid "Authorization request URL"
-msgstr ""
-
-#: udata/core/dataset/forms.py:172
-msgid "Access type reason category"
-msgstr ""
-
-#: udata/core/dataset/forms.py:176
-msgid "Access type reason"
-msgstr ""
-
-#: udata/core/dataset/forms.py:178
-msgid "Update frequency"
-msgstr "Actualizar la frecuencia"
-
-#: udata/core/dataset/forms.py:188
-msgid "The frequency at which data are updated."
-msgstr "La frecuencia con la que se actualizan los datos."
-
-#: udata/core/dataset/forms.py:190
-msgid "Expected frequency date"
-msgstr "Fecha de frecuencia esperada"
-
-#: udata/core/dataset/forms.py:194
-msgid "Temporal coverage"
-msgstr "Cobertura temporal"
-
-#: udata/core/dataset/forms.py:194
-msgid "The period covered by the data"
-msgstr "El período cubierto por los datos. "
-
-#: udata/core/dataset/forms.py:197 udata/core/spatial/forms.py:85
-msgid "Spatial coverage"
-msgstr "Cobertura espacial"
-
-#: udata/core/dataset/forms.py:197
-msgid "The geographical area covered by the data."
-msgstr "El área geográfica cubierta por los datos. "
-
-#: udata/core/dataset/forms.py:199
-msgid "Tags"
-msgstr "Etiquetas"
-
-#: udata/core/dataset/forms.py:199
-msgid "Some taxonomy keywords"
-msgstr "Algunas palabras clave de taxonomía"
-
-#: udata/core/dataset/forms.py:201
-msgid "Private"
-msgstr "Privado"
-
-#: udata/core/dataset/forms.py:202
-msgid "Restrict the dataset visibility to you or your organization only."
-msgstr ""
-"Restringa la visibilidad del conjunto de datos solo para usted o su "
-"organización."
-
-#: udata/core/dataset/forms.py:206
-msgid "Publish as"
-msgstr "Publicar como"
-
-#: udata/core/dataset/models.py:113
+#: udata/core/dataset/models.py:111
 msgid "Pivotal data"
 msgstr "Datos centrales"
 
-#: udata/core/dataset/models.py:114
+#: udata/core/dataset/models.py:112
 msgid "Reference data public service"
 msgstr ""
 
-#: udata/core/dataset/models.py:115
+#: udata/core/dataset/models.py:113
 msgid "Inspire"
 msgstr ""
 
-#: udata/core/dataset/models.py:116
+#: udata/core/dataset/models.py:114
 msgid "High value datasets"
 msgstr ""
 
-#: udata/core/dataset/models.py:117
+#: udata/core/dataset/models.py:115
 msgid "Certified statistic series"
 msgstr ""
 
-#: udata/core/dataset/models.py:118
+#: udata/core/dataset/models.py:116
 msgid "Statistical series of general interest"
 msgstr ""
 
-#: udata/core/dataset/models.py:235
+#: udata/core/dataset/models.py:295
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr ""
 
-#: udata/core/dataset/models.py:267 udata/tests/api/test_datasets_api.py:1707
-#: udata/tests/api/test_datasets_api.py:1718
+#: udata/core/dataset/models.py:327 udata/tests/api/test_datasets_api.py:2056
+#: udata/tests/api/test_datasets_api.py:2067
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:284 udata/tests/api/test_datasets_api.py:1730
+#: udata/core/dataset/models.py:344 udata/tests/api/test_datasets_api.py:2078
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
 "Allowed versions: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:506
+#: udata/core/dataset/models.py:568
 msgid "This field is required"
 msgstr ""
 
-#: udata/core/dataset/models.py:689 udata/core/dataset/rdf.py:760
-#: udata/tests/dataset/test_dataset_rdf.py:1124
-#: udata/tests/dataset/test_dataset_rdf.py:1137
+#: udata/core/dataset/models.py:751 udata/core/dataset/rdf.py:760
+#: udata/tests/dataset/test_dataset_rdf.py:1123
+#: udata/tests/dataset/test_dataset_rdf.py:1136
 msgid "Nameless resource"
 msgstr "Expedientes sin nombre"
 
-#: udata/core/dataset/models.py:808
+#: udata/core/dataset/models.py:874
+msgid "A temporal coverage needs a start date"
+msgstr ""
+
+#: udata/core/dataset/models.py:958
 msgid "Future date of update"
 msgstr "La futura fecha de actualización"
 
-#: udata/core/dataset/models.py:871
+#: udata/core/dataset/models.py:1055
 msgid "Last update of the dataset resources"
 msgstr ""
 
-#: udata/core/dataset/models.py:937
+#: udata/core/dataset/models.py:1129
 msgid "dataset"
 msgstr "conjunto de datos"
 
-#: udata/core/dataset/models.py:1001
+#: udata/core/dataset/models.py:1193
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 
-#: udata/core/dataset/models.py:1006
+#: udata/core/dataset/models.py:1198
 msgid "A dataset with a DOI cannot be made private"
 msgstr ""
 
-#: udata/core/dataset/rdf.py:758 udata/tests/dataset/test_dataset_rdf.py:1094
-#: udata/tests/dataset/test_dataset_rdf.py:1111
+#: udata/core/dataset/rdf.py:758 udata/tests/dataset/test_dataset_rdf.py:1093
+#: udata/tests/dataset/test_dataset_rdf.py:1110
 #, python-brace-format
 msgid "{format} resource"
 msgstr ""
@@ -1272,7 +1135,7 @@ msgstr "cada {0.period_singular}"
 msgid "every {0.every} {0.period}"
 msgstr "cada {0.every} {0.period} "
 
-#: udata/core/legal/mails.py:81
+#: udata/core/legal/mails.py:82
 #, python-format
 msgid ""
 "Our %(terms_link)s specify in point %(article)s that the platform is not "
@@ -1286,7 +1149,7 @@ msgid ""
 "these terms of use, it acts quickly to remove or make it inaccessible\"."
 msgstr ""
 
-#: udata/core/legal/mails.py:95
+#: udata/core/legal/mails.py:96
 msgid ""
 "The platform is not \"intended to disseminate advertising content, "
 "promotions of private interests, content contrary to public order, "
@@ -1299,7 +1162,7 @@ msgid ""
 "inaccessible\"."
 msgstr ""
 
-#: udata/core/legal/mails.py:107
+#: udata/core/legal/mails.py:108
 #, python-format
 msgid ""
 "You may contest this decision within two months of its notification by "
@@ -1308,25 +1171,25 @@ msgid ""
 "\"%(telerecours_link)s\" application."
 msgstr ""
 
-#: udata/core/legal/mails.py:114
+#: udata/core/legal/mails.py:115
 msgid "You may contest this decision by contacting us."
 msgstr ""
 
-#: udata/core/legal/mails.py:117
+#: udata/core/legal/mails.py:118
 #, python-format
 msgid "Your %(content_type)s has been deleted."
 msgstr ""
 
-#: udata/core/legal/mails.py:120
+#: udata/core/legal/mails.py:121
 msgid "Best regards,"
 msgstr ""
 
-#: udata/core/legal/mails.py:122
+#: udata/core/legal/mails.py:123
 #, python-format
 msgid "%(site)s team member"
 msgstr ""
 
-#: udata/core/legal/mails.py:126
+#: udata/core/legal/mails.py:127
 #, python-format
 msgid "Deletion of your %(content_type)s"
 msgstr ""
@@ -1364,18 +1227,18 @@ msgid "Can create content and edit only some of the content."
 msgstr ""
 
 #: udata/core/organization/constants.py:29 udata/features/transfer/models.py:18
-#: udata/harvest/models.py:52 udata/harvest/models.py:64
-#: udata/harvest/models.py:148
+#: udata/harvest/models.py:51 udata/harvest/models.py:63
+#: udata/harvest/models.py:146
 msgid "Pending"
 msgstr "Pendiente"
 
 #: udata/core/organization/constants.py:30 udata/features/transfer/models.py:19
-#: udata/harvest/models.py:149
+#: udata/harvest/models.py:147
 msgid "Accepted"
 msgstr "Aceptado"
 
 #: udata/core/organization/constants.py:31 udata/features/transfer/models.py:20
-#: udata/harvest/models.py:150
+#: udata/harvest/models.py:148
 msgid "Refused"
 msgstr "Rechazado"
 
@@ -1587,11 +1450,11 @@ msgstr ""
 msgid "Refused memberships"
 msgstr ""
 
-#: udata/core/post/api.py:88
+#: udata/core/post/api.py:92
 msgid "Latests posts"
 msgstr ""
 
-#: udata/core/post/api.py:143
+#: udata/core/post/api.py:149
 msgid "This page has sub-pages: move or delete them first"
 msgstr ""
 
@@ -1615,23 +1478,27 @@ msgstr ""
 msgid "Page"
 msgstr ""
 
-#: udata/core/post/models.py:43
+#: udata/core/post/models.py:44
 msgid "This slug prefix is reserved for organizations"
 msgstr ""
 
-#: udata/core/post/models.py:54
+#: udata/core/post/models.py:55
 msgid "Organization page slugs are generated automatically"
 msgstr ""
 
-#: udata/core/post/models.py:59
+#: udata/core/post/models.py:60
 msgid "The slug must contain letters or digits"
 msgstr ""
 
-#: udata/core/post/models.py:66
+#: udata/core/post/models.py:67
 msgid "This slug is already used by another post"
 msgstr ""
 
-#: udata/core/post/models.py:203
+#: udata/core/post/models.py:220
+msgid "page"
+msgstr ""
+
+#: udata/core/post/models.py:220
 msgid "post"
 msgstr ""
 
@@ -1679,7 +1546,7 @@ msgstr "ha actualizado una reutilización"
 msgid "deleted a reuse"
 msgstr "ha eliminado una reutilización"
 
-#: udata/core/reuse/api.py:113
+#: udata/core/reuse/api.py:112
 msgid "Latests reuses"
 msgstr ""
 
@@ -1794,7 +1661,7 @@ msgstr "Esta URL ya está registrada"
 msgid "reuse"
 msgstr "reutilización"
 
-#: udata/core/reuse/notifications.py:42
+#: udata/core/reuse/notifications.py:40
 msgid "New reuses"
 msgstr ""
 
@@ -1802,26 +1669,15 @@ msgstr ""
 msgid "POI"
 msgstr "PDI"
 
-#: udata/core/spatial/forms.py:48
+#: udata/core/spatial/models.py:213 udata/tests/apiv2/test_topics.py:627
 #, python-brace-format
 msgid "Unknown geoid(s): {identifiers}"
 msgstr ""
 
-#: udata/core/spatial/forms.py:68
-msgid "Not a valid GeoJSON"
+#: udata/core/spatial/models.py:222
+#, python-format
+msgid "Unknown granularity: %(value)s"
 msgstr ""
-
-#: udata/core/spatial/forms.py:85
-msgid "A list of covered territories"
-msgstr "Lista de los territorios cubiertos"
-
-#: udata/core/spatial/forms.py:88
-msgid "Spatial granularity"
-msgstr "Granularidad espacial"
-
-#: udata/core/spatial/forms.py:89
-msgid "The size of the data increment"
-msgstr "El tamaño del incremento de datos "
 
 #: udata/core/spatial/translations.py:7
 msgid "French region"
@@ -1907,12 +1763,12 @@ msgstr ""
 msgid "removed an element from a topic"
 msgstr ""
 
-#: udata/core/topic/models.py:41 udata/tests/apiv2/test_topics.py:1209
-#: udata/tests/apiv2/test_topics.py:1222
+#: udata/core/topic/models.py:43 udata/tests/apiv2/test_topics.py:1265
+#: udata/tests/apiv2/test_topics.py:1278
 msgid "A topic element must have a title or an element."
 msgstr ""
 
-#: udata/core/topic/models.py:163
+#: udata/core/topic/models.py:165
 msgid "collection"
 msgstr ""
 
@@ -2013,7 +1869,7 @@ msgstr "Editor del sitio"
 msgid "Site moderator"
 msgstr "Moderador del sitio"
 
-#: udata/core/visualizations/models.py:309
+#: udata/core/visualizations/models.py:314
 msgid "visualization"
 msgstr ""
 
@@ -2099,128 +1955,47 @@ msgstr[1] ""
 msgid "Here is what happened on what you follow since our last message."
 msgstr ""
 
-#: udata/flask_mongoengine/fields.py:49
-msgid "Not a valid choice"
-msgstr ""
-
-#: udata/forms/fields.py:131
-msgid "Please input a date/time value"
-msgstr ""
-
-#: udata/forms/fields.py:143
-msgid "Invalid date/time input"
-msgstr ""
-
-#: udata/forms/fields.py:178
-msgid "Not a valid UUID"
-msgstr ""
-
-#: udata/forms/fields.py:223
-msgid "Not a valid URL"
-msgstr ""
-
-#: udata/forms/fields.py:322 udata/mongo/taglist_field.py:39
-#, python-format
-msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
-msgstr "La etiqueta \"%(tag)s\" debe estar entre %(min)d y %(max)d caracteres"
-
-#: udata/forms/fields.py:362 udata/forms/fields.py:420
-#, python-brace-format
-msgid "{0} does not exists"
-msgstr "{0} no existe"
-
-#: udata/forms/fields.py:395 udata/tests/forms/test_model_field.py:332
-#: udata/tests/forms/test_model_field.py:348
-msgid "Missing \"id\" field"
-msgstr ""
-
-#: udata/forms/fields.py:402
-#, python-brace-format
-msgid "Expect a \"{0}\" class but \"{1}\" was found"
-msgstr ""
-
-#: udata/forms/fields.py:407 udata/tests/forms/test_model_field.py:40
-#: udata/tests/forms/test_model_field.py:55
-msgid "Expect both class and identifier"
-msgstr ""
-
-#: udata/forms/fields.py:452
-#, python-brace-format
-msgid "Model for {0} not found"
-msgstr "Modelo para {0} no encontrado"
-
-#: udata/forms/fields.py:486
-#, python-brace-format
-msgid "Unknown identifiers: {identifiers}"
-msgstr ""
-
-#: udata/forms/fields.py:621 udata/forms/fields.py:624
-msgid "Date must be a string"
-msgstr ""
-
-#: udata/forms/fields.py:633
-msgid "Unable to parse date range"
-msgstr "Incapaz de analizar el rango de los datos"
-
-#: udata/forms/fields.py:659 udata/forms/fields.py:691
-#: udata/tests/forms/test_publish_as_field.py:214
-#: udata/tests/forms/test_publish_as_field.py:315
-#: udata/tests/forms/test_publish_as_field.py:333
-#: udata/tests/forms/test_publish_as_field.py:350
-#: udata/tests/forms/test_publish_as_field.py:352
-msgid "Cannot change owner after creation. Please use transfer feature."
-msgstr ""
-
-#: udata/forms/fields.py:665 udata/forms/fields.py:696
-msgid "You must be authenticated"
-msgstr "Usted debe estar autentificado"
-
-#: udata/forms/validators.py:59
-#, python-format
-msgid "This field requires \"%(name)s\" to be set"
-msgstr "Este campo requiere de \"%(name)s\"  que deben ser ajustados"
-
 #: udata/frontend/markdown.py:28
 msgid "Source"
 msgstr ""
 
-#: udata/harvest/models.py:43
+#: udata/harvest/models.py:42
 msgid "Manual"
 msgstr ""
 
-#: udata/harvest/models.py:53
+#: udata/harvest/models.py:52
 msgid "Initializing"
 msgstr "Inicializando"
 
-#: udata/harvest/models.py:54
+#: udata/harvest/models.py:53
 msgid "Initialized"
 msgstr "Inicializado "
 
-#: udata/harvest/models.py:55
+#: udata/harvest/models.py:54
 msgid "Processing"
 msgstr "Procesando"
 
-#: udata/harvest/models.py:56 udata/harvest/models.py:66
+#: udata/harvest/models.py:55 udata/harvest/models.py:65
 msgid "Done"
 msgstr "Hecho"
 
-#: udata/harvest/models.py:57
+#: udata/harvest/models.py:56
 msgid "Done with errors"
 msgstr "Hecho con errores"
 
-#: udata/harvest/models.py:58 udata/harvest/models.py:67
+#: udata/harvest/models.py:57 udata/harvest/models.py:66
 msgid "Failed"
 msgstr "Fallado"
 
-#: udata/harvest/models.py:65
+#: udata/harvest/models.py:64
 msgid "Started"
 msgstr "Comenzó"
 
-#: udata/harvest/models.py:68
+#: udata/harvest/models.py:67
 msgid "Skipped"
 msgstr "Salteado"
 
-#: udata/harvest/models.py:69
+#: udata/harvest/models.py:68
 msgid "Archived"
 msgstr ""
 
@@ -2232,19 +2007,19 @@ msgstr ""
 msgid "Refused harvesters"
 msgstr ""
 
-#: udata/harvest/backends/dcat.py:386
+#: udata/harvest/backends/dcat.py:385
 msgid "Remote URL prefix"
 msgstr ""
 
-#: udata/harvest/backends/dcat.py:389
+#: udata/harvest/backends/dcat.py:388
 msgid "A prefix used to build the remote URL of the harvested items."
 msgstr ""
 
-#: udata/harvest/backends/dcat.py:595
+#: udata/harvest/backends/dcat.py:594
 msgid "GeoDCAT-AP"
 msgstr ""
 
-#: udata/harvest/backends/dcat.py:596
+#: udata/harvest/backends/dcat.py:595
 msgid "Request GeoDCAT-AP to the CSW server (must be supported by the server)."
 msgstr ""
 
@@ -2267,6 +2042,11 @@ msgstr ""
 #: udata/mongo/taglist_field.py:20
 msgid "Expected a list of strings"
 msgstr ""
+
+#: udata/mongo/taglist_field.py:39
+#, python-format
+msgid "Tag \"%(tag)s\" must be between %(min)d and %(max)d characters long."
+msgstr "La etiqueta \"%(tag)s\" debe estar entre %(min)d y %(max)d caracteres"
 
 #: udata/templates/404.html:6 udata/tests/frontend/test_error_handlers.py:22
 #: udata/tests/frontend/test_error_handlers.py:48
@@ -2501,10 +2281,6 @@ msgstr ""
 msgid "did something to a dataset"
 msgstr ""
 
-#: udata/tests/forms/test_model_field.py:164
-msgid "Expect a \"Target\" class but \"Wrong\" was found"
-msgstr ""
-
 #: udata/tests/frontend/test_error_handlers.py:26
 msgid "Home"
 msgstr "Inicio"
@@ -2687,5 +2463,181 @@ msgstr ""
 #~ msgstr "Conjunto de datos relacionado"
 
 #~ msgid "chart"
+#~ msgstr ""
+
+#~ msgid "Checksum value"
+#~ msgstr ""
+
+#~ msgid "URL of the schema"
+#~ msgstr ""
+
+#~ msgid "Name of the schema"
+#~ msgstr ""
+
+#~ msgid "Version of the schema"
+#~ msgstr ""
+
+#~ msgid "Title"
+#~ msgstr "Título"
+
+#~ msgid "Description"
+#~ msgstr "Descripción"
+
+#~ msgid "File type"
+#~ msgstr ""
+
+#~ msgid "Whether the resource is an uploaded file, a remote file or an API"
+#~ msgstr "Bien sea el recurso un archivo cargado, un archivo remoto o una API"
+
+#~ msgid "Type"
+#~ msgstr "Tipo"
+
+#~ msgid "Resource type (documentation, API...)"
+#~ msgstr ""
+
+#~ msgid "URL"
+#~ msgstr "URL"
+
+#~ msgid "Format"
+#~ msgstr "Formato"
+
+#~ msgid "Mime type"
+#~ msgstr "Tipo mime"
+
+#~ msgid "The mime type associated to the extension. (ex: text/plain)"
+#~ msgstr "El tipo mime asociado a la extensión. (ej: texto / completo)"
+
+#~ msgid "Size"
+#~ msgstr "Tamaño"
+
+#~ msgid "The file size in bytes"
+#~ msgstr "Tamño del archivo en bytes"
+
+#~ msgid "Acronym"
+#~ msgstr "Acrónimo"
+
+#~ msgid "An optional acronym"
+#~ msgstr ""
+
+#~ msgid "The details about the dataset (collection process, specifics...)."
+#~ msgstr ""
+#~ "Los detalles sobre el conjunto de "
+#~ "datos (proceso de colección, específicos...)."
+
+#~ msgid "Short description"
+#~ msgstr ""
+
+#~ msgid "A short description of the dataset."
+#~ msgstr ""
+
+#~ msgid "License"
+#~ msgstr "Licencia"
+
+#~ msgid "Authorization request URL"
+#~ msgstr ""
+
+#~ msgid "Access type reason category"
+#~ msgstr ""
+
+#~ msgid "Access type reason"
+#~ msgstr ""
+
+#~ msgid "Update frequency"
+#~ msgstr "Actualizar la frecuencia"
+
+#~ msgid "The frequency at which data are updated."
+#~ msgstr "La frecuencia con la que se actualizan los datos."
+
+#~ msgid "Expected frequency date"
+#~ msgstr "Fecha de frecuencia esperada"
+
+#~ msgid "Temporal coverage"
+#~ msgstr "Cobertura temporal"
+
+#~ msgid "The period covered by the data"
+#~ msgstr "El período cubierto por los datos. "
+
+#~ msgid "Spatial coverage"
+#~ msgstr "Cobertura espacial"
+
+#~ msgid "The geographical area covered by the data."
+#~ msgstr "El área geográfica cubierta por los datos. "
+
+#~ msgid "Tags"
+#~ msgstr "Etiquetas"
+
+#~ msgid "Some taxonomy keywords"
+#~ msgstr "Algunas palabras clave de taxonomía"
+
+#~ msgid "Private"
+#~ msgstr "Privado"
+
+#~ msgid "Restrict the dataset visibility to you or your organization only."
+#~ msgstr ""
+#~ "Restringa la visibilidad del conjunto de"
+#~ " datos solo para usted o su "
+#~ "organización."
+
+#~ msgid "Publish as"
+#~ msgstr "Publicar como"
+
+#~ msgid "Not a valid GeoJSON"
+#~ msgstr ""
+
+#~ msgid "A list of covered territories"
+#~ msgstr "Lista de los territorios cubiertos"
+
+#~ msgid "Spatial granularity"
+#~ msgstr "Granularidad espacial"
+
+#~ msgid "The size of the data increment"
+#~ msgstr "El tamaño del incremento de datos "
+
+#~ msgid "Not a valid choice"
+#~ msgstr ""
+
+#~ msgid "Please input a date/time value"
+#~ msgstr ""
+
+#~ msgid "Invalid date/time input"
+#~ msgstr ""
+
+#~ msgid "Not a valid UUID"
+#~ msgstr ""
+
+#~ msgid "{0} does not exists"
+#~ msgstr "{0} no existe"
+
+#~ msgid "Missing \"id\" field"
+#~ msgstr ""
+
+#~ msgid "Expect a \"{0}\" class but \"{1}\" was found"
+#~ msgstr ""
+
+#~ msgid "Expect both class and identifier"
+#~ msgstr ""
+
+#~ msgid "Model for {0} not found"
+#~ msgstr "Modelo para {0} no encontrado"
+
+#~ msgid "Unknown identifiers: {identifiers}"
+#~ msgstr ""
+
+#~ msgid "Date must be a string"
+#~ msgstr ""
+
+#~ msgid "Unable to parse date range"
+#~ msgstr "Incapaz de analizar el rango de los datos"
+
+#~ msgid "Cannot change owner after creation. Please use transfer feature."
+#~ msgstr ""
+
+#~ msgid "You must be authenticated"
+#~ msgstr "Usted debe estar autentificado"
+
+#~ msgid "This field requires \"%(name)s\" to be set"
+#~ msgstr "Este campo requiere de \"%(name)s\"  que deben ser ajustados"
+
+#~ msgid "Expect a \"Target\" class but \"Wrong\" was found"
 #~ msgstr ""
 

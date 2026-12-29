@@ -1,6 +1,7 @@
 from flask import current_app, jsonify, redirect, request, url_for
 from flask_login import login_required
 from flask_security.utils import (
+    base_render_json,
     check_and_get_token_status,
     hash_data,
     login_user,
@@ -144,7 +145,9 @@ def change_email():
         )
 
     if wants_json():
-        return jsonify({"response": {"csrf_token": generate_csrf()}})
+        # Like the flask-security views: a 400 with the errors of a refused form, or the CSRF
+        # token on a GET.
+        return base_render_json(form, include_user=False)
 
     return _security.render_template("security/change_email.html", change_email_form=form)
 

@@ -12,7 +12,7 @@ from udata.core.organization.models import OrganizationBadge
 from udata.core.user.factories import AdminFactory
 from udata.i18n import lazy_gettext as _
 from udata.tests.api import PytestOnlyAPITestCase, SessionCookieMixin
-from udata.tests.helpers import capture_mails
+from udata.tests.helpers import capture_mails, security_gettext
 
 
 class SecurityAPITest(PytestOnlyAPITestCase):
@@ -114,6 +114,46 @@ class SecurityAPITest(PytestOnlyAPITestCase):
         assert mails[0].recipients[0] == "jane2@example.org"
         assert mails[0].subject == _("Confirm your email address")
 
+    @pytest.mark.parametrize(
+        "new_email, new_email_confirm, field, message",
+        [
+            (
+                "jane2@example.org",
+                "jane3@example.org",
+                "new_email_confirm",
+                _("Email does not match"),
+            ),
+            (
+                "jane@example.org",
+                "jane@example.org",
+                "new_email",
+                _("Your new email must be different than your previous email"),
+            ),
+        ],
+    )
+    def test_change_email_refused_says_why(self, new_email, new_email_confirm, field, message):
+        self.login(UserFactory(email="jane@example.org", confirmed_at=datetime.now()))
+
+        with capture_mails() as mails:
+            response = self.post(
+                url_for("security.change_email"),
+                {"new_email": new_email, "new_email_confirm": new_email_confirm},
+            )
+
+        self.assert400(response)
+        assert response.json["response"]["field_errors"] == {field: [message]}
+        assert mails == []
+
+    def test_change_email_form_gives_a_csrf_token(self):
+        self.login(UserFactory(confirmed_at=datetime.now()))
+
+        response = self.get(
+            url_for("security.change_email"), headers={"Accept": "application/json"}
+        )
+
+        self.assert200(response)
+        assert response.json["response"]["csrf_token"]
+
     def test_verify_with_password(self):
         user = UserFactory(password="password", confirmed_at=datetime.now())
         self.login(user)
@@ -144,6 +184,157 @@ class SecurityAPITest(PytestOnlyAPITestCase):
         assert response.json["response"]["field_errors"]["password"] == [
             _("This account has no password.")
         ]
+
+    @pytest.mark.options(CAPTCHETAT_BASE_URL=None)
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("first_name", "Jane http://dumdum.fr"),
+            ("last_name", "Doe https://etalab.studio"),
+            ("first_name", ""),
+            ("first_name", 42),
+            ("last_name", 42),
+            ("email", "a@example.invalid"),
+            ("email", 42),
+            ("password", 42),
+            ("accept_conditions", False),
+            ("accept_conditions", None),
+            ("next", 42),
+        ],
+    )
+    def test_register_refuses_an_invalid_value(self, field, value):
+        response = self.post(
+            url_for("security.register"),
+            {
+                "first_name": "Jane",
+                "last_name": "Doe",
+                "accept_conditions": True,
+                "email": "jane@example.org",
+                "password": "Password123",
+                "password_confirm": "Password123",
+                "submit": True,
+                field: value,
+            },
+        )
+
+        self.assert400(response)
+        assert field in response.json["response"]["field_errors"]
+
+    def test_login(self):
+        user = UserFactory(password="password", confirmed_at=datetime.now(UTC))
+
+        response = self.post(
+            url_for("security.login"), {"email": user.email, "password": "password"}
+        )
+
+        self.assert200(response)
+
+    @pytest.mark.parametrize(
+        "remember, is_remembered", [(True, True), (False, False), (None, False)]
+    )
+    def test_login_is_remembered_only_when_asked(self, remember, is_remembered):
+        user = UserFactory(password="password", confirmed_at=datetime.now(UTC))
+
+        response = self.post(
+            url_for("security.login"),
+            {"email": user.email, "password": "password", "remember": remember},
+        )
+
+        self.assert200(response)
+        cookies = response.headers.getlist("Set-Cookie")
+        assert any(c.startswith("remember_token=") for c in cookies) is is_remembered
+
+    def test_login_without_password(self):
+        user = UserFactory(password=None, confirmed_at=datetime.now(UTC))
+
+        response = self.post(url_for("security.login"), {"email": user.email, "password": ""})
+
+        self.assert400(response)
+        assert response.json["response"]["field_errors"]["password"] == [
+            security_gettext("Password not provided")
+        ]
+
+    @pytest.mark.parametrize(
+        "values", [{"email": 42}, {"password": 42}, {"password": None}, {"next": 42}]
+    )
+    def test_login_refuses_a_non_string_value(self, values):
+        user = UserFactory(password="password", confirmed_at=datetime.now(UTC))
+
+        response = self.post(
+            url_for("security.login"),
+            {"email": user.email, "password": "password", **values},
+        )
+
+        self.assert400(response)
+
+    @pytest.mark.options(CAPTCHETAT_BASE_URL=None)
+    @pytest.mark.parametrize(
+        "endpoint, data",
+        [
+            ("security.forgot_password", {"email": 42}),
+            ("security.verify", {"password": 42}),
+            ("security.verify", {"password": "password", "next": 42}),
+            (
+                "security.change_password",
+                {"password": 42, "new_password": 42, "new_password_confirm": 42},
+            ),
+            (
+                "security.change_password",
+                {
+                    "password": 42,
+                    "new_password": "Password123",
+                    "new_password_confirm": "Password123",
+                },
+            ),
+        ],
+    )
+    def test_password_forms_refuse_a_non_string_value(self, endpoint, data):
+        self.login(UserFactory(password="password", confirmed_at=datetime.now(UTC)))
+
+        self.assert400(self.post(url_for(endpoint), data))
+
+    @pytest.mark.options(
+        CAPTCHETAT_BASE_URL="https://captcha.test", CAPTCHETAT_OAUTH_BASE_URL="https://oauth.test"
+    )
+    @pytest.mark.parametrize("captcha", [{"captcha_code": 42}, {"captcha_uuid": {"a": 1}}])
+    def test_a_non_string_captcha_is_not_sent_to_captchetat(self, rmock, captcha):
+        rmock.post("https://oauth.test/api/oauth/token", json={"access_token": "token"})
+        validation = rmock.post("https://captcha.test/valider-captcha", text="true")
+
+        response = self.post(
+            url_for("security.forgot_password"),
+            {"email": "jane@example.org", "captcha_code": "42", "captcha_uuid": "uuid", **captcha},
+        )
+
+        self.assert400(response)
+        assert "captcha_code" in response.json["response"]["field_errors"]
+        assert not validation.called
+
+    def test_login_with_a_password_to_rotate(self):
+        now = datetime.now(UTC)
+        user = UserFactory(password="password", password_rotation_demanded=now, confirmed_at=now)
+
+        response = self.post(
+            url_for("security.login"), {"email": user.email, "password": "password"}
+        )
+
+        self.assert400(response)
+        assert response.json["response"]["field_errors"]["password"] == [
+            _("Password must be changed for security reasons")
+        ]
+
+    @pytest.mark.parametrize("new_email", [42, "not-an-email", "jane@example.org"])
+    def test_change_email_refuses_an_invalid_email(self, new_email):
+        self.login(UserFactory(email="jane@example.org", confirmed_at=datetime.now(UTC)))
+
+        with capture_mails() as mails:
+            response = self.post(
+                url_for("security.change_email"),
+                {"new_email": new_email, "new_email_confirm": new_email, "submit": True},
+            )
+
+        assert response.status_code < 500
+        assert mails == []
 
 
 @pytest.mark.options(

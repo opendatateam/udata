@@ -161,33 +161,6 @@ dataset_permissions_fields = api.model(
     },
 )
 
-license_fields = api.model(
-    "License",
-    {
-        "id": fields.String(description="The license identifier", required=True),
-        "title": fields.String(description="The resource title", required=True),
-        "maintainer": fields.String(description="The license official maintainer"),
-        "url": fields.String(description="The license official URL"),
-        "flags": fields.List(fields.String, description="Some arbitry flags"),
-        "alternate_urls": fields.List(
-            fields.String, description="Same alternative known URLs (improve rematch)"
-        ),
-        "alternate_titles": fields.List(
-            fields.String, description="Same alternative known titles (improve rematch)"
-        ),
-        "skos_exact_match": fields.String(
-            description=("EU Vocabularies Licence NAL concept considered equally permissive"),
-            allow_null=True,
-        ),
-        "skos_narrow_match": fields.String(
-            description=(
-                "EU Vocabularies Licence NAL concept this license is less permissive than"
-            ),
-            allow_null=True,
-        ),
-    },
-)
-
 frequency_fields = api.model(
     "Frequency",
     {
@@ -350,22 +323,35 @@ class Schema(EmbeddedDocument):
                     return
 
 
+@generate_fields()
 class License(Document):
     # We need to declare id explicitly since we do not use the default
     # value set by Mongo.
-    id = StringField(primary_key=True)
+    id = field(StringField(primary_key=True), readonly=True, description="The license identifier")
     created_at = DateTimeField(default=lambda: datetime.now(UTC), required=True)
-    title = StringField(required=True)
-    alternate_titles = ListField(StringField())
+    title = field(StringField(required=True), description="The license title")
+    alternate_titles = field(
+        ListField(StringField()),
+        description="Some alternative known titles (improve rematch)",
+    )
     slug = SlugField(required=True, populate_from="title")
-    url = URLField()
-    alternate_urls = ListField(URLField())
-    maintainer = StringField()
-    flags = ListField(StringField())
+    url = field(URLField(), description="The license official URL")
+    alternate_urls = field(
+        ListField(URLField()),
+        description="Some alternative known URLs (improve rematch)",
+    )
+    maintainer = field(StringField(), description="The license official maintainer")
+    flags = field(ListField(StringField()), description="Some arbitrary flags")
 
     # Mapping to EU Vocabularies Licence NAL concepts
-    skos_exact_match = URLField()
-    skos_narrow_match = URLField()
+    skos_exact_match = field(
+        URLField(),
+        description="EU Vocabularies Licence NAL concept considered equally permissive",
+    )
+    skos_narrow_match = field(
+        URLField(),
+        description="EU Vocabularies Licence NAL concept this license is less permissive than",
+    )
 
     active = BooleanField()
 
@@ -925,7 +911,9 @@ class Dataset(
     license = field(
         ReferenceField("License"),
         default=DEFAULT_LICENSE["id"],
-        full_object=fields.Nested(license_fields, attribute=lambda d: d.license or DEFAULT_LICENSE),
+        full_object=fields.Nested(
+            License.__read_fields__, attribute=lambda d: d.license or DEFAULT_LICENSE
+        ),
         description="The dataset license (full License object if `X-Get-Datasets-Full-Objects` is set, ID of the license otherwise)",
     )
 

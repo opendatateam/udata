@@ -1,14 +1,10 @@
-import inspect
-
 import mongoengine
 from flask import Flask, abort, current_app
-from mongoengine.base.fields import BaseField
 from mongoengine.errors import DoesNotExist
 from mongoengine.queryset import QuerySet
 
 from .connection import create_connections
 from .pagination import ListFieldPagination, Pagination
-from .wtf import WtfBaseField
 
 VERSION = (1, 0, 0)
 
@@ -19,46 +15,6 @@ def get_version():
 
 
 __version__ = get_version()
-
-
-def _patch_base_field(obj, name):
-    """
-    If the object submitted has a class whose base class is
-    mongoengine.base.fields.BaseField, then monkey patch to
-    replace it with flask_mongoengine.wtf.WtfBaseField.
-
-    @note:  WtfBaseField is an instance of BaseField - but
-            gives us the flexibility to extend field parameters
-            and settings required of WTForm via model form generator.
-
-    @see: flask_mongoengine.wtf.base.WtfBaseField.
-    @see: model_form in flask_mongoengine.wtf.orm
-
-    @param obj: MongoEngine instance in which we should locate the class.
-    @param name: Name of an attribute which may or may not be a BaseField.
-    """
-    # TODO is there a less hacky way to accomplish the same level of
-    # extensibility/control?
-
-    # get an attribute of the MongoEngine class and return if it's not
-    # a class
-    cls = getattr(obj, name)
-    if not inspect.isclass(cls):
-        return
-
-    # if it is a class, inspect all of its parent classes
-    cls_bases = list(cls.__bases__)
-
-    # if any of them is a BaseField, replace it with WtfBaseField
-    for index, base in enumerate(cls_bases):
-        if base == BaseField:
-            cls_bases[index] = WtfBaseField
-            cls.__bases__ = tuple(cls_bases)
-            break
-
-    # re-assign the class back to the MongoEngine instance
-    delattr(obj, name)
-    setattr(obj, name, cls)
 
 
 def _include_mongoengine(obj):
@@ -72,9 +28,6 @@ def _include_mongoengine(obj):
         for attr_name in module.__all__:
             if not hasattr(obj, attr_name):
                 setattr(obj, attr_name, getattr(module, attr_name))
-
-                # patch BaseField if available
-                _patch_base_field(obj, attr_name)
 
 
 def current_mongoengine_instance():

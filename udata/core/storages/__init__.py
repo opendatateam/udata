@@ -1,7 +1,10 @@
+import logging
 from uuid import uuid4
 
 import flask_storage as fs
 from flask import current_app
+
+log = logging.getLogger(__name__)
 
 AUTHORIZED_TYPES = fs.AllExcept(fs.SCRIPTS + fs.EXECUTABLES)
 
@@ -34,10 +37,23 @@ def stored_image_files(image) -> set[str]:
     return {image.filename, image.original, *image.thumbnails.values()}
 
 
-def delete_image_files(filenames: set[str]) -> None:
-    for filename in filenames:
-        if filename in images:
-            images.delete(filename)
+def delete_image_files(image) -> None:
+    """Delete the files of an image that no document references anymore.
+
+    Errors are logged, not raised: the change is already in the database, and failing would tell
+    the client the opposite.
+    """
+    for filename in stored_image_files(image):
+        try:
+            # Not checked first: the S3 backend takes any error of the check for a missing file.
+            image.fs.delete(filename)
+        except FileNotFoundError:
+            pass
+        except Exception:
+            log.exception(
+                f"Could not delete the unreferenced image {filename} from the "
+                f"{image.fs.name} storage"
+            )
 
 
 def init_app(app):

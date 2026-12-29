@@ -132,7 +132,7 @@ class Owned:
         changed_fields = self._get_changed_fields()
         if "organization" not in changed_fields and "owner" not in changed_fields:
             return
-        # Setting one field moves the object away from the other one. Forms set both at once.
+        # Setting one field moves the object away from the other one. A caller may set both.
         if "owner" not in changed_fields:
             self.owner = None
         elif "organization" not in changed_fields:
