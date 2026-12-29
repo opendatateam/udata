@@ -9,12 +9,6 @@ from mongoengine import Q
 from udata.auth import PermissionDenied, current_user_or_none
 from udata.auth.grants import CREATE, PERSONAL_ACTIONS, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
-ARTICLE_ACTIONS = {
-    Action.CREATE_POST: Action.CREATE_ARTICLE,
-    Action.UPDATE_POST: Action.UPDATE_ARTICLE,
-    Action.DELETE_POST: Action.DELETE_ARTICLE,
-}
-
 
 def current_rights() -> Collection[Entitlement]:
     # Flask-Principal replaces the identity on every login, logout and new request.
@@ -55,12 +49,6 @@ class Access:
     ):
         self.obj = obj
         self.action = Action(action) if action is not None else None
-        if (
-            self.action in ARTICLE_ACTIONS
-            and Scope.for_model(type(obj)) == Scope.POST
-            and not obj.is_organization_page
-        ):
-            self.action = ARTICLE_ACTIONS[self.action]
         self.organization = organization
         self.alternative = alternative
 
@@ -100,34 +88,34 @@ class Access:
             return authorizes(rights, self.action, self.organization.id, subject)
         organization = org.id if org else None
         owner = obj.owner.id if not org and obj.owner else None
+        if (
+            self.action
+            and scope
+            and not scope.accepts(self.action)
+            and self.action != f"{scope}:create"
+        ):
+            return False
         if scope == Scope.POST:
             if self.action is None and obj.is_visible:
                 return True
             if not obj.is_organization_page:
-                # Site article ownership alone carries no moderation rights.
-                if (
-                    self.action is None
-                    and obj.owner
-                    and (
-                        Access(obj.owner).allows(rights)
-                        or (
-                            has_request_context()
-                            and rights is current_rights()
-                            and current_user_or_none() == obj.owner
-                        )
-                    )
-                    and authorizes(rights, Action.CREATE_ARTICLE)
-                ):
-                    return True
+                # Site post authorship alone carries no editing rights.
                 if self.action in SUBJECT_ACTIONS:
                     return authorizes(rights, self.action, subject=subject)
-                action = Action.UPDATE_ARTICLE if self.action is None else self.action
-                return action in ARTICLE_ACTIONS.values() and authorizes(rights, action)
+                if self.action:
+                    return authorizes(rights, self.action)
+                if authorizes(rights, Action.UPDATE_POST):
+                    return True
+                if not obj.owner or not authorizes(rights, Action.CREATE_POST):
+                    return False
+                return Access(obj.owner).allows(rights) or (
+                    has_request_context()
+                    and rights is current_rights()
+                    and current_user_or_none() == obj.owner
+                )
             if not obj.has_active_organization:
                 return False
         if self.action:
-            if scope and not scope.accepts(self.action) and self.action != f"{scope}:create":
-                return False
             return authorizes(rights, self.action, organization, subject, owner)
         deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
         if scope != Scope.POST and not getattr(obj, "private", False) and not deleted:

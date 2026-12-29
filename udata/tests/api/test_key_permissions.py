@@ -158,9 +158,9 @@ class KeysTest(PytestOnlyAPITestCase):
             self.assert200(self.post(url, {"close": True}, headers={"X-API-KEY": secret}))
         assert mails and not any("None." in mail.body for mail in mails)
 
-    def test_article_key_reads_the_drafts_of_its_holder(self):
-        holder = grantee(Action.CREATE_ARTICLE)
-        grants = [Grant(scope=Scope.PLATFORM, permission=Action.CREATE_ARTICLE)]
+    def test_site_post_creation_key_reads_the_drafts_of_its_holder(self):
+        holder = grantee(Action.CREATE_POST)
+        grants = [Grant(scope=Scope.PLATFORM, permission=Action.CREATE_POST)]
         PostFactory(published=None)
         draft = PostFactory(published=None, owner=holder)
         for owner, expected in (

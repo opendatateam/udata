@@ -336,16 +336,44 @@ class ScopedContentTest(APITestCase):
             self.assert204(self.delete(url))
         assert [mail.recipients for mail in mails] == [[target.email]]
 
-    def test_site_editor_cannot_edit_organization_pages(self):
-        article = PostFactory(published=None)
+    def test_platform_post_update_covers_site_posts_and_organization_pages(self):
+        post = PostFactory(published=None)
         page = PostFactory(organization_page=True, published=None)
-        grant = Grant(scope=Scope.PLATFORM, permission=Action.UPDATE_ARTICLE)
-        self.login(UserFactory(grants=[grant]))
-        url = url_for("api.post", post=article)
+        self.login(grantee(Action.UPDATE_POST))
+        url = url_for("api.post", post=post.id)
         self.assert200(self.get(url))
-        self.assert200(self.put(url, {"name": "Updated article"}))
+        self.assert200(self.put(url, {"name": "Updated post"}))
         self.assert403(self.delete(url))
-        self.assert403(self.put(url_for("api.post", post=page), {"name": "Updated page"}))
+        self.assert200(self.put(url_for("api.post", post=page), {"name": "Updated page"}))
+
+    def test_site_post_owner_and_organization_editor_need_platform_permissions(self):
+        author = self.login()
+        OrganizationFactory(editors=[author])
+        draft = PostFactory(owner=author, published=None)
+        url = url_for("api.post", post=draft.id)
+        self.assert404(self.get(url))
+        self.assert403(self.put(url, {"name": "Denied"}))
+        self.assert403(self.delete(url))
+
+    def test_targeted_post_update_does_not_authorize_site_editing(self):
+        post = PostFactory()
+        user = self.login(grantee(Action.UPDATE_POST, scope=Scope.POST, target=post.id))
+        effective = self.get(
+            url_for("api.effective_permissions", user=user, scope=f"post:{post.id}")
+        )
+        self.assert200(effective)
+        assert "post:update" not in effective.json["permissions"]
+        self.assert403(self.put(url_for("api.post", post=post), {"name": "Denied"}))
+
+    def test_platform_editor_key_can_manage_site_posts(self):
+        post = PostFactory(published=None)
+        grant = Grant(scope=Scope.PLATFORM, role=Role.EDITOR)
+        _, secret = ApiToken.generate(owner_type="platform", grants=[grant])
+        headers = {"X-API-KEY": secret}
+        url = url_for("api.post", post=post.id)
+        self.assert200(self.get(url, headers=headers))
+        self.assert200(self.put(url, {"name": "Updated"}, headers=headers))
+        self.assert204(self.delete(url, headers=headers))
 
     def test_report_reader_cannot_list_users(self):
         grant = Grant(scope=Scope.PLATFORM, permission=Action.READ_REPORTS)

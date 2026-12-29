@@ -114,7 +114,9 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         b = OrganizationFactory(editors=[user])
         headers = personal_key(user, on_org(b, Action.CREATE_RESOURCE))
         dataset = DatasetFactory(organization=a)
-        self.assert403(self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers))
+        self.assert403(
+            self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers)
+        )
 
     def test_key_cannot_set_another_owner(self):
         user, other = UserFactory(), UserFactory()
@@ -186,8 +188,8 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.post(url_for("api.transfer", id=transfer.id), {"response": "refuse"})
         assert (response.status_code, transfer.reload().status) == (403, "pending")
 
-    def test_article_creation(self):
-        self.login(grantee(Action.CREATE_ARTICLE))
+    def test_site_post_creation(self):
+        self.login(grantee(Action.CREATE_POST))
         data = {"name": "Article", "headline": "h", "kind": "news", "content": "c"}
         response = self.post(url_for("api.posts"), data)
         self.assert201(response)
@@ -196,7 +198,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert [post["id"] for post in listed] == [response.json["id"]]
         denied = self.put(url_for("api.post", post=response.json["id"]), {"name": "Changed"})
         self.assert403(denied)
-        assert "article:update" in denied.json["message"]
+        assert "post:update" in denied.json["message"]
 
     def test_unset_private_is_public(self):
         # Topic.private has no default, unlike the other models.

@@ -64,8 +64,8 @@ class PostsAPI(API):
             posts = posts.site()
             if not args["with_drafts"]:
                 posts = posts.visible()
-            elif not Access(Scope.PLATFORM, Action.UPDATE_ARTICLE).can():
-                if Access(Scope.PLATFORM, Action.CREATE_ARTICLE).can():
+            elif not Access(Scope.PLATFORM, Action.UPDATE_POST).can():
+                if Access(Scope.PLATFORM, Action.CREATE_POST).can():
                     readable = Q(published__ne=None)
                     # A platform key has no holder, hence no drafts of its own.
                     if author := current_user_or_none():
@@ -86,7 +86,7 @@ class PostsAPI(API):
         # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
         key = current_api_key()
         if not api.json_payload().get("organization") and not (key and key.organization):
-            Access(Scope.PLATFORM, Action.CREATE_ARTICLE).test()
+            Access(Scope.PLATFORM, Action.CREATE_POST).test()
         post = new_content(Post(), request)
         post.save()
         return post, 201

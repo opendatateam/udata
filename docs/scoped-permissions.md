@@ -106,7 +106,7 @@ organization, or on the platform. Organization members cannot issue this right.
 Badges, DOI minting, resource analysis and harvest scheduling follow the same rule.
 The moderator role does not include these privileges.
 
-Reports, scheduled jobs, site settings, site articles and user administration
+Reports, scheduled jobs, site settings, site posts and user administration
 use platform grants. For example, `report:read` allows listing and inspecting
 reports while `report:handle` allows updating and dismissing them.
 Scheduled jobs must use a registered schedulable task. A job whose task has
@@ -118,9 +118,16 @@ Account management permissions apply to all accounts, including sysadmins.
 Support staff can replace an account's email without confirming the new address
 with both `user:update` and `user:change_email_without_verification` on the platform.
 This does not grant access to the previous address.
-`article:create` includes reading the author's own drafts, including in lists with
-`with_drafts=true`. `article:update` includes publishing and unpublishing site articles. Organization
-pages use `post:update`. Updating an account's active status requires
+
+Site posts and organization pages share `post:create`, `post:update` and `post:delete`.
+Site posts require platform scope, even for their author. A platform grant also
+covers organization pages. Use an organization or page scope to restrict edits.
+At platform scope, `post:create` includes reading the author's own drafts,
+including in lists with `with_drafts=true`. `post:update` includes reading all
+drafts, publishing and unpublishing. The platform `editor` role includes all
+three post permissions.
+
+Updating an account's active status requires
 `user:change_status` in addition to the creation or update right. `user:update`
 allows changing notification preferences. Null placeholders leave them unchanged.
 `user:delete` allows deleting an account with the default email notification or
