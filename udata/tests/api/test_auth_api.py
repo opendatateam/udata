@@ -72,19 +72,17 @@ def paris_timezone(monkeypatch):
 
 
 class APIAuthTest(PytestOnlyAPITestCase):
-    def test_token_request_schemas(self):
+    def test_token_request_schema(self):
         spec = self.get(url_for("api.specs")).json
-        for path in ("/me/api_tokens/", "/api_tokens/"):
-            params = spec["paths"][path]["post"]["parameters"]
-            body = next(p for p in params if p["in"] == "body")
-            model = spec["definitions"][unquote(body["schema"]["$ref"].split("/")[-1])]
-            assert ("owner" in model.get("required", [])) == (path == "/api_tokens/")
-            assert "grants" not in model.get("required", [])
-            items = model["properties"]["grants"]["items"]
-            grant = spec["definitions"][items["$ref"].split("/")[-1]]
-            assert set(grant["required"]) == {"scope"}
-            assert set(grant["properties"]) == {"scope", "permission", "role"}
-            assert "scopes" not in model["properties"]
+        params = spec["paths"]["/api_tokens/"]["post"]["parameters"]
+        body = next(p for p in params if p["in"] == "body")
+        model = spec["definitions"][unquote(body["schema"]["$ref"].split("/")[-1])]
+        assert model["required"] == ["owner"]
+        items = model["properties"]["grants"]["items"]
+        grant = spec["definitions"][items["$ref"].split("/")[-1]]
+        assert set(grant["required"]) == {"scope"}
+        assert set(grant["properties"]) == {"scope", "permission", "role"}
+        assert "scopes" not in model["properties"]
 
     def test_no_auth(self):
         """Should not return a content type if there is no content on delete"""

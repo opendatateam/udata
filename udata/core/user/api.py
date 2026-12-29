@@ -11,15 +11,6 @@ from udata.auth import current_user, current_user_or_none, fresh_session_require
 from udata.auth.access import Access, legal_notice_permission
 from udata.auth.grant_api import describe_grants
 from udata.auth.grants import Action, Scope
-from udata.core.api_token.api import (
-    apitoken_created_fields,
-    create_token,
-    list_tokens,
-    managed_token_fields,
-    personal_token_input,
-    revoke_token,
-    token_payload,
-)
 from udata.core.discussions.actions import discussions_for
 from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
@@ -230,45 +221,6 @@ class SessionFreshnessAPI(API):
 
         A form can then send the user to reauthenticate before they fill it in."""
         return "", 204
-
-
-@me.route("/api_tokens/", endpoint="my_api_tokens")
-class ApiTokenListAPI(API):
-    @api.secure
-    @api.deprecated
-    @api.doc("list_api_tokens")
-    @api.marshal_list_with(managed_token_fields)
-    def get(self):
-        """Use GET /api/1/api_tokens/?owner=me."""
-        return list_tokens("me")
-
-    @api.secure
-    @fresh_session_required
-    @api.deprecated
-    @api.doc("create_api_token")
-    @api.expect(personal_token_input)
-    @api.marshal_with(apitoken_created_fields, code=201)
-    @api.response(401, "The session must be reauthenticated")
-    @api.response(403, "The requested grants exceed the holder's permissions")
-    def post(self):
-        """Use POST /api/1/api_tokens/ with owner set to me."""
-        return create_token(current_user(), token_payload(personal_token_input))
-
-
-@me.route("/api_tokens/<api_token:api_token>/", endpoint="my_api_token")
-class ApiTokenAPI(API):
-    @api.secure
-    @fresh_session_required
-    @api.deprecated
-    @api.doc("revoke_api_token")
-    @api.response(204, "Token revoked")
-    @api.response(404, "Token not found")
-    @api.response(410, "Token already revoked")
-    def delete(self, api_token):
-        """Use DELETE /api/1/api_tokens/<id>/."""
-        if api_token.owner_type != "user":
-            api.abort(404, "Token not found")
-        return revoke_token(api_token)
 
 
 @me.route("/org_invitations/", endpoint="my_org_invitations")

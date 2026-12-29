@@ -420,6 +420,7 @@ def init_app(app):
     # Load all core APIs
     import udata.core.access_type.api  # noqa
     import udata.core.activity.api  # noqa
+    import udata.core.api_token.api  # noqa
     import udata.core.spatial.api  # noqa
     import udata.core.user.api  # noqa
     import udata.core.user.apiv2  # noqa

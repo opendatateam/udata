@@ -160,7 +160,9 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_duplicate_key_grants(self):
         org = OrganizationFactory(admins=[self.login()])
         grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
-        self.assert400(self.post(url_for("api.my_api_tokens"), {"grants": [grant, grant]}))
+        self.assert400(
+            self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant, grant]})
+        )
         assert ApiToken.objects.count() == 0
 
     def test_contact_update_does_not_delete(self):

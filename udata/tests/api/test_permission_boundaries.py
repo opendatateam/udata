@@ -291,7 +291,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
 
     def test_key_rejects_misspelled_grants(self):
         self.login()
-        self.assert400(self.post(url_for("api.my_api_tokens"), {"permissions": []}))
+        self.assert400(self.post(url_for("api.api_tokens"), {"owner": "me", "permissions": []}))
         assert not ApiToken.objects.count()
 
     def test_organization_key_creates_page_for_its_organization(self):

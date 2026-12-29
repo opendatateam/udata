@@ -241,10 +241,6 @@ without a session cookie.
 | `organization:<id>` | `api_token:manage` on this organization or the platform |
 | `platform` | `api_token:manage` on the platform |
 
-The deprecated aliases `/api/1/me/api_tokens/` and
-`/api/1/me/api_tokens/<key_id>/` manage only the current user's personal keys.
-They do not require an `owner` parameter.
-
 Key managers can revoke any service key in their scope, even when they cannot
 issue it. To create a platform key or change a user's direct grants, you must
 hold all the affected actions through direct grants covering the same scope.

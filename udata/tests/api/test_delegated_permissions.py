@@ -158,8 +158,8 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         user = self.login(grantee(Action.VALIDATE))
         source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
         response = self.post(
-            url_for("api.my_api_tokens"),
-            {"grants": [{"scope": "platform", "permission": Action.VALIDATE}]},
+            url_for("api.api_tokens"),
+            {"owner": "me", "grants": [{"scope": "platform", "permission": Action.VALIDATE}]},
         )
         self.assert201(response)
         self.logout()

@@ -136,16 +136,6 @@ class KeysTest(PytestOnlyAPITestCase):
         self.assert204(self.delete(revoke))
         self.assertStatus(self.delete(revoke), 410)
 
-    def test_personal_alias_cannot_manage_organization_keys(self):
-        org = OrganizationFactory(admins=[self.login()])
-        token, _ = org_key(org, Action.UPDATE_DATASET)
-        owner = f"organization:{org.id}"
-        payload = {"owner": owner, "grants": [{"scope": owner, "role": "editor"}]}
-        self.assert400(self.post(url_for("api.my_api_tokens"), payload))
-        assert self.get(url_for("api.my_api_tokens", owner=owner)).json == []
-        self.assert404(self.delete(url_for("api.my_api_token", api_token=token.id)))
-        assert token.reload().revoked_at is None
-
     def test_key_manager_key_can_list_but_cannot_revoke(self):
         org = OrganizationFactory()
         headers = org_key(org, Action.MANAGE_KEYS)[1]
@@ -265,12 +255,12 @@ class KeysTest(PytestOnlyAPITestCase):
         self.assert200(self.get(users, headers=headers))
         self.assert403(self.post(users, {}, headers=headers))
         self.assert403(self.get(url_for("api.me"), headers=headers))
-        self.assert403(self.post(url_for("api.my_api_tokens"), {}, headers=headers))
+        self.assert403(self.post(url_for("api.api_tokens"), {"owner": "me"}, headers=headers))
 
     def test_personal_key_loses_delegated_platform_permission(self):
         user = self.login(grantee(Action.LIST_USERS))
-        data = {"grants": [{"scope": "platform", "permission": "user:list"}]}
-        result = self.post(url_for("api.my_api_tokens"), data)
+        data = {"owner": "me", "grants": [{"scope": "platform", "permission": "user:list"}]}
+        result = self.post(url_for("api.api_tokens"), data)
         self.assert201(result)
         self.logout()
         headers = {"X-API-KEY": result.json["token"]}
@@ -316,7 +306,7 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_platform_permission_follows_promotion_within_its_action(self):
         user = self.login()
         grant = {"scope": "platform", "permission": "dataset:delete"}
-        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant]})
         self.assert201(response)
         headers = {"X-API-KEY": response.json["token"]}
         self.logout()
@@ -353,18 +343,18 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_inaccessible_draft_and_missing_key_target_are_indistinguishable(self):
         self.login()
         draft = DatasetFactory(private=True)
-        url = url_for("api.my_api_tokens")
+        url = url_for("api.api_tokens")
         for target in (ObjectId(), draft.id):
             grant = {"scope": f"dataset:{target}", "permission": "dataset:update"}
-            response = self.post(url, {"grants": [grant]})
+            response = self.post(url, {"owner": "me", "grants": [grant]})
             self.assert400(response)
             assert response.json["message"] == f"Invalid target dataset:{target}"
 
     def test_sysadmin_key_keeps_its_explicit_limits(self):
         self.login(AdminFactory())
         response = self.post(
-            url_for("api.my_api_tokens"),
-            {"grants": [{"permission": "dataset:update", "scope": "platform"}]},
+            url_for("api.api_tokens"),
+            {"owner": "me", "grants": [{"permission": "dataset:update", "scope": "platform"}]},
         )
         self.assert201(response)
         self.logout()
@@ -386,7 +376,7 @@ class KeysTest(PytestOnlyAPITestCase):
             {"scope": f"user:{alice.id}", "permission": action}
             for action in ("dataset:update", "dataset:create")
         ]
-        result = self.post(url_for("api.my_api_tokens"), {"grants": grants})
+        result = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": grants})
         self.assert201(result)
         self.logout()
         headers = {"X-API-KEY": result.json["token"]}
@@ -406,7 +396,7 @@ class KeysTest(PytestOnlyAPITestCase):
         alice = self.login()
         org = OrganizationFactory(editors=[alice])
         grant = {"scope": f"user:{alice.id}", "role": "contributor"}
-        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant]})
         self.assert201(response)
         self.logout()
         headers = {"X-API-KEY": response.json["token"]}
@@ -426,7 +416,7 @@ class KeysTest(PytestOnlyAPITestCase):
         alice = self.login()
         org = OrganizationFactory(editors=[alice])
         grant = {"scope": f"user:{alice.id}", "role": "editor"}
-        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant]})
         self.assert201(response)
         self.logout()
         headers = {"X-API-KEY": response.json["token"]}
@@ -439,7 +429,7 @@ class KeysTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory()
         self.login(grantee(Action.UPDATE_DATASET, scope=Scope.DATASET, target=dataset.id))
         grant = {"scope": f"dataset:{dataset.id}", "role": "editor"}
-        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant]})
         self.assert403(response)
         message = response.json["message"]
         assert grant["scope"] in message
@@ -449,17 +439,17 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_user_scope_requires_rights_on_that_owner(self):
         alice = self.login()
         bob = UserFactory()
-        url = url_for("api.my_api_tokens")
+        url = url_for("api.api_tokens")
         grant = {"scope": f"user:{bob.id}", "permission": "dataset:update"}
-        self.assert403(self.post(url, {"grants": [grant]}))
+        self.assert403(self.post(url, {"owner": "me", "grants": [grant]}))
         grant["scope"] = f"user:{alice.id}"
-        self.assert201(self.post(url, {"grants": [grant]}))
+        self.assert201(self.post(url, {"owner": "me", "grants": [grant]}))
 
     def test_user_scope_key_loses_delegated_access_on_revocation(self):
         alice = UserFactory()
         bob = self.login(grantee(Action.UPDATE_DATASET, scope=Scope.USER, target=alice.id))
         grant = {"scope": f"user:{alice.id}", "permission": "dataset:update"}
-        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant]})
         self.assert201(response)
         self.logout()
         headers = {"X-API-KEY": response.json["token"]}
@@ -472,8 +462,8 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_personal_key_on_own_catalogue(self):
         user = self.login()
-        data = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
-        response = self.post(url_for("api.my_api_tokens"), data)
+        data = {"owner": "me", "grants": [{"scope": "platform", "permission": "dataset:update"}]}
+        response = self.post(url_for("api.api_tokens"), data)
         self.assert201(response)
         headers = {"X-API-KEY": response.json["token"]}
         self.logout()
