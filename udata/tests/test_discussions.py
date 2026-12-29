@@ -1385,16 +1385,17 @@ class DiscussionsTest(APITestCase):
         )
 
         own_thread = ["discussion:close", "discussion:delete", "discussion:update"]
+        own_first_message = ["discussion:update_message"]
         own_message = ["discussion:delete_message", "discussion:update_message"]
         delete_message = ["discussion:delete_message"]
         for viewer, thread, messages in (
             (
                 admin,
                 ["discussion:close", "discussion:delete"],
-                [delete_message, delete_message, own_message],
+                [[], delete_message, own_message],
             ),
             (subject_owner, ["discussion:close"], [[], [], []]),
-            (user1, own_thread, [own_message, [], own_message]),
+            (user1, own_thread, [own_first_message, [], own_message]),
             (user2, [], [[], own_message, own_message]),
             (user3, [], [[], [], []]),
         ):
@@ -1413,10 +1414,10 @@ class DiscussionsTest(APITestCase):
         )
 
         for viewer, thread, message_permissions in (
-            (admin, own_thread, own_message),
+            (admin, own_thread, own_first_message),
             (subject_owner, ["discussion:close"], []),
-            (user1, own_thread, own_message),
-            (user2, own_thread, own_message),
+            (user1, own_thread, own_first_message),
+            (user2, own_thread, own_first_message),
             (user3, [], []),
         ):
             self.login(viewer)
@@ -1497,6 +1498,10 @@ class DiscussionsTest(APITestCase):
             url_for("api.discussion_comment", id=discussion.id, cidx=0), {"comment": "new body"}
         )
         self.assertStatus(response, 200)
+        assert [m["permissions"] for m in response.json["discussion"]] == [
+            ["discussion:update_message"],
+            ["discussion:delete_message", "discussion:update_message"],
+        ]
         discussion.reload()
         assert discussion.discussion[0].content == "new body"
 
@@ -1588,6 +1593,12 @@ class DiscussionsTest(APITestCase):
             subject=dataset, user=user, title="test discussion", discussion=[message, message2]
         )
         self.assertEqual(len(discussion.discussion), 2)
+
+        response = self.get(url_for("api.discussion", id=discussion.id))
+        assert [m["permissions"] for m in response.json["discussion"]] == [
+            [],
+            ["discussion:delete_message"],
+        ]
 
         # test first comment deletion
         response = self.delete(url_for("api.discussion_comment", id=discussion.id, cidx=0))

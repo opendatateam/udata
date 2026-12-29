@@ -227,7 +227,7 @@ class DiscussionCommentAPI(API):
         args = message_delete_parser.parse_args()
         discussion = Discussion.objects.get_or_404(id=id_or_404(id))
         message = self._resolve_message(discussion, cidx)
-        if message == discussion.discussion[0]:
+        if not message.is_reply:
             api.abort(400, "You cannot delete the first comment of a discussion")
 
         require_action(message, Action.DELETE_MESSAGE)

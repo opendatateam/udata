@@ -97,12 +97,21 @@ class Message(SpamMixin, EmbeddedDocument):
     )
 
     @property
+    def is_reply(self) -> bool:
+        messages = getattr(self._instance, "discussion", None)
+        return bool(messages) and messages[0].id != self.id
+
+    @property
     @field(description="Actions the current credential may perform on this message")
     def permissions(self) -> list[str]:
         subject = getattr(self._instance, "subject", None)
-        if can_edit(subject, self.posted_by, self.posted_by_organization):
-            return [Action.DELETE_MESSAGE, UPDATE_MESSAGE]
-        return [Action.DELETE_MESSAGE] if Access(subject, Action.DELETE_MESSAGE).can() else []
+        author = can_edit(subject, self.posted_by, self.posted_by_organization)
+        actions = []
+        if self.is_reply and (author or Access(subject, Action.DELETE_MESSAGE).can()):
+            actions.append(Action.DELETE_MESSAGE)
+        if author:
+            actions.append(UPDATE_MESSAGE)
+        return actions
 
     @property
     def posted_by_name(self):
