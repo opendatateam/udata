@@ -28,6 +28,7 @@ from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Role as GrantRole
 from udata.auth.helpers import current_user_is_admin_or_self
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
@@ -95,9 +96,8 @@ def _admin_or_self(_user) -> bool:
     return current_user_is_admin_or_self()
 
 
-# TODO: use simple text for role
+# Flask-Security's datastore expects a role model. Application rights live in grants.
 class Role(Document, RoleMixin):
-    ADMIN = "admin"
     name = StringField(max_length=80, unique=True)
     description = StringField(max_length=255)
     permissions = ListField()
@@ -155,7 +155,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     active = field(BooleanField(), readonly=True)
     fs_uniquifier = StringField(max_length=64, unique=True, sparse=True)
     # Admin-only writable, handled manually in the admin endpoints.
-    roles = field(ListField(ReferenceField(Role), default=list), readonly=True)
+    roles = ListField(ReferenceField(Role))
     grants = ListField(EmbeddedDocumentField(Grant))
 
     first_name = field(
@@ -325,7 +325,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     def sysadmin(self):
         """Whether the user holds the role. What the current request may do as one is
         `admin_permission`: an API key can withhold the role."""
-        return self.has_role("admin")
+        return any(grant.role == GrantRole.SYSADMIN for grant in self.grants)
 
     @property
     def two_factor_required_by_policy(self) -> bool:
@@ -335,7 +335,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             config["SECURITY_TWO_FACTOR_REQUIRED"]
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"]
-                and (self.sysadmin or any(grant.scope == Scope.PLATFORM for grant in self.grants))
+                and any(grant.scope == Scope.PLATFORM for grant in self.grants)
             )
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]

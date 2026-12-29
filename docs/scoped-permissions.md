@@ -60,7 +60,12 @@ the client must reload before retrying. Adding or removing any grant, including 
 assignment, requires a fresh session. The same applies to inviting members, accepting
 invitations or membership requests, changing organization or platform roles and
 removing members. Membership roles have their own endpoint.
-Each grant specifies exactly one permission or role. Moderation is platform-wide.
+Each grant specifies exactly one permission or role. Both `moderator` and
+`sysadmin` require platform scope. To promote a user, post
+`{"scope": "platform", "role": "sysadmin"}` to `users/<user>/grants/`.
+Revoke the returned grant by ID to demote them without removing other grants.
+The user and profile APIs no longer expose `roles`. The user creation and update
+endpoints reject that field. The permission catalogue replaces `/api/1/users/roles/`.
 The only role a member can receive this way is `editor` on a dataset, reuse,
 dataservice or organization page. This assignment is independent of the member's
 organization role.
@@ -185,7 +190,9 @@ explicit permissions. Organization keys cannot write reserved extras.
 The existing `scopes` array controls sysadmin access for unrestricted personal keys.
 Each `grants[].scope` identifies where a restricted key may act.
 
-Unrestricted keys and OAuth clients do not inherit direct user grants. A moderator
+Unrestricted keys and OAuth clients exclude direct user grants except for
+`sysadmin`. OAuth retains that role and unrestricted keys require its matching scope.
+A moderator
 can correct the catalogue in a data.gouv.fr session. A vertical using OAuth
 cannot use that role to edit another producer's topics. Check this workflow
 before replacing a vertical's sysadmin access with moderator access. An invalid,
@@ -204,6 +211,8 @@ IDs and creation times. Repeating the copy skips roles already present.
 
 ### Deployment and rollback
 
+The migration `2026-12-29-sysadmin-grants.py` moves the old `admin` role to
+a platform grant, dated at migration time. It preserves other grants.
 The migration `2026-12-29-token-inheritance.py` preserves the permissions of
 existing personal keys. Use a coordinated maintenance window. The previous
 version cannot read a migrated key or a
@@ -213,7 +222,7 @@ of that organization can fail with `FieldDoesNotExist`. New processes only
 read member grants, so starting them before the copy loses assignment visibility.
 
 1. Prepare the compatible frontend. It must handle service actors without a user
-   and add or revoke assignments one by one through the grants endpoints.
+   and add or revoke assignments and platform roles one by one through the grants endpoints.
    The key creation emails link to the organization profile and the platform
    key management page at `/admin/site/api-tokens`. Deploy both screens before issuing keys.
 2. Stop traffic and scheduled jobs, drain workers, then stop all old web,

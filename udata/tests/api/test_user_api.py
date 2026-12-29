@@ -383,19 +383,17 @@ class UserAPITest(APITestCase):
         response = self.post(url_for("api.users"), data=data)
         self.assert403(response)
 
-    def test_user_api_create_with_roles_and_active(self):
-        """An admin should be able to set roles and active when creating a user"""
+    def test_user_api_create_with_active(self):
         self.login(AdminFactory())
         data = {
             "first_name": faker.first_name(),
             "last_name": faker.last_name(),
             "email": faker.email(),
-            "roles": ["admin"],
             "active": False,
         }
         response = self.post(url_for("api.users"), data=data)
         self.assert201(response)
-        self.assertEqual(response.json["roles"], ["admin"])
+        assert "roles" not in response.json
         self.assertFalse(response.json["active"])
 
     def test_user_api_create_with_a_non_boolean_active(self):
@@ -465,7 +463,7 @@ class UserAPITest(APITestCase):
         """It should update a user"""
         self.login(AdminFactory())
         user = UserFactory()
-        data = user.to_dict()
+        data = self.get(url_for("api.user", user=user)).json
         data["active"] = False
         response = self.put(url_for("api.user", user=user), data)
         self.assert200(response)
@@ -476,7 +474,7 @@ class UserAPITest(APITestCase):
         `/change-email` flow cannot serve (a mailbox the user lost access to)"""
         self.login(AdminFactory())
         user = UserFactory()
-        data = user.to_dict()
+        data = self.get(url_for("api.user", user=user)).json
         data["email"] = "new.address@example.org"
         response = self.put(url_for("api.user", user=user), data)
         self.assert200(response)
@@ -489,7 +487,7 @@ class UserAPITest(APITestCase):
         organization = OrganizationFactory(
             requests=[MembershipRequest(kind="invitation", email="new.address@example.org")]
         )
-        data = user.to_dict()
+        data = self.get(url_for("api.user", user=user)).json
         data["email"] = "New.Address@example.org"
 
         response = self.put(url_for("api.user", user=user), data)
@@ -503,7 +501,7 @@ class UserAPITest(APITestCase):
         """It should raise a 400"""
         self.login(AdminFactory())
         user = UserFactory()
-        data = user.to_dict()
+        data = self.get(url_for("api.user", user=user)).json
         data["website"] = "foo"
         response = self.put(url_for("api.user", user=user), data)
         self.assert400(response)
@@ -519,32 +517,24 @@ class UserAPITest(APITestCase):
         response = self.put(url_for("api.user", user=user), data)
         self.assert403(response)
 
-    def test_user_api_update_with_an_existing_role(self):
-        """It should update a user"""
+    def test_profile_cannot_promote_a_user(self):
         self.login(AdminFactory())
         user = UserFactory()
         data = user.to_dict()
         data["roles"] = ["admin"]
         response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-        self.assertEqual(response.json["roles"], ["admin"])
-        # Assert on the stored user, not only on the marshalled response: the role name
-        # has to be resolved into a `Role` reference for the grant to survive the save.
-        user.reload()
-        self.assertTrue(user.sysadmin)
+        self.assert400(response)
+        self.assertFalse(user.reload().sysadmin)
 
-    def test_user_api_update_removing_roles(self):
-        """An admin should be able to demote a user with an empty roles list"""
+    def test_profile_cannot_demote_a_user(self):
         self.login(AdminFactory())
         user = AdminFactory()
         self.assertTrue(user.sysadmin)
         data = user.to_dict()
         data["roles"] = []
         response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-        user.reload()
-        self.assertEqual(user.roles, [])
-        self.assertFalse(user.sysadmin)
+        self.assert400(response)
+        self.assertTrue(user.reload().sysadmin)
 
     def test_user_api_update_with_a_non_existing_role(self):
         """It should raise a 400"""
@@ -554,13 +544,6 @@ class UserAPITest(APITestCase):
         data["roles"] = ["non_existing_role"]
         response = self.put(url_for("api.user", user=user), data)
         self.assert400(response)
-
-    def test_user_roles(self):
-        """It should list the roles"""
-        self.login(AdminFactory())
-        response = self.get(url_for("api.user_roles"))
-        self.assert200(response)
-        self.assertEqual(response.json, [{"name": "admin"}])
 
     def test_delete_user(self):
         user = AdminFactory()

@@ -73,8 +73,6 @@ def parse_grant(item, *, organization=None, key=False):
             grant.permission = Action(item["permission"])
         elif not key and item.keys() == {"role", "scope"}:
             grant.role = Role(item["role"])
-            if grant.role == Role.MODERATOR and scope != Scope.PLATFORM:
-                api.abort(400, "Moderation is a platform role")
             if organization and not grant.is_assignment:
                 api.abort(400, f"Members cannot receive the {grant.role} role on {scope}")
         else:

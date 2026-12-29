@@ -19,6 +19,7 @@ from wtforms_json import flatten_json
 
 from udata import tags, uris
 from udata.auth import admin_permission, current_user_or_none
+from udata.auth.access import reassign_permission
 from udata.flask_mongoengine.fields import ModelSelectField as BaseModelSelectField
 from udata.forms import ModelForm
 from udata.i18n import lazy_gettext as _
@@ -652,7 +653,7 @@ class CurrentUserField(ModelFieldMixin, Field):
         # one would let `PublishAsField` move the object out of its organization.
         if (
             form.instance
-            and not admin_permission
+            and not reassign_permission
             and getattr(form.instance, self.name) != self.data
         ):
             raise validators.ValidationError(
@@ -663,7 +664,7 @@ class CurrentUserField(ModelFieldMixin, Field):
             user = current_user_or_none()
             if user is None:
                 raise validators.ValidationError(_("You must be authenticated"))
-            elif not admin_permission and user.id != self.data.id:
+            elif not reassign_permission and user.id != self.data.id:
                 raise validators.ValidationError(_("You can only set yourself as owner"))
         return True
 
@@ -677,15 +678,12 @@ class PublishAsField(ModelFieldMixin, Field):
         super().__init__(*args, **kwargs)
 
     def pre_validate(self, form):
-        # Some forms (like DiscussionCommentForm) are not model forms.
-        # Unlike the owner, an unset organization stays settable: moving one's own object to an
-        # organization one can publish for is allowed, the permission check below guarding it.
         if (
             isinstance(form, ModelForm)
             and form.instance
             and self.name in form.instance
             and getattr(form.instance, self.name) != self.data
-            and not admin_permission
+            and not reassign_permission
         ):
             raise validators.ValidationError(
                 _("Cannot change owner after creation. Please use transfer feature.")
@@ -694,7 +692,7 @@ class PublishAsField(ModelFieldMixin, Field):
         if self.data:
             if current_user_or_none() is None:
                 raise validators.ValidationError(_("You must be authenticated"))
-            elif not self.data.permissions["private"].can():
+            elif not reassign_permission and not self.data.permissions["private"].can():
                 raise validators.ValidationError(_("Permission denied for this organization"))
 
             if self.owner_field:

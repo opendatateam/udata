@@ -32,7 +32,7 @@ Scoped personal keys are limited to the intersection of explicit grants and the 
 
 ### The `sysadmin` scope
 
-Unrestricted personal keys have ownership and membership rights. They do not inherit direct user grants. Sysadmin rights require the `sysadmin` scope, which is absent by default.
+Unrestricted personal keys have ownership and membership rights. The only direct grant they can inherit is the `sysadmin` role, which requires the `sysadmin` scope. This scope is absent by default.
 
 Only a sysadmin can create a token with the `sysadmin` scope. Anyone else holding it would get the sysadmin rights on a later promotion, rights nobody granted the token then.
 

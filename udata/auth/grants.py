@@ -132,6 +132,7 @@ SUBJECT_ACTIONS = frozenset(
 
 
 class Role(StrEnum):
+    SYSADMIN = "sysadmin"
     EDITOR = "editor"
     MODERATOR = "moderator"
 
@@ -242,6 +243,7 @@ ADMIN = PRODUCER | {
     Action.CREATE_SOURCE,
 }
 ROLES = {
+    Role.SYSADMIN: frozenset(Action),
     Role.EDITOR: CONTENT_ACTIONS | CREATE | {Action.SPEAK},
     Role.MODERATOR: frozenset(
         {
@@ -282,6 +284,8 @@ class Grant(EmbeddedDocument):
     permission = EnumField(Action)
 
     def clean(self):
+        if self.role in {Role.SYSADMIN, Role.MODERATOR} and self.scope != Scope.PLATFORM:
+            raise ValidationError(f"{self.role} requires platform scope")
         if self.scope == Scope.COMMUNITY:
             raise ValidationError("Community resources use producer scopes only")
         if (self.scope == Scope.PLATFORM) != (self.target is None):
@@ -329,7 +333,7 @@ class Entitlement:
         )
 
 
-SYSADMIN = Entitlement(frozenset(Action))
+SYSADMIN = Entitlement(ROLES[Role.SYSADMIN])
 
 
 def resolve(grants, organization=None):

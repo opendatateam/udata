@@ -45,22 +45,11 @@ class DelegationTest(PytestOnlyAPITestCase):
         self.login(AdminFactory())
         admin, regular = AdminFactory(), UserFactory()
         set_request_attr("fs_paa", 0)
-        self.assert200(
-            self.put(url_for("api.user", user=regular), {"roles": [], "first_name": "Bob"})
-        )
-        for user, roles in [(regular, ["admin"]), (admin, [])]:
-            response = self.put(url_for("api.user", user=user), {"roles": roles})
-            self.assert401(response)
-            assert response.json["response"]["reauth_required"]
+        grant = {"scope": "platform", "role": "sysadmin"}
+        self.assert401(self.post(url_for("api.user_grants", user=regular), grant))
+        self.assert401(self.delete(url_for("api.user_grant", user=admin, id=admin.grants[0].id)))
         assert admin.reload().sysadmin
         assert not regular.reload().sysadmin
-        data = {
-            "first_name": "Jane",
-            "last_name": "Doe",
-            "email": "new@example.org",
-            "roles": ["admin"],
-        }
-        self.assert401(self.post(url_for("api.users"), data))
 
     def test_access_does_not_support_principal_set_operations(self):
         access = Access(Scope.PLATFORM, Action.UPDATE_SITE)

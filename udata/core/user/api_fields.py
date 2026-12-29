@@ -90,11 +90,3 @@ notifications_fields = api.model(
         ),
     },
 )
-
-
-user_role_fields = api.model(
-    "UserRole",
-    {
-        "name": fields.String(description="The role name", readonly=True),
-    },
-)

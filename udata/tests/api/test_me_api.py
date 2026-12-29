@@ -31,7 +31,7 @@ class MeAPITest(APITestCase):
         self.assert200(response)
         self.assertEqual(response.json["email"], self.user.email)
         self.assertEqual(response.json["first_name"], self.user.first_name)
-        self.assertEqual(response.json["roles"], [])
+        assert "roles" not in response.json
 
     def test_get_profile_with_deleted_org(self):
         """It should not display my membership to deleted organizations"""

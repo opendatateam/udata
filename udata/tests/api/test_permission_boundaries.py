@@ -58,7 +58,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         url = url_for("api.dataset", dataset=DatasetFactory().id)
         headers = {"X-API-KEY": secret}
         self.assert200(self.put(url, {"title": "Before"}, headers=headers))
-        admin.roles = []
+        admin.grants = []
         admin.save()
         self.assert403(self.put(url, {"title": "After"}, headers=headers))
 

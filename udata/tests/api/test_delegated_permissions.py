@@ -122,11 +122,11 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert403(self.delete(url))
         assert target.reload().active and not target.deleted
 
-    def test_account_update_ignores_unchanged_status_and_roles(self):
+    def test_account_update_ignores_unchanged_status(self):
         target = UserFactory()
         self.login(grantee(Action.UPDATE_USER))
         url = url_for("api.user", user=target)
-        self.assert200(self.put(url, {"first_name": "Alice", "active": target.active, "roles": []}))
+        self.assert200(self.put(url, {"first_name": "Alice", "active": target.active}))
         assert target.reload().first_name == "Alice"
         self.assert403(self.put(url, {"active": False}))
 

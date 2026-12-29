@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from functools import wraps
 
 from flask import request
 from flask_security import logout_user
@@ -30,7 +29,6 @@ from udata.core.storages.api import (
     parse_uploaded_image,
     uploaded_image_fields,
 )
-from udata.core.user.models import Role, datastore
 from udata.core.user.tasks import notify_api_token_created
 from udata.models import CommunityResource, Dataset, MembershipRequest, Organization, Reuse, User
 from udata.mongo.errors import FieldValidationError
@@ -38,43 +36,15 @@ from udata.mongo.errors import FieldValidationError
 from .api_fields import (
     me_fields,
     me_metrics_fields,
-    user_role_fields,
     user_suggestion_fields,
 )
 
 DEFAULT_SORTING = "-created_at"
 
 
-def _changes_roles(data: dict, user: User | None) -> bool:
-    return "roles" in data and (data["roles"] or []) != (
-        [role.name for role in user.roles] if user else []
-    )
-
-
-def _fresh_session_for_role_changes(func):
-    @wraps(func)
-    def wrapper(*args, **kwargs):
-        if _changes_roles(api.json_payload(), kwargs.get("user")):
-            admin_permission.test()
-            return fresh_session_required(func)(*args, **kwargs)
-        return func(*args, **kwargs)
-
-    return wrapper
-
-
-def _apply_roles_and_status(user: User, data: dict) -> None:
-    """The API sends role names, but patch() resolves references by ObjectId.
-
-    Keep roles read-only on /me and allow full updates to echo unchanged values.
-    """
-    if _changes_roles(data, user):
-        roles = []
-        for name in data["roles"] or []:
-            role = datastore.find_role(name)
-            if role is None:
-                raise FieldValidationError(field="roles", message=f"The role {name} does not exist")
-            roles.append(role)
-        user.roles = roles
+def _apply_status(user: User, data: dict) -> None:
+    if "roles" in data:
+        raise FieldValidationError(field="roles", message="Manage roles through user grants")
     if "active" in data and data["active"] is not user.active:
         Access(Scope.PLATFORM, Action.CHANGE_STATUS).test()
         # No `bool()` coercion: it would turn the string "false" into True and silently
@@ -438,7 +408,6 @@ class UserListAPI(API):
         return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
 
     @api.require(None, Action.CREATE_USER)
-    @_fresh_session_for_role_changes
     @api.doc("create_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__, code=201)
@@ -447,7 +416,7 @@ class UserListAPI(API):
         """Create a new user"""
         data = api.json_payload()
         user = patch(User(), data)
-        _apply_roles_and_status(user, data)
+        _apply_status(user, data)
         user.save()
         return user, 201
 
@@ -503,7 +472,6 @@ class UserAPI(API):
         return user
 
     @api.require(None, Action.UPDATE_USER)
-    @_fresh_session_for_role_changes
     @api.doc("update_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)
@@ -522,7 +490,7 @@ class UserAPI(API):
             if not Access(Scope.PLATFORM, Action.READ_EMAIL).can() and data.pop("email", None):
                 api.abort(403, "Cannot change another user's email")
         user = patch(user, data)
-        _apply_roles_and_status(user, data)
+        _apply_status(user, data)
         user.save()
         return user
 
@@ -643,12 +611,3 @@ class SuggestUsersAPI(API):
             deleted=None, slug__icontains=slugify(args["q"], separator="-", to_lower=True)
         )
         return list(users.order_by(DEFAULT_SORTING).limit(args["size"]))
-
-
-@ns.route("/roles/", endpoint="user_roles")
-class UserRolesAPI(API):
-    @api.doc("user_roles")
-    @api.marshal_list_with(user_role_fields)
-    def get(self):
-        """List all possible user roles"""
-        return [{"name": role.name} for role in Role.objects()]

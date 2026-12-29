@@ -25,6 +25,21 @@ from .permission_helpers import grantee
 
 
 class GrantManagementTest(APITestCase):
+    def test_sysadmin_promotion_and_revocation(self):
+        self.login(AdminFactory())
+        target = UserFactory()
+        url = url_for("api.user_grants", user=target)
+        role = {"scope": "platform", "role": "sysadmin"}
+        self.assert400(
+            self.post(url, {**role, "scope": f"organization:{OrganizationFactory().id}"})
+        )
+        response = self.post(url, role)
+        self.assert201(response)
+        assert target.reload().sysadmin
+        assert "roles" not in self.get(url_for("api.user", user=target)).json
+        self.assert204(self.delete(f"{url}{response.json['id']}/"))
+        assert not target.reload().sysadmin
+
     def test_sysadmin_has_all_platform_actions_without_membership(self):
         self.login(AdminFactory())
         assert self.get(url_for("api.me")).json["platform_permissions"] == sorted(Action)
@@ -223,7 +238,7 @@ class ScopedContentTest(APITestCase):
         self.login(UserFactory(grants=[grant]))
         url = url_for("api.user", user=target)
         self.assert200(self.put(url, {"first_name": "Alice"}))
-        self.assert403(self.put(url, {"first_name": "Bob", "roles": ["admin"]}))
+        self.assert400(self.put(url, {"first_name": "Bob", "roles": ["admin"]}))
         self.assert403(self.put(url, {"active": False}))
         assert target.reload().first_name == "Alice"
         assert target.active and not target.sysadmin

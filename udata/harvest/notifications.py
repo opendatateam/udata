@@ -4,10 +4,9 @@ from mongoengine import EmbeddedDocument, Q
 from mongoengine.fields import ReferenceField, StringField
 
 from udata.api_fields import field, generate_fields
-from udata.auth.grants import Action
-from udata.auth.grants import Role as GrantRole
+from udata.auth.grants import ROLES, Action
 from udata.core.organization.permissions import user_identity
-from udata.core.user.models import Role, User
+from udata.core.user.models import User
 from udata.features.notifications.constants import NotificationReason, NotificationType
 from udata.features.notifications.events import NotificationEvent, Recipient
 from udata.i18n import lazy_gettext as _
@@ -62,10 +61,8 @@ class HarvestSourcePending(HarvestSourceEvent):
     type = NotificationType.HARVEST_SOURCE_PENDING
 
     def recipients(self):
-        admin_role = Role.objects(name="admin").first()
-        candidates = Q(grants__role=GrantRole.MODERATOR) | Q(grants__permission=Action.VALIDATE)
-        if admin_role:
-            candidates |= Q(roles=admin_role)
+        reviewers = [role for role, actions in ROLES.items() if Action.VALIDATE in actions]
+        candidates = Q(grants__role__in=reviewers) | Q(grants__permission=Action.VALIDATE)
         validate = self.source.permissions["validate"]
         return [
             Recipient(user)

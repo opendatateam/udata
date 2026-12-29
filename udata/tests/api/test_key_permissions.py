@@ -5,7 +5,7 @@ from bson import ObjectId
 from flask import url_for
 from flask_security.utils import set_request_attr
 
-from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.models import ContactPoint
 from udata.core.dataset.factories import DatasetFactory
@@ -14,7 +14,6 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.post.factories import PostFactory
 from udata.core.topic.factories import TopicFactory
 from udata.core.user.factories import AdminFactory, UserFactory
-from udata.core.user.models import datastore
 from udata.models import Dataset
 from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.helpers import capture_mails
@@ -197,7 +196,7 @@ class KeysTest(PytestOnlyAPITestCase):
         self.logout()
         url = url_for("api.dataset", dataset=DatasetFactory().id)
         self.assert403(self.delete(url, headers=headers))
-        datastore.add_role_to_user(user, datastore.find_or_create_role("admin"))
+        user.update(push__grants=Grant(scope=Scope.PLATFORM, role=Role.SYSADMIN))
         assert user.reload().sysadmin
         self.assert403(self.delete(url, headers=headers))
         self.assert204(

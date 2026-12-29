@@ -11,7 +11,6 @@ from udata.auth.grants import (
     ORGANIZATION_ACTIONS,
     PRODUCER,
     ROLES,
-    SYSADMIN,
     Action,
     Entitlement,
     Grant,
@@ -41,9 +40,11 @@ def check_delegation(org, role, assignments=()):
 
 
 def user_rights(user, *, include_direct=True, include_sysadmin=True) -> set[Entitlement]:
-    rights = resolve(user.grants) if include_direct else set()
-    if include_sysadmin and user.sysadmin:
-        rights.add(SYSADMIN)
+    rights = resolve(
+        grant
+        for grant in user.grants
+        if (include_sysadmin if grant.role == Role.SYSADMIN else include_direct)
+    )
     rights.add(
         Entitlement(
             CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},

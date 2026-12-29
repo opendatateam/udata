@@ -1,9 +1,10 @@
 import factory
 from flask_security.utils import hash_password
 
+from udata.auth.grants import Grant, Role, Scope
 from udata.factories import ModelFactory
 
-from .models import Role, User
+from .models import User
 
 
 class UserFactory(ModelFactory):
@@ -26,6 +27,5 @@ class UserFactory(ModelFactory):
 
 class AdminFactory(UserFactory):
     @factory.lazy_attribute
-    def roles(self):
-        admin_role, _ = Role.objects.get_or_create(name="admin")
-        return [admin_role]
+    def grants(self):
+        return [Grant(scope=Scope.PLATFORM, role=Role.SYSADMIN)]
