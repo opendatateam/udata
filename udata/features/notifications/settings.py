@@ -369,6 +369,6 @@ def readable_by(user: User, scope) -> bool:
     an organization: without this, its private datasets would leak through their
     discussions. Check the recipient's rights independently of whoever triggered the event."""
     read = read_permission(scope)
-    if read is None:
+    if read is None or read.allows(()):
         return True
     return read.allows(user_rights(user))

@@ -7,6 +7,7 @@ from bson import ObjectId
 from flask import url_for
 from mongoengine import NotUniqueError, ValidationError
 from mongoengine.connection import get_db
+from mongoengine.context_managers import query_counter
 
 import udata
 import udata.features.notifications.follow
@@ -47,6 +48,7 @@ from udata.features.notifications.settings import (
     NOTIFICATION_SCOPES,
     NotificationSetting,
     Rule,
+    readable_by,
     resolve,
     rules_for,
 )
@@ -233,6 +235,13 @@ class PersonaTest(APITestCase):
             NotificationType.REUSE_CREATED,
         ]
         assert Notification.objects(user=editor).count() == 0
+
+    def test_public_dataset_visibility_needs_no_query_per_subscriber(self):
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        subscribers = [UserFactory(), UserFactory()]
+        with query_counter() as counter:
+            assert all(readable_by(user, dataset) for user in subscribers)
+            assert int(counter) == 0
 
     def test_an_outsider_can_follow_the_discussions_of_one_dataset(self):
         """Nobody in particular: not a member, not an owner, never answered. Following
