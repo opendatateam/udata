@@ -13,7 +13,7 @@ import udata
 import udata.features.notifications.follow
 import udata.models  # noqa: F401 -- registers every document before the imports below
 from udata.api.factories import OAuth2TokenFactory
-from udata.auth.grants import Action, Grant, Role, Scope
+from udata.auth.grants import ROLES, Action, Grant, Role, Scope
 from udata.core.dataservices.activities import UserUpdatedDataservice
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.activities import UserUpdatedDataset
@@ -439,7 +439,9 @@ class NotificationTablesTest:
             assert event_for_type(notification_type).label is not None, notification_type
 
     def test_every_organization_role_maps_to_a_reason(self):
-        assert set(REASON_BY_ORGANIZATION_ROLE) == {Role.ADMIN, Role.EDITOR, Role.CONTRIBUTOR}
+        assert set(REASON_BY_ORGANIZATION_ROLE) == {
+            role for role, definition in ROLES.items() if Scope.ORGANIZATION in definition.scopes
+        }
 
     def test_every_reason_is_explained_in_a_mail(self):
         """A reason with no sentence leaves the footer without its explanation."""

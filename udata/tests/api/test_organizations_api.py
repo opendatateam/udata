@@ -1547,11 +1547,9 @@ class MembershipAPITest(PytestOnlyAPITestCase):
             url_for("api.accept_membership", org=org, id=request.id), {"grants": grants}
         )
         assert200(response)
-        member = org.reload().member(applicant)
-        assert len(member.grants) == 1
+        [grant] = org.reload().member(applicant).grants
         grants_url = url_for("api.member_grants", org=org, user=applicant)
         assert response.json["grants"] == self.get(grants_url).json["grants"]
-        grant = member.grants[0]
         assert (grant.scope, grant.target, grant.permission) == (
             Scope.ORGANIZATION,
             org.id,
@@ -1678,35 +1676,14 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert len(organization.requests) == 1
         assert organization.requests[0].status == "pending"
 
-    def test_accept_membership_rejects_invitation(self):
-        """Test that accept_membership rejects invitations."""
-        user = self.login()
-        invited_user = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=invited_user, created_by=user)
-        organization = OrganizationFactory(admins=[user], requests=[invitation])
+    @pytest.mark.parametrize("endpoint", ["api.accept_membership", "api.refuse_membership"])
+    def test_membership_decision_rejects_invitation(self, endpoint):
+        admin = self.login()
+        invitation = MembershipRequest(kind="invitation", user=UserFactory(), created_by=admin)
+        org = OrganizationFactory(admins=[admin], requests=[invitation])
 
-        api_url = url_for("api.accept_membership", org=organization, id=invitation.id)
-        response = self.post(api_url)
-
-        assert400(response)
-
-        organization.reload()
-        assert organization.requests[0].status == "pending"
-
-    def test_refuse_membership_rejects_invitation(self):
-        """Test that refuse_membership rejects invitations."""
-        user = self.login()
-        invited_user = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=invited_user, created_by=user)
-        organization = OrganizationFactory(admins=[user], requests=[invitation])
-
-        api_url = url_for("api.refuse_membership", org=organization, id=invitation.id)
-        response = self.post(api_url)
-
-        assert400(response)
-
-        organization.reload()
-        assert organization.requests[0].status == "pending"
+        assert400(self.post(url_for(endpoint, org=org, id=invitation.id)))
+        assert org.reload().requests[0].status == "pending"
 
     def test_invite_member_by_user_id(self):
         """Test inviting a user by their user ID creates an invitation."""
@@ -1734,13 +1711,13 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         """Test that inviting a user creates a notification for the invited user, not the admins."""
         user = self.login()
         invited_user = UserFactory()
-        organization = OrganizationFactory(
-            admins=[user],
-        )
+        organization = OrganizationFactory(admins=[user])
 
         api_url = url_for("api.invite_member", org=organization)
         with capture_mails() as mails:
-            self.post(api_url, {"user": str(invited_user.id)})
+            response = self.post(api_url, {"user": str(invited_user.id)})
+        assert201(response)
+        assert response.json["grants"] == []
 
         # The invitee answers it, so they are the only one to hear about it: the admins
         # used to get the request mail on this path too.
@@ -1781,40 +1758,20 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert organization.requests[0].email == "newuser@example.com"
         assert organization.requests[0].user is None
 
-    def test_invite_member_by_email_existing_user(self):
-        """Test inviting by email when user already exists links to the user."""
-        user = self.login()
-        existing_user = UserFactory(email="existing@example.com")
-        organization = OrganizationFactory(admins=[user])
-
-        api_url = url_for("api.invite_member", org=organization)
-        response = self.post(api_url, {"email": "existing@example.com"})
+    @pytest.mark.parametrize("email", ["john.doe@example.com", "John.Doe@example.com"])
+    def test_invite_member_links_existing_account_regardless_of_email_case(self, email):
+        existing_user = UserFactory(email=email)
+        org = OrganizationFactory(admins=[self.login()])
+        response = self.post(
+            url_for("api.invite_member", org=org), {"email": "john.doe@example.com"}
+        )
 
         assert201(response)
-
         assert response.json["user"]["id"] == str(existing_user.id)
         assert response.json["email"] is None
-
-        organization.reload()
-        assert len(organization.requests) == 1
-        assert organization.requests[0].user == existing_user
-        assert organization.requests[0].email is None
-
-    def test_invite_member_by_email_existing_user_ignores_case(self):
-        """An unlinked invitation is invisible to the user, who then asks to join instead."""
-        user = self.login()
-        existing_user = UserFactory(email="John.Doe@example.com")
-        organization = OrganizationFactory(admins=[user])
-
-        response = self.post(
-            url_for("api.invite_member", org=organization),
-            {"email": "john.doe@example.com"},
-        )
-        assert201(response)
-
-        organization.reload()
-        assert organization.requests[0].user == existing_user
-        assert organization.requests[0].email is None
+        [invitation] = org.reload().requests
+        assert invitation.user == existing_user
+        assert invitation.email is None
 
     def test_only_admin_can_invite_member(self):
         user = self.login()
@@ -1859,44 +1816,18 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization.reload()
         assert len(organization.requests) == 1
 
-    def test_invite_member_invalid_email(self):
-        """Test that inviting with an invalid email is rejected."""
-        user = self.login()
-        organization = OrganizationFactory(admins=[user])
-
-        api_url = url_for("api.invite_member", org=organization)
-        response = self.post(api_url, {"email": "not-an-email"})
-
-        assert400(response)
-
-        organization.reload()
-        assert len(organization.requests) == 0
-
-    def test_invite_member_unknown_user_id(self):
-        """Test that inviting with an unknown user ID is rejected."""
-        user = self.login()
-        organization = OrganizationFactory(admins=[user])
-
-        api_url = url_for("api.invite_member", org=organization)
-        response = self.post(api_url, {"user": "deadbeefdeadbeefdeadbeef"})
-
-        assert400(response)
-
-        organization.reload()
-        assert len(organization.requests) == 0
-
-    def test_invite_member_requires_user_or_email(self):
-        """Test that inviting without user or email is rejected."""
-        user = self.login()
-        organization = OrganizationFactory(admins=[user])
-
-        api_url = url_for("api.invite_member", org=organization)
-        response = self.post(api_url, {})
-
-        assert400(response)
-
-        organization.reload()
-        assert len(organization.requests) == 0
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"email": "not-an-email"}, id="invalid-email"),
+            pytest.param({"user": "deadbeefdeadbeefdeadbeef"}, id="unknown-user"),
+            pytest.param({}, id="missing-recipient"),
+        ],
+    )
+    def test_invite_member_rejects_invalid_recipient(self, payload):
+        org = OrganizationFactory(admins=[self.login()])
+        assert400(self.post(url_for("api.invite_member", org=org), payload))
+        assert org.reload().requests == []
 
     def test_invite_member_cannot_provide_both_user_and_email(self):
         """Test that providing both user and email is rejected."""
@@ -1985,46 +1916,30 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         notification.reload()
         assert notification.handled_at is not None
 
-    def test_grant_admin_to_member(self):
-        user = self.login()
-        updated_user = UserFactory()
-        organization = OrganizationFactory(admins=[user], editors=[updated_user])
+    @pytest.mark.parametrize(
+        "actor_role, is_member, status",
+        [
+            (Role.ADMIN, True, 201),
+            (Role.ADMIN, False, 404),
+            (Role.EDITOR, True, 403),
+        ],
+    )
+    def test_grant_admin_requires_admin_and_existing_member(self, actor_role, is_member, status):
+        actor, target = self.login(), UserFactory()
+        editors = [target] if is_member else []
+        if actor_role == Role.EDITOR:
+            editors.append(actor)
+        org = OrganizationFactory(
+            admins=[actor] if actor_role == Role.ADMIN else [], editors=editors
+        )
 
-        api_url = url_for("api.member_grants", org=organization, user=updated_user)
-        response = self.post(api_url, {"scope": f"organization:{organization.id}", "role": "admin"})
-        assert201(response)
-        assert response.json["role"] == "admin"
-
-        organization.reload()
-        assert organization.is_member(updated_user)
-        assert organization.is_admin(updated_user)
-
-    def test_cannot_grant_admin_to_non_member(self):
-        user = self.login()
-        other_user = UserFactory()
-        organization = OrganizationFactory(admins=[user])
-
-        api_url = url_for("api.member_grants", org=organization, user=other_user)
-        response = self.post(api_url, {"scope": f"organization:{organization.id}", "role": "admin"})
-
-        assert404(response)
-
-        organization.reload()
-        assert not organization.is_member(other_user)
-
-    def test_editor_cannot_grant_admin_to_member(self):
-        user = self.login()
-        updated_user = UserFactory()
-        organization = OrganizationFactory(editors=[user, updated_user])
-
-        api_url = url_for("api.member_grants", org=organization, user=updated_user)
-        response = self.post(api_url, {"scope": f"organization:{organization.id}", "role": "admin"})
-
-        assert403(response)
-
-        organization.reload()
-        assert organization.is_member(updated_user)
-        assert not organization.is_admin(updated_user)
+        url = url_for("api.member_grants", org=org, user=target)
+        response = self.post(url, {"scope": f"organization:{org.id}", "role": "admin"})
+        assert_status(response, status)
+        if status == 201:
+            assert response.json["role"] == "admin"
+        assert org.reload().is_member(target) == is_member
+        assert org.is_admin(target) == (status == 201)
 
     @pytest.mark.parametrize("legacy", [False, True])
     def test_delete_member(self, legacy):
@@ -2555,19 +2470,22 @@ class OrganizationCsvExportsTest(PytestOnlyAPITestCase):
 
 
 class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
-    def test_get_organization_permissions_as_anonymous(self):
-        organization = OrganizationFactory()
-
-        url = url_for("api.organization", org=organization)
-        response = self.get(url)
+    @pytest.mark.parametrize("authenticated", [False, True])
+    def test_non_members_have_no_organization_permissions(self, authenticated):
+        if authenticated:
+            self.login()
+        response = self.get(url_for("api.organization", org=OrganizationFactory()))
         assert200(response)
-
         assert response.json["permissions"] == []
         assert response.json["is_member"] is False
 
-    def test_get_organization_permissions_as_org_admin(self):
-        user = self.login()
-        organization = OrganizationFactory(admins=[user])
+    @pytest.mark.parametrize("platform_admin", [False, True], ids=["organization", "platform"])
+    def test_admin_permissions_do_not_imply_membership(self, platform_admin):
+        if platform_admin:
+            self.login(AdminFactory())
+            organization = OrganizationFactory()
+        else:
+            organization = OrganizationFactory(admins=[self.login()])
 
         url = url_for("api.organization", org=organization)
         response = self.get(url)
@@ -2585,7 +2503,7 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
             "harvest_source:create",
             "dataset:create",
         } <= set(permissions)
-        assert response.json["is_member"] is True
+        assert response.json["is_member"] is not platform_admin
 
     def test_get_organization_permissions_as_org_editor(self):
         user = self.login()
@@ -2601,31 +2519,3 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert not any(action.startswith("organization:") for action in permissions)
         assert "harvest_source:create" not in permissions
         assert response.json["is_member"] is True
-
-    def test_get_organization_permissions_as_superadmin(self):
-        """Platform permissions do not imply membership."""
-        self.login(AdminFactory())
-        organization = OrganizationFactory()
-
-        url = url_for("api.organization", org=organization)
-        response = self.get(url)
-        assert200(response)
-
-        assert {
-            "organization:update",
-            "organization:delete",
-            "organization:manage_members",
-            "harvest_source:create",
-        } <= set(response.json["permissions"])
-        assert response.json["is_member"] is False
-
-    def test_get_organization_permissions_as_other_user(self):
-        self.login()
-        organization = OrganizationFactory()  # no members
-
-        url = url_for("api.organization", org=organization)
-        response = self.get(url)
-        assert200(response)
-
-        assert response.json["permissions"] == []
-        assert response.json["is_member"] is False

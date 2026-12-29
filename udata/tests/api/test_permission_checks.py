@@ -5,9 +5,8 @@ from io import BytesIO
 import pytest
 from flask import url_for
 
-from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Action
 from udata.core.activity.models import Activity
-from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
@@ -24,28 +23,7 @@ from udata.harvest.tests.factories import HarvestSourceFactory, MockBackendsMixi
 from udata.models import Dataset
 from udata.tests.api import PytestOnlyAPITestCase
 
-from .permission_helpers import grantee, org_key
-
-REMOTE = {
-    "title": "r",
-    "url": "https://example.org/a.csv",
-    "filetype": "remote",
-    "type": "main",
-    "format": "csv",
-}
-
-
-def personal_key(user, *grants):
-    _, secret = ApiToken.generate(user, grants=list(grants))
-    return {"X-API-KEY": secret}
-
-
-def on_org(org, action):
-    return Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action)
-
-
-def platform(action):
-    return Grant(scope=Scope.PLATFORM, permission=action)
+from .permission_helpers import REMOTE, grant, grantee, key_headers
 
 
 def visualization_payload():
@@ -81,17 +59,21 @@ CREATIONS = {
 
 class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_dataset_update_key_cannot_create_a_dataset(self):
-        headers = personal_key(UserFactory(), platform(Action.UPDATE_DATASET))
+        headers = key_headers(UserFactory(), Action.UPDATE_DATASET)
         response = self.post(url_for("api.datasets"), DatasetFactory.as_dict(), headers=headers)
         assert (response.status_code, Dataset.objects.count()) == (403, 0)
 
-    @pytest.mark.parametrize("verb,status", [("update", 403), ("create", 201)])
-    @pytest.mark.parametrize("kind", list(CREATIONS))
-    def test_org_key_needs_create(self, kind, verb, status):
+    @pytest.mark.parametrize("kind", CREATIONS)
+    def test_org_key_needs_create_and_publishes_for_its_organization(self, kind):
         endpoint, payload = CREATIONS[kind]
-        headers = org_key(OrganizationFactory(), Action(f"{kind}:{verb}"))[1]
-        response = self.post(url_for(endpoint), payload(), headers=headers)
-        assert response.status_code == status, response.json
+        org = OrganizationFactory()
+        url, data = url_for(endpoint), payload()
+        update = key_headers(org, Action(f"{kind}:update"))
+        create = key_headers(org, Action(f"{kind}:create"))
+        self.assert403(self.post(url, data, headers=update))
+        response = self.post(url, data, headers=create)
+        self.assert201(response)
+        assert response.json["organization"]["id"] == str(org.id)
 
     def test_reader_cannot_publish_community_resource_for_organization(self):
         user = self.login()
@@ -108,7 +90,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
 
     def test_community_upload_defaults_to_key_organization(self):
         org = OrganizationFactory()
-        headers = org_key(org, Action.CREATE_COMMUNITY)[1]
+        headers = key_headers(org, Action.CREATE_COMMUNITY)
         url = url_for("api.upload_new_community_resource", dataset=DatasetFactory())
         response = self.post(
             url, {"file": (BytesIO(b"aaa"), "test.csv")}, headers=headers, json=False
@@ -119,7 +101,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_member_manager_cannot_change_roles(self):
         manager, target = self.login(), UserFactory()
         org = OrganizationFactory(editors=[manager], contributors=[target])
-        org.member(manager).grants = [on_org(org, Action.MEMBERS)]
+        org.member(manager).grants = [grant(Action.MEMBERS, org)]
         org.save()
         response = self.post(
             url_for("api.member_grants", org=org, user=target),
@@ -134,18 +116,23 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         total = self.get(url_for("api.datasets")).json["total"]
         assert (one, total) == (404, 0)
 
-    def test_restore_does_not_delete(self):
+    def test_marking_a_reuse_deleted_requires_delete(self):
         reuse = ReuseFactory(organization=OrganizationFactory())
+        url = url_for("api.reuse", reuse=reuse)
+        data = {"deleted": "2025-01-01T00:00:00"}
         self.login(grantee(Action.RESTORE_REUSE))
-        response = self.put(url_for("api.reuse", reuse=reuse), {"deleted": "2025-01-01T00:00:00"})
-        assert (response.status_code, reuse.reload().deleted) == (403, None)
+        self.assert403(self.put(url, data))
+        assert reuse.reload().deleted is None
+        self.login(grantee(Action.DELETE_REUSE))
+        self.assert200(self.put(url, data))
+        assert reuse.reload().deleted
 
     def test_resource_right_on_another_org(self):
         user = UserFactory()
-        a = OrganizationFactory(editors=[user])
-        b = OrganizationFactory(editors=[user])
-        headers = personal_key(user, on_org(b, Action.CREATE_RESOURCE))
-        dataset = DatasetFactory(organization=a)
+        org = OrganizationFactory(editors=[user])
+        other = OrganizationFactory(editors=[user])
+        headers = key_headers(user, Action.CREATE_RESOURCE, target=org)
+        dataset = DatasetFactory(organization=other)
         self.assert403(
             self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers)
         )
@@ -157,7 +144,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.post(
             url_for("api.datasets"),
             data,
-            headers=personal_key(user, platform(Action.CREATE_DATASET)),
+            headers=key_headers(user, Action.CREATE_DATASET),
         )
         assert (response.status_code, Dataset.objects.count()) == (400, 0)
 
@@ -186,28 +173,22 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert200(second)
         assert self.get(url).json["grants"] == [first.json] == [second.json]
 
-    def test_duplicate_key_grants(self):
-        org = OrganizationFactory(admins=[self.login()])
-        grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
-        self.assert400(
-            self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant, grant]})
-        )
-        assert ApiToken.objects.count() == 0
-
-    def test_contact_update_does_not_delete(self):
-        contact = ContactPointFactory(organization=OrganizationFactory())
-        self.login(grantee(Action.UPDATE_CONTACT))
-        assert self.delete(url_for("api.contact_point", contact_point=contact)).status_code == 403
-
-    def test_source_update_does_not_delete(self):
-        source = HarvestSourceFactory(organization=OrganizationFactory())
-        self.login(grantee(Action.UPDATE_SOURCE))
-        assert self.delete(url_for("api.harvest_source", source=source)).status_code == 403
+    @pytest.mark.parametrize(
+        "factory,endpoint,arg,action",
+        [
+            (ContactPointFactory, "api.contact_point", "contact_point", Action.UPDATE_CONTACT),
+            (HarvestSourceFactory, "api.harvest_source", "source", Action.UPDATE_SOURCE),
+        ],
+    )
+    def test_update_does_not_allow_deletion(self, factory, endpoint, arg, action):
+        obj = factory(organization=OrganizationFactory())
+        self.login(grantee(action))
+        self.assert403(self.delete(url_for(endpoint, **{arg: obj})))
 
     def test_user_update_does_not_create(self):
         self.login(grantee(Action.UPDATE_USER))
         data = {"first_name": "A", "last_name": "B", "email": "a@example.org"}
-        assert self.post(url_for("api.users"), data).status_code == 403
+        self.assert403(self.post(url_for("api.users"), data))
 
     def test_stranger_cannot_refuse_a_transfer(self):
         owner, recipient = UserFactory(), UserFactory()
@@ -227,10 +208,11 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         data = {"name": "Article", "headline": "h", "kind": "news", "content": "c"}
         response = self.post(url_for("api.posts"), data)
         self.assert201(response)
-        self.assert200(self.get(url_for("api.post", post=response.json["id"])))
+        url = url_for("api.post", post=response.json["id"])
+        self.assert200(self.get(url))
         listed = self.get(url_for("api.posts", with_drafts=True)).json["data"]
         assert [post["id"] for post in listed] == [response.json["id"]]
-        denied = self.put(url_for("api.post", post=response.json["id"]), {"name": "Changed"})
+        denied = self.put(url, {"name": "Changed"})
         self.assert403(denied)
         assert "post:update" in denied.json["message"]
 
@@ -242,7 +224,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.put(
             url_for("apiv2.topic", topic=topic), {"name": "Corrected", "private": False}
         )
-        assert response.status_code == 200
+        self.assert200(response)
 
     def test_grant_change_is_not_a_public_update(self):
         admin, user = self.login(), UserFactory()
@@ -273,11 +255,18 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert target.reload().email == data["email"]
         self.assert400(self.put(url_for("api.me"), {"email": "other@example.org"}))
 
-    def test_reading_email_does_not_allow_changing_it(self):
+    @pytest.mark.parametrize("can_read", [False, True])
+    def test_updating_a_user_does_not_allow_guessing_or_changing_email(self, can_read):
         target = UserFactory()
         original = target.email
-        self.login(grantee(Action.UPDATE_USER, Action.READ_EMAIL))
+        actions = [Action.UPDATE_USER]
+        if can_read:
+            actions.append(Action.READ_EMAIL)
+        self.login(grantee(*actions))
         url = url_for("api.user", user=target)
+        if not can_read:
+            # A different response for a correct guess would reveal the address.
+            self.assert403(self.put(url, {"email": original}))
         self.assert403(self.put(url, {"email": "other@example.org"}))
         assert target.reload().email == original
 
@@ -290,6 +279,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         target = UserFactory(mail_cadence=MailCadence.WEEKLY, notifications_paused=True)
         url = url_for("api.user", user=target)
         data = self.get(url).json
+        assert data["email"] == (target.email if email == "visible" else None)
         if email == "omitted":
             del data["email"]
         self.assert200(self.put(url, data))
@@ -298,10 +288,6 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert200(self.put(url, {"notifications_paused": False}))
         assert not target.reload().notifications_paused
         assert target.mail_cadence == MailCadence.WEEKLY
-        if email != "visible":
-            # Whether the guess is right or not, so that it cannot be confirmed.
-            self.assert403(self.put(url, {"email": target.email}))
-            self.assert403(self.put(url, {"email": "guess@example.org"}))
 
     @pytest.mark.parametrize("action", [Action.DELETE_MESSAGE, Action.DELETE_DISCUSSION])
     def test_delete_comments_requires_both_message_and_thread_deletion(self, action):
@@ -335,13 +321,6 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert400(self.post(url_for("api.run_harvest_source", source=pending)))
         launch.assert_called_once()
 
-    def test_reuse_delete_only(self):
-        self.login(grantee(Action.DELETE_REUSE))
-        reuse = ReuseFactory(organization=OrganizationFactory())
-        url = url_for("api.reuse", reuse=reuse)
-        self.assert200(self.put(url, {"deleted": "2025-01-01T00:00:00"}))
-        assert reuse.reload().deleted
-
     def test_reuse_permissions(self):
         self.login(grantee(Action.UPDATE_REUSE))
         reuse = ReuseFactory(organization=OrganizationFactory())
@@ -351,30 +330,23 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         user = UserFactory()
         org = OrganizationFactory(editors=[user])
         dataset = DatasetFactory(organization=org)
-        headers = personal_key(user, on_org(org, Action.CREATE_DATASET))
+        headers = key_headers(user, Action.CREATE_DATASET, target=org)
         url = url_for("api.dataset", dataset=dataset)
         reference = self.get(url, headers=headers).json["organization"]
         assert reference["permissions"] == ["dataset:create"]
         assert reference["is_member"] is False
 
-    def test_restore_organization_only(self):
-        self.login(grantee("organization:restore"))
+    def test_organization_update_and_restore_are_independent(self):
         org = OrganizationFactory(deleted=datetime.now(UTC))
         url = url_for("api.organization", org=org)
+        self.login(grantee(Action.UPDATE_ORGANIZATION))
+        self.assert410(self.get(url))
+
+        self.login(grantee(Action.RESTORE_ORGANIZATION))
         assert self.get(url).json["permissions"] == ["organization:restore"]
         self.assert403(self.put(url, {"deleted": None, "name": "Other"}))
         self.assert200(self.put(url, {"deleted": None}))
         assert org.reload().deleted is None
-
-    def test_expiry_typo(self):
-        self.login(AdminFactory())
-        data = {
-            "owner": "platform",
-            "grants": [{"scope": "platform", "permission": "resource:write_checks"}],
-            "expire_at": "2027-01-01",
-        }
-        self.assert400(self.post(url_for("api.api_tokens"), data))
-        assert ApiToken.objects.count() == 0
 
     def test_my_platform_permissions_exclude_memberships(self):
         user = self.login(grantee(Action.UPDATE_TOPIC))
@@ -400,9 +372,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         user = UserFactory()
         org = OrganizationFactory(admins=[manager], editors=[user])
         target = DatasetFactory(organization=org)
-        org.member(user).grants = [
-            Grant(scope=Scope.DATASET, target=target.id, permission=Action.UPDATE_DATASET)
-        ]
+        org.member(user).grants = [grant(Action.UPDATE_DATASET, target)]
         org.save()
         target.update(set__organization=OrganizationFactory())
         self.assert204(self.delete(url_for("api.member", org=org, user=user)))

@@ -14,7 +14,7 @@ from udata.core.user.models import User
 from udata.i18n import gettext as _
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.errors import FieldValidationError
-from udata.tests.api import APITestCase, DBTestCase
+from udata.tests.api import APITestCase, DBTestCase, PytestOnlyAPITestCase
 
 
 class CustomQuerySet(owned.OwnedQuerySet):
@@ -405,29 +405,15 @@ class OwnershipChecksTest(APITestCase):
         assert str(error.value) == _("Permission denied for this organization")
 
 
-class ReadAccessTest(APITestCase):
-    def setUp(self):
-        super().setUp()
-        from flask import g
-        from flask_principal import AnonymousIdentity
-
+class ReadAccessTest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize("authenticated", [False, True], ids=["anonymous", "other-user"])
+    def test_outsider_reads_only_public_objects(self, authenticated):
         g.identity = AnonymousIdentity()
-
-    def test_public_object_visible_by_anonymous(self):
-        """Public objects should be visible by anonymous users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=False)
-        assert Access(obj).can() is True
-
-    def test_public_object_visible_by_authenticated(self):
-        """Public objects should be visible by authenticated users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=False)
-        self.login()
-        assert Access(obj).can() is True
-
-    def test_private_object_not_visible_by_anonymous(self):
-        """Private objects should not be visible by anonymous users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=True)
-        assert Access(obj).can() is False
+        if authenticated:
+            self.login()
+        owner = UserFactory()
+        assert Access(Owned.objects.create(owner=owner, private=False)).can() is True
+        assert Access(Owned.objects.create(owner=owner, private=True)).can() is False
 
     def test_logout_immediately_removes_draft_access(self):
         owner = self.login()
@@ -436,43 +422,19 @@ class ReadAccessTest(APITestCase):
         self.logout()
         assert not Access(draft).can()
 
-    def test_private_object_not_visible_by_other_user(self):
-        """Private objects should not be visible by other users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=True)
-        self.login()
-        assert Access(obj).can() is False
-
     def test_private_object_visible_by_owner(self):
-        """Private objects should be visible by their owner."""
-        owner = UserFactory()
-        obj = Owned.objects.create(owner=owner, private=True)
-        self.login(owner)
-        assert Access(obj).can() is True
+        owner = self.login()
+        assert Access(Owned.objects.create(owner=owner, private=True)).can() is True
 
-    def test_private_object_visible_by_org_admin(self):
-        """Private objects should be visible by organization admins."""
-        admin = UserFactory()
-        org = OrganizationFactory(admins=[admin])
-        obj = Owned.objects.create(organization=org, private=True)
-        self.login(admin)
-        assert Access(obj).can() is True
-
-    def test_private_object_visible_by_org_editor(self):
-        """Private objects should be visible by organization editors."""
-        editor = UserFactory()
-        org = OrganizationFactory(editors=[editor])
-        obj = Owned.objects.create(organization=org, private=True)
-        self.login(editor)
-        assert Access(obj).can() is True
-
-    def test_private_object_not_visible_by_other_org_member(self):
-        """Private objects should not be visible by members of other organizations."""
+    @pytest.mark.parametrize("role", ["admins", "editors"])
+    def test_member_reads_only_their_organizations_drafts(self, role):
         member = UserFactory()
-        OrganizationFactory(admins=[member])
-        org = OrganizationFactory()
-        obj = Owned.objects.create(organization=org, private=True)
+        org = OrganizationFactory(**{role: [member]})
+        draft = Owned.objects.create(organization=org, private=True)
+        other = Owned.objects.create(organization=OrganizationFactory(), private=True)
         self.login(member)
-        assert Access(obj).can() is False
+        assert Access(draft).can() is True
+        assert Access(other).can() is False
 
     def test_sysadmin_reads_drafts_through_catalogue_permissions(self):
         self.login(AdminFactory())
@@ -486,5 +448,6 @@ class ReadAccessTest(APITestCase):
         class OwnedWithoutPrivate(owned.Owned, Document):
             name = StringField()
 
+        g.identity = AnonymousIdentity()
         obj = OwnedWithoutPrivate.objects.create(owner=UserFactory())
         assert Access(obj).can() is True

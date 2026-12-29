@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 from io import BytesIO
 
+import pytest
 from flask import url_for
 from flask_restx import marshal
 
-from udata.auth.grants import Action, Grant, Role
+from udata.auth.grants import Action, Role
 from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
@@ -19,8 +20,8 @@ from udata.models import Discussion, Follow, MembershipRequest, Organization, Us
 from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
-from . import APITestCase
-from .permission_helpers import grantee
+from . import APITestCase, PytestOnlyAPITestCase
+from .permission_helpers import grant, grantee
 
 
 class UserAPITest(APITestCase):
@@ -479,55 +480,40 @@ class UserAPITest(APITestCase):
 
         self.assertEqual(User.objects.count(), 2)
 
-    def test_user_api_update(self):
-        """It should update a user"""
+    def update_profile_as_admin(self, user, **changes):
         self.login(AdminFactory())
-        user = UserFactory()
-        data = self.get(url_for("api.user", user=user)).json
-        data["active"] = False
-        response = self.put(url_for("api.user", user=user), data)
+        url = url_for("api.user", user=user)
+        profile = self.get(url)
+        self.assert200(profile)
+        return self.put(url, {**profile.json, **changes})
+
+    def test_user_api_update(self):
+        response = self.update_profile_as_admin(UserFactory(), active=False)
         self.assert200(response)
-        self.assertFalse(response.json["active"])
+        assert response.json["active"] is False
 
     def test_user_api_update_email_as_admin(self):
-        """A sysadmin still moves an address by hand, for the support cases the
-        `/change-email` flow cannot serve (a mailbox the user lost access to)"""
-        self.login(AdminFactory())
+        """Support can replace an inaccessible address without the /change-email flow."""
         user = UserFactory()
-        data = self.get(url_for("api.user", user=user)).json
-        data["email"] = "new.address@example.org"
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-        user.reload()
-        self.assertEqual(user.email, "new.address@example.org")
+        email = "new.address@example.org"
+        self.assert200(self.update_profile_as_admin(user, email=email))
+        assert user.reload().email == email
 
     def test_user_api_update_email_as_admin_links_pending_email_invitations(self):
-        self.login(AdminFactory())
         user = UserFactory()
         organization = OrganizationFactory(
             requests=[MembershipRequest(kind="invitation", email="new.address@example.org")]
         )
-        data = self.get(url_for("api.user", user=user)).json
-        data["email"] = "New.Address@example.org"
 
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-
-        organization.reload()
-        assert organization.requests[0].user == user
-        assert organization.requests[0].email is None
+        self.assert200(self.update_profile_as_admin(user, email="New.Address@example.org"))
+        invitation = organization.reload().requests[0]
+        assert invitation.user == user
+        assert invitation.email is None
 
     def test_user_api_update_with_website(self):
-        """It should raise a 400"""
-        self.login(AdminFactory())
         user = UserFactory()
-        data = self.get(url_for("api.user", user=user)).json
-        data["website"] = "foo"
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert400(response)
-        data["website"] = faker.url()
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
+        self.assert400(self.update_profile_as_admin(user, website="foo"))
+        self.assert200(self.update_profile_as_admin(user, website=faker.url()))
 
     def test_user_api_update_with_a_non_admin_connected_user(self):
         """It should raise a 403"""
@@ -536,34 +522,6 @@ class UserAPITest(APITestCase):
         data = user.to_dict()
         response = self.put(url_for("api.user", user=user), data)
         self.assert403(response)
-
-    def test_profile_cannot_promote_a_user(self):
-        self.login(AdminFactory())
-        user = UserFactory()
-        data = user.to_dict()
-        data["roles"] = ["admin"]
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert400(response)
-        self.assertFalse(user.reload().sysadmin)
-
-    def test_profile_cannot_demote_a_user(self):
-        self.login(AdminFactory())
-        user = AdminFactory()
-        self.assertTrue(user.sysadmin)
-        data = user.to_dict()
-        data["roles"] = []
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert400(response)
-        self.assertTrue(user.reload().sysadmin)
-
-    def test_user_api_update_with_a_non_existing_role(self):
-        """It should raise a 400"""
-        self.login(AdminFactory())
-        user = UserFactory()
-        data = user.to_dict()
-        data["roles"] = ["non_existing_role"]
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert400(response)
 
     def test_delete_user(self):
         user = AdminFactory()
@@ -818,21 +776,37 @@ class UserAPITest(APITestCase):
         assert response.json["data"][0]["email"] == data["email"]
 
 
-class OrgInvitationsAPITest(APITestCase):
-    def test_list_org_invitations(self):
-        """Test listing pending organization invitations."""
-        user = self.login()
+class UserRolesAPITest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize(
+        "factory,roles",
+        [(UserFactory, ["admin"]), (AdminFactory, []), (UserFactory, ["non_existing_role"])],
+        ids=["promotion", "demotion", "unknown-role"],
+    )
+    def test_profile_cannot_change_roles(self, factory, roles):
+        self.login(AdminFactory())
+        user = factory()
+        was_admin = user.sysadmin
+        self.assert400(self.put(url_for("api.user", user=user), {"roles": roles}))
+        assert user.reload().sysadmin == was_admin
+
+
+class OrgInvitationsAPITest(PytestOnlyAPITestCase):
+    def invite(self, user, role=None):
         admin = UserFactory()
         organization = OrganizationFactory.build(admins=[admin])
         invitation = MembershipRequest(
             kind="invitation",
             user=user,
             created_by=admin,
-            grants=[Grant.organization_role(organization.id, Role.EDITOR)],
+            grants=[grant(role, organization)] if role else [],
             comment="Welcome!",
         )
         organization.requests = [invitation]
         organization.save()
+        return organization, invitation
+
+    def test_list_org_invitations(self):
+        organization, invitation = self.invite(self.login(), Role.EDITOR)
 
         response = self.get(url_for("api.my_org_invitations"))
         self.assert200(response)
@@ -871,16 +845,7 @@ class OrgInvitationsAPITest(APITestCase):
     def test_accept_org_invitation(self):
         """Test accepting an organization invitation."""
         user = self.login()
-        admin = UserFactory()
-        organization = OrganizationFactory.build(admins=[admin])
-        invitation = MembershipRequest(
-            kind="invitation",
-            user=user,
-            created_by=admin,
-            grants=[Grant.organization_role(organization.id, Role.EDITOR)],
-        )
-        organization.requests = [invitation]
-        organization.save()
+        organization, invitation = self.invite(user, Role.EDITOR)
 
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert200(response)
@@ -895,9 +860,7 @@ class OrgInvitationsAPITest(APITestCase):
 
     def test_invitee_cannot_add_grants_when_accepting_a_reader_invitation(self):
         user = self.login()
-        admin = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
-        org = OrganizationFactory(admins=[admin], requests=[invitation])
+        org, invitation = self.invite(user)
 
         response = self.post(
             url_for("api.accept_org_invitation", id=invitation.id),
@@ -934,9 +897,7 @@ class OrgInvitationsAPITest(APITestCase):
     def test_refuse_org_invitation(self):
         """Test refusing an organization invitation."""
         user = self.login()
-        admin = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
-        organization = OrganizationFactory(admins=[admin], requests=[invitation])
+        organization, invitation = self.invite(user)
 
         response = self.post(url_for("api.refuse_org_invitation", id=invitation.id))
         self.assert200(response)
@@ -947,12 +908,10 @@ class OrgInvitationsAPITest(APITestCase):
         assert organization.requests[0].handled_by == user
         assert organization.requests[0].handled_on is not None
 
-    def test_accept_org_invitation_marks_notification_as_handled(self):
-        """Test that accepting an invitation marks the related notification as handled."""
+    @pytest.mark.parametrize("endpoint", ["api.accept_org_invitation", "api.refuse_org_invitation"])
+    def test_answering_invitation_marks_notification_as_handled(self, endpoint):
         user = self.login()
-        admin = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
-        organization = OrganizationFactory(admins=[admin], requests=[invitation])
+        organization, invitation = self.invite(user)
         notification = MembershipRequestNotificationFactory(
             user=user,
             request_organization=organization,
@@ -960,36 +919,13 @@ class OrgInvitationsAPITest(APITestCase):
             invitation=True,
         )
 
-        self.post(url_for("api.accept_org_invitation", id=invitation.id))
-
-        notification.reload()
-        assert notification.handled_at is not None
-
-    def test_refuse_org_invitation_marks_notification_as_handled(self):
-        """Test that refusing an invitation marks the related notification as handled."""
-        user = self.login()
-        admin = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
-        organization = OrganizationFactory(admins=[admin], requests=[invitation])
-        notification = MembershipRequestNotificationFactory(
-            user=user,
-            request_organization=organization,
-            request_user=user,
-            invitation=True,
-        )
-
-        self.post(url_for("api.refuse_org_invitation", id=invitation.id))
-
-        notification.reload()
-        assert notification.handled_at is not None
+        self.assert200(self.post(url_for(endpoint, id=invitation.id)))
+        assert notification.reload().handled_at is not None
 
     def test_cannot_accept_other_user_invitation(self):
         """Test that a user cannot accept another user's invitation."""
         self.login()
-        other_user = UserFactory()
-        admin = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=other_user, created_by=admin)
-        OrganizationFactory(admins=[admin], requests=[invitation])
+        _, invitation = self.invite(UserFactory())
 
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert404(response)

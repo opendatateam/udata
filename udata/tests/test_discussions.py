@@ -1367,11 +1367,15 @@ class DiscussionsTest(APITestCase):
         self.assertEqual(Discussion.objects(subject=dataset).count(), 0)
 
     def test_discussion_permissions(self):
+        def check(viewer, discussion, thread, messages):
+            self.login(viewer)
+            response = self.get(url_for("api.discussion", id=discussion.id))
+            self.assert200(response)
+            assert response.json["permissions"] == thread
+            assert [m["permissions"] for m in response.json["discussion"]] == messages
+
         admin = AdminFactory()
-        subject_owner = UserFactory()
-        user1 = UserFactory()
-        user2 = UserFactory()
-        user3 = UserFactory()
+        subject_owner, user1, user2, outsider = UserFactory.create_batch(4)
         org = OrganizationFactory(editors=[user1, user2])
         dataset = Dataset.objects.create(title="Test dataset", owner=subject_owner)
         message = Message(content="bla bla", posted_by=user1)
@@ -1388,22 +1392,12 @@ class DiscussionsTest(APITestCase):
         own_first_message = ["discussion:update_message"]
         own_message = ["discussion:delete_message", "discussion:update_message"]
         delete_message = ["discussion:delete_message"]
-        for viewer, thread, messages in (
-            (
-                admin,
-                ["discussion:close", "discussion:delete"],
-                [[], delete_message, own_message],
-            ),
-            (subject_owner, ["discussion:close"], [[], [], []]),
-            (user1, own_thread, [own_first_message, [], own_message]),
-            (user2, [], [[], own_message, own_message]),
-            (user3, [], [[], [], []]),
-        ):
-            self.login(viewer)
-            response = self.get(url_for("api.discussion", id=discussion.id))
-            self.assert200(response)
-            assert response.json["permissions"] == thread
-            assert [m["permissions"] for m in response.json["discussion"]] == messages
+        moderate = ["discussion:close", "discussion:delete"]
+        check(admin, discussion, moderate, [[], delete_message, own_message])
+        check(subject_owner, discussion, ["discussion:close"], [[], [], []])
+        check(user1, discussion, own_thread, [own_first_message, [], own_message])
+        check(user2, discussion, [], [[], own_message, own_message])
+        check(outsider, discussion, [], [[], [], []])
 
         discussion_by_org = Discussion.objects.create(
             subject=dataset,
@@ -1413,18 +1407,10 @@ class DiscussionsTest(APITestCase):
             discussion=[message3],
         )
 
-        for viewer, thread, message_permissions in (
-            (admin, own_thread, own_first_message),
-            (subject_owner, ["discussion:close"], []),
-            (user1, own_thread, own_first_message),
-            (user2, own_thread, own_first_message),
-            (user3, [], []),
-        ):
-            self.login(viewer)
-            response = self.get(url_for("api.discussion", id=discussion_by_org.id))
-            self.assert200(response)
-            assert response.json["permissions"] == thread
-            assert response.json["discussion"][0]["permissions"] == message_permissions
+        for viewer in (admin, user1, user2):
+            check(viewer, discussion_by_org, own_thread, [own_first_message])
+        check(subject_owner, discussion_by_org, ["discussion:close"], [[]])
+        check(outsider, discussion_by_org, [], [[]])
 
         self.login(user1)
         personal = url_for("api.discussion_comment", id=discussion.id, cidx=1)

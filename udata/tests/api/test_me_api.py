@@ -459,158 +459,6 @@ class MeAPITest(APITestCase):
         response = self.get(url_for("api.my_reuses"))
         self.assert401(response)
 
-    def test_create_token(self):
-        """It should create a new API token on POST"""
-        self.login()
-        response = self.post(url_for("api.api_tokens"), {"owner": "me"})
-        self.assert201(response)
-        self.assertIn("token", response.json)
-        self.assertIn("token_prefix", response.json)
-        self.assertTrue(response.json["token"].startswith("udata_"))
-        self.assertIs(response.json["inherit_permissions"], True)
-
-    def test_create_token_with_non_object_body(self):
-        self.login()
-
-        for body in ([1, 2, 3], 1, "name"):
-            response = self.post(url_for("api.api_tokens"), body)
-            self.assert400(response)
-            self.assertEqual(response.json["errors"], {"request": "expecting a JSON object"})
-
-        response = self.get(url_for("api.api_tokens", owner="me"))
-        self.assertEqual(response.json, [])
-
-    def test_create_token_with_name(self):
-        """It should create a named API token on POST"""
-        self.login()
-        response = self.post(url_for("api.api_tokens"), {"owner": "me", "name": "My CI token"})
-        self.assert201(response)
-        self.assertEqual(response.json["name"], "My CI token")
-
-    def test_create_token_with_sysadmin_role(self):
-        self.login(AdminFactory())
-
-        default = self.post(url_for("api.api_tokens"), {"owner": "me"})
-        grants = [{"scope": "platform", "role": "sysadmin"}]
-        sysadmin = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": grants})
-
-        self.assert201(sysadmin)
-        assert default.json["inherit_permissions"] and default.json["grants"] == []
-        assert not sysadmin.json["inherit_permissions"]
-        assert sysadmin.json["grants"] == grants
-        assert "scopes" not in sysadmin.json
-
-    def test_create_token_with_sysadmin_role_as_a_plain_user(self):
-        user = self.login()
-
-        grants = [{"scope": "platform", "role": "sysadmin"}]
-        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": grants})
-
-        self.assert403(response)
-        self.assertEqual(ApiToken.objects(user=user).count(), 0)
-
-    def test_create_token_rejects_obsolete_scopes(self):
-        user = self.login(AdminFactory())
-
-        self.assert400(
-            self.post(url_for("api.api_tokens"), {"owner": "me", "scopes": ["sysadmin"]})
-        )
-        self.assertEqual(ApiToken.objects(user=user).count(), 0)
-
-    def test_create_token_with_expiration(self):
-        """It should create a token with an expiration date"""
-        self.login()
-        response = self.post(
-            url_for("api.api_tokens"),
-            {"owner": "me", "expires_at": "2030-01-01T00:00:00"},
-        )
-        self.assert201(response)
-        self.assertIsNotNone(response.json["expires_at"])
-
-    def test_create_token_with_invalid_expiration(self):
-        """It should return 400 for an invalid expires_at format"""
-        self.login()
-        response = self.post(
-            url_for("api.api_tokens"),
-            {"owner": "me", "expires_at": "not-a-date"},
-        )
-        self.assert400(response)
-
-    def test_create_token_with_past_expiration(self):
-        """It should return 400 for an expires_at in the past"""
-        self.login()
-        response = self.post(
-            url_for("api.api_tokens"),
-            {"owner": "me", "expires_at": "2020-01-01T00:00:00"},
-        )
-        self.assert400(response)
-
-    def test_list_tokens(self):
-        """It should list active tokens without the plaintext"""
-        self.login()
-        self.post(url_for("api.api_tokens"), {"owner": "me", "name": "Token 1"})
-        self.post(url_for("api.api_tokens"), {"owner": "me", "name": "Token 2"})
-        response = self.get(url_for("api.api_tokens", owner="me"))
-        self.assert200(response)
-        self.assertEqual(len(response.json), 2)
-        for token_data in response.json:
-            self.assertNotIn("token", token_data)
-            self.assertIn("token_prefix", token_data)
-
-    def test_revoke_token(self):
-        """It should revoke a token on DELETE"""
-        self.login()
-        create_response = self.post(url_for("api.api_tokens"), {"owner": "me"})
-        self.assert201(create_response)
-        token_id = create_response.json["id"]
-        plaintext = create_response.json["token"]
-
-        response = self.delete(url_for("api.api_token", api_token=token_id))
-        self.assert204(response)
-
-        # Verify the token is no longer in the active list
-        response = self.get(url_for("api.api_tokens", owner="me"))
-        self.assert200(response)
-        active_ids = [t["id"] for t in response.json]
-        self.assertNotIn(token_id, active_ids)
-
-        # Verify the revoked token no longer authenticates
-        from udata.core.api_token.models import ApiToken
-
-        token, error = ApiToken.authenticate(plaintext)
-        self.assertIsNone(token)
-        self.assertEqual(error, "revoked")
-
-    def test_revoke_nonexistent_token(self):
-        """It should return 404 for a non-existent token"""
-        self.login()
-        response = self.delete(url_for("api.api_token", api_token="000000000000000000000000"))
-        self.assert404(response)
-
-    def test_multiple_tokens(self):
-        """It should support multiple active tokens"""
-        self.login()
-        resp1 = self.post(url_for("api.api_tokens"), {"owner": "me", "name": "Token 1"})
-        resp2 = self.post(url_for("api.api_tokens"), {"owner": "me", "name": "Token 2"})
-        self.assert201(resp1)
-        self.assert201(resp2)
-        token1 = resp1.json["token"]
-        token2 = resp2.json["token"]
-        token1_id = resp1.json["id"]
-
-        # Both tokens should work
-        from udata.core.api_token.models import ApiToken
-
-        self.assertIsNotNone(ApiToken.authenticate(token1)[0])
-        self.assertIsNotNone(ApiToken.authenticate(token2)[0])
-
-        # Revoke token1
-        self.delete(url_for("api.api_token", api_token=token1_id))
-
-        # token1 no longer works, token2 still works
-        self.assertIsNone(ApiToken.authenticate(token1)[0])
-        self.assertIsNotNone(ApiToken.authenticate(token2)[0])
-
     def test_get_me_no_apikey_field(self):
         """GET /me should no longer contain the apikey field"""
         self.login()
@@ -698,8 +546,6 @@ class MeAPITest(APITestCase):
 
     def test_expired_token_auth_returns_401(self):
         """Should return 401 with 'Expired API token' for an expired token"""
-        from udata.core.api_token.models import ApiToken
-
         user = UserFactory()
         expired = datetime.now(UTC) - timedelta(hours=1)
         _token, plaintext = ApiToken.generate(user, expires_at=expired)
@@ -710,12 +556,7 @@ class MeAPITest(APITestCase):
 
     def test_expired_token_with_naive_datetime(self):
         """authenticate() should not crash comparing naive vs aware datetimes"""
-        from udata.core.api_token.models import ApiToken
-
         user = UserFactory()
-        # Simulate a naive datetime as MongoDB might return.
-        # Without the timezone fix, this would raise:
-        # TypeError: can't compare offset-naive and offset-aware datetimes
         future_naive = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=30)
         _token, plaintext = ApiToken.generate(user, expires_at=future_naive)
 
@@ -733,8 +574,6 @@ class MeAPITest(APITestCase):
 
     def test_revoked_token_auth_returns_401(self):
         """Should return 401 with 'Revoked API token' for a revoked token"""
-        from udata.core.api_token.models import ApiToken
-
         user = UserFactory()
         token, plaintext = ApiToken.generate(user)
         token.revoke()
@@ -743,20 +582,102 @@ class MeAPITest(APITestCase):
         self.assert401(response)
         self.assertIn("Revoked", response.json["message"])
 
-    def test_revoke_already_revoked_token_returns_410(self):
-        """Should return 410 when trying to revoke an already revoked token"""
+
+class PersonalTokenTest(PytestOnlyAPITestCase):
+    def create_token(self, **fields):
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", **fields})
+        self.assert201(response)
+        return response.json
+
+    @pytest.mark.parametrize("factory", [UserFactory, AdminFactory])
+    def test_default_token_inherits_permissions_without_platform_grants(self, factory):
+        self.login(factory())
+        token = self.create_token()
+        assert token["token"].startswith("udata_")
+        assert "token_prefix" in token
+        assert token["inherit_permissions"] is True
+        assert token["grants"] == []
+
+    @pytest.mark.parametrize("body", [[1, 2, 3], 1, "name"])
+    def test_create_token_with_non_object_body(self, body):
         self.login()
-        create_response = self.post(url_for("api.api_tokens"), {"owner": "me"})
-        self.assert201(create_response)
-        token_id = create_response.json["id"]
+        response = self.post(url_for("api.api_tokens"), body)
+        self.assert400(response)
+        assert response.json["errors"] == {"request": "expecting a JSON object"}
+        assert self.get(url_for("api.api_tokens", owner="me")).json == []
 
-        # First revocation succeeds
-        response = self.delete(url_for("api.api_token", api_token=token_id))
-        self.assert204(response)
+    def test_create_token_with_sysadmin_role(self):
+        self.login(AdminFactory())
+        grants = [{"scope": "platform", "role": "sysadmin"}]
+        token = self.create_token(grants=grants)
+        assert token["inherit_permissions"] is False
+        assert token["grants"] == grants
+        assert "scopes" not in token
 
-        # Second revocation returns 410
-        response = self.delete(url_for("api.api_token", api_token=token_id))
-        self.assert410(response)
+    def test_duplicate_key_grants(self):
+        org = OrganizationFactory(admins=[self.login()])
+        grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
+        payload = {"owner": "me", "grants": [grant, grant]}
+        self.assert400(self.post(url_for("api.api_tokens"), payload))
+        assert ApiToken.objects.count() == 0
+
+    @pytest.mark.parametrize(
+        "factory,fields,status",
+        [
+            (UserFactory, {"grants": [{"scope": "platform", "role": "sysadmin"}]}, 403),
+            (AdminFactory, {"scopes": ["sysadmin"]}, 400),
+            (UserFactory, {"expires_at": "not-a-date"}, 400),
+            (UserFactory, {"expires_at": "2020-01-01T00:00:00"}, 400),
+            (UserFactory, {"permissions": []}, 400),
+        ],
+        ids=["missing-role", "obsolete-scopes", "invalid-date", "past-date", "misspelled-grants"],
+    )
+    def test_rejected_token_is_not_saved(self, factory, fields, status):
+        self.login(factory())
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", **fields})
+        self.assertStatus(response, status)
+        assert ApiToken.objects.count() == 0
+
+    def test_create_token_with_expiration(self):
+        self.login()
+        expires_at = (datetime.now(UTC) + timedelta(days=1)).replace(microsecond=0)
+        token = self.create_token(expires_at=expires_at.replace(tzinfo=None).isoformat())
+        assert datetime.fromisoformat(token["expires_at"]) == expires_at
+
+    def test_list_tokens_omits_plaintext(self):
+        self.login()
+        first = self.create_token(name="My CI token")
+        assert first["name"] == "My CI token"
+        second = self.create_token(name="Token 2")
+
+        response = self.get(url_for("api.api_tokens", owner="me"))
+        self.assert200(response)
+        assert {token["id"] for token in response.json} == {first["id"], second["id"]}
+        assert len(response.json) == 2
+        for token in response.json:
+            assert "token" not in token
+            assert "token_prefix" in token
+
+    def test_revocation_only_disables_the_selected_token(self):
+        self.login()
+        first = self.create_token(name="Token 1")
+        second = self.create_token(name="Token 2")
+        assert ApiToken.authenticate(first["token"])[0] is not None
+        assert ApiToken.authenticate(second["token"])[0] is not None
+
+        url = url_for("api.api_token", api_token=first["id"])
+        self.assert204(self.delete(url))
+        assert ApiToken.authenticate(first["token"]) == (None, "revoked")
+        assert ApiToken.authenticate(second["token"])[0] is not None
+
+        response = self.get(url_for("api.api_tokens", owner="me"))
+        self.assert200(response)
+        assert [token["id"] for token in response.json] == [second["id"]]
+        self.assert410(self.delete(url))
+
+    def test_revoke_nonexistent_token(self):
+        self.login()
+        self.assert404(self.delete(url_for("api.api_token", api_token="000000000000000000000000")))
 
 
 @pytest.mark.options(
@@ -783,27 +704,19 @@ class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
         self.assert401(response)
         assert response.json["response"]["reauth_required"]
 
-    def test_creating_a_token_mails_the_account_holder(self):
+    @pytest.mark.parametrize("fields", [{"name": "My CI token"}, {}], ids=["named", "unnamed"])
+    def test_creation_mail_identifies_token_by_name_or_prefix(self, fields):
         user = self.sign_in_with_password()
 
         with capture_mails() as mails:
-            response = self.post(url_for("api.api_tokens"), {"owner": "me", "name": "My CI token"})
+            response = self.post(url_for("api.api_tokens"), {"owner": "me", **fields})
 
         self.assert201(response)
         assert [mail.recipients for mail in mails] == [["jane@example.org"]]
-        assert "My CI token" in mails[0].body
+        assert fields.get("name", response.json["token_prefix"]) in mails[0].body
         # The mail leads to the revocation, should the key not be the account holder's.
         assert "http://cdata.test/admin/me/profile" in mails[0].body
         assert ApiToken.objects(user=user).count() == 1
-
-    def test_the_mail_names_an_unnamed_token_by_its_prefix(self):
-        self.sign_in_with_password()
-
-        with capture_mails() as mails:
-            response = self.post(url_for("api.api_tokens"), {"owner": "me"})
-
-        self.assert201(response)
-        assert response.json["token_prefix"] in mails[0].body
 
     def test_creating_a_token_requires_a_fresh_session(self):
         user = self.sign_in_with_password(signed_in_ago=timedelta(days=2))
@@ -829,22 +742,15 @@ class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
         plaintext = ApiToken.generate(user)[1]
 
         with capture_mails() as mails:
-            response = self.post(
-                url_for("api.api_tokens"),
-                {"owner": "me", "name": "Another key"},
-                headers={"X-API-KEY": plaintext},
-            )
-            self.assert401(response)
-            assert response.json["response"]["reauth_required"]
-
-            # The client keeps the cookies of the first request: none must make the second pass.
-            response = self.post(
-                url_for("api.api_tokens"),
-                {"owner": "me", "name": "Another key"},
-                headers={"X-API-KEY": plaintext},
-            )
-            self.assert401(response)
-            assert response.json["response"]["reauth_required"]
+            # The second request also carries any cookies set by the first.
+            for _attempt in range(2):
+                response = self.post(
+                    url_for("api.api_tokens"),
+                    {"owner": "me", "name": "Another key"},
+                    headers={"X-API-KEY": plaintext},
+                )
+                self.assert401(response)
+                assert response.json["response"]["reauth_required"]
 
         assert mails == []
         assert ApiToken.objects(user=user).count() == 1
