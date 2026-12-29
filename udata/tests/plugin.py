@@ -3,6 +3,7 @@ import re
 from uuid import uuid4
 
 import pytest
+from werkzeug.routing import Rule
 
 from udata.tests.fakes import DataCiteFake, ProConnectFake, TabularFake
 
@@ -11,7 +12,32 @@ from udata.tests.fakes import DataCiteFake, ProConnectFake, TabularFake
 S3_TESTED_STORAGES = ("resources", "chunks", "images")
 
 
+def compile_url_builders_on_demand():
+    """Compile what `url_for` needs of a route when a test first builds its URL.
+
+    werkzeug compiles it for every route as soon as it is registered. Each test has its own
+    app, hence its own routes: that was three quarters of the setup of an API test, which
+    only builds a few URLs.
+    """
+    compile_builder = Rule._compile_builder
+
+    def compile_builder_on_demand(self, append_unknown=True):
+        builder = None
+
+        def build(rule, **values):
+            nonlocal builder
+            if builder is None:
+                builder = compile_builder(rule, append_unknown)
+            return builder(rule, **values)
+
+        return build
+
+    Rule._compile_builder = compile_builder_on_demand
+
+
 def pytest_configure(config):
+    compile_url_builders_on_demand()
+
     # Each xdist worker gets its own MongoDB database to avoid conflicts
     # when tests drop/recreate the database. UDATA_TEST_DATABASE_SUFFIX does the same
     # for runs launched side by side on one MongoDB.
