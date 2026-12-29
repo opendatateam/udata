@@ -98,10 +98,8 @@ class OrganizationAPI(API):
     @api.doc("get_organization")
     @api.marshal_with(Organization.__read_fields__)
     def get(self, org):
-        """Get a organization given its identifier"""
-        if org.deleted and not (
-            Access(org).can() or Access(org, Action.RESTORE_ORGANIZATION).can()
-        ):
+        """Get an organization given its identifier"""
+        if not Access(org).can():
             api.abort(410, "Organization has been deleted")
         return org
 

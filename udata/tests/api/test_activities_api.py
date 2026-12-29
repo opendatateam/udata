@@ -263,6 +263,17 @@ class ActivityAPITest(APITestCase):
         assert200(response)
         assert response.json["data"][0]["actor"]["name"] is None
 
+    def test_restricted_key_cannot_read_its_holders_other_key_names(self) -> None:
+        owner = UserFactory()
+        token, _ = ApiToken.generate(owner, name="CI prod")
+        FakeDatasetActivity.objects.create(actor=token, related_to=DatasetFactory())
+        grant = Grant(scope=Scope.USER, target=owner.id, permission=Action.UPDATE_DATASET)
+        _, secret = ApiToken.generate(owner, grants=[grant])
+
+        response = self.get(url_for("api.activity"), headers={"X-API-KEY": secret})
+        assert200(response)
+        assert response.json["data"][0]["actor"]["name"] is None
+
     def test_an_api_token_name_is_shown_to_its_owner(self) -> None:
         owner = UserFactory()
         token, _plaintext = ApiToken.generate(owner, name="CI prod")

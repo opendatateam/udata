@@ -441,11 +441,8 @@ class UserAPI(API):
     @api.marshal_with(User.__read_fields__)
     def get(self, user):
         """Get a user given its identifier"""
-        if not Access(Scope.PLATFORM, Action.LIST_USERS).can():
-            if not user.active:
-                api.abort(410, "User is not active")
-            if user.deleted:
-                api.abort(410, "User has been deleted")
+        if not Access(user).can():
+            api.abort(410, "User is not active" if not user.active else "User has been deleted")
         return user
 
     @api.require(Scope.PLATFORM, Action.UPDATE_USER)

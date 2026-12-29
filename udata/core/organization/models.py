@@ -378,7 +378,7 @@ class Organization(
         show_as_ref=True,
     )
     def current_user_is_member(self) -> bool:
-        return Access(self).can()
+        return any(r.producer and r.organization == self.id for r in current_rights())
 
     __metrics_keys__ = [
         "dataservices",

@@ -32,7 +32,6 @@ from werkzeug.utils import cached_property
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
-from udata.auth.access import Access
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
@@ -807,7 +806,7 @@ def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
     moves_to_organization = obj.organization and (field != "owner" or value is None)
     if is_update and moves_to_organization:
         stored = type(obj).objects.only("organization", "owner").get(pk=obj.pk)
-        if stored.organization is None and stored.owner and Access(stored.owner).can():
+        if stored.organization is None and stored.owner and stored.owner.is_current_user:
             return
     check_producer_change(value, is_update=is_update, field=field, obj=obj, **kwargs)
 

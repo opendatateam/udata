@@ -45,11 +45,7 @@ def readable(right, scope, deleted):
 
 
 class Access:
-    """Without an action, check object visibility or producer identity.
-
-    For a user this requires acting as that user, for an organization membership.
-    Explicit grants alone do not confer either identity.
-    """
+    """Without an action, check whether the object is visible."""
 
     def __init__(self, obj, action: Action | None = None):
         self.obj = obj
@@ -71,13 +67,16 @@ class Access:
         kind = type(obj).__name__
         if kind == "User":
             if self.action is None:
-                return any(r.producer and r.owner == obj.id for r in rights)
+                return (obj.active and not obj.deleted) or authorizes(rights, Action.LIST_USERS)
             if self.action in PERSONAL_ACTIONS:
                 return any(r.owner == obj.id and self.action in r.actions for r in rights)
             return authorizes(rights, self.action, owner=obj.id)
         if kind == "Organization":
             if self.action is None:
-                return any(r.producer and r.organization == obj.id for r in rights)
+                return not obj.deleted or any(
+                    r.covers(obj.id) and readable(r, Scope.ORGANIZATION, obj.deleted)
+                    for r in rights
+                )
             return authorizes(rights, self.action, obj.id)
         org = obj.organization
         scope = Scope.for_model(type(obj))

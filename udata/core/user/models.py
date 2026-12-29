@@ -26,7 +26,7 @@ from werkzeug.utils import cached_property
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
-from udata.auth.access import Access
+from udata.auth.access import Access, current_rights
 from udata.auth.grants import Action, Grant, Scope
 from udata.auth.grants import Role as GrantRole
 from udata.core import storages
@@ -61,7 +61,7 @@ def _is_org_private_context():
     if request.endpoint != "api.organization":
         return False
     org = request.view_args.get("org")
-    return org is not None and Access(org).can()
+    return org is not None and org.current_user_is_member
 
 
 def check_email_change(value, is_update, field, **kwargs):
@@ -322,6 +322,11 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         from udata.core.organization.models import Organization
 
         return Organization.objects(members__user=self, deleted__exists=False)
+
+    @property
+    def is_current_user(self) -> bool:
+        """Restricted keys do not act as their holder, even on their own content."""
+        return any(r.producer and r.owner == self.id for r in current_rights())
 
     @property
     def sysadmin(self):
