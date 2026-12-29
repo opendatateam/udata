@@ -35,7 +35,7 @@ from mongoengine.queryset.visitor import Q
 
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
-from udata.api_fields import patch
+from udata.api_fields import patch, read_boolean
 from udata.auth import admin_permission, current_user, current_user_or_none
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
@@ -712,10 +712,6 @@ def extras_input(document: Dataset | Resource | CommunityResource, data: dict) -
     return {**data, "extras": merged | parse_extras(type(document).extras, sent)}
 
 
-def read_boolean_extra(value) -> bool:
-    return value not in (False, "false", "")
-
-
 def read_integer_extra(value) -> int:
     try:
         return int(value)
@@ -737,7 +733,7 @@ def read_url_extra(value) -> str | None:
 
 # A registered type missing here is only validated, by the model.
 EXTRA_READERS = {
-    mongoengine.fields.BooleanField: read_boolean_extra,
+    mongoengine.fields.BooleanField: read_boolean,
     mongoengine.fields.IntField: read_integer_extra,
     mongoengine.fields.DateTimeField: read_datetime_extra,
     URLField: read_url_extra,

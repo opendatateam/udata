@@ -3504,6 +3504,23 @@ class DatasetResourceAPITest(APITestCase):
             "apidocUrl": "https://example.org/doc",
         }
 
+    def test_update_as_admin_reads_a_boolean_extra_as_a_boolean_field(self):
+        self.login(AdminFactory())
+        resource = ResourceFactory(filetype="remote")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+        url = url_for("api.resource", dataset=self.dataset, rid=str(resource.id))
+
+        for value, expected in ((1, True), (0, False), ("True", True), ("False", False)):
+            self.assert200(self.put(url, {"extras": {"check:available": value}}))
+            self.dataset.reload()
+            assert self.dataset.resources[0].extras["check:available"] is expected
+
+        for value in (2, "0", "no", "", None, []):
+            response = self.put(url, {"extras": {"check:available": value}})
+            self.assert400(response)
+            assert "extras" in response.json["errors"]
+
     def test_update_as_admin_with_an_invalid_registered_extra_names_the_value(self):
         self.login(AdminFactory())
         resource = ResourceFactory(filetype="remote")
