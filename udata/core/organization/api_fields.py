@@ -1,51 +1,8 @@
-from flask import request
-
 from udata.api import api, fields
-from udata.auth import current_user_or_none
-from udata.auth.access import Access
-from udata.auth.grant_api import describe_grants, new_grant_fields
-from udata.auth.grants import Action, Scope
-from udata.core.user.models import user_with_email_ref_fields
+from udata.auth.grant_api import new_grant_fields
 
-from .constants import BIGGEST_LOGO_SIZE, MEMBERSHIP_STATUS, REQUEST_TYPES
-from .models import Organization
-
-
-def invitation_email(invitation):
-    org = (request.view_args or {}).get("org")
-    user = current_user_or_none()
-    if user and (
-        invitation.created_by == user
-        or (org and org.is_admin(user))
-        or Access(Scope.PLATFORM, Action.READ_EMAIL).can()
-    ):
-        return invitation.email
-
-
-request_fields = api.model(
-    "MembershipRequest",
-    {
-        "id": fields.String(readonly=True),
-        "user": fields.Nested(user_with_email_ref_fields, allow_null=True),
-        "email": fields.String(
-            attribute=invitation_email, description="Email for non-registered user invitations"
-        ),
-        "kind": fields.String(
-            description="The request kind (request or invitation)",
-            enum=list(REQUEST_TYPES),
-            default="request",
-        ),
-        "created": fields.ISODateTime(description="The request creation date", readonly=True),
-        "status": fields.String(
-            description="The current request status", required=True, enum=list(MEMBERSHIP_STATUS)
-        ),
-        "comment": fields.String(description="A request comment from the user"),
-        "grants": fields.List(
-            fields.Nested(new_grant_fields, skip_none=True),
-            attribute=lambda invitation: describe_grants(invitation.grants),
-        ),
-    },
-)
+from .constants import BIGGEST_LOGO_SIZE
+from .models import MembershipRequest, Organization
 
 invite_fields = api.model(
     "MembershipInvite",
@@ -57,14 +14,14 @@ invite_fields = api.model(
     },
 )
 
+# A request is embedded in its organization and has no reference to it, so `organization` is
+# added here. `user` is left out: it is always the user reading their own invitations.
 pending_invitation_fields = api.model(
     "PendingInvitation",
     {
-        "id": fields.String(readonly=True),
         "organization": fields.Nested(Organization.__ref_fields__),
-        "comment": fields.String(description="Invitation message"),
-        "created": fields.ISODateTime(description="The invitation creation date", readonly=True),
         "grants": fields.List(fields.Nested(new_grant_fields, skip_none=True)),
+        **{key: MembershipRequest.__read_fields__[key] for key in ("id", "comment", "created")},
     },
 )
 

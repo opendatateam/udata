@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
-from flask import current_app, url_for
+from flask import current_app, request, url_for
 from flask_babel import LazyString
 from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument
@@ -23,8 +23,9 @@ from werkzeug.exceptions import Conflict
 from werkzeug.utils import cached_property
 
 from udata.api_fields import field, generate_fields, required_if
+from udata.auth import current_user_or_none
 from udata.auth.access import Access, current_rights, effective_permissions
-from udata.auth.grant_api import grant_targets
+from udata.auth.grant_api import describe_grants, grant_targets, new_grant_fields
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
@@ -125,6 +126,16 @@ class Member(EmbeddedDocument):
         return any(role in (Role.ADMIN, Role.EDITOR) for role in self.roles)
 
 
+def _can_read_invitation_email(invitation):
+    org = (request.view_args or {}).get("org")
+    user = current_user_or_none()
+    return user is not None and (
+        invitation.created_by == user
+        or (org and org.is_admin(user))
+        or Access(Scope.PLATFORM, Action.READ_EMAIL).can()
+    )
+
+
 @generate_fields()
 class MembershipRequest(EmbeddedDocument):
     """
@@ -140,6 +151,9 @@ class MembershipRequest(EmbeddedDocument):
         - user = the invited user (or None if email invitation)
         - email = email for non-registered users
         - created_by = admin who created the invitation
+
+    The applicant reads their own request: who handled it, and the comment of a refusal, stay
+    out of the API.
     """
 
     id = field(AutoUUIDField(), readonly=True)
@@ -149,23 +163,50 @@ class MembershipRequest(EmbeddedDocument):
         allow_null=True,
         readonly=True,
     )
-    status = field(StringField(choices=list(MEMBERSHIP_STATUS), default="pending"), readonly=True)
+    status = field(
+        StringField(choices=list(MEMBERSHIP_STATUS), default="pending"),
+        readonly=True,
+        description="The current request status",
+    )
 
-    created = field(DateTimeField(default=lambda: datetime.now(UTC), required=True), readonly=True)
+    created = field(
+        DateTimeField(default=lambda: datetime.now(UTC), required=True),
+        readonly=True,
+        description="The creation date of the request or invitation",
+    )
 
-    handled_on = field(DateTimeField(), readonly=True)
-    handled_by = field(ReferenceField(User), allow_null=True, readonly=True)
+    handled_on = DateTimeField()
+    handled_by = ReferenceField(User)
 
-    comment = field(StringField(), checks=[required_if(kind="request")])
-    refusal_comment = field(StringField(), readonly=True)
+    comment = field(
+        StringField(),
+        checks=[required_if(kind="request")],
+        description="A comment from the user, or the message of the invitation",
+    )
+    refusal_comment = StringField()
 
     kind = field(
         StringField(choices=list(REQUEST_TYPES), default="request"),
         readonly=True,
+        description="The request kind (request or invitation)",
     )
-    email = field(StringField(), readonly=True)
-    created_by = field(ReferenceField(User), allow_null=True, readonly=True)
-    grants = EmbeddedDocumentListField(Grant)
+    email = field(
+        StringField(),
+        readonly=True,
+        visible_if=_can_read_invitation_email,
+        description="Email for non-registered user invitations",
+    )
+    created_by = ReferenceField(User)
+    grants = field(
+        EmbeddedDocumentListField(Grant),
+        readonly=True,
+        attribute="described_grants",
+        inner_field_info={"nested_fields": new_grant_fields, "skip_none": True},
+    )
+
+    @property
+    def described_grants(self):
+        return describe_grants(self.grants)
 
     after_create = Signal()
     after_handle = Signal()
@@ -489,9 +530,9 @@ class Organization(
         return member is not None and Role.ADMIN in member.roles
 
     def pending_request(self, user):
-        for request in self.requests:
-            if request.user == user and request.status == "pending":
-                return request
+        for req in self.requests:
+            if req.user == user and req.status == "pending":
+                return req
         return None
 
     @field(description="Link to the API endpoint for this organization", show_as_ref=True)

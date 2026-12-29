@@ -114,6 +114,46 @@ class SecurityAPITest(PytestOnlyAPITestCase):
         assert mails[0].recipients[0] == "jane2@example.org"
         assert mails[0].subject == _("Confirm your email address")
 
+    @pytest.mark.parametrize(
+        "new_email, new_email_confirm, field, message",
+        [
+            (
+                "jane2@example.org",
+                "jane3@example.org",
+                "new_email_confirm",
+                _("Email does not match"),
+            ),
+            (
+                "jane@example.org",
+                "jane@example.org",
+                "new_email",
+                _("Your new email must be different than your previous email"),
+            ),
+        ],
+    )
+    def test_change_email_refused_says_why(self, new_email, new_email_confirm, field, message):
+        self.login(UserFactory(email="jane@example.org", confirmed_at=datetime.now()))
+
+        with capture_mails() as mails:
+            response = self.post(
+                url_for("security.change_email"),
+                {"new_email": new_email, "new_email_confirm": new_email_confirm},
+            )
+
+        self.assert400(response)
+        assert response.json["response"]["field_errors"] == {field: [message]}
+        assert mails == []
+
+    def test_change_email_form_gives_a_csrf_token(self):
+        self.login(UserFactory(confirmed_at=datetime.now()))
+
+        response = self.get(
+            url_for("security.change_email"), headers={"Accept": "application/json"}
+        )
+
+        self.assert200(response)
+        assert response.json["response"]["csrf_token"]
+
     def test_verify_with_password(self):
         user = UserFactory(password="password", confirmed_at=datetime.now())
         self.login(user)

@@ -193,6 +193,10 @@ msgstr ""
 msgid "Change email"
 msgstr ""
 
+#: udata/auth/forms.py:173
+msgid "Your new email must be different than your previous email"
+msgstr ""
+
 #: udata/auth/mails.py:76 udata/auth/mails.py:80 udata/auth/mails.py:101
 #: udata/auth/mails.py:104 udata/tests/api/test_security_api.py:115
 msgid "Confirm your email address"

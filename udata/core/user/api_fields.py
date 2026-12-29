@@ -75,16 +75,3 @@ user_suggestion_fields = api.model(
         "slug": fields.String(description="The user permalink string", readonly=True),
     },
 )
-
-notifications_fields = api.model(
-    "Notification",
-    {
-        "type": fields.String(description="The notification type", readonly=True),
-        "created_on": fields.ISODateTime(
-            description="The notification creation datetime", readonly=True
-        ),
-        "details": fields.Raw(
-            description="Key-Value details depending on notification type", readonly=True
-        ),
-    },
-)

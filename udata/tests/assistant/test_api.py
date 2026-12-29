@@ -42,6 +42,12 @@ from udata.core.assistant.tools import (
 )
 from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.user.factories import UserFactory
+from udata.core.visualizations.factories import (
+    ChartFactory,
+    DataSeriesFactory,
+    VisualizationFactory,
+)
+from udata.core.visualizations.models import CIRCULAR_AGGREGATE, CIRCULAR_SINGLE_SERIES
 from udata.tests.api import PytestOnlyAPITestCase
 
 # The assistant is enabled for every test of this module; module options win over
@@ -580,6 +586,64 @@ class AssistantChatAPITest(PytestOnlyAPITestCase):
         )
 
         assert outputs[0]["status"] == "ok"
+
+    def test_chat_refuses_update_chart_to_a_pie_of_the_two_series_of_the_context(self, mocker):
+        self.login()
+        content = self._api_chart_content(series=DataSeriesFactory.build_batch(2))
+        visualization = {"exists": True, "content": content}
+
+        outputs = self._chat_calling(
+            mocker,
+            "update_chart",
+            {"patch": {"content": {"type": "pie"}}},
+            visualization=visualization,
+        )
+
+        assert outputs == [
+            {
+                "status": "error",
+                "errors": [f"{CIRCULAR_SINGLE_SERIES} Change the series with create_chart."],
+            }
+        ]
+
+    def test_chat_refuses_update_chart_to_a_pie_of_the_averages_of_the_context(self, mocker):
+        self.login()
+        content = self._api_chart_content(series__0__aggregate_y="avg")
+        visualization = {"exists": True, "content": content}
+
+        outputs = self._chat_calling(
+            mocker,
+            "update_chart",
+            {"patch": {"content": {"type": "pie"}}},
+            visualization=visualization,
+        )
+
+        assert outputs == [
+            {
+                "status": "error",
+                "errors": [f"{CIRCULAR_AGGREGATE} Change the series with create_chart."],
+            }
+        ]
+
+    @pytest.mark.parametrize("series", ["two", [3], [{"aggregate_y": 3}]])
+    def test_chat_does_not_refuse_a_pie_on_a_malformed_series_context(self, mocker, series):
+        self.login()
+        content = {**self._api_chart_content(), "series": series}
+        visualization = {"exists": True, "content": content}
+
+        outputs = self._chat_calling(
+            mocker,
+            "update_chart",
+            {"patch": {"content": {"type": "pie"}}},
+            visualization=visualization,
+        )
+
+        assert outputs[0]["status"] == "ok"
+
+    def _api_chart_content(self, **chart):
+        """The `content` of a chart as the visualizations API returns it to cdata."""
+        visualization = VisualizationFactory(content=ChartFactory(**chart))
+        return self.get(url_for("api.visualization", visualization=visualization)).json["content"]
 
     def _doses_resource(self, tabular):
         user = self.login()

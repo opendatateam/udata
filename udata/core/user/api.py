@@ -9,7 +9,6 @@ from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
-from udata.auth.grant_api import describe_grants
 from udata.auth.grants import Action, Scope
 from udata.core.discussions.actions import discussions_for
 from udata.core.discussions.models import Discussion
@@ -17,11 +16,7 @@ from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
 from udata.core.organization.tasks import notify_membership_invitation_response
-from udata.core.storages.api import (
-    image_parser,
-    parse_uploaded_image,
-    uploaded_image_fields,
-)
+from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.models import CommunityResource, Dataset, MembershipRequest, Organization, Reuse, User
 from udata.mongo.errors import FieldValidationError
 
@@ -101,13 +96,11 @@ class MeAPI(API):
 class AvatarAPI(API):
     @api.require(current_user, Action.UPDATE_PROFILE)
     @api.doc("my_avatar")
-    @api.expect(image_parser)
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self):
         """Upload a new avatar"""
         user = current_user()
-        parse_uploaded_image(user.avatar)
-        user.save()
+        replace_uploaded_image(user, "avatar")
         return {"image": user.avatar}
 
 
@@ -244,7 +237,7 @@ class MyOrgInvitationsAPI(API):
                             "organization": org,
                             "comment": req.comment,
                             "created": req.created,
-                            "grants": describe_grants(req.grants),
+                            "grants": req.described_grants,
                         }
                     )
 
@@ -356,12 +349,10 @@ class UserListAPI(API):
 class UserAvatarAPI(API):
     @api.require(Scope.PLATFORM, Action.UPDATE_USER)
     @api.doc("user_avatar")
-    @api.expect(image_parser)
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, user):
         """Upload a new avatar for a given user"""
-        parse_uploaded_image(user.avatar)
-        user.save()
+        replace_uploaded_image(user, "avatar")
         return {"image": user.avatar}
 
 

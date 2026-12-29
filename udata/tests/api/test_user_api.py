@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 
 from flask import url_for
+from flask_restx import marshal
 
 from udata.auth.grants import Action, Grant, Role
 from udata.core import storages
@@ -14,7 +15,7 @@ from udata.core.organization.factories import (
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.features.notifications.constants import NotificationType
 from udata.features.notifications.models import Notification
-from udata.models import Discussion, Follow, MembershipRequest, User
+from udata.models import Discussion, Follow, MembershipRequest, Organization, User
 from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
@@ -324,6 +325,23 @@ class UserAPITest(APITestCase):
         self.assertTrue(user.avatar)
         self.assertIn(user.avatar.filename, storages.avatars)
         self.assertIn(user.avatar.original, storages.avatars)
+        self.assertEqual(
+            response.json["image"], storages.avatars.url(user.avatar.filename, external=True)
+        )
+
+    def test_change_avatar_user_removes_previous_files(self):
+        user = UserFactory(active=True)
+        self.login(AdminFactory())
+        for _ in range(2):
+            response = self.post(
+                url_for("api.user_avatar", user=user),
+                {"file": (create_test_image(), "test.png")},
+                json=False,
+            )
+            self.assert200(response)
+
+        current = storages.stored_image_files(user.reload().avatar)
+        self.assertEqual(set(storages.avatars.list_files()), current)
 
     def test_change_avatar_user_rejects_non_image(self):
         """It should reject a non-image file"""
@@ -819,13 +837,16 @@ class OrgInvitationsAPITest(APITestCase):
         response = self.get(url_for("api.my_org_invitations"))
         self.assert200(response)
 
-        assert len(response.json) == 1
-        assert response.json[0]["organization"]["id"] == str(organization.id)
-        assert response.json[0]["organization"]["name"] == organization.name
-        assert response.json[0]["grants"] == [
-            {"scope": f"organization:{organization.id}", "role": "editor"}
+        organization.reload()
+        assert response.json == [
+            {
+                "id": str(invitation.id),
+                "organization": marshal(organization, Organization.__ref_fields__),
+                "grants": [{"scope": f"organization:{organization.id}", "role": "editor"}],
+                "comment": "Welcome!",
+                "created": f"{organization.requests[0].created.isoformat()}+00:00",
+            }
         ]
-        assert response.json[0]["comment"] == "Welcome!"
 
     def test_list_org_invitations_empty(self):
         """Test listing invitations when there are none."""

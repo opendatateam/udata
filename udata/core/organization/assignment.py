@@ -40,6 +40,9 @@ def revoke_on_purge(sender, document, **kwargs):
     Organization.objects(members__grants__target=document.id).update(
         __raw__={"$pull": {"members.$[].grants": target}}
     )
+    Organization.objects(requests__grants__target=document.id).update(
+        __raw__={"$pull": {"requests.$[].grants": target}}
+    )
     for model in (ApiToken, User):
         model.objects(grants__target=document.id).update(__raw__={"$pull": {"grants": target}})
 

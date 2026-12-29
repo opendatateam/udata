@@ -16,11 +16,7 @@ from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_no
 from udata.core.organization.models import Organization
 from udata.core.owned import new_content, patch_content
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
-from udata.core.storages.api import (
-    image_parser,
-    parse_uploaded_image,
-    uploaded_image_fields,
-)
+from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.frontend.markdown import md
 from udata.i18n import gettext as _
 from udata.models import Dataset
@@ -328,12 +324,10 @@ class ReusesSuggestAPI(API):
 class ReuseImageAPI(API):
     @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_image")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, reuse):
         """Upload a new reuse image"""
-        parse_uploaded_image(reuse.image)
-        reuse.save()
+        replace_uploaded_image(reuse)
 
         return reuse
 

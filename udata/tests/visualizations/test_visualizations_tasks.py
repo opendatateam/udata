@@ -1,7 +1,5 @@
 from datetime import UTC, datetime
 
-import pytest
-
 from udata.core import storages
 from udata.core.user.factories import UserFactory
 from udata.core.visualizations.factories import IndicatorFactory, VisualizationFactory
@@ -23,7 +21,6 @@ class VisualizationTasksTest(PytestOnlyDBTestCase):
 
         assert list(Visualization.objects) == [kept]
 
-    @pytest.mark.usefixtures("instance_path")
     def test_purge_deletes_the_image_files(self):
         visualization = VisualizationFactory(owner=UserFactory(), deleted_at=datetime.now(UTC))
         visualization.image.save(create_test_image(), filename="visualization.png")

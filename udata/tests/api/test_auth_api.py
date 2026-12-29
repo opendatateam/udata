@@ -48,6 +48,18 @@ class FakeAPI(API):
         return {"success": True}
 
 
+@ns.route("/value-error", endpoint="fake_value_error")
+class ValueErrorAPI(API):
+    def get(self):
+        raise ValueError("Not working")
+
+
+@ns.route("/permission-denied", endpoint="fake_permission_denied")
+class PermissionDeniedAPI(API):
+    def get(self):
+        raise PermissionDenied("Permission denied")
+
+
 @pytest.fixture
 def oauth(app, request):
     marker = request.node.get_closest_marker("oauth")
@@ -1039,23 +1051,13 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert tok.revoked is False
 
     def test_value_error(self):
-        @ns.route("/exception", endpoint="exception")
-        class ExceptionAPI(API):
-            def get(self):
-                raise ValueError("Not working")
-
-        response = self.get(url_for("api.exception"))
+        response = self.get(url_for("api.fake_value_error"))
 
         assert400(response)
         assert response.json["message"] == "Not working"
 
     def test_permission_denied(self):
-        @ns.route("/exception", endpoint="exception")
-        class ExceptionAPI(API):
-            def get(self):
-                raise PermissionDenied("Permission denied")
-
-        response = self.get(url_for("api.exception"))
+        response = self.get(url_for("api.fake_permission_denied"))
 
         assert403(response)
         assert "message" in response.json

@@ -5,6 +5,7 @@ from udata.auth import login_user
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
+from udata.core.dataset.tasks import purge_datasets
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
 from udata.core.user.activities import MemberPermissionsChanged
@@ -390,6 +391,32 @@ class InvitationGrantsTest(APITestCase):
         assert response.json[0]["grants"] == [
             {"scope": f"dataset:{self.dataset1.id}", "role": "editor"}
         ]
+
+    def test_list_invitations_skips_purged_subjects(self):
+        """A purged object no longer appears in the invitation grants."""
+        invited_user = UserFactory()
+        invitation = MembershipRequest(
+            kind="invitation",
+            user=invited_user,
+            created_by=self.admin_user,
+            grants=[Grant.editor(self.dataset1), Grant.editor(self.dataset2)],
+        )
+        self.org.requests.append(invitation)
+        self.org.save()
+
+        self.login(self.admin_user)
+        self.assert204(self.delete(url_for("api.dataset", dataset=self.dataset1)))
+        purge_datasets()
+        expected = [{"scope": f"dataset:{self.dataset2.id}", "role": "editor"}]
+
+        response = self.get(url_for("api.request_membership", org=self.org))
+        self.assert200(response)
+        self.assertEqual(response.json[0]["grants"], expected)
+
+        self.login(invited_user)
+        response = self.get(url_for("api.my_org_invitations"))
+        self.assert200(response)
+        self.assertEqual(response.json[0]["grants"], expected)
 
     def test_accept_invitation_skips_deleted_subjects(self):
         """If a dataset is deleted between invitation and acceptance, the assignment is skipped."""

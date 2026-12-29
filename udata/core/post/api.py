@@ -14,11 +14,7 @@ from udata.core.discussions.models import Discussion
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
 from udata.core.owned import new_content
-from udata.core.storages.api import (
-    image_parser,
-    replace_uploaded_image,
-    uploaded_image_fields,
-)
+from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.frontend.markdown import md
 from udata.i18n import gettext as _
 
@@ -173,8 +169,7 @@ class PublishPostAPI(API):
 class PostImageAPI(API):
     @api.require("post", Action.UPDATE_POST)
     @api.doc("post_image")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, post):
         """Upload a new image"""
         replace_uploaded_image(post)

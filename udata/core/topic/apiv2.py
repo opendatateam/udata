@@ -44,8 +44,7 @@ topic_fields = apiv2.clone(
     },
 )
 
-topic_page_fields = apiv2.model("TopicPage", fields.pager(topic_fields))
-topic_search_page_fields = apiv2.model("TopicSearchPage", fields.search_pager(topic_fields))
+topic_page_fields, topic_search_page_fields = apiv2.page_models("Topic", topic_fields)
 apiv2.inherit("TopicElementPage", TopicElement.__page_fields__)
 
 topic_input_fields = apiv2.clone(

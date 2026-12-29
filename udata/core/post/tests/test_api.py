@@ -1150,6 +1150,7 @@ class PostsAPITest(APITestCase):
         assert post.image
         assert post.image.filename in storages.images
         assert post.image.original in storages.images
+        assert response.json["image"] == storages.images.url(post.image.filename, external=True)
 
     def test_post_image_replacement_removes_previous_files(self):
         post = PostFactory()

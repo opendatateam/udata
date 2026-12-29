@@ -50,6 +50,8 @@ class LoadGeozonesBboxCommandTest(DBTestCase):
     def test_load_refreshes_bboxes_cache(self):
         # tests use NullCache, which would hide a missing invalidation
         cache.init_app(self.app, config={"CACHE_TYPE": "SimpleCache"})
+        # the next tests of the class share this app
+        self.addCleanup(cache.init_app, self.app)
 
         # warm the cache before the zone has a bbox
         self.assertNotIn("fr:departement:32", get_zone_bboxes())
