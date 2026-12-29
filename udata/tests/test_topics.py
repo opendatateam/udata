@@ -29,15 +29,9 @@ def job_reindex(mocker):
     return mocker.patch.object(reindex, "delay")
 
 
-@pytest.fixture
-def job_reindex_undelayed(mocker):
-    """Mock the reindex.delay fn to access the underlying reindex fn"""
-    return mocker.patch.object(reindex, "delay", side_effect=reindex)
-
-
 class TopicReindexTest(PytestOnlyAPITestCase):
     @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
-    def test_pre_save_reindex(self, job_reindex_undelayed, mocker):
+    def test_pre_save_reindex(self, mocker):
         """This will call the real reindex method and thus bubble up errors"""
         client = mocker.patch("udata.search.get_elastic_client").return_value
 
