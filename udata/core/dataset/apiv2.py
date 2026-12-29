@@ -241,7 +241,7 @@ def check_extras_are_writable(extras_field, keys) -> None:
     These endpoints write exactly the keys they are given — a partial merge for the
     PUTs, a list of keys to drop for the DELETEs — so every key is an explicit write
     intent. Silently dropping one would answer 200/204 to a caller whose write was
-    discarded, unlike the form path where a full-object update echoes what it read.
+    discarded, unlike a full-object update, which echoes what it read.
     """
     if admin_permission.can():
         return

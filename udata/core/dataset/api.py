@@ -27,15 +27,15 @@ from uuid import UUID, uuid4
 import mongoengine
 import requests
 from bson.objectid import ObjectId
+from dateutil.parser import parse as parse_dt
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import abort, current_app, make_response, redirect, request, url_for
 from flask_restx.inputs import boolean
 from mongoengine.queryset.visitor import Q
-from wtforms import validators
 
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
-from udata.api_fields import patch
+from udata.api_fields import patch, read_boolean
 from udata.auth import admin_permission, current_user, current_user_or_none
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
@@ -50,13 +50,12 @@ from udata.core.reuse.models import Reuse
 from udata.core.storages.api import handle_upload, upload_parser
 from udata.core.storages.utils import CHECKSUM_TYPE
 from udata.core.topic.models import Topic
-from udata.forms.fields import ExtrasField as FormExtrasField
-from udata.forms.fields import field_parse
 from udata.frontend.markdown import md
 from udata.http import http_session
 from udata.i18n import gettext as _
 from udata.mongo.errors import FieldValidationError
-from udata.mongo.extras_fields import ExtrasField as MongoExtrasField
+from udata.mongo.extras_fields import ExtrasField
+from udata.mongo.url_field import URLField
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 from udata.utils import get_by, get_rss_feed_list
 
@@ -671,8 +670,7 @@ def nested_resource(existing: dict[UUID, Resource], item: dict) -> Resource:
     so honouring a client-chosen one would let anyone squat another dataset's permalink.
     """
     submitted_id = item.get("id")
-    # The dataset form read a JSON list holding the id as its first value, as WTForms reads
-    # a multi-valued form field.
+    # Clients may send the id in a JSON list, which has always been read as its first value.
     if isinstance(submitted_id, list):
         submitted_id = submitted_id[0] if submitted_id else None
     resource = None
@@ -713,23 +711,51 @@ def extras_input(document: Dataset | Resource | CommunityResource, data: dict) -
     return {**data, "extras": merged | parse_extras(type(document).extras, sent)}
 
 
-def parse_extras(extras_field: MongoExtrasField, extras: dict) -> dict:
-    """Read the registered extras of a JSON payload as the resource forms did.
+def read_integer_extra(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(_("Not a valid integer"))
 
-    A string is parsed as the registered type, as WTForms reads a form value: `"false"`
-    is `False`, `"200"` is `200`, a date string is a datetime.
+
+def read_datetime_extra(value):
+    return parse_dt(value) if isinstance(value, str) else value
+
+
+def read_url_extra(value) -> str | None:
+    if not value:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(_("Not a valid URL"))
+    return value.strip()
+
+
+# A registered type missing here is only validated, by the model.
+EXTRA_READERS = {
+    mongoengine.fields.BooleanField: read_boolean,
+    mongoengine.fields.IntField: read_integer_extra,
+    mongoengine.fields.DateTimeField: read_datetime_extra,
+    URLField: read_url_extra,
+}
+
+
+def parse_extras(extras_field: ExtrasField, extras: dict) -> dict:
+    """Read the registered extras of a JSON payload as their registered type.
+
+    `"false"` is `False`, `"200"` is `200`, a date string is a datetime.
     """
     parsed = {}
     errors = {}
     for key, value in extras.items():
-        form_field = FormExtrasField.KNOWN_TYPES.get(extras_field.registered.get(key))
-        if form_field is None:
+        read = EXTRA_READERS.get(extras_field.registered.get(key))
+        if read is None:
             parsed[key] = value
             continue
         try:
-            parsed[key] = field_parse(form_field, value)
-        except (validators.ValidationError, ValueError) as e:
-            errors[key] = f'{getattr(e, "message", str(e))} ("{value}")'
+            parsed[key] = read(value)
+        # dateutil raises an `OverflowError` on a date with too many digits.
+        except (TypeError, ValueError, OverflowError) as e:
+            errors[key] = f'{e} ("{value}")'
     if errors:
         raise mongoengine.errors.ValidationError("Invalid extras", errors={"extras": errors})
     return parsed

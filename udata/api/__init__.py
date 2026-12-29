@@ -198,18 +198,6 @@ class UDataApi(Api):
         except model.DoesNotExist:
             self.abort(400, errors={field_name: f'Unknown {field_name} id "{object_id}"'})
 
-    def validate(self, form_cls, obj=None):
-        """Validate a form from the request and handle errors"""
-        if "application/json" not in request.headers.get("Content-Type", ""):
-            errors = {"Content-Type": "expecting application/json"}
-            self.abort(400, errors=errors)
-        if not isinstance(request.json, dict):
-            self.abort(400, errors={"request": "expecting a JSON object"})
-        form = form_cls.from_json(request.json, obj=obj, instance=obj, meta={"csrf": False})
-        if not form.validate():
-            self.abort(400, errors=form.errors)
-        return form
-
     def render_ui(self):
         return redirect(current_app.config["API_DOC_EXTERNAL_LINK"])
 

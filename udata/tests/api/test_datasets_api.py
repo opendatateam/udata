@@ -713,9 +713,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_create_ignores_reserved_extras(self):
         """A creation must drop platform-reserved extras, dataset and resources alike.
 
-        Regression: a POST builds the model straight from the form data instead
-        of going through populate_obj, so a guard living only there let anyone
-        forge platform-generated metadata on a brand new dataset.
+        Otherwise anyone could forge platform-generated metadata on a brand new dataset.
         """
         data = DatasetFactory.as_dict()
         data["extras"] = {"transport:url": "https://evil.example/x", "string": "value"}
@@ -799,7 +797,7 @@ class DatasetAPITest(APITestCase):
         response = self.post(url_for("api.datasets"), data)
         self.assert400(response)
         self.assertEqual(Dataset.objects.count(), 0)
-        # Verify error is properly captured in form validation errors
+        # Verify error is properly captured in the validation errors
         self.assertIn("errors", response.json)
         self.assertIn("spatial", response.json["errors"])
 
@@ -1135,10 +1133,10 @@ class DatasetAPITest(APITestCase):
         self.assertEqual(resource.extras, {"extra:id": "id"})
 
     def test_dataset_api_update_ignores_reserved_resource_extra(self):
-        """A non-admin cannot forge a platform-reserved resource extra via the form.
+        """A non-admin cannot forge a platform-reserved resource extra through a dataset PUT.
 
-        Regression: analysis:parsing:*_url was user-writable through the dataset
-        PUT form path and rendered by the frontend as a download link (stored XSS).
+        Regression: analysis:parsing:*_url was user-writable this way, and rendered
+        by the frontend as a download link (stored XSS).
         """
         user = self.login()
         dataset = DatasetFactory(owner=user, nb_resources=1)
@@ -1153,7 +1151,7 @@ class DatasetAPITest(APITestCase):
         assert "analysis:parsing:parquet_url" not in dataset.resources[0].extras
 
     def test_dataset_api_update_ignores_reserved_dataset_extra(self):
-        """A non-admin cannot forge a platform-reserved dataset extra via the form."""
+        """A non-admin cannot forge a platform-reserved dataset extra through a PUT."""
         user = self.login()
         dataset = DatasetFactory(owner=user)
         data = dataset.to_dict()
@@ -1187,7 +1185,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_preserves_omitted_reserved_dataset_extra(self):
         """A full PUT that drops a reserved dataset extra must not erase it.
 
-        The form replaces the whole extras dict, so the stored reserved keys have
+        The payload replaces the whole extras dict, so the stored reserved keys have
         to be merged back in.
         """
         user = self.login()
@@ -1247,12 +1245,7 @@ class DatasetAPITest(APITestCase):
         assert "check:status" not in dataset.resources[0].extras
 
     def test_dataset_api_update_without_extras_keeps_stored_reserved_extra(self):
-        """A payload that omits `extras` entirely keeps the reserved keys in place.
-
-        wtforms calls process_formdata with an empty valuelist, which falls back on
-        the stored dict: that branch has its own path through the filter and the
-        restore, and no other test goes through it.
-        """
+        """A payload that omits `extras` entirely keeps the reserved keys in place."""
         user = self.login()
         dataset = DatasetFactory(owner=user, extras={"recommendations:sources": ["x"]})
         data = dataset.to_dict()
@@ -1268,7 +1261,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_as_admin_erases_omitted_reserved_extra(self):
         """A sysadmin owns the reserved extras, so omitting one deletes it.
 
-        The merge in populate_obj only restores what the caller may not write:
+        `ExtrasField.merge_input` only restores what the caller may not write:
         for an admin nothing is restored, which is what lets a platform service
         clear a key it wrote.
         """
@@ -3058,7 +3051,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_update_records_an_activity_naming_the_resource_and_the_changed_fields(self):
         """The recorded activity says which resource was touched, and how.
 
-        Going through the endpoint on purpose: the form repopulates every field of the
+        Going through the endpoint on purpose: a PUT writes back every field of the
         resource, so this is what says the activity reports the edited ones rather than
         all of them.
         """
@@ -3504,26 +3497,60 @@ class DatasetResourceAPITest(APITestCase):
 
         response = self.put(
             url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
-            {"extras": {"check:available": "false", "check:status": "200"}},
+            {
+                "extras": {
+                    "check:available": "false",
+                    "check:status": "200",
+                    "apidocUrl": " https://example.org/doc ",
+                }
+            },
         )
 
         self.assert200(response)
         self.dataset.reload()
-        assert self.dataset.resources[0].extras == {"check:available": False, "check:status": 200}
+        assert self.dataset.resources[0].extras == {
+            "check:available": False,
+            "check:status": 200,
+            "apidocUrl": "https://example.org/doc",
+        }
 
-    def test_update_as_admin_with_an_invalid_date_extra_names_the_value(self):
+    def test_update_as_admin_reads_a_boolean_extra_as_a_boolean_field(self):
+        self.login(AdminFactory())
+        resource = ResourceFactory(filetype="remote")
+        self.dataset.resources.append(resource)
+        self.dataset.save()
+        url = url_for("api.resource", dataset=self.dataset, rid=str(resource.id))
+
+        for value, expected in ((1, True), (0, False), ("True", True), ("False", False)):
+            self.assert200(self.put(url, {"extras": {"check:available": value}}))
+            self.dataset.reload()
+            assert self.dataset.resources[0].extras["check:available"] is expected
+
+        for value in (2, "0", "no", "", None, []):
+            response = self.put(url, {"extras": {"check:available": value}})
+            self.assert400(response)
+            assert "extras" in response.json["errors"]
+
+    def test_update_as_admin_with_an_invalid_registered_extra_names_the_value(self):
         self.login(AdminFactory())
         resource = ResourceFactory(filetype="remote")
         self.dataset.resources.append(resource)
         self.dataset.save()
 
-        response = self.put(
-            url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
-            {"extras": {"check:date": "garbage"}},
-        )
+        for key, value in [
+            ("check:date", "garbage"),
+            ("check:date", "9" * 30),
+            ("check:status", "garbage"),
+            ("check:status", ["garbage"]),
+            ("apidocUrl", 424242),
+        ]:
+            response = self.put(
+                url_for("api.resource", dataset=self.dataset, rid=str(resource.id)),
+                {"extras": {key: value}},
+            )
 
-        self.assert400(response)
-        assert "garbage" in str(response.json["errors"]["extras"])
+            self.assert400(response)
+            assert str(value) in response.json["errors"]["extras"][key]
 
     def test_reorder_cannot_turn_remote_resource_into_file(self):
         """A remote link must not be turned into a hosted file without any upload"""
