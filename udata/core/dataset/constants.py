@@ -5,9 +5,24 @@ from enum import StrEnum, auto
 
 from flask_babel import LazyString
 
+from udata.auth.grants import Action
 from udata.i18n import lazy_gettext as _
 
 DCAT_EXTRAS_KEY = "dcat"
+RESOURCE_EXTRAS = {
+    "analysis:*": Action.RESOURCE_ANALYSIS,
+    "check:*": Action.RESOURCE_CHECKS,
+    "csv-export:*": Action.RESOURCE_EXPORT,
+    "validation-report:*": Action.RESOURCE_VALIDATION,
+    DCAT_EXTRAS_KEY: Action.RESOURCE_DCAT,
+}
+DATASET_EXTRAS = {
+    "analysis:spatial:*": Action.DATASET_SPATIAL,
+    "transport:*": Action.DATASET_TRANSPORT,
+    "ecologie:*": Action.DATASET_ECOLOGIE,
+    "recommendations*": Action.DATASET_RECOMMENDATIONS,
+    DCAT_EXTRAS_KEY: Action.DATASET_DCAT,
+}
 
 
 class UpdateFrequency(StrEnum):

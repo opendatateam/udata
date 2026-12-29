@@ -33,7 +33,6 @@ from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
 from udata.auth.access import Access
-from udata.auth.grants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType, check_only_one_condition_per_role
@@ -79,12 +78,14 @@ from udata.utils import hash_url, to_naive_datetime
 from .constants import (
     CHECKSUM_TYPES,
     CLOSED_FORMATS,
+    DATASET_EXTRAS,
     DEFAULT_LICENSE,
     DESCRIPTION_SHORT_SIZE_LIMIT,
     DESCRIPTION_SIZE_LIMIT,
     INSPIRE,
     MAX_DISTANCE,
     PIVOTAL_DATA,
+    RESOURCE_EXTRAS,
     RESOURCE_FILETYPES,
     RESOURCE_TYPES,
     SCHEMA_CACHE_DURATION,

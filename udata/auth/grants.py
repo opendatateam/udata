@@ -9,7 +9,6 @@ from bson import ObjectId
 from mongoengine import EmbeddedDocument, ValidationError
 from mongoengine.fields import DateTimeField, EnumField, ObjectIdField
 
-from udata.core.dataset.constants import DCAT_EXTRAS_KEY
 from udata.i18n import lazy_gettext as _
 from udata.utils import camel_to_lodash
 
@@ -346,20 +345,6 @@ CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
     "resource",
     "transfer",
     "discussion",
-}
-RESOURCE_EXTRAS = {
-    "analysis:*": Action.RESOURCE_ANALYSIS,
-    "check:*": Action.RESOURCE_CHECKS,
-    "csv-export:*": Action.RESOURCE_EXPORT,
-    "validation-report:*": Action.RESOURCE_VALIDATION,
-    DCAT_EXTRAS_KEY: Action.RESOURCE_DCAT,
-}
-DATASET_EXTRAS = {
-    "analysis:spatial:*": Action.DATASET_SPATIAL,
-    "transport:*": Action.DATASET_TRANSPORT,
-    "ecologie:*": Action.DATASET_ECOLOGIE,
-    "recommendations*": Action.DATASET_RECOMMENDATIONS,
-    DCAT_EXTRAS_KEY: Action.DATASET_DCAT,
 }
 
 

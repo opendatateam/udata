@@ -44,14 +44,16 @@ All paths below are relative to `/api/1/permissions/`.
 
 | Path | Methods | Access |
 | --- | --- | --- |
-| `/` | GET | Anyone can list roles, actions, scopes, membership restrictions and reserved extras. |
+| `/` | GET | Anyone can list roles, actions, scopes and membership restrictions. |
 | `users/<user>/grants/` | GET, POST | `user:manage_permissions` manages direct grants. Users can read their own. |
 | `users/<user>/grants/<id>/` | DELETE | `user:manage_permissions` revokes a direct grant. |
 | `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a permission manager can inspect combined actions for a scope. The default is `platform`. |
 | `organizations/<org>/members/<user>/grants/` | GET, POST | Callers with `organization:manage_roles` manage roles, assignments and individual permissions within this organization. Members can read their own. |
 | `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke one grant. |
 
-The public catalogue lists role definitions under `roles`, keyed by role name.
+The public catalogue lists actions by scope under `scopes`. Use `scopes.platform`
+for the complete list and `member_permissions` for actions assignable to members.
+Role definitions appear under `roles`, keyed by role name.
 Each definition includes a localized `label` and `description`, the `permissions`
 it grants and the `scopes` on which it can be assigned. For example,
 `roles.contributor.scopes` is `["organization", "user"]`. The catalogue contains

@@ -11,14 +11,7 @@ from udata.auth.grant_api import (
     parse_grant,
     parse_scope,
 )
-from udata.auth.grants import (
-    DATASET_EXTRAS,
-    GRANT_SCOPES,
-    ORGANIZATION_ACTIONS,
-    RESOURCE_EXTRAS,
-    ROLES,
-    Action,
-)
+from udata.auth.grants import GRANT_SCOPES, ORGANIZATION_ACTIONS, ROLES, Action
 from udata.core.organization.models import Organization
 from udata.core.organization.permissions import user_rights
 from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
@@ -76,11 +69,9 @@ catalogue_roles = api.model("PermissionRoles", {role: fields.Nested(role_fields)
 catalogue = api.model(
     "PermissionCatalogue",
     {
-        "permissions": fields.List(fields.String),
         "roles": fields.Nested(catalogue_roles),
         "scopes": fields.Raw(),
         "member_permissions": fields.List(fields.String),
-        "reserved_extras": fields.Raw(),
     },
 )
 
@@ -91,13 +82,11 @@ class Catalogue(API):
     def get(self):
         """List actions by scope and the permissions and valid scopes of each role."""
         return {
-            "permissions": sorted(Action),
             "roles": ROLES,
             "scopes": {
                 scope: sorted(a for a in Action if scope.accepts(a)) for scope in GRANT_SCOPES
             },
             "member_permissions": sorted(ORGANIZATION_ACTIONS),
-            "reserved_extras": {"dataset": DATASET_EXTRAS, "resource": RESOURCE_EXTRAS},
         }
 
 

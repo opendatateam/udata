@@ -117,6 +117,8 @@ class GrantManagementTest(APITestCase):
         response = self.get(url_for("api.permission_catalogue"))
         self.assert200(response)
         catalogue = response.json
+        assert set(catalogue) == {"roles", "scopes", "member_permissions"}
+        assert catalogue["scopes"]["platform"] == sorted(Action)
         roles = catalogue["roles"]
         assert set(roles) == set(Role)
         for role in roles.values():
@@ -131,7 +133,6 @@ class GrantManagementTest(APITestCase):
         assert "dataset:update" not in roles["contributor"]["permissions"]
         assert "dataset:update" in roles["moderator"]["permissions"]
         assert "dataset:delete" not in roles["moderator"]["permissions"]
-        assert catalogue["reserved_extras"]["resource"]["check:*"] == "resource:write_checks"
         assert "resource:write_checks" in catalogue["scopes"]["dataset"]
         assert "contact_point:create" in catalogue["scopes"]["organization"]
         assert "contact_point:update" in catalogue["scopes"]["contact_point"]
@@ -145,7 +146,6 @@ class GrantManagementTest(APITestCase):
         assert "dataset:update" in catalogue["scopes"]["user"]
         assert "user:delete" not in catalogue["scopes"]["user"]
         assert "user:delete" not in catalogue["scopes"]["organization"]
-        assert "key_permissions" not in catalogue and "key_scopes" not in catalogue
         assert "resource:write_checks" not in catalogue["member_permissions"]
 
     def test_grants_and_effective_permissions_still_require_authentication(self):

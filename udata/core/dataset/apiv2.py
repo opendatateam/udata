@@ -7,7 +7,7 @@ from flask import abort, request, url_for
 from udata import search
 from udata.api import API, add_pagination_arguments, apiv2, fields, geojson
 from udata.auth.access import Access
-from udata.auth.grants import DATASET_EXTRAS, RESOURCE_EXTRAS, Action
+from udata.auth.grants import Action
 from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
 from udata.core.organization.models import Member, Organization
@@ -19,6 +19,7 @@ from udata.mongo.queryset import paginate_embedded_list
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
 from .api_fields import catalog_schema_fields
+from .constants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from .models import (
     Checksum,
     CommunityResource,
