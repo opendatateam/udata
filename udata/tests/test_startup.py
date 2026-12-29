@@ -9,6 +9,8 @@ def test_the_assistant_dependencies_are_not_loaded_at_startup():
         "from udata import settings\n"
         "from udata.app import create_app, standalone\n"
         "from udata.commands import cli\n"
+        # sentry-sdk can import them too, to find what to watch.
+        "settings.Testing.SENTRY_DSN = 'http://abc123@localhost:1/1'\n"
         "standalone(create_app(settings.Defaults, override=settings.Testing))\n"
         "cli.load_udata_commands(None)\n"
         # A command that fails to import is only logged.

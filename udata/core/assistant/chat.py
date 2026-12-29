@@ -78,8 +78,11 @@ from udata.core.assistant.tools import (
 )
 from udata.i18n import get_locale
 from udata.i18n import gettext as _
+from udata.sentry import enable_assistant_integrations
 
 log = logging.getLogger(__name__)
+
+enable_assistant_integrations()
 
 # Hard bound on a single streamed turn.
 AI_TURN_TIMEOUT = 120
