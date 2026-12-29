@@ -173,11 +173,16 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                if current_user_or_none() is not None:
-                    if api_token.restricted:
+                if api_token.inherit_permissions:
+                    if current_user_or_none() is not None:
+                        return func(*args, **kwargs)
+                    if not authenticate_request(
+                        api_token.user, drop_sysadmin_permission="sysadmin" not in api_token.scopes
+                    ):
+                        self.abort(401, "Inactive user")
+                else:
+                    if current_user_or_none() is not None:
                         self.abort(400, "Use a scoped key without a login session")
-                    return func(*args, **kwargs)
-                if api_token.restricted:
                     if api_token.user and (not api_token.user.active or api_token.user.deleted):
                         self.abort(401, "Inactive API key holder")
                     if api_token.organization and api_token.organization.deleted:
@@ -187,11 +192,6 @@ class UDataApi(Api):
                     except mongoengine.ValidationError:
                         self.abort(401, "Invalid API key permissions")
                     g.scoped_key = api_token
-                else:
-                    if not authenticate_request(
-                        api_token.user, drop_sysadmin_permission="sysadmin" not in api_token.scopes
-                    ):
-                        self.abort(401, "Inactive user")
                 g.api_credential = api_token
                 api_token.update_usage(request.headers.get("User-Agent"))
             else:

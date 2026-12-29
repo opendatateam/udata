@@ -175,7 +175,9 @@ Example request body for an organization key, substituting an existing dataset I
 Keys use the same action and scope catalogue as users. A grant cannot replace a
 required user identity or a fresh session. Personal keys intersect
 their explicit permissions with the holder's current rights on each request.
-Omitting `grants` on the personal endpoint creates an unrestricted key. An empty
+Omitting `grants` on the personal endpoint creates an unrestricted key
+(`inherit_permissions: true`). All other keys keep `inherit_permissions: false`
+even if their last grant is removed when its target is purged. An empty
 list or an unknown field such as `permissions` returns 400. Service keys require
 explicit permissions. Organization keys cannot write reserved extras.
 The existing `scopes` array controls sysadmin access for unrestricted personal keys.
@@ -200,7 +202,9 @@ IDs and creation times. Repeating the copy skips roles already present.
 
 ### Deployment and rollback
 
-Use a coordinated maintenance window. The previous version cannot read a
+The migration `2026-12-29-token-inheritance.py` preserves the permissions of
+existing personal keys. Use a coordinated maintenance window. The previous
+version cannot read a migrated key or a
 member or user containing `grants`. New accounts and members can carry
 `grants: []` even without assignments. A request to `/api/1/me/` from another member
 of that organization can fail with `FieldDoesNotExist`. New processes only

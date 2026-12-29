@@ -538,7 +538,7 @@ class ScopedDatasetTest(APITestCase):
         grant["permission"] = "dataset:update"
         result = self.post(url, {"grants": [grant]})
         self.assert201(result)
-        assert result.json["restricted"]
+        assert result.json["inherit_permissions"] is False
         assert self.get(url).json[0]["grants"] == [grant]
 
     def test_organization_key_management_is_local(self):

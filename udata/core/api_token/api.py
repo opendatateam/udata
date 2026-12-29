@@ -37,7 +37,7 @@ managed_token_fields = api.model(
     {
         **ApiToken.__read_fields__,
         "name": fields.String(),
-        "restricted": fields.Boolean(),
+        "inherit_permissions": fields.Boolean(),
         "created_by": fields.Nested(User.__ref_fields__, allow_null=True),
         "grants": fields.List(
             fields.Nested(grant_fields), attribute=lambda token: describe_grants(token.grants)

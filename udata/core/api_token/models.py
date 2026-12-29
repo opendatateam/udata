@@ -121,7 +121,7 @@ class ApiToken(db.Document):
     created_by = db.ReferenceField("User", reverse_delete_rule=db.NULLIFY)
     grants = EmbeddedDocumentListField(Grant)
     # Purging the last target must never turn a restricted key into an unrestricted key.
-    restricted = db.BooleanField(default=False)
+    inherit_permissions = db.BooleanField(default=False)
     issued_as_sysadmin = db.BooleanField(default=False)
 
     def clean(self):
@@ -132,13 +132,13 @@ class ApiToken(db.Document):
             self.owner_type == "organization"
         ) != bool(self.organization):
             raise ValidationError("Token owner does not match its type")
-        if self.restricted:
-            if self.scopes or any(grant.role for grant in self.grants):
-                raise ValidationError("Restricted tokens accept explicit permissions only")
-            return resolve(self.grants, self.organization.id if self.organization else None)
-        if self.owner_type != "user" or self.grants:
-            raise ValidationError("Unrestricted keys must be personal and have no grants")
-        return set()
+        if self.inherit_permissions:
+            if self.owner_type != "user" or self.grants:
+                raise ValidationError("Only personal keys without grants can inherit permissions")
+            return set()
+        if self.scopes or any(grant.role for grant in self.grants):
+            raise ValidationError("Restricted tokens accept explicit permissions only")
+        return resolve(self.grants, self.organization.id if self.organization else None)
 
     @classmethod
     def generate(
@@ -166,7 +166,7 @@ class ApiToken(db.Document):
             organization=organization,
             owner_type=owner_type,
             created_by=created_by,
-            restricted=grants is not None,
+            inherit_permissions=grants is None,
             issued_as_sysadmin=bool(grants and user and user.sysadmin),
             grants=grants or [],
             name=name,

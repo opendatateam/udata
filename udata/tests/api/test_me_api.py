@@ -454,6 +454,7 @@ class MeAPITest(APITestCase):
         self.assertIn("token", response.json)
         self.assertIn("token_prefix", response.json)
         self.assertTrue(response.json["token"].startswith("udata_"))
+        self.assertIs(response.json["inherit_permissions"], True)
 
     def test_create_token_with_non_object_body(self):
         self.login()

@@ -216,7 +216,7 @@ class KeysTest(PytestOnlyAPITestCase):
             ],
         )
         dataset.delete()
-        assert token.reload().restricted and not token.grants
+        assert not token.reload().inherit_permissions and not token.grants
         self.assert403(
             self.delete(
                 url_for("api.dataset", dataset=DatasetFactory(owner=user).id),
