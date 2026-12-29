@@ -221,7 +221,7 @@ class BaseBackendTest(PytestOnlyDBTestCase):
             assert dataset.harvest.remote_id.startswith("dataset-")
 
     @pytest.mark.parametrize("dryrun", [False, True], ids=["liverun", "dryrun"])
-    def test_a_rebuild_deletes_the_file_it_drops(self, dryrun, instance_path):
+    def test_a_rebuild_deletes_the_file_it_drops(self, dryrun):
         source = HarvestSourceFactory()
         MockBackend(source, mock_items=[DatasetFactory.build(remote_id="rebuilt")]).harvest()
         dataset = Dataset.objects.get(harvest__remote_id="rebuilt")

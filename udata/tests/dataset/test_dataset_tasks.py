@@ -1,5 +1,3 @@
-import pytest
-
 # Those imports seem mandatory for the csv adapters to be registered.
 # This might be because of the decorator mechanism.
 import udata.core.dataset.activities  # noqa: F401  (connects the activity handlers)
@@ -124,7 +122,6 @@ class DatasetTasksTest(PytestOnlyDBTestCase):
         tasks.purge_datasets()
         assert CommunityResource.objects.count() == 0
 
-    @pytest.mark.usefixtures("instance_path")
     def test_export_csv(self, app):
         dataset = DatasetFactory()
         app.config["EXPORT_CSV_DATASET_ID"] = dataset.id

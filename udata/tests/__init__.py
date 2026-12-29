@@ -1,3 +1,4 @@
+import shutil
 import unittest
 from copy import deepcopy
 
@@ -6,6 +7,7 @@ from werkzeug import Response
 
 from udata import settings
 from udata.app import UDataApp, create_app
+from udata.core import storages
 
 from . import helpers
 
@@ -17,8 +19,8 @@ class TestCaseMixin:
     def build_app(cls) -> UDataApp:
         """The app shared by the tests of the class: creating one for each test is slow.
 
-        Only its config is restored between two tests. What a class adds to the app, like
-        routes, is added here, once.
+        Only its config is restored between two tests, and the stored files are deleted. What
+        a class adds to the app, like routes, is added here, once.
         """
         # A local `udata.cfg` is loaded too, and can make a test fail on one computer only.
         # We may want to prevent it: tests should only depend on the default settings.
@@ -26,8 +28,15 @@ class TestCaseMixin:
 
     @pytest.fixture(scope="class")
     @classmethod
-    def _class_app(cls):
+    def _class_app(cls, tmp_path_factory):
         app = cls.build_app()
+        # Whatever a local `udata.cfg` says, the files are stored in a directory of the class:
+        # `_app` empties it before each test.
+        app.config["FS_ROOT"] = str(tmp_path_factory.mktemp("fs"))
+        for name in "resources", "avatars", "logos", "images", "chunks", "references":
+            app.config[f"{name.upper()}_FS_BACKEND"] = "local"
+            app.config.pop(f"{name.upper()}_FS_ROOT", None)
+        storages.init_app(app)
         return app, deepcopy(dict(app.config)), app.instance_path
 
     @pytest.fixture(autouse=True, name="app")
@@ -36,6 +45,8 @@ class TestCaseMixin:
         self.app.config.clear()
         self.app.config.update(deepcopy(config))
         self.app.instance_path = instance_path
+        shutil.rmtree(self.app.config["FS_ROOT"], ignore_errors=True)
+        helpers.configure_storages(self.app)
         return self.app
 
     def assertEqualDates(self, datetime1, datetime2, limit=1):  # Seconds.

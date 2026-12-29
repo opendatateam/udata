@@ -21,7 +21,6 @@ def basic_header(client, secret=CLIENT_SECRET):
     return {"Authorization": f"Basic {credentials}"}
 
 
-@pytest.mark.usefixtures("instance_path")
 class APITestCaseMixin:
     """
     API Test Case Mixin with integrated API client functionality.
