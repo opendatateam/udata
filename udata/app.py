@@ -2,7 +2,6 @@ import logging
 import os
 import types
 from datetime import datetime
-from importlib.metadata import entry_points
 from os.path import abspath, dirname, exists, isfile, join
 
 import bson
@@ -27,6 +26,7 @@ from werkzeug.exceptions import NotFound
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from udata import cors
+from udata.entrypoints import get_entry_points
 
 APP_NAME = __name__.split(".")[0]
 ROOT_DIR = abspath(join(dirname(__file__)))
@@ -197,8 +197,7 @@ def standalone(app):
     api.init_app(app)
     notifications.init_app(app)
 
-    eps = entry_points(group="udata.plugins")
-    for ep in eps:
+    for ep in get_entry_points("udata.plugins"):
         plugin_module = ep.load()
 
         if hasattr(plugin_module, "init_app"):

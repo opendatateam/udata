@@ -1,8 +1,9 @@
 import logging
-from importlib.metadata import entry_points
 
 from celery import Celery, Task
 from celery.utils.log import get_task_logger
+
+from udata.entrypoints import get_entry_points
 
 log = logging.getLogger(__name__)
 
@@ -161,7 +162,7 @@ def init_app(app):
     import udata.harvest.tasks  # noqa
     import udata.db.tasks  # noqa
 
-    for ep in entry_points(group="udata.tasks"):
+    for ep in get_entry_points("udata.tasks"):
         ep.load()
 
     return celery
