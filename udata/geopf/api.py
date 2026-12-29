@@ -124,7 +124,7 @@ class GeopfDatasetStatusAPI(API):
         A `status` of `null` means "never run"; otherwise it is one of
         `pending`, `done`, `error` or `timeout`.
         """
-        if not dataset.permissions["edit_resources"].can():
+        if not dataset.permissions["replace_resource"].can():
             if not dataset.private and dataset.deleted:
                 api.abort(410, "Dataset has been deleted")
             api.abort(404)
@@ -195,7 +195,7 @@ class GeopfPushAPI(ResourceMixin, API):
     @api.response(424, "Not connected to Géoplateforme")
     def post(self, dataset, rid):
         """Push a resource to Géoplateforme, as the current user."""
-        dataset.permissions["edit_resources"].test()
+        dataset.permissions["replace_resource"].test()
 
         if dataset.private:
             api.abort(400, "Private datasets can't be pushed to Géoplateforme")
@@ -244,7 +244,11 @@ class GeopfPullOfferingsAPI(API):
     @api.response(424, "Not connected to Géoplateforme")
     def post(self, dataset):
         """Pull Géoplateforme offerings into resources for this dataset, as the current user."""
-        dataset.permissions["edit_resources"].test()
+        # A sync can add services, replace their URLs and remove vanished layers.
+        permissions = dataset.permissions
+        permissions["create_resource"].test()
+        permissions["replace_resource"].test()
+        permissions["delete_resource"].test()
 
         user = current_user()
         try:

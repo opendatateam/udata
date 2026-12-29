@@ -692,7 +692,11 @@ class ScopedDatasetTest(APITestCase):
         self.assert403(self.put(self.resource, {"url": "https://example.org/other.csv"}))
         permissions = self.get(self.url).json["permissions"]
         assert permissions["update_resource_metadata"]
-        assert not permissions["edit_resources"]
+        assert not permissions["replace_resource"]
+        assert not permissions["delete_resource"]
+        assert not permissions["create_resource"]
+        assert not permissions["reorder_resources"]
+        assert not permissions["analyze_resource"]
         assert self.dataset.reload().resources[0].title == "Correction"
 
     def test_reorder_does_not_grant_replacement(self):

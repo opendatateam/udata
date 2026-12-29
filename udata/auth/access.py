@@ -55,20 +55,20 @@ class Access(Permission):
 
     For a user this requires acting as that user, for an organization membership.
     Explicit grants alone do not confer either identity.
-    A tuple requires every action. Use alternative for an independent way to qualify.
+    Use alternative for an independent way to qualify.
     """
 
     def __init__(
         self,
         obj,
-        action: Action | tuple[Action, ...] | None = None,
+        action: Action | None = None,
         *,
         organization=None,
         alternative=None,
     ):
         super().__init__()
         self.obj = obj
-        self.action = Action(action) if isinstance(action, str) else action
+        self.action = Action(action) if action is not None else None
         if (
             self.action in ARTICLE_ACTIONS
             and Scope.for_model(type(obj)) == Scope.POST
@@ -141,10 +141,9 @@ class Access(Permission):
             if not obj.has_active_organization:
                 return False
         if self.action:
-            actions = self.action if isinstance(self.action, tuple) else (self.action,)
-            if scope and any(not scope.accepts(a) and a != f"{scope}:create" for a in actions):
+            if scope and not scope.accepts(self.action) and self.action != f"{scope}:create":
                 return False
-            return all(authorizes(identity, a, organization, subject, owner) for a in actions)
+            return authorizes(identity, self.action, organization, subject, owner)
         deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
         if scope != Scope.POST and not getattr(obj, "private", False) and not deleted:
             return True

@@ -44,7 +44,7 @@ from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.access import CAPABILITIES, check_dataset_change, check_resource_change
+from udata.core.dataset.access import check_dataset_change, check_resource_change
 from udata.core.followers.api import FollowAPI
 from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
@@ -467,7 +467,11 @@ class DatasetAPI(API):
         Action.DATASET_VISIBILITY,
         Action.RESTORE_DATASET,
         Action.DELETE_DATASET,
-        *CAPABILITIES["edit_resources"],
+        Action.UPDATE_RESOURCE,
+        Action.CREATE_RESOURCE,
+        Action.REPLACE_RESOURCE,
+        Action.DELETE_RESOURCE,
+        Action.REORDER_RESOURCES,
     )
     @api.doc("update_dataset")
     @api.expect(Dataset.__write_fields__)

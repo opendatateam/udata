@@ -5,6 +5,7 @@ import pytest
 from authlib.oauth2.rfc6749 import OAuth2Token
 from flask import redirect, url_for
 
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.dataset.factories import (
     DatasetFactory,
     HiddenDatasetFactory,
@@ -210,6 +211,18 @@ class GeopfDatastoresApiTest(APITestCase):
 
 @TEST_GEOPF_CONF
 class GeopfPushApiTest(APITestCase):
+    def test_replace_allows_push_but_not_pull(self):
+        resource = ResourceFactory.build(format="gpkg")
+        dataset = DatasetFactory(resources=[resource])
+        grant = Grant(scope=Scope.DATASET, target=dataset.id, permission=Action.REPLACE_RESOURCE)
+        self.login(UserFactory(grants=[grant]))
+
+        self.assert200(self.get(url_for("api.geopf_dataset_status", dataset=dataset)))
+        self.assertStatus(
+            self.post(url_for("api.geopf_push", dataset=dataset, rid=resource.id)), 424
+        )
+        self.assert403(self.post(url_for("api.geopf_pull_offerings", dataset=dataset)))
+
     def test_requires_edit_permission(self):
         owner = UserFactory()
         self.login()  # a different user, no rights on the dataset
@@ -423,6 +436,20 @@ class GeopfPushApiTest(APITestCase):
 
 @TEST_GEOPF_CONF
 class GeopfPullOfferingsApiTest(APITestCase):
+    def test_pull_requires_creating_replacing_and_deleting_resources(self):
+        dataset = DatasetFactory()
+        grants = [
+            Grant(scope=Scope.DATASET, target=dataset.id, permission=action)
+            for action in (Action.CREATE_RESOURCE, Action.REPLACE_RESOURCE, Action.DELETE_RESOURCE)
+        ]
+        url = url_for("api.geopf_pull_offerings", dataset=dataset)
+        for missing in grants:
+            self.login(UserFactory(grants=[grant for grant in grants if grant != missing]))
+            self.assert403(self.post(url))
+            self.logout()
+        self.login(UserFactory(grants=grants))
+        self.assertStatus(self.post(url), 424)
+
     def test_requires_edit_permission(self):
         owner = UserFactory()
         self.login()  # a different user, no rights on the dataset

@@ -351,7 +351,7 @@ def handle_permission_denied(error):
     permission = error.args[0] if error.args else None
     if isinstance(permission, Access) and permission.action:
         action = permission.action
-        message += f" Requires {', '.join(action) if isinstance(action, tuple) else action}"
+        message += f" Requires {action}"
     return {"message": message}, 403
 
 
