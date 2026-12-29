@@ -1,3 +1,6 @@
+from functools import cache
+from typing import TYPE_CHECKING
+
 from mongoengine import EmbeddedDocument
 from mongoengine.fields import (
     EmbeddedDocumentField,
@@ -8,18 +11,27 @@ from mongoengine.fields import (
     StringField,
 )
 from pydantic import ConfigDict, TypeAdapter
-from pydantic_ai.messages import ModelMessage
 
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument as Document
 
+if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage
+
 __all__ = ("AssistantConversation", "AssistantMessage")
 
-# One message, with the settings of pydantic-ai's ModelMessagesTypeAdapter.
-MESSAGE_ADAPTER = TypeAdapter(
-    ModelMessage,
-    config=ConfigDict(defer_build=True, ser_json_bytes="base64", val_json_bytes="base64"),
-)
+
+@cache
+def message_adapter() -> "TypeAdapter[ModelMessage]":
+    """One message, with the settings of pydantic-ai's ModelMessagesTypeAdapter."""
+    # Imported here: this model is loaded by every command and worker, and pydantic-ai takes
+    # half a second to import.
+    from pydantic_ai.messages import ModelMessage
+
+    return TypeAdapter(
+        ModelMessage,
+        config=ConfigDict(ser_json_bytes="base64", val_json_bytes="base64"),
+    )
 
 
 class AssistantMessage(EmbeddedDocument):
@@ -61,12 +73,12 @@ class AssistantConversation(Datetimed, Document):
         conversations = cls.objects(user=user, **{f"daily_tokens__{day}__exists": True})
         return sum(c.daily_tokens.get(day, 0) for c in conversations.only("daily_tokens"))
 
-    def model_messages(self) -> list[ModelMessage]:
-        return [MESSAGE_ADAPTER.validate_json(stored.content) for stored in self.messages]
+    def model_messages(self) -> "list[ModelMessage]":
+        return [message_adapter().validate_json(stored.content) for stored in self.messages]
 
     @staticmethod
-    def stored_messages(messages: list[ModelMessage]) -> list[AssistantMessage]:
+    def stored_messages(messages: "list[ModelMessage]") -> list[AssistantMessage]:
         return [
-            AssistantMessage(content=MESSAGE_ADAPTER.dump_json(message).decode())
+            AssistantMessage(content=message_adapter().dump_json(message).decode())
             for message in messages
         ]

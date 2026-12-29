@@ -2,7 +2,8 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
+from udata.core.assistant.agent import get_agent
+from udata.core.assistant.ai_models import AIModel, UnknownModel, default_model, find_model
 from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import AssistantDeps
