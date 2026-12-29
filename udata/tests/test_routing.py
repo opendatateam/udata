@@ -17,11 +17,15 @@ from udata.tests.helpers import assert200, assert404, assert_redirects
 
 
 class UUIDConverterTest(PytestOnlyTestCase):
-    @pytest.fixture(autouse=True)
-    def setup(self, app):
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
+
         @app.route("/uuid/<uuid:uuid>")
         def uuid_tester(uuid):
             return "ok"
+
+        return app
 
     def test_serialize_uuid_to_url(self):
         uuid = uuid4()
@@ -72,14 +76,17 @@ class RedirectTesterConverter(routing.ModelConverter):
 
 
 class ModelConverterMixin(PytestOnlyDBTestCase):
-    @pytest.fixture(autouse=True)
-    def setup(self, app):
-        app.url_map.converters["tester"] = self.converter
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
+        app.url_map.converters["tester"] = cls.converter
 
         @app.route("/model/<tester:model>")
         def model_tester(model):
-            assert isinstance(model, self.model)
+            assert isinstance(model, cls.model)
             return str(model.id)
+
+        return app
 
     def test_serialize_model_id_to_url(self):
         tester = self.model.objects.create()
@@ -333,12 +340,16 @@ class DatasetWithoutResourcesConverterTest(PytestOnlyAPITestCase):
 
 @pytest.mark.options(TERRITORY_DEFAULT_PREFIX="fr")  # Not implemented
 class TerritoryConverterTest(PytestOnlyDBTestCase):
-    @pytest.fixture(autouse=True)
-    def setup(self, app):
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
+
         @app.route("/territory/<territory:territory>")
         def territory_tester(territory):
             assert isinstance(territory, GeoZone)
             return territory.id
+
+        return app
 
     def test_serialize_zone_with_validity(self):
         zone = GeoZoneFactory()

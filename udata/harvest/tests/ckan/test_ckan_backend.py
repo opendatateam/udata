@@ -615,9 +615,7 @@ class CkanBackendTest(PytestOnlyDBTestCase):
         assert dataset.resources[0].id == resource_id
 
     @pytest.mark.ckan_data("minimal")
-    def test_reharvesting_turns_an_uploaded_resource_back_into_a_link(
-        self, source, result, kwargs, instance_path
-    ):
+    def test_reharvesting_turns_an_uploaded_resource_back_into_a_link(self, source, result, kwargs):
         dataset = dataset_for(result)
         fs_filename = storages.resources.save(BytesIO(b"uploaded"), filename="uploaded.csv")
         resource = dataset.resources[0]
@@ -642,7 +640,7 @@ class CkanBackendTest(PytestOnlyDBTestCase):
         assert [log.level for log in item.logs if fs_filename in log.message] == ["WARNING"]
 
     @pytest.mark.ckan_data("minimal")
-    def test_reharvesting_keeps_the_file_of_another_resource(self, source, result, instance_path):
+    def test_reharvesting_keeps_the_file_of_another_resource(self, source, result):
         dataset = dataset_for(result)
         fs_filename = storages.resources.save(BytesIO(b"uploaded"), filename="uploaded.csv")
         dataset.resources.append(

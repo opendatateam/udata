@@ -3,7 +3,6 @@ from io import StringIO
 from random import randint
 
 import factory
-import pytest
 from factory.mongoengine import MongoEngineFactory
 from flask import Blueprint, url_for
 from mongoengine import EmbeddedDocument
@@ -111,9 +110,11 @@ def with_basename():
 
 
 class CsvTest(APITestCase):
-    @pytest.fixture(autouse=True)
-    def setup_func(self, app):
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
         app.register_blueprint(blueprint)
+        return app
 
     def test_adapter_fields_as_list(self):
         @csv.adapter(Fake)

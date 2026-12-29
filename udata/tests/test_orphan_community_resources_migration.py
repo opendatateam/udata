@@ -1,6 +1,5 @@
 from io import BytesIO
 
-import pytest
 from mongoengine.connection import get_db
 
 from udata.core import storages
@@ -23,7 +22,6 @@ def orphan(**kwargs):
     return resource
 
 
-@pytest.mark.usefixtures("instance_path")
 class OrphanCommunityResourcesMigrationTest(PytestOnlyDBTestCase):
     def test_an_orphan_is_deleted_with_its_file(self):
         fs_filename = storages.resources.save(BytesIO(b"abandoned"), filename="abandoned.csv")

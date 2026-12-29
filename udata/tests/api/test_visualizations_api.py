@@ -667,7 +667,6 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         assert isinstance(visualization.reload().content, Chart)
 
 
-@pytest.mark.usefixtures("instance_path")
 class VisualizationImageOnTypeChangeAPITest(PytestOnlyAPITestCase):
     def visualization_with_an_image(self, **kwargs):
         visualization = VisualizationFactory(owner=self.login(), **kwargs)
