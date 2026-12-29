@@ -486,9 +486,13 @@ class UserAPI(API):
             for name in ("mail_cadence", "notifications_paused"):
                 if data.pop(name, None) is not None:
                     api.abort(403, f"Cannot change another user's {name}")
-            # Refused whatever its value, or the answer would confirm a guessed address.
-            if not Access(Scope.PLATFORM, Action.READ_EMAIL).can() and data.pop("email", None):
-                api.abort(403, "Cannot change another user's email")
+        if "email" in data and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
+            # A hidden email comes back as null. Check any supplied address even
+            # if unchanged, or the response would confirm a guessed address.
+            if data["email"] is None:
+                del data["email"]
+            else:
+                Access(Scope.PLATFORM, Action.CHANGE_EMAIL_WITHOUT_VERIFICATION).test()
         user = patch(user, data)
         _apply_status(user, data)
         user.save()

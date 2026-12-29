@@ -232,6 +232,25 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.get(url_for("api.request_membership", org=org))
         assert response.json[0]["email"] == "invited@example.org"
 
+    def test_support_can_change_email_without_reading_it(self):
+        target = UserFactory()
+        self.login(grantee(Action.UPDATE_USER, Action.CHANGE_EMAIL_WITHOUT_VERIFICATION))
+        data = {"email": "new.address@example.org"}
+        response = self.put(url_for("api.user", user=target), data)
+        self.assert200(response)
+        assert response.json["email"] is None
+        assert target.reload().email == data["email"]
+        self.assert403(self.put(url_for("api.user", user=AdminFactory()), data))
+        self.assert400(self.put(url_for("api.me"), {"email": "other@example.org"}))
+
+    def test_reading_email_does_not_allow_changing_it(self):
+        target = UserFactory()
+        original = target.email
+        self.login(grantee(Action.UPDATE_USER, Action.READ_EMAIL))
+        url = url_for("api.user", user=target)
+        self.assert403(self.put(url, {"email": "other@example.org"}))
+        assert target.reload().email == original
+
     @pytest.mark.parametrize("email", ["hidden", "omitted", "visible"])
     def test_hidden_preferences_survive_update(self, email):
         actions = [Action.UPDATE_USER]

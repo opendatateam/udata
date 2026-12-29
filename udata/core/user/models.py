@@ -64,6 +64,13 @@ def _is_org_private_context():
     return org is not None and org.permissions["private"].can()
 
 
+def check_email_change(value, is_update, field, **kwargs):
+    if is_update and has_request_context() and request.endpoint == "api.user":
+        Access(Scope.PLATFORM, Action.CHANGE_EMAIL_WITHOUT_VERIFICATION).test()
+    else:
+        only_creation(value, is_update, field, **kwargs)
+
+
 def _can_read_user_field(action):
     if not has_request_context():
         return False
@@ -141,12 +148,9 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         StringField(max_length=255, required=True, unique=True),
         # Only organization contexts expose a masked fallback.
         visible_if=lambda _user: _can_read_user_field(Action.READ_EMAIL),
-        # The address is an identity: `Organization.create_invitation` resolves one into
-        # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
-        # the `/change-email` flow carries that proof over, by mailing a token to the new
-        # address. A plain `PUT` would let anyone claim an address they cannot read, while
-        # `confirmed_at` keeps saying it was verified.
-        checks=[check_is_email, only_creation],
+        # Support can bypass /change-email when a mailbox is lost. A profile edit
+        # must not let a user claim an address while retaining confirmed_at.
+        checks=[check_is_email, check_email_change],
     )
     password = StringField()
     # Changing account status requires a separate permission from editing a profile.

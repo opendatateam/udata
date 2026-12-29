@@ -112,6 +112,7 @@ class Action(StrEnum):
     READ_PRIVATE_USER = "user:read_private"
     CREATE_USER = "user:create"
     UPDATE_USER = "user:update"
+    CHANGE_EMAIL_WITHOUT_VERIFICATION = "user:change_email_without_verification"
     DELETE_USER = "user:delete"
     ROTATE_PASSWORD = "user:rotate_password"
     CHANGE_STATUS = "user:change_status"
