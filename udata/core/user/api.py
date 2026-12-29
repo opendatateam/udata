@@ -9,7 +9,7 @@ from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
-from udata.auth.grant_api import parse_key_grants
+from udata.auth.grant_api import describe_grants, parse_key_grants
 from udata.auth.grants import Action, Scope
 from udata.core.api_token.api import (
     apitoken_created_fields,
@@ -306,7 +306,7 @@ class MyOrgInvitationsAPI(API):
                             "role": req.role,
                             "comment": req.comment,
                             "created": req.created,
-                            "assignments": req.assignments or [],
+                            "grants": describe_grants(req.grants),
                         }
                     )
 

@@ -8,7 +8,7 @@ from udata.api import API, api, errors
 from udata.api_fields import patch
 from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import check_grants_change
+from udata.auth.grant_api import check_grants_change, parse_grants
 from udata.auth.grants import Action
 from udata.core import csv
 from udata.core.badges import api as badges_api
@@ -524,17 +524,20 @@ class MemberInviteAPI(API):
             if not user:
                 raise FieldValidationError(field="user", message=f"Unknown user '{user_id}'")
 
-        raw_assignments = data.get("assignments") or []
-        assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
-        check_delegation(org, data.get("role") or DEFAULT_ROLE, assignment_subjects)
+        if "assignments" in data:
+            api.abort(400, "Use grants instead of assignments when inviting a member")
+        role = data.get("role") or DEFAULT_ROLE
+        check_delegation(org, role)
+        grants = parse_grants(data.get("grants", []), organization=org, member=True)
+        check_grants_change(grants, org)
 
         invitation = org.create_invitation(
             invited_by=current_user(),
             user=user,
             email=data.get("email"),
-            role=data.get("role") or DEFAULT_ROLE,
+            role=role,
             comment=data.get("comment"),
-            assignment_subjects=assignment_subjects,
+            grants=grants,
         )
 
         return invitation, 201

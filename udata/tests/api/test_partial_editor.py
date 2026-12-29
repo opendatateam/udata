@@ -336,7 +336,7 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.assertEqual(len(response.json), 0)
 
 
-class PartialEditorInvitationAssignmentTest(APITestCase):
+class InvitationGrantsTest(APITestCase):
     def setUp(self):
         super().setUp()
         self.admin_user = UserFactory()
@@ -344,23 +344,23 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         self.dataset1 = DatasetFactory(organization=self.org)
         self.dataset2 = DatasetFactory(organization=self.org)
 
-    def test_invite_partial_editor_with_assignments_then_accept(self):
-        """Inviting a partial_editor with assignments creates assignments on acceptance."""
+    def test_invite_partial_editor_with_grants_then_accept(self):
         invited_user = UserFactory()
         self.login(self.admin_user)
+        grants = [
+            {"scope": f"dataset:{self.dataset1.id}", "role": "editor"},
+            {"scope": f"dataset:{self.dataset2.id}", "permission": "dataset:update"},
+        ]
         response = self.post(
             url_for("api.invite_member", org=self.org),
             {
                 "user": str(invited_user.id),
                 "role": "partial_editor",
-                "assignments": [
-                    {"class": "Dataset", "id": str(self.dataset1.id)},
-                    {"class": "Dataset", "id": str(self.dataset2.id)},
-                ],
+                "grants": grants,
             },
         )
         self.assert201(response)
-        self.assertEqual(len(response.json["assignments"]), 2)
+        assert response.json["grants"] == grants
 
         # Accept the invitation
         invitation_id = response.json["id"]
@@ -370,7 +370,7 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
 
         # Verify assignments were created
         assignments = assignments_for(self.org.reload(), invited_user)
-        self.assertEqual({a.subject for a in assignments}, {self.dataset1, self.dataset2})
+        self.assertEqual({a.subject for a in assignments}, {self.dataset1})
         event = MemberPermissionsChanged.objects.get(related_to=invited_user)
         assert {item["scope"] for item in event.extras["added"]} == {
             f"dataset:{self.dataset1.id}",
@@ -378,13 +378,11 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         }
 
         # Verify partial_editor can edit assigned datasets
-        data = self.dataset1.to_dict()
-        data["description"] = "updated by partial editor"
-        response = self.put(url_for("api.dataset", dataset=self.dataset1), data)
-        self.assert200(response)
+        url = url_for("api.dataset", dataset=self.dataset2.id)
+        self.assert200(self.put(url, {"description": "updated by partial editor"}))
+        self.assert403(self.delete(url))
 
-    def test_invite_with_assignments_requires_partial_editor_role(self):
-        """Assignments can only be set for partial_editor invitations."""
+    def test_invite_rejects_obsolete_assignments(self):
         invited_user = UserFactory()
         self.login(self.admin_user)
         response = self.post(
@@ -397,7 +395,7 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         )
         self.assert400(response)
 
-    def test_invite_with_assignments_from_other_org(self):
+    def test_invite_with_grants_from_other_org(self):
         """Cannot assign objects from another organization."""
         invited_user = UserFactory()
         other_org = OrganizationFactory()
@@ -409,13 +407,12 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
             {
                 "user": str(invited_user.id),
                 "role": "partial_editor",
-                "assignments": [{"class": "Dataset", "id": str(other_dataset.id)}],
+                "grants": [{"scope": f"dataset:{other_dataset.id}", "role": "editor"}],
             },
         )
         self.assert400(response)
 
-    def test_invite_without_assignments_still_works(self):
-        """Inviting a partial_editor without assignments works (assignments added later)."""
+    def test_invite_without_grants(self):
         invited_user = UserFactory()
         self.login(self.admin_user)
         response = self.post(
@@ -426,17 +423,30 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
             },
         )
         self.assert201(response)
-        self.assertEqual(len(response.json["assignments"]), 0)
+        assert response.json["grants"] == []
 
-    def test_list_invitations_includes_assignments(self):
-        """Pending invitations listing includes assignments."""
+    def test_editor_invitation_with_organization_permission(self):
+        invited = UserFactory()
+        self.login(self.admin_user)
+        grant = {"scope": f"organization:{self.org.id}", "permission": "organization:update"}
+        response = self.post(
+            url_for("api.invite_member", org=self.org),
+            {"user": str(invited.id), "role": "editor", "grants": [grant]},
+        )
+        self.assert201(response)
+        self.login(invited)
+        self.assert200(self.post(url_for("api.accept_org_invitation", id=response.json["id"])))
+        (held,) = self.org.reload().member(invited).grants
+        assert held.target == self.org.id and held.permission == Action.UPDATE_ORGANIZATION
+
+    def test_list_invitations_includes_grants(self):
         invited_user = UserFactory()
         invitation = MembershipRequest(
             kind="invitation",
             user=invited_user,
             created_by=self.admin_user,
             role="partial_editor",
-            assignments=[self.dataset1, self.dataset2],
+            grants=[Grant.editor(self.dataset1)],
         )
         self.org.requests.append(invitation)
         self.org.save()
@@ -445,9 +455,9 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         response = self.get(url_for("api.my_org_invitations"))
         self.assert200(response)
         self.assertEqual(len(response.json), 1)
-        self.assertEqual(len(response.json[0]["assignments"]), 2)
-        assignment_ids = {a["id"] for a in response.json[0]["assignments"]}
-        self.assertIn(str(self.dataset1.id), assignment_ids)
+        assert response.json[0]["grants"] == [
+            {"scope": f"dataset:{self.dataset1.id}", "role": "editor"}
+        ]
 
     def test_accept_invitation_skips_deleted_subjects(self):
         """If a dataset is deleted between invitation and acceptance, the assignment is skipped."""
@@ -457,7 +467,7 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
             user=invited_user,
             created_by=self.admin_user,
             role="partial_editor",
-            assignments=[self.dataset1, self.dataset2],
+            grants=[Grant.editor(self.dataset1), Grant.editor(self.dataset2)],
         )
         self.org.requests.append(invitation)
         self.org.save()
@@ -481,7 +491,7 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
             user=invited_user,
             created_by=self.admin_user,
             role="partial_editor",
-            assignments=[self.dataset1, self.dataset2],
+            grants=[Grant.editor(self.dataset1), Grant.editor(self.dataset2)],
         )
         self.org.requests.append(invitation)
         self.org.save()

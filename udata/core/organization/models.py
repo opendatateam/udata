@@ -12,7 +12,6 @@ from mongoengine.fields import (
     EmbeddedDocumentField,
     EmbeddedDocumentListField,
     GenericEmbeddedDocumentField,
-    GenericReferenceField,
     IntField,
     ListField,
     MapField,
@@ -27,6 +26,7 @@ from udata.api import api
 from udata.api import fields as api_fields
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth.access import Access
+from udata.auth.grant_api import grant_targets
 from udata.auth.grants import Action, Grant, Scope, resolve
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
@@ -51,7 +51,6 @@ from udata.mongo.uuid_fields import AutoUUIDField
 from udata.uris import cdata_url
 
 from .constants import (
-    ASSIGNABLE_OBJECT_TYPES,
     ASSOCIATION,
     BIGGEST_LOGO_SIZE,
     CERTIFIED,
@@ -177,9 +176,7 @@ class MembershipRequest(EmbeddedDocument):
     email = field(StringField(), readonly=True)
     created_by = field(ReferenceField(User), allow_null=True, readonly=True)
     role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE), readonly=True)
-    # Not wrapped with field() because GenericReferenceField choices (ASSIGNABLE_OBJECT_TYPES)
-    # are not yet registered at import time. Serialized via manual request_fields in api_fields.py.
-    assignments = ListField(GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES))
+    grants = EmbeddedDocumentListField(Grant)
 
     after_create = Signal()
     after_handle = Signal()
@@ -574,12 +571,14 @@ class Organization(
         membership_request.handled_by = handled_by
         membership_request.handled_on = datetime.now(UTC)
         member = Member(user=membership_request.user, role=membership_request.role)
-        if membership_request.kind == "invitation" and member.role == "partial_editor":
-            member.set_assignments(
-                subject
-                for subject in membership_request.assignments
-                if getattr(subject, "organization", None) == self
-            )
+        if membership_request.kind == "invitation" and membership_request.grants:
+            # Objects may have moved or been purged since the invitation was sent.
+            targets = grant_targets(membership_request.grants, self)
+            member.grants = [
+                Grant(scope=g.scope, target=g.target, role=g.role, permission=g.permission)
+                for g in membership_request.grants
+                if (g.scope, g.target) in targets
+            ]
         accepted = Organization.objects(
             id=self.id,
             members__user__ne=member.user,
@@ -608,7 +607,7 @@ class Organization(
         email=None,
         role=DEFAULT_ROLE,
         comment=None,
-        assignment_subjects=None,
+        grants=None,
     ):
         """Create a membership invitation after validating constraints.
 
@@ -650,13 +649,6 @@ class Organization(
                     field="email", message="An invitation is already pending for this email"
                 )
 
-        # Validate assignments
-        if assignment_subjects and role != "partial_editor":
-            raise FieldValidationError(
-                field="assignments",
-                message="Assignments can only be set for partial_editor role",
-            )
-
         invitation = MembershipRequest(
             kind="invitation",
             user=user,
@@ -664,7 +656,7 @@ class Organization(
             created_by=invited_by,
             role=role,
             comment=comment,
-            assignments=assignment_subjects or [],
+            grants=grants or [],
         )
         self.requests.append(invitation)
         self.save()

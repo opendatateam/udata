@@ -1,11 +1,13 @@
 from datetime import UTC, datetime
 
-from bson import ObjectId
+from bson import DBRef, ObjectId
 from mongoengine.connection import get_db
 
+from udata.auth.grants import Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.organization.models import MembershipRequest
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import UserFactory
 from udata.db import migrations
@@ -13,6 +15,19 @@ from udata.tests.api import PytestOnlyDBTestCase
 
 
 class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
+    def test_invitation_assignments_become_grants_once(self):
+        invitation = MembershipRequest(kind="invitation", role="partial_editor", user=UserFactory())
+        org = OrganizationFactory(requests=[invitation])
+        dataset = DatasetFactory(organization=org)
+        db = get_db()
+        ref = {"_cls": "Dataset", "_ref": DBRef("dataset", dataset.id)}
+        db.organization.update_one({"_id": org.id}, {"$set": {"requests.0.assignments": [ref]}})
+        migration = migrations.get("2026-12-21-member-grants.py")
+        migration.migrate(db)
+        migration.migrate(db)
+        (grant,) = org.reload().requests[0].grants
+        assert (grant.scope, grant.target, grant.role) == (Scope.DATASET, dataset.id, Role.EDITOR)
+
     def test_assignment_without_a_date_is_dated_when_migrated(self):
         user = UserFactory()
         org = OrganizationFactory(partial_editors=[user])

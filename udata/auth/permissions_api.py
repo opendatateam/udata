@@ -206,9 +206,7 @@ class MemberGrants(API):
         if org.deleted:
             api.abort(410)
         member = member_or_404(org, user)
-        grant = parse_grant(api.json_payload(), organization=org)
-        if grant.role and not grant.is_assignment:
-            api.abort(400, f"Members cannot receive the {grant.role} role on {grant.scope}")
+        grant = parse_grant(api.json_payload(), organization=org, member=True)
         if held := same_grant(member.grants, grant):
             return present(held)
         check_grants_change([grant], org)

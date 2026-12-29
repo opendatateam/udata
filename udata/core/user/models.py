@@ -676,7 +676,7 @@ def match_email_invitations(sender, **kwargs):
     Runs on registration and on email change, keeping a single pending entry per organization.
     An organization the user already belongs to, or is already invited to, keeps that state: the
     email invitation is dropped. A pending request gives way to the invitation instead, since the
-    invitation carries the role and assignments an admin chose.
+    invitation carries the role and grants an admin chose.
     """
     from udata.core.organization.models import Organization
     from udata.core.organization.notifications import MembershipInvitationMatched

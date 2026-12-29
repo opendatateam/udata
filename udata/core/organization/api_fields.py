@@ -3,19 +3,12 @@ from flask import request
 from udata.api import api, fields
 from udata.auth import current_user_or_none
 from udata.auth.access import Access
+from udata.auth.grant_api import describe_grants, new_grant_fields
 from udata.auth.grants import Action, Scope
 from udata.core.user.models import user_with_email_ref_fields
 
 from .constants import BIGGEST_LOGO_SIZE, DEFAULT_ROLE, MEMBERSHIP_STATUS, ORG_ROLES, REQUEST_TYPES
 from .models import Organization
-
-generic_reference_fields = api.model(
-    "GenericReference",
-    {
-        "class": fields.String(attribute=lambda o: o.__class__.__name__),
-        "id": fields.String(attribute=lambda o: str(o.id)),
-    },
-)
 
 
 def invitation_email(invitation):
@@ -50,9 +43,9 @@ request_fields = api.model(
             description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
         ),
         "comment": fields.String(description="A request comment from the user"),
-        "assignments": fields.List(
-            fields.Nested(generic_reference_fields),
-            description="Objects to assign on acceptance (for partial_editor invitations)",
+        "grants": fields.List(
+            fields.Nested(new_grant_fields, skip_none=True),
+            attribute=lambda invitation: describe_grants(invitation.grants),
         ),
     },
 )
@@ -66,10 +59,7 @@ invite_fields = api.model(
             description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
         ),
         "comment": fields.String(description="Invitation message"),
-        "assignments": fields.List(
-            fields.Nested(generic_reference_fields),
-            description="Objects to assign on acceptance (for partial_editor invitations)",
-        ),
+        "grants": fields.List(fields.Nested(new_grant_fields)),
     },
 )
 
@@ -83,10 +73,7 @@ pending_invitation_fields = api.model(
         ),
         "comment": fields.String(description="Invitation message"),
         "created": fields.ISODateTime(description="The invitation creation date", readonly=True),
-        "assignments": fields.List(
-            fields.Nested(generic_reference_fields),
-            description="Objects to assign on acceptance (for partial_editor invitations)",
-        ),
+        "grants": fields.List(fields.Nested(new_grant_fields, skip_none=True)),
     },
 )
 

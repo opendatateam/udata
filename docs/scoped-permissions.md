@@ -70,6 +70,13 @@ The only role a member can receive this way is `editor` on a dataset, reuse,
 dataservice or organization page. This assignment is independent of the member's
 organization role.
 
+Invitations accept an optional `grants` list using the same format as member
+grants. For example, invite a partial editor with
+`{"user": "<id>", "role": "partial_editor", "grants": [{"scope": "dataset:<id>", "permission": "dataset:update"}]}`
+to allow metadata edits on one dataset. The API rejects the old `assignments`
+field. Grants take effect on acceptance. Objects that have been purged or
+transferred outside the organization are skipped.
+
 `GET /api/1/organizations/<org>/assignments/` and
 `PUT /api/1/organizations/<org>/member/<user>/assignments/` are deprecated. The
 PUT replaces every assignment, including those made since the client read them.
@@ -250,6 +257,7 @@ The migration `2026-12-21-member-grants.py` copies the editor
 role onto the matching partial editor for each dataset, reuse, dataservice and
 organization page that still belongs to the issuing organization. It preserves
 IDs and creation times. Repeating the copy skips roles already present.
+The same migration converts existing invitation assignments into editor grants.
 
 ### Deployment and rollback
 

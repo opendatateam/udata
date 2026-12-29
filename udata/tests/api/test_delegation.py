@@ -147,7 +147,7 @@ class DelegationTest(PytestOnlyAPITestCase):
         data = {
             "user": str(UserFactory().id),
             "role": "partial_editor",
-            "assignments": ref(dataset),
+            "grants": [{"scope": f"dataset:{dataset.id}", "role": "editor"}],
         }
         response = self.post(url_for("api.invite_member", org=org), data)
         assert (response.status_code, len(org.reload().requests)) == (403, 0)

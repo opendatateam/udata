@@ -74,7 +74,7 @@ def grant_targets(grants, organization):
     return targets
 
 
-def parse_grant(item, *, organization=None):
+def parse_grant(item, *, organization=None, member=False):
     if not isinstance(item, dict):
         api.abort(400, "Expected a grant")
     scope, target = parse_scope(item.get("scope"))
@@ -93,23 +93,32 @@ def parse_grant(item, *, organization=None):
         resolve([grant], organization.id if organization else None)
     except ValidationError as error:
         api.abort(400, str(error))
+    if member and grant.role and not grant.is_assignment:
+        api.abort(400, f"Members cannot receive the {grant.role} role on {grant.scope}")
     return grant
 
 
-def parse_key_grants(data, *, owner_type, organization=None):
-    items = data.get("grants")
+def parse_grants(items, *, organization=None, member=False):
     if not isinstance(items, list):
         api.abort(400, "Expected a list of grants")
-    if not items:
-        api.abort(400, "A restricted API key requires at least one grant")
     grants = []
+    seen = set()
     for item in items:
-        grant = parse_grant(item, organization=organization)
-        if describe_grant(grant) in describe_grants(grants):
+        grant = parse_grant(item, organization=organization, member=member)
+        key = (grant.scope, grant.target, grant.permission, grant.role)
+        if key in seen:
             api.abort(
                 400, f"Duplicate grant {grant.permission or grant.role} on {item['scope'][:100]}"
             )
+        seen.add(key)
         grants.append(grant)
+    return grants
+
+
+def parse_key_grants(data, *, owner_type, organization=None):
+    grants = parse_grants(data.get("grants"), organization=organization)
+    if not grants:
+        api.abort(400, "A restricted API key requires at least one grant")
     check_grants_change(grants, organization, personal=owner_type == "user")
     return grants
 

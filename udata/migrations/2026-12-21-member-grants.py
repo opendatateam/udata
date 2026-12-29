@@ -15,6 +15,22 @@ log = logging.getLogger(__name__)
 
 
 def migrate(db):
+    # Older membership requests also stored an empty assignments array.
+    for org in db.organization.find({"requests.assignments": {"$exists": True}}, {"requests": 1}):
+        for request in org["requests"]:
+            assignments = request.pop("assignments", [])
+            if assignments:
+                request["grants"] = [
+                    Grant(
+                        scope=Scope(ref["_cls"].lower()),
+                        target=ref["_ref"].id,
+                        role=Role.EDITOR,
+                        created_at=request.get("created"),
+                    ).to_mongo()
+                    for ref in assignments
+                ]
+        db.organization.update_one({"_id": org["_id"]}, {"$set": {"requests": org["requests"]}})
+
     copied = stale = existing = 0
     for row in db.assignment.find():
         subject = row["subject"]
