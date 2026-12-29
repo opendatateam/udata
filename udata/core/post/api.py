@@ -8,7 +8,7 @@ from mongoengine import Q
 from udata.api import API, api
 from udata.api_fields import patch_and_save
 from udata.auth import current_api_key, current_user_or_none
-from udata.auth.access import Access
+from udata.auth.access import Access, current_rights
 from udata.auth.grants import Action, Scope
 from udata.core.discussions.models import Discussion
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
@@ -65,14 +65,21 @@ class PostsAPI(API):
             if not args["with_drafts"]:
                 posts = posts.visible()
             elif not Access(Scope.PLATFORM, Action.UPDATE_POST).can():
-                if Access(Scope.PLATFORM, Action.CREATE_POST).can():
-                    readable = Q(published__ne=None)
-                    # A platform key has no holder, hence no drafts of its own.
-                    if author := current_user_or_none():
-                        readable |= Q(owner=author)
-                    posts = posts(readable)
-                else:
-                    posts = posts.visible()
+                readable = Q(published__ne=None)
+                drafts = [
+                    right.subject[1]
+                    for right in current_rights()
+                    if right.subject
+                    and right.subject[0] == Scope.POST
+                    and Action.UPDATE_POST in right.actions
+                    and right.covers(None, right.subject)
+                ]
+                if drafts:
+                    readable |= Q(id__in=drafts)
+                author = current_user_or_none()
+                if author and Access(Scope.PLATFORM, Action.CREATE_POST).can():
+                    readable |= Q(owner=author)
+                posts = posts(readable)
 
         return Post.apply_pagination(posts)
 

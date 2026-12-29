@@ -120,8 +120,11 @@ with both `user:update` and `user:change_email_without_verification` on the plat
 This does not grant access to the previous address.
 
 Site posts and organization pages share `post:create`, `post:update` and `post:delete`.
-Site posts require platform scope, even for their author. A platform grant also
-covers organization pages. Use an organization or page scope to restrict edits.
+Creating site posts requires platform scope. To edit or delete a single post,
+use `post:<id>`. A targeted `post:update` grant also makes that draft readable.
+Authorship and `user:<id>` grants do not confer editing rights on site posts.
+A platform grant also covers organization pages. Use an organization or page
+scope to restrict edits.
 At platform scope, `post:create` includes reading the author's own drafts,
 including in lists with `with_drafts=true`. `post:update` includes reading all
 drafts, publishing and unpublishing. The platform `editor` role includes all

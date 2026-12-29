@@ -363,15 +363,56 @@ class ScopedContentTest(APITestCase):
         self.assert403(self.put(url, {"name": "Denied"}))
         self.assert403(self.delete(url))
 
-    def test_targeted_post_update_does_not_authorize_site_editing(self):
-        post = PostFactory()
+    def test_targeted_post_update_covers_only_the_selected_site_draft(self):
+        post = PostFactory(published=None)
+        other = PostFactory(published=None)
         user = self.login(grantee(Action.UPDATE_POST, scope=Scope.POST, target=post.id))
         effective = self.get(
             url_for("api.effective_permissions", user=user, scope=f"post:{post.id}")
         )
         self.assert200(effective)
-        assert "post:update" not in effective.json["permissions"]
-        self.assert403(self.put(url_for("api.post", post=post), {"name": "Denied"}))
+        assert "post:update" in effective.json["permissions"]
+        listed = self.get(url_for("api.posts", with_drafts=True))
+        assert [p["id"] for p in listed.json["data"]] == [str(post.id)]
+        assert self.get(url_for("api.posts")).json["data"] == []
+        url = url_for("api.post", post=post.id)
+        self.assert200(self.get(url))
+        self.assert200(self.put(url, {"name": "Edited"}))
+        self.assert403(self.delete(url))
+        other_url = url_for("api.post", post=other.id)
+        self.assert404(self.get(other_url))
+        self.assert403(self.put(other_url, {"name": "Denied"}))
+
+    def test_targeted_post_delete_is_limited_to_one_site_post(self):
+        post = PostFactory()
+        other = PostFactory()
+        self.login(grantee(Action.DELETE_POST, scope=Scope.POST, target=post.id))
+        self.assert403(self.delete(url_for("api.post", post=other.id)))
+        self.assert204(self.delete(url_for("api.post", post=post.id)))
+
+    def test_personal_catalogue_excludes_site_posts(self):
+        author = UserFactory()
+        draft = PostFactory(published=None, owner=author)
+        self.login(
+            grantee(Action.UPDATE_POST, Action.DELETE_POST, scope=Scope.USER, target=author.id)
+        )
+        assert self.get(url_for("api.posts", with_drafts=True)).json["data"] == []
+        url = url_for("api.post", post=draft.id)
+        self.assert404(self.get(url))
+        self.assert403(self.put(url, {"name": "Denied"}))
+        self.assert403(self.delete(url))
+
+    def test_targeted_key_loses_site_draft_when_the_author_loses_access(self):
+        author = grantee(Action.UPDATE_POST)
+        draft = PostFactory(published=None, owner=author)
+        grant = Grant(scope=Scope.POST, target=draft.id, permission=Action.UPDATE_POST)
+        _, secret = ApiToken.generate(author, grants=[grant])
+        headers = {"X-API-KEY": secret}
+        url = url_for("api.posts", with_drafts=True)
+        assert self.get(url, headers=headers).json["total"] == 1
+        author.update(set__grants=[])
+        assert self.get(url, headers=headers).json["total"] == 0
+        self.assert404(self.get(url_for("api.post", post=draft.id), headers=headers))
 
     def test_platform_editor_key_can_manage_site_posts(self):
         post = PostFactory(published=None)

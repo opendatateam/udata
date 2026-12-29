@@ -100,11 +100,9 @@ class Access:
                 return True
             if not obj.is_organization_page:
                 # Site post authorship alone carries no editing rights.
-                if self.action in SUBJECT_ACTIONS:
-                    return authorizes(rights, self.action, subject=subject)
                 if self.action:
-                    return authorizes(rights, self.action)
-                if authorizes(rights, Action.UPDATE_POST):
+                    return authorizes(rights, self.action, subject=subject)
+                if authorizes(rights, Action.UPDATE_POST, subject=subject):
                     return True
                 if not obj.owner or not authorizes(rights, Action.CREATE_POST):
                     return False
