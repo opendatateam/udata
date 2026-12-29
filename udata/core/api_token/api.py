@@ -123,7 +123,8 @@ class ServiceTokens(API):
 @ns.route("/platform/<api_token:api_token>/", endpoint="platform_token")
 @ns.route("/organizations/<org:org>/<api_token:api_token>/", endpoint="organization_token")
 class ServiceToken(API):
-    @api.authenticated_or_scoped
+    @api.secure
+    @fresh_session_required
     def delete(self, api_token, org=None):
         """Revoke an organization or platform API key."""
         check_manager(org)

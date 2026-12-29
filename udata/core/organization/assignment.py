@@ -65,7 +65,7 @@ def assignments_for(organization, user=None):
                     user=recipient,
                     organization=organization,
                     subject=subjects[grant.target],
-                    created_at=grant.created_at or grant.id.generation_time,
+                    created_at=grant.created_at,
                 )
 
 

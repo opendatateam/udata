@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 from flask import url_for
 from mongoengine import ValidationError
@@ -33,9 +35,16 @@ class GrantManagementTest(APITestCase):
             {"scope": "platform", "permission": "dataset:delete"},
         ]
         created = [self.post(url, grant).json for grant in grants]
-        stored = user.reload().to_mongo()["grants"]
-        assert [{k: v for k, v in grant.items() if k != "id"} for grant in stored] == grants
+        stored = user._get_collection().find_one({"_id": user.id})["grants"]
+        for grant, response, requested in zip(stored, created, grants, strict=True):
+            assert datetime.fromisoformat(response["created_at"]) == grant["created_at"].replace(
+                tzinfo=UTC
+            )
+            assert {k: v for k, v in grant.items() if k not in {"id", "created_at"}} == requested
         assert self.get(url).json["grants"] == created
+        repeated = self.post(url, grants[0])
+        self.assert200(repeated)
+        assert repeated.json == created[0]
         self.assert204(self.delete(f"{url}{created[1]['id']}/"))
         assert self.get(url).json["grants"] == [created[0], created[2]]
         self.assert404(self.delete(f"{url}{created[1]['id']}/"))
@@ -92,6 +101,7 @@ class GrantManagementTest(APITestCase):
         url = url_for("api.user_grants", user=user)
         for item in (
             {"scope": "platform", "role": "admin"},
+            {"scope": "platform", "role": "moderator", "created_at": "2025-06-12T00:00:00Z"},
             {"scope": "platform", "permission": "discussion:speak_as_organization"},
             {"scope": "platform", "permission": "dataset:update", "role": "moderator"},
             {"scope": "dataset:bad", "permission": "dataset:update"},
@@ -107,6 +117,7 @@ class GrantManagementTest(APITestCase):
         assigned = DatasetFactory(organization=org)
         other = DatasetFactory(organization=org)
         assignment = Grant.editor(assigned)
+        assignment.created_at = datetime(2025, 6, 12, tzinfo=UTC)
         org.members = [
             Member(user=admin, role="admin"),
             Member(user=user, role="partial_editor", grants=[assignment]),
@@ -130,8 +141,13 @@ class GrantManagementTest(APITestCase):
         self.assert201(response)
         listed = {
             "grants": [
-                {"id": str(assignment.id), "scope": f"dataset:{assigned.id}", "role": "editor"},
-                {"id": response.json["id"], **data},
+                {
+                    "id": str(assignment.id),
+                    "scope": f"dataset:{assigned.id}",
+                    "role": "editor",
+                    "created_at": assignment.created_at.isoformat(),
+                },
+                {"id": response.json["id"], "created_at": response.json["created_at"], **data},
             ]
         }
         assert self.get(url).json == listed
@@ -142,7 +158,7 @@ class GrantManagementTest(APITestCase):
         self.assert403(self.delete(f"{url}{response.json['id']}/"))
         self.login(admin)
         self.assert204(self.delete(f"{url}{response.json['id']}/"))
-        assert org.reload().member(user).grants == [assignment]
+        assert self.get(url).json["grants"] == [listed["grants"][0]]
 
 
 class ScopedContentTest(APITestCase):

@@ -23,14 +23,28 @@ from .permission_helpers import grantee, org_key
 
 
 class KeysTest(PytestOnlyAPITestCase):
-    def test_key_manager_can_list_and_revoke_only_in_its_organization(self):
+    def test_key_manager_key_can_list_but_cannot_revoke(self):
         org = OrganizationFactory()
         headers = org_key(org, Action.MANAGE_KEYS)[1]
         self.assert200(self.get(url_for("api.organization_tokens", org=org), headers=headers))
         for target in [OrganizationFactory(), org]:
             token = org_key(target, Action.UPDATE_DATASET)[0]
             url = url_for("api.organization_token", org=target, api_token=token.id)
-            self.assertStatus(self.delete(url, headers=headers), 204 if org == target else 403)
+            self.assert403(self.delete(url, headers=headers))
+            assert token.reload().revoked_at is None
+
+    @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
+    def test_revoking_keys_requires_a_fresh_session(self):
+        user = self.login()
+        org = OrganizationFactory(admins=[user])
+        personal, _ = ApiToken.generate(user)
+        service, _ = org_key(org, Action.UPDATE_DATASET)
+        set_request_attr("fs_paa", 0)
+        self.assert401(self.delete(url_for("api.my_api_token", api_token=personal.id)))
+        self.assert401(
+            self.delete(url_for("api.organization_token", org=org, api_token=service.id))
+        )
+        assert personal.reload().revoked_at is service.reload().revoked_at is None
 
     def discussion(self, subject):
         author = UserFactory()

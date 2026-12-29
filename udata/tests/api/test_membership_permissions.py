@@ -226,9 +226,10 @@ class OrganizationTest(PytestOnlyAPITestCase):
         grant = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MANAGE_KEYS)
         org.member(bob).grants = [grant]
         org.save()
+        before = org.reload().member(bob).grants
         url = url_for("api.member", org=org, user=bob)
         self.assert200(self.put(url, {"role": "partial_editor"}))
-        assert org.reload().member(bob).grants == [grant]
+        assert org.reload().member(bob).grants == before
 
     @pytest.mark.parametrize("change", ["remove", "promote"])
     def test_manager_needs_the_rights_on_the_assignments_they_remove(self, change):
@@ -276,24 +277,40 @@ class OrganizationTest(PytestOnlyAPITestCase):
         gone = UserFactory(deleted=datetime.now(UTC))
         self.assertStatus(self.post(url_for("api.user_grants", user=gone), grant), 410)
 
-    @pytest.mark.parametrize("before", [[], [Action.ARCHIVE_DATASET]])
-    def test_concurrent_user_grant_changes_are_all_kept(self, before, mocker):
+    @pytest.mark.parametrize(
+        "before, concurrent, status",
+        [
+            ([], Action.DELETE_DATASET, 201),
+            ([Action.ARCHIVE_DATASET], Action.DELETE_DATASET, 201),
+            ([], Action.UPDATE_DATASET, 409),
+        ],
+    )
+    def test_concurrent_user_grants_preserve_each_right_once(
+        self, before, concurrent, status, mocker
+    ):
         self.login(AdminFactory())
         bob = grantee(*before)
-        other = Grant(scope=Scope.PLATFORM, permission=Action.DELETE_DATASET)
+        other = Grant(
+            scope=Scope.PLATFORM,
+            permission=concurrent,
+            created_at=datetime(2025, 6, 12, tzinfo=UTC),
+        )
 
         def other_admin_grants(*args, **kwargs):
             User.objects(id=bob.id).update_one(push__grants=other)
             return check_grants_change(*args, **kwargs)
 
         mocker.patch("udata.auth.permissions_api.check_grants_change", other_admin_grants)
+        url = url_for("api.user_grants", user=bob)
         data = {"scope": "platform", "permission": "dataset:update"}
-        self.assert201(self.post(url_for("api.user_grants", user=bob), data))
-        assert [g.permission for g in bob.reload().grants] == [
-            *before,
-            Action.DELETE_DATASET,
-            Action.UPDATE_DATASET,
-        ]
+        self.assertStatus(self.post(url, data), status)
+        expected = [*before, concurrent]
+        if status == 201:
+            expected.append(Action.UPDATE_DATASET)
+        assert [g.permission for g in bob.reload().grants] == expected
+        assert (
+            self.get(url).json["grants"][len(before)]["created_at"] == other.created_at.isoformat()
+        )
 
     def test_assigning_keeps_what_the_member_creates_meanwhile(self):
         """An administrator assigns A with a page opened before Bob created B."""
@@ -355,17 +372,47 @@ class OrganizationTest(PytestOnlyAPITestCase):
     @pytest.mark.options(
         SECURITY_FRESHNESS=timedelta(hours=24), SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0)
     )
-    def test_assigning_does_not_require_a_fresh_session(self):
+    def test_assignment_changes_require_a_fresh_session(self):
         admin, bob = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], partial_editors=[bob])
         dataset = DatasetFactory(organization=org)
         individual = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.MANAGE_KEYS)
-        org.member(bob).grants = [individual]
+        assignment = Grant.editor(DatasetFactory(organization=org))
+        org.member(bob).grants = [individual, assignment]
         org.save()
+        before = org.reload().member(bob).grants
         url = url_for("api.member_grants", org=org, user=bob)
         set_request_attr("fs_paa", 0)
         response = self.post(url, {"scope": f"dataset:{dataset.id}", "role": "editor"})
-        self.assert201(response)
-        self.assert204(self.delete(f"{url}{response.json['id']}/"))
+        self.assert401(response)
+        self.assert401(self.delete(f"{url}{assignment.id}/"))
         self.assert401(self.delete(f"{url}{individual.id}/"))
-        assert org.reload().member(bob).grants == [individual]
+        self.assert401(self.put(url_for("api.member_assignments", org=org, user=bob), []))
+        self.assert200(self.get(url))
+        assert org.reload().member(bob).grants == before
+
+    @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
+    def test_membership_changes_require_a_fresh_session(self):
+        admin, bob, jane = self.login(), UserFactory(), UserFactory()
+        pending = MembershipRequest(user=jane, comment="Join")
+        org = OrganizationFactory(admins=[admin], editors=[bob], requests=[pending])
+        set_request_attr("fs_paa", 0)
+        url = url_for("api.member", org=org, user=bob)
+        self.assert401(self.put(url, {"role": "admin"}))
+        self.assert401(self.delete(url))
+        self.assert401(
+            self.post(url_for("api.invite_member", org=org), {"email": "new@example.org"})
+        )
+        self.assert401(self.post(url_for("api.accept_membership", org=org, id=pending.id)))
+        assert org.reload().member(bob).role == "editor"
+        assert not org.is_member(jane)
+        assert len(org.requests) == 1
+
+    @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
+    def test_invitation_acceptance_requires_a_fresh_session(self):
+        user, admin = self.login(), UserFactory()
+        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
+        org = OrganizationFactory(admins=[admin], requests=[invitation])
+        set_request_attr("fs_paa", 0)
+        self.assert401(self.post(url_for("api.accept_org_invitation", id=invitation.id)))
+        assert not org.reload().is_member(user)

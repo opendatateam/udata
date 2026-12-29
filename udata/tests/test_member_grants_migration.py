@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 from bson import ObjectId
 from mongoengine.connection import get_db
@@ -13,6 +13,24 @@ from udata.tests.api import PytestOnlyDBTestCase
 
 
 class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
+    def test_assignment_without_a_date_is_dated_when_migrated(self):
+        user = UserFactory()
+        org = OrganizationFactory(partial_editors=[user])
+        dataset = DatasetFactory(organization=org)
+        get_db().assignment.insert_one(
+            {
+                "_id": ObjectId.from_datetime(datetime(2025, 6, 12, tzinfo=UTC)),
+                "user": user.id,
+                "organization": org.id,
+                "subject": {"_cls": "Dataset", "_ref": dataset.to_dbref()},
+            }
+        )
+        before = datetime.now(UTC).replace(microsecond=0)
+        migrations.get("2026-12-21-member-grants.py").migrate(get_db())
+        stored = org._get_collection().find_one({"_id": org.id})
+        created_at = stored["members"][0]["grants"][0]["created_at"]
+        assert before <= created_at.replace(tzinfo=UTC) <= datetime.now(UTC)
+
     def test_only_current_assignments_are_copied_once(self):
         user = UserFactory()
         other = UserFactory()

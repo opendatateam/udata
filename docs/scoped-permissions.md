@@ -34,7 +34,8 @@ Public organization lists exclude deleted content.
 ## Permission management
 
 The activity feed records who changed a member's rights and which grants were added
-or removed. This includes assignments accepted by invitation and cleared on role change.
+or removed, including assignments accepted by invitation. Changing a member's role
+preserves their explicit grants, including assignments. Removing the member clears them.
 Organization administrators and sysadmins can see these events and service key
 creation and revocation for that organization. Only sysadmins can see direct
 user grant changes and platform key events. Key events include the key ID, never its secret.
@@ -51,11 +52,14 @@ All paths below are relative to `/api/1/permissions/`.
 | `organizations/<org>/members/<user>/grants/` | GET, POST | Callers with `organization:manage_roles` manage assignments and additional permissions within this organization. Members can read their own. |
 | `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke an assignment or an additional permission. |
 
-GET lists the grants with their `id`. POST adds one and DELETE revokes one, so
+GET and POST return each grant with its read-only `id` and `created_at` timestamp in UTC.
+POST adds one and DELETE revokes one, so
 concurrent edits never overwrite each other. Adding a grant already held returns
 it with a 200 instead of a 201. A 409 means the member changed in the meantime and
-the client must reload before retrying. POST and DELETE require a fresh session,
-except for assignments. Membership roles have their own endpoint.
+the client must reload before retrying. Adding or removing any grant, including an
+assignment, requires a fresh session. The same applies to inviting members, accepting
+invitations or membership requests, changing organization or platform roles and
+removing members. Membership roles have their own endpoint.
 Each grant specifies exactly one permission or role. Moderation is platform-wide.
 The only role a member can receive this way is `editor` on a dataset, reuse,
 dataservice or organization page. This is an assignment, reserved for partial editors.
@@ -144,8 +148,9 @@ key. Existing sysadmin keys keep their previous privileges until revoked.
 
 ## Key management
 
-Use GET to list keys, POST with a fresh session to create one and DELETE with
-`<key_id>/` appended to revoke one. The secret appears only in the creation response.
+Use GET to list keys, POST to create one and DELETE with `<key_id>/` appended
+to revoke one. Both creation and revocation require a fresh session.
+The secret appears only in the creation response.
 Use it as `X-API-KEY` without a session cookie.
 
 | Collection | Manager |

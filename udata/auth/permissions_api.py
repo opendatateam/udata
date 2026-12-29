@@ -43,7 +43,12 @@ new_grant_fields = api.model(
     },
 )
 grant_fields = api.inherit(
-    "DirectGrant", new_grant_fields, {"id": fields.String(required=True, readonly=True)}
+    "DirectGrant",
+    new_grant_fields,
+    {
+        "id": fields.String(required=True, readonly=True),
+        "created_at": fields.ISODateTime(required=True, readonly=True),
+    },
 )
 grant_list = api.model(
     "DirectGrants",
@@ -54,7 +59,13 @@ grant_list = api.model(
 
 
 def present(grant):
-    return {"id": str(grant.id), **describe_grant(grant)}
+    # MongoDB stores milliseconds. Return the same timestamp on creation and subsequent reads.
+    created_at = grant.created_at.replace(microsecond=grant.created_at.microsecond // 1000 * 1000)
+    return {
+        "id": str(grant.id),
+        "created_at": fields.ISODateTime().format(created_at),
+        **describe_grant(grant),
+    }
 
 
 def find_grant(grants, id):
@@ -65,8 +76,10 @@ def find_grant(grants, id):
 
 
 def value_of(grant):
-    """What a grant gives, in its stored form, whichever ID it has."""
-    return {key: value for key, value in grant.to_mongo().items() if key != "id"}
+    """Concurrent requests for the same right differ only in their ID and timestamp."""
+    return {
+        key: value for key, value in grant.to_mongo().items() if key not in {"id", "created_at"}
+    }
 
 
 def same_grant(grants, grant):
@@ -228,11 +241,6 @@ def revoke_member_grant(org, member, grant):
     return "", 204
 
 
-def freshness_for(grant, func):
-    """Assigning an object is everyday work, any other right requires a recent login."""
-    return func if grant.is_assignment else fresh_session_required(func)
-
-
 @ns.route("/organizations/<org:org>/members/<user:user>/grants/", endpoint="member_grants")
 class MemberGrants(API):
     @api.authenticated_or_scoped
@@ -244,6 +252,7 @@ class MemberGrants(API):
         return {"grants": [present(grant) for grant in member_or_404(org, user).grants]}
 
     @api.secure
+    @fresh_session_required
     @api.expect(new_grant_fields)
     @api.response(200, "Already granted", grant_fields)
     @api.response(201, "Granted", grant_fields)
@@ -258,7 +267,7 @@ class MemberGrants(API):
             api.abort(400, "Only partial editors can be assigned an object")
         if held := same_grant(member.grants, grant):
             return present(held)
-        return freshness_for(grant, add_member_grant)(org, member, grant)
+        return add_member_grant(org, member, grant)
 
 
 @ns.route(
@@ -266,10 +275,11 @@ class MemberGrants(API):
 )
 class MemberGrant(API):
     @api.secure
+    @fresh_session_required
     @api.response(204, "Revoked")
     def delete(self, org, user, id):
         """Revoke one permission or assignment."""
         Access(org, Action.ROLES).test()
         member = member_or_404(org, user)
         grant = find_grant(member.grants, id)
-        return freshness_for(grant, revoke_member_grant)(org, member, grant)
+        return revoke_member_grant(org, member, grant)

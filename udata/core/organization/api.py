@@ -6,7 +6,7 @@ from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
 from udata.api_fields import patch
-from udata.auth import acting_user, current_user, current_user_or_none
+from udata.auth import acting_user, current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access
 from udata.auth.grant_api import check_grants_change
 from udata.auth.grants import Action
@@ -419,6 +419,7 @@ class MembershipAPI(API):
 @ns.route("/<org:org>/membership/<uuid:id>/accept/", endpoint="accept_membership")
 class MembershipAcceptAPI(MembershipAPI):
     @api.secure
+    @fresh_session_required
     @api.doc("accept_membership", **common_doc)
     @api.marshal_with(Member.__read_fields__)
     def post(self, org, id):
@@ -502,6 +503,7 @@ class MembershipCancelAPI(MembershipAPI):
 @ns.route("/<org:org>/member/", endpoint="invite_member", doc=common_doc)
 class MemberInviteAPI(API):
     @api.secure
+    @fresh_session_required
     @api.expect(invite_fields)
     @api.marshal_with(request_fields, code=201)
     @api.doc("invite_organization_member")
@@ -561,6 +563,7 @@ def save_member(org, condition):
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
     @api.secure
+    @fresh_session_required
     @api.expect(Member.__write_fields__)
     @api.marshal_with(Member.__read_fields__)
     @api.doc("update_organization_member", responses={403: "Not Authorized"})
@@ -571,20 +574,15 @@ class MemberAPI(API):
         if not member:
             api.abort(404)
         condition = member_save_condition(org, member)
-        old_role = member.role
-        before = list(member.grants)
-        check_delegation(org, old_role)
+        check_delegation(org, member.role)
         patch(member, request)
         check_delegation(org, member.role)
-        if old_role == "partial_editor" and member.role != "partial_editor":
-            check_delegation(org, old_role, (a.subject for a in assignments_for(org, user)))
-            member.set_assignments([])
         save_member(org, condition)
-        MemberAssignmentsChanged.record(user, before, member.grants, org)
 
         return member
 
     @api.secure
+    @fresh_session_required
     @api.doc("delete_organization_member", responses={403: "Not Authorized"})
     def delete(self, org, user):
         """Delete member from an organization"""
@@ -631,6 +629,7 @@ class AssignmentListAPI(API):
 )
 class MemberAssignmentsAPI(API):
     @api.secure
+    @fresh_session_required
     @api.deprecated
     @api.doc("sync_member_assignments", responses={403: "Not Authorized"})
     @api.marshal_list_with(Assignment.__read_fields__)

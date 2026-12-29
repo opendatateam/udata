@@ -540,23 +540,20 @@ class AssignmentIntegrityTest(APITestCase):
 
         assert not list(assignments_for(self.org.reload(), self.partial_editor))
 
-    def test_role_change_from_partial_editor_cleans_assignments(self):
-        """When a partial_editor is promoted to editor, their assignments are removed."""
-        assert len(self.org.reload().member(self.partial_editor).grants) == 1
-
+    def test_role_changes_preserve_explicit_grants(self):
+        other = DatasetFactory(organization=self.org)
+        before = self.org.reload().member(self.partial_editor).grants[0]
         self.login(self.admin_user)
-        response = self.put(
-            url_for("api.member", org=self.org, user=self.partial_editor),
-            {"role": "editor"},
-        )
-        self.assert200(response)
-
-        assert not self.org.reload().member(self.partial_editor).grants
-
-        event = MemberAssignmentsChanged.objects.get(related_to=self.partial_editor)
-        assert event.extras["removed"] == [
-            {"scope": f"dataset:{self.dataset.id}", "role": "editor"}
-        ]
+        url = url_for("api.member", org=self.org, user=self.partial_editor)
+        for role in ("editor", "partial_editor"):
+            self.assert200(self.put(url, {"role": role}))
+            grants = self.org.reload().member(self.partial_editor).grants
+            assert [grant.to_mongo() for grant in grants] == [before.to_mongo()]
+        assert not MemberAssignmentsChanged.objects(related_to=self.partial_editor)
+        self.logout()
+        self.login(self.partial_editor)
+        self.assert200(self.put(url_for("api.dataset", dataset=self.dataset), {"title": "Mine"}))
+        self.assert403(self.put(url_for("api.dataset", dataset=other), {"title": "Other"}))
 
     def test_role_change_to_partial_editor_keeps_no_assignments(self):
         """When an editor becomes partial_editor, they start with no assignments."""

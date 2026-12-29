@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from functools import wraps
 
 from flask import request
 from flask_security import logout_user
@@ -44,13 +45,29 @@ from .api_fields import (
 DEFAULT_SORTING = "-created_at"
 
 
+def _changes_roles(data: dict, user: User | None) -> bool:
+    return "roles" in data and (data["roles"] or []) != (
+        [role.name for role in user.roles] if user else []
+    )
+
+
+def _fresh_session_for_role_changes(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        if _changes_roles(api.json_payload(), kwargs.get("user")):
+            admin_permission.test()
+            return fresh_session_required(func)(*args, **kwargs)
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
 def _apply_roles_and_status(user: User, data: dict) -> None:
     """The API sends role names, but patch() resolves references by ObjectId.
 
     Keep roles read-only on /me and allow full updates to echo unchanged values.
     """
-    if "roles" in data and (data["roles"] or []) != [role.name for role in user.roles]:
-        admin_permission.test()
+    if _changes_roles(data, user):
         roles = []
         for name in data["roles"] or []:
             role = datastore.find_role(name)
@@ -289,6 +306,7 @@ class ApiTokenListAPI(API):
 @me.route("/api_tokens/<api_token:api_token>/", endpoint="my_api_token")
 class ApiTokenAPI(API):
     @api.secure
+    @fresh_session_required
     @api.doc("revoke_api_token")
     @api.response(204, "Token revoked")
     @api.response(404, "Token not found")
@@ -335,6 +353,7 @@ class MyOrgInvitationsAPI(API):
 @me.route("/org_invitations/<uuid:id>/accept/", endpoint="accept_org_invitation")
 class AcceptOrgInvitationAPI(API):
     @api.secure
+    @fresh_session_required
     @api.doc("accept_org_invitation")
     @api.response(200, "Invitation accepted")
     @api.response(400, "Invitation is not pending")
@@ -419,6 +438,7 @@ class UserListAPI(API):
         return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
 
     @api.require(None, Action.CREATE_USER)
+    @_fresh_session_for_role_changes
     @api.doc("create_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__, code=201)
@@ -483,6 +503,7 @@ class UserAPI(API):
         return user
 
     @api.require(None, Action.UPDATE_USER)
+    @_fresh_session_for_role_changes
     @api.doc("update_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)

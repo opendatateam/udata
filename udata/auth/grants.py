@@ -1,6 +1,7 @@
 """Stored grants are never generic API write fields."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
 
@@ -274,7 +275,7 @@ DATASET_EXTRAS = {
 
 class Grant(EmbeddedDocument):
     id = ObjectIdField(default=ObjectId)
-    created_at = DateTimeField()
+    created_at = DateTimeField(default=lambda: datetime.now(UTC), required=True)
     scope = EnumField(Scope, required=True)
     target = ObjectIdField()
     role = EnumField(Role)

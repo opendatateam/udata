@@ -40,6 +40,28 @@ def ref(dataset):
 
 
 class DelegationTest(PytestOnlyAPITestCase):
+    @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
+    def test_changing_platform_roles_requires_a_fresh_session(self):
+        self.login(AdminFactory())
+        admin, regular = AdminFactory(), UserFactory()
+        set_request_attr("fs_paa", 0)
+        self.assert200(
+            self.put(url_for("api.user", user=regular), {"roles": [], "first_name": "Bob"})
+        )
+        for user, roles in [(regular, ["admin"]), (admin, [])]:
+            response = self.put(url_for("api.user", user=user), {"roles": roles})
+            self.assert401(response)
+            assert response.json["response"]["reauth_required"]
+        assert admin.reload().sysadmin
+        assert not regular.reload().sysadmin
+        data = {
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "email": "new@example.org",
+            "roles": ["admin"],
+        }
+        self.assert401(self.post(url_for("api.users"), data))
+
     def test_access_does_not_support_principal_set_operations(self):
         access = Access(Scope.PLATFORM, Action.UPDATE_SITE)
         with pytest.raises(TypeError):
