@@ -1,7 +1,7 @@
 """Endpoints of the AI assistant.
 
 Every command and worker registers these routes: what needs pydantic-ai, which takes half a
-second to import, stays in `chat`, only imported to answer a message.
+second to import, stays in `chat`, imported to answer a message, or at startup by `udata.wsgi`.
 """
 
 import logging
