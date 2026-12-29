@@ -14,21 +14,22 @@ from udata.core.tags.tasks import count_tags
 from udata.mongo.taglist_field import TagListField
 from udata.tags import normalize, slug, tags_list
 from udata.tests import PytestOnlyTestCase
+from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.helpers import assert200
 
 log = logging.getLogger(__name__)
 
 
-class TagsTests:
-    def test_csv(self, client):
+class TagsTest(PytestOnlyAPITestCase):
+    def test_csv(self):
         Tag.objects.create(name="datasets-only", counts={"datasets": 15})
         Tag.objects.create(name="reuses-only", counts={"reuses": 10})
         Tag.objects.create(name="both", counts={"reuses": 10, "datasets": 15})
 
-        response = client.get(url_for("api.site_tags_csv"))
+        response = self.get(url_for("api.site_tags_csv"))
         assert200(response)
         assert response.mimetype == "text/csv"
-        assert response.charset == "utf-8"
+        assert response.mimetype_params["charset"] == "utf-8"
 
         csvfile = StringIO(response.data.decode("utf8"))
         reader = csv.get_reader(csvfile)
