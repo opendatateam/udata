@@ -10,6 +10,7 @@ from udata.auth.grants import Grant, Role, Scope
 from udata.core.organization.constants import ASSIGNABLE_OBJECT_TYPES
 from udata.core.organization.models import Organization
 from udata.mongo import db as models
+from udata.utils import camel_to_lodash
 
 log = logging.getLogger(__name__)
 
@@ -22,7 +23,7 @@ def migrate(db):
             if assignments:
                 request["grants"] = [
                     Grant(
-                        scope=Scope(ref["_cls"].lower()),
+                        scope=Scope(camel_to_lodash(ref["_cls"])),
                         target=ref["_ref"].id,
                         role=Role.EDITOR,
                         created_at=request.get("created"),
@@ -48,7 +49,7 @@ def migrate(db):
         grant = Grant(
             id=row["_id"],
             created_at=row.get("created_at"),
-            scope=Scope(kind.lower()),
+            scope=Scope(camel_to_lodash(kind)),
             target=target,
             role=Role.EDITOR,
         )

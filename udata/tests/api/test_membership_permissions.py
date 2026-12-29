@@ -261,7 +261,7 @@ class OrganizationTest(PytestOnlyAPITestCase):
             "added": [],
             "removed": [
                 {"scope": f"dataset:{dataset.id}", "role": "editor"},
-                {"scope": f"organization:{org.id}", "permission": "organization:manage_tokens"},
+                {"scope": f"organization:{org.id}", "permission": "api_token:manage"},
             ],
         }
 

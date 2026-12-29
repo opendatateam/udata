@@ -10,16 +10,17 @@ from mongoengine import EmbeddedDocument, ValidationError
 from mongoengine.fields import DateTimeField, EnumField, ObjectIdField
 
 from udata.core.dataset.constants import DCAT_EXTRAS_KEY
+from udata.utils import camel_to_lodash
 
 
 class Action(StrEnum):
-    READ_PROFILE = "profile:read"
-    UPDATE_PROFILE = "profile:update"
-    DELETE_PROFILE = "profile:delete"
-    READ_TOKENS = "profile:read_tokens"
-    MANAGE_MEMBERSHIPS = "profile:manage_memberships"
+    READ_PROFILE = "me:read"
+    UPDATE_PROFILE = "me:update"
+    DELETE_PROFILE = "me:delete"
+    READ_TOKENS = "me:read_tokens"
+    MANAGE_MEMBERSHIPS = "me:manage_memberships"
     CREATE_ORGANIZATION = "organization:create"
-    CREATE_COMMUNITY = "communityresource:create"
+    CREATE_COMMUNITY = "community_resource:create"
     MANAGE_FOLLOWS = "follow:manage"
     PARTICIPATE = "discussion:participate"
     READ_NOTIFICATIONS = "notification:read"
@@ -55,7 +56,7 @@ class Action(StrEnum):
     SEND_NOTICE = "legal:send_notice"
     READ_EMAIL = "user:read_email"
     REASSIGN = "ownership:reassign"
-    COMMUNITY_EXTRAS = "communityresource:write_reserved_extras"
+    COMMUNITY_EXTRAS = "community_resource:write_reserved_extras"
     CREATE_REUSE = "reuse:create"
     UPDATE_REUSE = "reuse:update"
     DELETE_REUSE = "reuse:delete"
@@ -79,16 +80,16 @@ class Action(StrEnum):
     CREATE_POST = "post:create"
     UPDATE_POST = "post:update"
     DELETE_POST = "post:delete"
-    CREATE_CONTACT = "contactpoint:create"
-    UPDATE_CONTACT = "contactpoint:update"
-    DELETE_CONTACT = "contactpoint:delete"
-    UPDATE_COMMUNITY = "communityresource:update"
-    DELETE_COMMUNITY = "communityresource:delete"
-    PREVIEW = "harvestsource:preview"
-    RUN = "harvestsource:run"
-    UPDATE_SOURCE = "harvestsource:update"
-    DELETE_SOURCE = "harvestsource:delete"
-    VALIDATE = "harvestsource:validate"
+    CREATE_CONTACT = "contact_point:create"
+    UPDATE_CONTACT = "contact_point:update"
+    DELETE_CONTACT = "contact_point:delete"
+    UPDATE_COMMUNITY = "community_resource:update"
+    DELETE_COMMUNITY = "community_resource:delete"
+    PREVIEW = "harvest_source:preview"
+    RUN = "harvest_source:run"
+    UPDATE_SOURCE = "harvest_source:update"
+    DELETE_SOURCE = "harvest_source:delete"
+    VALIDATE = "harvest_source:validate"
     TRANSFER = "transfer:request"
     RESPOND = "transfer:respond"
     MEMBERS = "organization:manage_members"
@@ -96,11 +97,11 @@ class Action(StrEnum):
     UPDATE_ORGANIZATION = "organization:update"
     DELETE_ORGANIZATION = "organization:delete"
     RESTORE_ORGANIZATION = "organization:restore"
-    MANAGE_KEYS = "organization:manage_tokens"
-    CREATE_SOURCE = "harvestsource:create"
-    SCHEDULE = "harvestsource:schedule"
-    FORCE_RUN = "harvestsource:force_run"
-    READ_ERRORS = "harvest:read_errors"
+    MANAGE_KEYS = "api_token:manage"
+    CREATE_SOURCE = "harvest_source:create"
+    SCHEDULE = "harvest_source:schedule"
+    FORCE_RUN = "harvest_source:force_run"
+    READ_HARVEST_ERROR_DETAILS = "harvest_error:read_details"
     MINT_DOI = "dataset:mint_doi"
     ANALYZE = "resource:analyze"
     DATASET_BADGES = "dataset:manage_badges"
@@ -117,7 +118,6 @@ class Action(StrEnum):
     UPDATE_SITE = "site:update"
     BYPASS_READ_ONLY = "site:bypass_read_only"
     READ_AUDIT = "site:read_audit"
-    MANAGE_PLATFORM_KEYS = "site:manage_tokens"
     MANAGE_PERMISSIONS = "user:manage_permissions"
     LIST_USERS = "user:list"
     READ_PRIVATE_USER = "user:read_private"
@@ -184,25 +184,24 @@ class Scope(StrEnum):
     TOPIC = "topic"
     VISUALIZATION = "visualization"
     POST = "post"
-    CONTACT = "contactpoint"
-    COMMUNITY = "communityresource"
-    HARVEST = "harvestsource"
+    CONTACT = "contact_point"
+    COMMUNITY = "community_resource"
+    HARVEST = "harvest_source"
 
     @classmethod
     def of(cls, obj):
-        return cls(type(obj).__name__.lower())
+        return cls(camel_to_lodash(type(obj).__name__))
 
     @classmethod
     def for_model(cls, model):
-        return next((scope for scope in cls if scope == model.__name__.lower()), None)
+        try:
+            return cls(camel_to_lodash(model.__name__))
+        except ValueError:
+            return None
 
     @property
     def model_name(self):
-        return {
-            Scope.CONTACT: "ContactPoint",
-            Scope.HARVEST: "HarvestSource",
-            Scope.COMMUNITY: "CommunityResource",
-        }.get(self, self.capitalize())
+        return self.title().replace("_", "")
 
     @property
     def targeted(self):
@@ -218,7 +217,7 @@ class Scope(StrEnum):
         if self == Scope.USER:
             return prefix in CONTENT_PREFIXES and action != Action.SPEAK
         if self == Scope.ORGANIZATION:
-            return prefix == "organization" or prefix in CONTENT_PREFIXES
+            return prefix in {"organization", "api_token"} or prefix in CONTENT_PREFIXES
         if prefix == "resource":
             return self == Scope.DATASET
         return (prefix == self and verb != "create") or action in SUBJECT_ACTIONS

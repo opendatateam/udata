@@ -68,12 +68,9 @@ def token_payload(schema):
 
 
 def check_manager(org):
-    if org is None:
-        Access(Scope.PLATFORM, Action.MANAGE_PLATFORM_KEYS).test()
-    else:
-        Access(org, Action.MANAGE_KEYS).test()
-        if org.deleted:
-            api.abort(410)
+    Access(org or Scope.PLATFORM, Action.MANAGE_KEYS).test()
+    if org and org.deleted:
+        api.abort(410)
 
 
 @ns.route("/platform/", endpoint="platform_tokens")

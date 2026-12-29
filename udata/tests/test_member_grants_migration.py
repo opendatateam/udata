@@ -4,6 +4,7 @@ from bson import DBRef, ObjectId
 from mongoengine.connection import get_db
 
 from udata.auth.grants import Role, Scope
+from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
@@ -57,6 +58,7 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         assert result.modified_count == 1
         dataset = DatasetFactory(organization=org)
         reuse = ReuseFactory(organization=org)
+        contact = ContactPointFactory(organization=org)
         transferred = DatasetFactory(org=True)
         rows = [
             {
@@ -69,6 +71,7 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
             for subject, recipient in (
                 (dataset, user),
                 (reuse, user),
+                (contact, user),
                 (transferred, user),
                 (dataset, UserFactory()),
             )
@@ -78,10 +81,11 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         migration.migrate(get_db())
         migration.migrate(get_db())
         assignments = list(assignments_for(org.reload()))
-        assert len(assignments) == 2
+        assert len(assignments) == 3
         assert all(a.created_at == datetime(2025, 6, 12) for a in assignments)
         assert {a.id: a.subject for a in assignments} == {
             rows[0]["_id"]: dataset,
             rows[1]["_id"]: reuse,
+            rows[2]["_id"]: contact,
         }
         assert not org.member(other).grants

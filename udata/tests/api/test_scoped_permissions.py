@@ -123,7 +123,15 @@ class GrantManagementTest(APITestCase):
         assert "dataset:delete" not in catalogue["roles"]["moderator"]
         assert catalogue["reserved_extras"]["resource"]["check:*"] == "resource:write_checks"
         assert "resource:write_checks" in catalogue["scopes"]["dataset"]
-        assert "contactpoint:create" in catalogue["scopes"]["organization"]
+        assert "contact_point:create" in catalogue["scopes"]["organization"]
+        assert "contact_point:update" in catalogue["scopes"]["contact_point"]
+        assert "harvest_source:run" in catalogue["scopes"]["harvest_source"]
+        assert "harvest_error:read_details" in catalogue["scopes"]["platform"]
+        assert "harvest_error:read_details" not in catalogue["scopes"]["organization"]
+        assert "community_resource:update" in catalogue["scopes"]["organization"]
+        assert "me:read" in catalogue["scopes"]["platform"]
+        assert "api_token:manage" in catalogue["scopes"]["organization"]
+        assert "api_token:manage" not in catalogue["scopes"]["user"]
         assert "dataset:update" in catalogue["scopes"]["user"]
         assert "user:delete" not in catalogue["scopes"]["user"]
         assert "user:delete" not in catalogue["scopes"]["organization"]
@@ -704,15 +712,28 @@ class ScopedDatasetTest(APITestCase):
         )
         assert self.get(url).json == []
 
+    def test_token_manager_scope(self):
+        org_keys = url_for("api.organization_tokens", org=self.org)
+        other_keys = url_for("api.organization_tokens", org=OrganizationFactory())
+        platform_keys = url_for("api.platform_tokens")
+        self.login(grantee(Action.MANAGE_KEYS, scope=Scope.ORGANIZATION, target=self.org.id))
+        self.assert200(self.get(org_keys))
+        self.assert403(self.get(other_keys))
+        self.assert403(self.get(platform_keys))
+        self.login(grantee(Action.MANAGE_KEYS))
+        self.assert200(self.get(org_keys))
+        self.assert200(self.get(other_keys))
+        self.assert200(self.get(platform_keys))
+
     def test_platform_key_requires_management_and_delegated_actions(self):
         url = url_for("api.platform_tokens")
         payload = {"grants": [{"scope": "platform", "permission": "resource:write_checks"}]}
         self.login()
         self.assert403(self.post(url, payload))
         self.logout()
-        manager = self.login(grantee(Action.MANAGE_PLATFORM_KEYS))
+        manager = self.login(grantee(Action.MANAGE_KEYS))
         self.assert403(self.post(url, payload))
-        issuer = self.login(grantee(Action.MANAGE_PLATFORM_KEYS, Action.RESOURCE_CHECKS))
+        issuer = self.login(grantee(Action.MANAGE_KEYS, Action.RESOURCE_CHECKS))
         result = self.post(url, payload)
         self.assert201(result)
         assert result.json["owner_type"] == "platform"
@@ -1082,7 +1103,7 @@ class ScopedDatasetTest(APITestCase):
     def test_platform_moderator_key(self):
         url = url_for("api.platform_tokens")
         data = {"grants": [{"scope": "platform", "role": "moderator"}]}
-        self.login(grantee(Action.MANAGE_PLATFORM_KEYS, Action.UPDATE_DATASET))
+        self.login(grantee(Action.MANAGE_KEYS, Action.UPDATE_DATASET))
         self.assert403(self.post(url, data))
         self.login(AdminFactory())
         result = self.post(url, data)

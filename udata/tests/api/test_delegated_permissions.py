@@ -221,7 +221,7 @@ class DelegatedTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_harvest_errors_need_their_own_right(self):
         job = HarvestJobFactory(errors=[HarvestError(message="oops", details="trace")])
         details = []
-        for action in (Action.UPDATE_DATASET, Action.READ_ERRORS):
+        for action in (Action.UPDATE_DATASET, Action.READ_HARVEST_ERROR_DETAILS):
             self.login(grantee(action))
             job_json = self.get(url_for("api.harvest_job", job=job)).json
             details.append(job_json["errors"][0]["details"])

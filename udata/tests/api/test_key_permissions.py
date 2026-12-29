@@ -32,7 +32,7 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_personal_key_authenticates_only_for_requested_actions(self):
         user = UserFactory()
-        headers = self.personal_key(user, "profile:read")
+        headers = self.personal_key(user, "me:read")
         me = url_for("api.me")
         response = self.get(me, headers=headers)
         self.assert200(response)
@@ -48,7 +48,7 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_personal_key_can_edit_profile_follow_and_create_an_organization(self):
         user = UserFactory()
-        headers = self.personal_key(user, "profile:update", "follow:manage", "organization:create")
+        headers = self.personal_key(user, "me:update", "follow:manage", "organization:create")
         response = self.put(url_for("api.me"), {"first_name": "Alice"}, headers=headers)
         self.assert200(response)
         assert response.json["email"] is None
@@ -102,7 +102,7 @@ class KeysTest(PytestOnlyAPITestCase):
         assert discussion.reload().closed_by == user
 
     def test_personal_key_cannot_create_another_key(self):
-        headers = self.personal_key(UserFactory(), "profile:read_tokens")
+        headers = self.personal_key(UserFactory(), "me:read_tokens")
         url = url_for("api.my_api_tokens")
         self.assert200(self.get(url, headers=headers))
         self.assert401(self.post(url, {}, headers=headers))
@@ -188,7 +188,7 @@ class KeysTest(PytestOnlyAPITestCase):
         manager = self.login()
         org = OrganizationFactory(admins=[manager])
         url = url_for("api.organization_tokens", org=org)
-        grant = {"scope": f"organization:{org.id}", "permission": "contactpoint:create"}
+        grant = {"scope": f"organization:{org.id}", "permission": "contact_point:create"}
         response = self.post(url, {"grants": [grant]})
         self.assert201(response)
         self.logout()

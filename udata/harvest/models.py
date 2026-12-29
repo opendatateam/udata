@@ -91,8 +91,8 @@ class HarvestError(EmbeddedDocument):
     details = field(
         StringField(),
         readonly=True,
-        visible_if=lambda _error: Access(Scope.PLATFORM, Action.READ_ERRORS).can(),
-        description="Optional details requiring harvest:read_errors",
+        visible_if=lambda _error: Access(Scope.PLATFORM, Action.READ_HARVEST_ERROR_DETAILS).can(),
+        description="Optional details requiring harvest_error:read_details",
     )
 
 

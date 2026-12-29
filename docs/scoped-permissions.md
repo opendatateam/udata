@@ -136,9 +136,10 @@ The `delete_comments` option requires both
 `discussion:delete_message` and `discussion:delete` on the platform because it
 removes entire threads when the user was their only participant.
 
-For validated harvest sources, `harvestsource:run` allows manual runs when
-`HARVEST_ENABLE_MANUAL_RUN` is enabled. `harvestsource:force_run` alone works
+For validated harvest sources, `harvest_source:run` allows manual runs when
+`HARVEST_ENABLE_MANUAL_RUN` is enabled. `harvest_source:force_run` alone works
 with either setting. The source's `permissions.run` reflects this setting.
+Reading error details requires `harvest_error:read_details` on the platform.
 
 The following privileges are opt-in. The moderator role includes none of them.
 
@@ -160,7 +161,7 @@ The following privileges are opt-in. The moderator role includes none of them.
 The v1 full-object routes require the usual editing rights. They preserve reserved
 extras outside the caller's permitted families. The v2 extras endpoints reject
 the entire PUT or DELETE if any key is unauthorized, including null values.
-Community resources retain their separate `communityresource:write_reserved_extras`
+Community resources retain their separate `community_resource:write_reserved_extras`
 permission.
 
 Create a platform key for Hydra with the following body. It can write
@@ -190,8 +191,8 @@ Use it as `X-API-KEY` without a session cookie.
 | Collection | Manager |
 | --- | --- |
 | `/api/1/me/api_tokens/` | Account holder |
-| `/api/1/api_tokens/organizations/<org>/` | Anyone with `organization:manage_tokens` on this organization, including its administrators and sysadmins |
-| `/api/1/api_tokens/platform/` | `site:manage_tokens` |
+| `/api/1/api_tokens/organizations/<org>/` | `api_token:manage` on this organization or the platform |
+| `/api/1/api_tokens/platform/` | `api_token:manage` on the platform |
 
 Issuing or revoking a direct user grant or a platform key also requires holding
 all the affected actions through direct grants covering the same scope.
@@ -221,16 +222,16 @@ also delegate edits to another person. It never grants account management rights
 
 Users have the following permissions on their own account by default. A restricted
 personal key must request them explicitly with `"scope": "platform"`. For example,
-`{"scope": "platform", "permission": "profile:read"}` allows reading the holder's
+`{"scope": "platform", "permission": "me:read"}` allows reading the holder's
 profile through `GET /me/`. It grants no access to another user's private profile.
 
 | Action | Use |
 | --- | --- |
-| `profile:read` | Read the profile, personal lists, invitations and own grants |
-| `profile:update`, `profile:delete` | Edit the profile and avatar, or delete the account, respectively |
-| `profile:read_tokens` | List the holder's API keys without their secrets |
-| `profile:manage_memberships` | Apply to join an organization or decline an invitation. Acceptance requires a fresh session. |
-| `organization:create`, `communityresource:create` | Create an organization or contribute a community resource |
+| `me:read` | Read the profile, personal lists, invitations and own grants |
+| `me:update`, `me:delete` | Edit the profile and avatar, or delete the account, respectively |
+| `me:read_tokens` | List the holder's API keys without their secrets |
+| `me:manage_memberships` | Apply to join an organization or decline an invitation. Acceptance requires a fresh session. |
+| `organization:create`, `community_resource:create` | Create an organization or contribute a community resource |
 | `follow:manage` | Follow and unfollow subjects |
 | `discussion:participate` | Start discussions, reply and manage personal contributions. Speaking for an organization also requires its mandate. |
 | `notification:read`, `notification:manage` | Read notifications and settings, or change settings and mark notifications as read |

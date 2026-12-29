@@ -62,10 +62,7 @@ class ApiToken(db.Document):
                 )
             )
             or (token.organization and Access(token.organization, Action.MANAGE_KEYS).can())
-            or (
-                token.owner_type == "platform"
-                and Access(Scope.PLATFORM, Action.MANAGE_PLATFORM_KEYS).can()
-            )
+            or (token.owner_type == "platform" and Access(Scope.PLATFORM, Action.MANAGE_KEYS).can())
         ),
         show_as_ref=True,
         description="Label visible to the owner, private account readers or service key managers",
