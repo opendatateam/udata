@@ -36,6 +36,7 @@ from udata.core.user.activities import MemberPermissionsChanged
 from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
 
+from . import assignment  # noqa: F401 - register grant lifecycle signals
 from .api_fields import (
     accept_membership_fields,
     invite_fields,
@@ -43,7 +44,6 @@ from .api_fields import (
     refuse_membership_fields,
     request_fields,
 )
-from .assignment import Assignment, assignments_for
 from .constants import BANNER_MAX_SIZE
 from .models import Member, MembershipRequest, Organization
 from .rdf import build_org_catalog
@@ -524,17 +524,6 @@ class MemberAPI(API):
         org.reload().count_members()
         MemberPermissionsChanged.record(user, org, removed=member.grants)
         return "", 204
-
-
-@ns.route("/<org:org>/assignments/", endpoint="organization_assignments", doc=common_doc)
-class AssignmentListAPI(API):
-    @api.require("org", Action.MEMBERS)
-    @api.deprecated
-    @api.doc("list_organization_assignments")
-    @api.marshal_list_with(Assignment.__read_fields__)
-    def get(self, org):
-        """List assignments for this organization"""
-        return list(assignments_for(org))
 
 
 @ns.route("/<id>/followers/", endpoint="organization_followers")

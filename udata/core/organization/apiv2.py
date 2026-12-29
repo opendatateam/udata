@@ -2,6 +2,7 @@ from flask import request
 
 from udata import search
 from udata.api import API, apiv2
+from udata.auth.grant_api import grant_fields, new_grant_fields
 from udata.auth.grants import Action
 from udata.core.contact_point.models import ContactPoint
 from udata.core.user.models import user_with_email_ref_fields
@@ -14,6 +15,8 @@ apiv2.inherit("Organization (read)", Organization.__read_fields__)
 apiv2.inherit("OrganizationPage", Organization.__page_fields__)
 apiv2.inherit("Team (read)", Team.__read_fields__)
 apiv2.inherit("Member (read)", Member.__read_fields__)
+apiv2.inherit("NewGrant", new_grant_fields)
+apiv2.inherit("DirectGrant", grant_fields)
 apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("OrganizationSearchPage", Organization.__search_page_fields__)
 

@@ -1386,6 +1386,8 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert200(response)
         member = org.reload().member(applicant)
         assert len(member.grants) == 1
+        grants_url = url_for("api.member_grants", org=org, user=applicant)
+        assert response.json["grants"] == self.get(grants_url).json["grants"]
         grant = member.grants[0]
         assert (grant.scope, grant.target, grant.permission) == (
             Scope.ORGANIZATION,

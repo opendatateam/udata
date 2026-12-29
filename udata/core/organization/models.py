@@ -577,7 +577,8 @@ class Organization(
             raise Conflict("Membership changed. Reload the organization and try again.")
         self.reload().count_members()
         MembershipRequest.after_handle.send(membership_request, org=self)
-        return member
+        # Grant visibility depends on the parent organization of the embedded member.
+        return self.member(member.user)
 
     def add_membership_request(self, membership_request):
         self.requests.append(membership_request)

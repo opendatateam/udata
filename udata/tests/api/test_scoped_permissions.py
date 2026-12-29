@@ -234,9 +234,14 @@ class GrantManagementTest(APITestCase):
         org = OrganizationFactory(admins=[admin], contributors=[contributor])
         resource = CommunityResourceFactory(organization=org)
         self.login(admin)
-        url = url_for("api.organization_assignments", org=org)
-        (assignment,) = self.get(url).json
-        assert assignment["subject"]["id"] == str(resource.id)
+        url = url_for("api.organization", org=org)
+        member = next(
+            m for m in self.get(url).json["members"] if m["user"]["id"] == str(contributor.id)
+        )
+        assert any(
+            grant["scope"] == f"community_resource:{resource.id}" and grant["role"] == "editor"
+            for grant in member["grants"]
+        )
         resource.delete()
         assert not any(grant.is_assignment for grant in org.reload().member(contributor).grants)
 
@@ -263,6 +268,25 @@ class GrantManagementTest(APITestCase):
         self.login(editor)
         url = url_for("api.visualization", visualization=chart.id)
         self.assert200(self.patch(url, {"title": "Edited"}))
+
+    def test_member_grants_visibility_is_scoped_to_the_organization(self):
+        manager, user = UserFactory(), UserFactory()
+        org = OrganizationFactory(editors=[user], readers=[manager])
+        other = OrganizationFactory(admins=[manager], editors=[user])
+        url = url_for("api.organization", org=org)
+        member = self.get(url).json["members"][0]
+        assert member["roles"] == ["editor"]
+        assert member["grants"] is None
+
+        self.login(manager)
+        assert self.get(url).json["members"][0]["grants"] is None
+        assert self.get(url_for("api.organization", org=other)).json["members"][1]["grants"]
+        org.add_member_grant(
+            manager, Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.ROLES)
+        )
+        self.login(manager)
+        grants_url = url_for("api.member_grants", org=org, user=user)
+        assert self.get(url).json["members"][0]["grants"] == self.get(grants_url).json["grants"]
 
     def test_member_grants_are_bounded_and_keep_assignments(self):
         admin = UserFactory()
@@ -305,7 +329,12 @@ class GrantManagementTest(APITestCase):
             ]
         }
         assert self.get(url).json == listed
+        org_url = url_for("api.organization", org=org)
+        assert self.get(org_url).json["members"][1]["grants"] == listed["grants"]
         self.login(user)
+        admin_member, own_member = self.get(org_url).json["members"]
+        assert admin_member["grants"] is None
+        assert own_member["grants"] == listed["grants"]
         effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{other.id}")
         assert self.get(effective).json["permissions"] == ["dataset:update"]
         assert self.get(url).json == listed

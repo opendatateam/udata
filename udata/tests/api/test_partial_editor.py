@@ -5,7 +5,6 @@ from udata.auth import login_user
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
 from udata.core.user.activities import MemberPermissionsChanged
@@ -149,10 +148,10 @@ class PartialEditorDatasetAPITest(APITestCase):
         self.assertEqual(Dataset.objects.count(), 3)
 
         created_dataset = Dataset.objects.get(id=response.json["id"])
-        self.assertEqual(
-            [(a.user, a.subject) for a in assignments_for(self.org.reload())],
-            [(self.partial_editor_user, created_dataset)],
-        )
+        grants = self.org.reload().member(self.partial_editor_user).grants
+        assert [(g.scope, g.target) for g in grants if g.is_assignment] == [
+            (Scope.DATASET, created_dataset.id)
+        ]
 
         # Verify the partial editor can edit the dataset they just created
         data = created_dataset.to_dict()
@@ -223,12 +222,20 @@ class PartialEditorDatasetAPITest(APITestCase):
     def test_admin_can_list_and_revoke_assignments(self):
         grant_id = self.assign_dataset_to_partial_editor()
         self.login(self.admin_user)
-        url = url_for("api.organization_assignments", org=self.org)
-        response = self.get(url)
-        self.assert200(response)
-        assert [assignment["id"] for assignment in response.json] == [grant_id]
+
+        def member_grants():
+            response = self.get(url_for("api.organization", org=self.org))
+            self.assert200(response)
+            return next(
+                member["grants"]
+                for member in response.json["members"]
+                if member["user"]["id"] == str(self.partial_editor_user.id)
+            )
+
+        before = member_grants()
+        assert [g["id"] for g in before if g["scope"] == self.assignment["scope"]] == [grant_id]
         self.assert204(self.delete(f"{self.grants_url}{grant_id}/"))
-        assert self.get(url).json == []
+        assert member_grants() == [g for g in before if g["id"] != grant_id]
 
         self.login(self.partial_editor_user)
         dataset = url_for("api.dataset", dataset=self.dataset_assigned)
@@ -246,7 +253,8 @@ class PartialEditorDatasetAPITest(APITestCase):
             42,
         ):
             self.assert400(self.post(self.grants_url, payload))
-        assert not list(assignments_for(self.org.reload()))
+        grants = self.org.reload().member(self.partial_editor_user).grants
+        assert not any(g.is_assignment for g in grants)
 
     def test_removing_member_cleans_up_assignments(self):
         """When a partial_editor is removed from the org, their assignments are deleted."""
@@ -258,10 +266,10 @@ class PartialEditorDatasetAPITest(APITestCase):
         response = self.delete(url_for("api.member", org=self.org, user=self.partial_editor_user))
         self.assert204(response)
 
-        # Verify assignments are cleaned up
-        response = self.get(url_for("api.organization_assignments", org=self.org))
-        self.assert200(response)
-        self.assertEqual(len(response.json), 0)
+        assert self.org.reload().member(self.partial_editor_user) is None
+        self.login(self.partial_editor_user)
+        dataset = url_for("api.dataset", dataset=self.dataset_assigned)
+        self.assert403(self.put(dataset, {"description": "Former member"}))
 
 
 class InvitationGrantsTest(APITestCase):
@@ -295,10 +303,10 @@ class InvitationGrantsTest(APITestCase):
         response = self.post(url_for("api.accept_org_invitation", id=invitation_id))
         self.assert200(response)
 
-        # Verify assignments were created
-        [assignment] = assignments_for(self.org.reload())
-        assert assignment.user.id == invited_user.id
-        assert assignment.subject.id == self.dataset1.id
+        held = self.org.reload().member(invited_user).grants
+        assert [(g.scope, g.target) for g in held if g.is_assignment] == [
+            (Scope.DATASET, self.dataset1.id)
+        ]
         event = MemberPermissionsChanged.objects.get(related_to=invited_user)
         assert {item["scope"] for item in event.extras["added"]} == {
             f"dataset:{self.dataset1.id}",
@@ -401,9 +409,9 @@ class InvitationGrantsTest(APITestCase):
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert200(response)
 
-        # Only dataset2 should have an assignment
-        assignments = assignments_for(self.org.reload())
-        self.assertEqual([a.subject for a in assignments], [self.dataset2])
+        [assignment] = self.org.reload().member(invited_user).grants
+        assert assignment.is_assignment
+        assert (assignment.scope, assignment.target) == (Scope.DATASET, self.dataset2.id)
 
     def test_accept_invitation_skips_transferred_subjects(self):
         """If a dataset is transferred to another org between invitation and acceptance,
@@ -426,8 +434,9 @@ class InvitationGrantsTest(APITestCase):
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert200(response)
 
-        assignments = assignments_for(self.org.reload())
-        self.assertEqual([a.subject for a in assignments], [self.dataset2])
+        [assignment] = self.org.reload().member(invited_user).grants
+        assert assignment.is_assignment
+        assert (assignment.scope, assignment.target) == (Scope.DATASET, self.dataset2.id)
 
 
 class AssignmentIntegrityTest(APITestCase):
@@ -449,7 +458,8 @@ class AssignmentIntegrityTest(APITestCase):
         login_user(other_admin)
         accept_transfer(transfer)
 
-        assert not list(assignments_for(self.org.reload()))
+        grants = self.org.reload().member(self.partial_editor).grants
+        assert not any(g.is_assignment for g in grants)
         dataset = self.dataset.reload()
         self.login(self.partial_editor)
         url = url_for("api.dataset", dataset=dataset)
@@ -465,7 +475,8 @@ class AssignmentIntegrityTest(APITestCase):
         login_user(recipient)
         accept_transfer(transfer)
 
-        assert not list(assignments_for(self.org.reload()))
+        grants = self.org.reload().member(self.partial_editor).grants
+        assert not any(g.is_assignment for g in grants)
 
     def test_role_changes_preserve_explicit_grants(self):
         other = DatasetFactory(organization=self.org)

@@ -11,7 +11,6 @@ from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import MembershipRequest
 from udata.core.post.factories import PostFactory
@@ -331,4 +330,6 @@ class DelegationTest(PytestOnlyAPITestCase):
         ]
         self.migrate(org, user, "partial_editor", *subjects)
         assert org.member(user).roles == [Role.CONTRIBUTOR]
-        assert {a.subject.id for a in assignments_for(org)} == {s.id for s in subjects}
+        assert {(g.scope, g.target) for g in org.member(user).grants if g.is_assignment} == {
+            (Scope.of(subject), subject.id) for subject in subjects
+        }

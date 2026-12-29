@@ -1,10 +1,8 @@
-"""The assignments API presents targeted editor roles held by members."""
+"""Grant editor rights on creation and revoke grants on transfer or purge."""
 
 from mongoengine.signals import post_delete, post_save
 
-from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
-from udata.auth.grant_api import grant_targets
 from udata.auth.grants import Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
@@ -13,36 +11,6 @@ from udata.core.user.models import User
 from udata.mongo import db
 
 from .constants import ASSIGNABLE_OBJECT_TYPES
-
-
-@generate_fields()
-class Assignment(db.EmbeddedDocument):
-    """API representation of a member's editor grant, never persisted separately."""
-
-    id = field(db.ObjectIdField(), readonly=True)
-    user = field(db.ReferenceField("User", required=True))
-    organization = field(db.ReferenceField("Organization", required=True), readonly=True)
-    subject = field(db.GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES, required=True))
-    created_at = field(db.DateTimeField(), readonly=True)
-
-
-def assignments_for(organization):
-    entries = [
-        (member.user, grant)
-        for member in organization.members
-        for grant in member.grants
-        if grant.is_assignment
-    ]
-    subjects = grant_targets((grant for _, grant in entries), organization)
-    for recipient, grant in entries:
-        if subject := subjects.get((grant.scope, grant.target)):
-            yield Assignment(
-                id=grant.id,
-                user=recipient,
-                organization=organization,
-                subject=subject,
-                created_at=grant.created_at,
-            )
 
 
 @post_save.connect

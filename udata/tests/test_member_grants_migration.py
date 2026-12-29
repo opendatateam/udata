@@ -6,7 +6,6 @@ from mongoengine.connection import get_db
 from udata.auth.grants import Action, Role, Scope
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import MembershipRequest
 from udata.core.reuse.factories import ReuseFactory
@@ -90,14 +89,15 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         migration = migrations.get("2026-12-21-member-grants.py")
         migration.migrate(get_db())
         migration.migrate(get_db())
-        assignments = list(assignments_for(org.reload()))
+        assignments = [g for g in org.reload().member(user).grants if g.is_assignment]
         assert len(assignments) == 3
         assert all(a.created_at == datetime(2025, 6, 12) for a in assignments)
-        assert {a.id: a.subject for a in assignments} == {
-            rows[0]["_id"]: dataset,
-            rows[1]["_id"]: reuse,
-            rows[2]["_id"]: contact,
+        assert {a.id: (a.scope, a.target) for a in assignments} == {
+            rows[0]["_id"]: (Scope.DATASET, dataset.id),
+            rows[1]["_id"]: (Scope.REUSE, reuse.id),
+            rows[2]["_id"]: (Scope.CONTACT, contact.id),
         }
+        assert not any(g.is_assignment for g in org.member(other).grants)
         assert org.member(other).roles == ["contributor"]
         assert [g.permission for g in org.member(other).grants if g.permission] == [
             Action.CREATE_POST

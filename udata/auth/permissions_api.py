@@ -2,32 +2,25 @@ from flask import request
 
 from udata.api import API, api, fields
 from udata.auth import fresh_session_required
-from udata.auth.access import Access, effective_permissions
+from udata.auth.access import Access, authorizes, current_rights, effective_permissions
 from udata.auth.grant_api import (
     check_organization_grants,
     check_platform_delegation,
     check_platform_grants,
     describe_grant,
+    grant_fields,
     load_target,
     new_grant_fields,
     parse_grant,
     parse_scope,
 )
 from udata.auth.grants import ORGANIZATION_ACTIONS, ROLES, Action, Scope
-from udata.core.organization.models import Organization
+from udata.core.organization.models import Member, Organization
 from udata.core.organization.permissions import user_rights
 from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
 from udata.core.user.models import User
 
 ns = api.namespace("permissions", "Permission catalogue and direct grants")
-grant_fields = api.inherit(
-    "DirectGrant",
-    new_grant_fields,
-    {
-        "id": fields.String(required=True, readonly=True),
-        "created_at": fields.ISODateTime(required=True, readonly=True),
-    },
-)
 grant_list = api.model(
     "DirectGrants",
     {
@@ -44,6 +37,25 @@ def present(grant):
         "created_at": fields.ISODateTime().format(created_at),
         **describe_grant(grant),
     }
+
+
+def can_read_member_grants(org, user):
+    return Access(user, Action.READ_PROFILE).can() or (
+        org is not None and authorizes(current_rights(), Action.ROLES, org.id)
+    )
+
+
+def visible_member_grants(member):
+    if can_read_member_grants(member._instance, member.user):
+        return [present(grant) for grant in member.grants]
+
+
+Member.__read_fields__["grants"] = fields.List(
+    fields.Nested(grant_fields, skip_none=True),
+    readonly=True,
+    attribute=visible_member_grants,
+    description="Visible to the member and the organization's role managers.",
+)
 
 
 def find_grant(grants, id):
@@ -164,8 +176,8 @@ class MemberGrants(API):
     @api.marshal_with(grant_list)
     def get(self, org, user):
         """List a member's organization roles, assignments and individual permissions."""
-        if not Access(user, Action.READ_PROFILE).can():
-            Access(org, Action.ROLES).test()
+        if not can_read_member_grants(org, user):
+            api.abort(403, f"Requires {Action.ROLES} to inspect another member's grants")
         return {"grants": [present(grant) for grant in member_or_404(org, user).grants]}
 
     @api.require("org", Action.ROLES)

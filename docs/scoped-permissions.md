@@ -85,7 +85,10 @@ organization. The `admin` role is specific to organizations and adds organizatio
 management. The `editor` role is available on every grant scope. An `editor` grant
 on an individual object is an assignment. Members without an organization-wide
 `editor` or `admin` role receive it automatically on objects they create.
-The read-only `roles` list on a member shows their organization-wide roles.
+The public `members[].roles` list shows organization-wide roles. Each member can
+read their own `members[].grants` on the organization. Callers with
+`organization:manage_roles` can read all members' grants, including assignments
+and individual permissions. Other callers receive `null` for that field.
 Use the grant endpoints instead of the former member PUT to change a role.
 To target a single community resource, use `community_resource:<uuid>` with
 the resource's own UUID. Other individual scopes use ObjectIds.
@@ -98,9 +101,6 @@ read access. Only the approver can select grants for a request. Omitting `grants
 preserves any rights migrated with a pending request, while `[]` clears them.
 Grants take effect on acceptance. Objects that have been purged or
 transferred outside the organization are skipped.
-
-`GET /api/1/organizations/<org>/assignments/` is deprecated. Manage individual
-assignments through the member grants API with the `editor` role on an object.
 
 `GET /api/1/me/` returns `platform_permissions` for the current credential.
 This list excludes ownership and membership. A sysadmin has every platform action.

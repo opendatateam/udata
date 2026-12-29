@@ -21,6 +21,14 @@ new_grant_fields = api.model(
         ),
     },
 )
+grant_fields = api.inherit(
+    "DirectGrant",
+    new_grant_fields,
+    {
+        "id": fields.String(required=True, readonly=True),
+        "created_at": fields.ISODateTime(required=True, readonly=True),
+    },
+)
 
 
 def describe_grant(grant):
