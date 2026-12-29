@@ -4,7 +4,9 @@ from udata.api import API, api, fields
 from udata.auth import fresh_session_required
 from udata.auth.access import Access, effective_permissions
 from udata.auth.grant_api import (
-    check_grants_change,
+    check_organization_grants,
+    check_platform_delegation,
+    check_platform_grants,
     describe_grant,
     load_target,
     new_grant_fields,
@@ -108,7 +110,7 @@ class UserGrants(API):
         grant = parse_grant(api.json_payload())
         if held := same_grant(user.grants, grant):
             return present(held)
-        check_grants_change([grant], None)
+        check_platform_grants([grant])
         absent = {"grants": {"$not": {"$elemMatch": grant.identity}}}
         if not User.objects(id=user.id, deleted=None, __raw__=absent).update_one(
             push__grants=grant
@@ -126,7 +128,7 @@ class UserGrant(API):
     def delete(self, user, id):
         """Revoke one direct grant."""
         grant = find_grant(user.grants, id)
-        check_grants_change([grant], None, removed=True)
+        check_platform_delegation([grant])
         result = User.objects(id=user.id).update_one(
             __raw__={"$pull": {"grants": {"id": grant.id}}}, full_result=True
         )
@@ -179,7 +181,7 @@ class MemberGrants(API):
         grant = parse_grant(api.json_payload(), organization=org)
         if held := same_grant(member.grants, grant):
             return present(held)
-        check_grants_change([grant], org)
+        check_organization_grants([grant], org)
         if not org.add_member_grant(user, grant):
             api.abort(409, "Membership changed. Reload the organization and try again.")
         MemberPermissionsChanged.record(user, org, added=[grant])
@@ -197,7 +199,7 @@ class MemberGrant(API):
         """Revoke one permission or assignment."""
         member = member_or_404(org, user)
         grant = find_grant(member.grants, id)
-        check_grants_change([grant], org, removed=True)
+        check_organization_grants([grant], org, removed=True)
         result = Organization.objects(id=org.id, members__user=user).update_one(
             __raw__={"$pull": {"members.$.grants": {"id": grant.id}}}, full_result=True
         )

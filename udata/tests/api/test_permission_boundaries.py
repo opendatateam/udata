@@ -6,7 +6,7 @@ from mongoengine import ValidationError
 from werkzeug.exceptions import Conflict
 
 from udata.auth.access import Access
-from udata.auth.grant_api import check_grants_change
+from udata.auth.grant_api import check_organization_grants
 from udata.auth.grants import CREATE, Action, Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.factories import DataserviceFactory
@@ -228,9 +228,9 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             Organization.objects(id=org.id, members__user=bob).update_one(
                 set__members__S__grants=grants(Action.DELETE_DATASET)
             )
-            return check_grants_change(*args, **kwargs)
+            return check_organization_grants(*args, **kwargs)
 
-        mocker.patch("udata.auth.permissions_api.check_grants_change", other_admin_grants)
+        mocker.patch("udata.auth.permissions_api.check_organization_grants", other_admin_grants)
         data = {"scope": f"dataset:{dataset.id}", "role": "editor"}
         self.assert201(self.post(url_for("api.member_grants", org=org, user=bob), data))
         individual, assignment = org.reload().member(bob).grants

@@ -5,7 +5,7 @@ from flask import url_for
 from flask_security.utils import set_request_attr
 from mongoengine import ValidationError
 
-from udata.auth.grant_api import check_grants_change
+from udata.auth.grant_api import check_organization_grants, check_platform_grants
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
@@ -133,9 +133,9 @@ class OrganizationTest(PytestOnlyAPITestCase):
 
         def remove_alice(*args, **kwargs):
             Organization.objects(id=org.id).update_one(pull__members__user=alice)
-            return check_grants_change(*args, **kwargs)
+            return check_organization_grants(*args, **kwargs)
 
-        mocker.patch("udata.auth.permissions_api.check_grants_change", remove_alice)
+        mocker.patch("udata.auth.permissions_api.check_organization_grants", remove_alice)
         url = url_for("api.member_grants", org=org, user=bob)
         self.assert201(self.post(url, {"scope": f"organization:{org.id}", "role": "admin"}))
         org.reload()
@@ -151,9 +151,9 @@ class OrganizationTest(PytestOnlyAPITestCase):
 
         def assign_during_request(*args, **kwargs):
             org.add_member_grant(bob, assignment, automatic=True)
-            return check_grants_change(*args, **kwargs)
+            return check_organization_grants(*args, **kwargs)
 
-        mocker.patch("udata.auth.permissions_api.check_grants_change", assign_during_request)
+        mocker.patch("udata.auth.permissions_api.check_organization_grants", assign_during_request)
         url = url_for("api.member_grants", org=org, user=bob)
         self.assertStatus(self.post(url, {"scope": f"dataset:{dataset.id}", "role": "editor"}), 409)
         grants = org.reload().member(bob).grants
@@ -167,9 +167,9 @@ class OrganizationTest(PytestOnlyAPITestCase):
 
         def remove_alice(*args, **kwargs):
             Organization.objects(id=org.id).update_one(pull__members__user=alice)
-            return check_grants_change(*args, **kwargs)
+            return check_organization_grants(*args, **kwargs)
 
-        mocker.patch("udata.core.organization.api.check_grants_change", remove_alice)
+        mocker.patch("udata.core.organization.api.check_organization_grants", remove_alice)
         self.assert204(self.delete(url_for("api.member", org=org, user=bob)))
         assert {member.user.id for member in org.reload().members} == {admin.id, chloe.id}
 
@@ -334,9 +334,9 @@ class OrganizationTest(PytestOnlyAPITestCase):
 
         def other_admin_grants(*args, **kwargs):
             User.objects(id=bob.id).update_one(push__grants=other)
-            return check_grants_change(*args, **kwargs)
+            return check_platform_grants(*args, **kwargs)
 
-        mocker.patch("udata.auth.permissions_api.check_grants_change", other_admin_grants)
+        mocker.patch("udata.auth.permissions_api.check_platform_grants", other_admin_grants)
         url = url_for("api.user_grants", user=bob)
         data = {"scope": "platform", "permission": "dataset:update"}
         self.assertStatus(self.post(url, data), status)

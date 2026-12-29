@@ -8,7 +8,7 @@ from udata.api import API, api, errors
 from udata.api_fields import patch
 from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import check_grants_change, parse_grants
+from udata.auth.grant_api import check_organization_grants, parse_grants
 from udata.auth.grants import Action, Grant, Role
 from udata.core import csv
 from udata.core.badges import api as badges_api
@@ -398,7 +398,7 @@ class MembershipAcceptAPI(MembershipAPI):
         data = api.json_payload() if request.data else {}
         if "grants" in data:
             membership_request.grants = parse_grants(data["grants"], organization=org)
-        check_grants_change(membership_request.grants, org)
+        check_organization_grants(membership_request.grants, org)
         member = org.accept_membership_request(membership_request, handled_by=current_user())
 
         notify_membership_response.delay(str(org.id), str(membership_request.id))
@@ -488,7 +488,7 @@ class MemberInviteAPI(API):
         if "assignments" in data or "role" in data:
             api.abort(400, "Use grants instead of role or assignments when inviting a member")
         grants = parse_grants(data.get("grants", []), organization=org)
-        check_grants_change(grants, org)
+        check_organization_grants(grants, org)
 
         invitation = org.create_invitation(
             invited_by=current_user(),
@@ -511,7 +511,7 @@ class MemberAPI(API):
         member = org.member(user)
         if not member:
             api.abort(404)
-        check_grants_change(member.grants, org, removed=True)
+        check_organization_grants(member.grants, org, removed=True)
         target = {"user": user.id}
         if member.grants:
             target["grants"] = [grant.to_mongo() for grant in member.grants]
