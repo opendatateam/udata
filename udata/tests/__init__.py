@@ -32,13 +32,13 @@ class TestCaseMixin:
     @classmethod
     def _class_app(cls, tmp_path_factory):
         app = cls.build_app()
+        storages.init_app(app)
         # Whatever a local `udata.cfg` says, the files are stored in a directory of the class:
-        # `_app` empties it before each test.
+        # `_app` applies this config to the storages and empties the directory before each test.
         app.config["FS_ROOT"] = str(tmp_path_factory.mktemp("fs"))
-        for name in "resources", "avatars", "logos", "images", "chunks", "references":
+        for name in app.extensions["fs"]:
             app.config[f"{name.upper()}_FS_BACKEND"] = "local"
             app.config.pop(f"{name.upper()}_FS_ROOT", None)
-        storages.init_app(app)
         return app, dict(app.config)
 
     @pytest.fixture(autouse=True, name="app")
