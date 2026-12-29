@@ -162,7 +162,7 @@ class DataserviceAPI(API):
         dataservice.save()
         return dataservice
 
-    @api.secure
+    @api.require("dataservice", Action.DELETE_DATASERVICE)
     @api.doc("delete_dataservice")
     @api.expect(dataservice_delete_parser)
     @api.response(204, "dataservice deleted")
@@ -171,7 +171,6 @@ class DataserviceAPI(API):
         if dataservice.deleted_at:
             api.abort(410, "dataservice has been deleted")
 
-        Access(dataservice, Action.DELETE_DATASERVICE).test()
         send_legal_notice_on_deletion(dataservice, args)
 
         dataservice.deleted_at = datetime.now(UTC)

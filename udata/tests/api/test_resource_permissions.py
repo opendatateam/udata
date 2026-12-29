@@ -31,10 +31,10 @@ class DatasetPutTest(PytestOnlyAPITestCase):
         body["title"] = "Denied"
         self.assert403(self.put(url, body, headers=headers))
 
-    def test_delete_already_deleted(self):
+    def test_moderator_cannot_delete_an_already_deleted_dataset(self):
         self.moderator()
         dataset = DatasetFactory(deleted=datetime.now(UTC))
-        self.assertStatus(self.delete(url_for("api.dataset", dataset=dataset)), 410)
+        self.assert403(self.delete(url_for("api.dataset", dataset=dataset)))
 
     @pytest.mark.parametrize("role", ["admins", "editors", "partial_editors"])
     def test_owner_must_transfer_personal_dataset(self, role):

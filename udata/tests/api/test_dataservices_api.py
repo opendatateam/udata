@@ -42,6 +42,13 @@ class DataserviceAPITest(APITestCase):
         response = self.get(url_for("api.dataservice", dataservice=dataservice))
         assert410(response)
 
+    def test_dataservice_api_delete_deleted(self):
+        dataservice = DataserviceFactory(owner=self.login(), deleted_at=datetime.now(UTC))
+        url = url_for("api.dataservice", dataservice=dataservice)
+        assert410(self.delete(url))
+        self.login()
+        self.assert403(self.delete(url))
+
     def test_dataservice_api_get_deleted_but_authorized(self):
         """It should fetch a deleted dataservice from the API if authorized"""
         user = self.login()

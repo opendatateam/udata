@@ -475,12 +475,12 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 403
 
     def test_visualization_api_delete_already_deleted(self):
-        """It should return 410 when deleting already deleted chart"""
         user = self.login()
         visualization = VisualizationFactory(owner=user, deleted_at=datetime.now(UTC))
-
-        response = self.delete(url_for("api.visualization", visualization=visualization))
-        assert response.status_code == 410
+        url = url_for("api.visualization", visualization=visualization)
+        assert self.delete(url).status_code == 410
+        self.login()
+        assert self.delete(url).status_code == 403
 
 
 class ChartAPITest(PytestOnlyAPITestCase):

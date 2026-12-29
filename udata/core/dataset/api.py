@@ -472,7 +472,7 @@ class DatasetAPI(API):
         dataset.save()
         return dataset
 
-    @api.secure
+    @api.require("dataset", Action.DELETE_DATASET)
     @api.doc("delete_dataset")
     @api.expect(dataset_delete_parser)
     @api.response(204, "Dataset deleted")
@@ -481,7 +481,6 @@ class DatasetAPI(API):
         args = dataset_delete_parser.parse_args()
         if dataset.deleted:
             api.abort(410, "Dataset has been deleted")
-        Access(dataset, Action.DELETE_DATASET).test()
         if dataset.doi:
             # A DOI is permanent and has to keep resolving, so the dataset page must survive.
             api.abort(409, "Dataset has a DOI and can only be archived, not deleted")

@@ -128,7 +128,7 @@ class VisualizationAPI(API):
         delete_image_files(dropped)
         return visualization
 
-    @api.secure
+    @api.require("visualization", Action.DELETE_VISUALIZATION)
     @api.doc("delete_visualization")
     @api.response(204, "Visualization deleted")
     def delete(self, visualization):
@@ -136,7 +136,6 @@ class VisualizationAPI(API):
         if visualization.deleted_at:
             api.abort(410, "Visualization has been deleted")
 
-        Access(visualization, Action.DELETE_VISUALIZATION).test()
         visualization.deleted_at = datetime.now(UTC)
         visualization.save()
         return "", 204

@@ -479,11 +479,12 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         assert Organization.objects[0].deleted is not None
 
     def test_organization_api_delete_deleted(self):
-        """It should not delete a deleted organization from the API"""
+        admin = self.login()
+        organization = OrganizationFactory(admins=[admin], deleted=datetime.now(UTC))
+        url = url_for("api.organization", org=organization)
+        assert410(self.delete(url))
         self.login()
-        organization = OrganizationFactory(deleted=datetime.now(UTC))
-        response = self.delete(url_for("api.organization", org=organization))
-        assert410(response)
+        assert403(self.delete(url))
         assert Organization.objects[0].deleted is not None
 
     def test_organization_api_delete_as_editor_forbidden(self):

@@ -165,7 +165,7 @@ class ReuseAPI(API):
         patch_content(reuse, request)
         return reuse.save()
 
-    @api.secure
+    @api.require("reuse", Action.DELETE_REUSE)
     @api.doc("delete_reuse")
     @api.expect(reuse_delete_parser)
     @api.response(204, "Reuse deleted")
@@ -174,7 +174,6 @@ class ReuseAPI(API):
         args = reuse_delete_parser.parse_args()
         if reuse.deleted:
             api.abort(410, "This reuse has been deleted")
-        Access(reuse, Action.DELETE_REUSE).test()
         send_legal_notice_on_deletion(reuse, args)
 
         reuse.deleted = datetime.now(UTC)

@@ -130,16 +130,15 @@ class OrganizationAPI(API):
             Access(org, Action.DELETE_ORGANIZATION).test()
         return org.save()
 
-    @api.secure
+    @api.require("org", Action.DELETE_ORGANIZATION)
     @api.doc("delete_organization")
     @api.expect(org_delete_parser)
     @api.response(204, "Organization deleted")
     def delete(self, org):
-        """Delete a organization given its identifier"""
+        """Delete an organization given its identifier"""
         args = org_delete_parser.parse_args()
         if org.deleted:
             api.abort(410, "Organization has been deleted")
-        Access(org, Action.DELETE_ORGANIZATION).test()
         send_legal_notice_on_deletion(org, args)
 
         org.deleted = datetime.now(UTC)

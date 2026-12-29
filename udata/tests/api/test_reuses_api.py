@@ -449,11 +449,11 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert Reuse.objects[0].deleted is None
 
     def test_reuse_api_delete_deleted(self):
-        """It should not delete a deleted reuse from the API and raise 410"""
+        reuse = ReuseFactory(owner=self.login(), deleted=datetime.now(UTC))
+        url = url_for("api.reuse", reuse=reuse)
+        assert410(self.delete(url))
         self.login()
-        reuse = ReuseFactory(deleted=datetime.now(UTC))
-        response = self.delete(url_for("api.reuse", reuse=reuse))
-        assert410(response)
+        assert403(self.delete(url))
 
     def test_reuse_api_filter_by_dataset(self):
         user = self.login()
