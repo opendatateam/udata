@@ -113,9 +113,12 @@ This does not grant access to the previous address.
 `article:create` includes reading the author's own drafts, including in lists with
 `with_drafts=true`. `article:update` includes publishing and unpublishing site articles. Organization
 pages use `post:update`. Updating an account's active status requires
-`user:change_status` in addition to the creation or update right. Delegated
-account deletion keeps comments and sends the standard notification. Only
-super-admins can suppress the notification or remove all comments on deletion.
+`user:change_status` in addition to the creation or update right. `user:update`
+allows changing notification preferences. Null placeholders leave them unchanged.
+Account deletion requires `user:delete`. Only sysadmins can use `no_mail`.
+The `delete_comments` option requires both
+`discussion:delete_message` and `discussion:delete` on the platform because it
+removes entire threads when the user was their only participant.
 
 For validated harvest sources, `harvestsource:run` allows manual runs when
 `HARVEST_ENABLE_MANUAL_RUN` is enabled. `harvestsource:force_run` alone works

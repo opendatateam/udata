@@ -3,6 +3,7 @@ from io import BytesIO
 
 from flask import url_for
 
+from udata.auth.grants import Action
 from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
@@ -18,6 +19,7 @@ from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
 from . import APITestCase
+from .permission_helpers import grantee
 
 
 class UserAPITest(APITestCase):
@@ -641,8 +643,9 @@ class UserAPITest(APITestCase):
             self.assertEqual(len(mails), 0)
 
     def test_delete_user_with_comments_deletion(self):
-        user = AdminFactory()
-        self.login(user)
+        user = self.login(
+            grantee(Action.DELETE_USER, Action.DELETE_MESSAGE, Action.DELETE_DISCUSSION)
+        )
         user_to_delete = UserFactory()
         dataset = DatasetFactory(owner=user_to_delete)
         discussion_only_user = DiscussionFactory(

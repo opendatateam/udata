@@ -477,11 +477,10 @@ class UserAPI(API):
     def put(self, user):
         """Update a user given its identifier"""
         data = api.json_payload().copy()
-        if not admin_permission.can():
-            # A delegate receives null placeholders for private preferences on GET.
-            for name in ("mail_cadence", "notifications_paused"):
-                if data.pop(name, None) is not None:
-                    api.abort(403, f"Cannot change another user's {name}")
+        # A full PUT may echo null placeholders for hidden preferences.
+        for name in ("mail_cadence", "notifications_paused"):
+            if data.get(name) is None:
+                data.pop(name, None)
         if "email" in data and not Access(Scope.PLATFORM, Action.READ_EMAIL).can():
             # A hidden email comes back as null. Check any supplied address even
             # if unchanged, or the response would confirm a guessed address.
@@ -502,7 +501,11 @@ class UserAPI(API):
     def delete(self, user):
         """Delete a user given its identifier"""
         args = delete_parser.parse_args()
-        if args["delete_comments"] or args["no_mail"]:
+        if args["delete_comments"]:
+            # Threads with no other participant are deleted in full.
+            Access(Scope.PLATFORM, Action.DELETE_MESSAGE).test()
+            Access(Scope.PLATFORM, Action.DELETE_DISCUSSION).test()
+        if args["no_mail"]:
             admin_permission.test()
         if args["send_legal_notice"]:
             legal_notice_permission.test()

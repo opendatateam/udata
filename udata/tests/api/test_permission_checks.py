@@ -264,11 +264,20 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         self.assert200(self.put(url, data))
         assert target.reload().mail_cadence == MailCadence.WEEKLY
         assert target.notifications_paused
-        self.assert403(self.put(url, {"notifications_paused": False}))
+        self.assert200(self.put(url, {"notifications_paused": False}))
+        assert not target.reload().notifications_paused
+        assert target.mail_cadence == MailCadence.WEEKLY
         if email != "visible":
             # Whether the guess is right or not, so that it cannot be confirmed.
             self.assert403(self.put(url, {"email": target.email}))
             self.assert403(self.put(url, {"email": "guess@example.org"}))
+
+    @pytest.mark.parametrize("action", [Action.DELETE_MESSAGE, Action.DELETE_DISCUSSION])
+    def test_delete_comments_requires_both_message_and_thread_deletion(self, action):
+        target = UserFactory()
+        self.login(grantee(Action.DELETE_USER, action))
+        self.assert403(self.delete(url_for("api.user", user=target, delete_comments=True)))
+        assert not target.reload().deleted
 
     def test_search_public_names(self):
         self.login(grantee(Action.LIST_USERS))
