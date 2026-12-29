@@ -7,7 +7,7 @@ from mongoengine.fields import ReferenceField
 
 from udata.api import api
 from udata.api_fields import field, patch
-from udata.auth import acting_user, admin_permission
+from udata.auth import acting_user
 from udata.auth.access import (
     Access,
     changed_fields,
@@ -66,8 +66,8 @@ def check_producer_change(value, is_update, field, obj, **kwargs):
         only_creation(value, is_update=True, field=field, **kwargs)
 
 
-def check_owner_is_current_user(owner, is_update=False, **_kwargs):
-    if not owner or admin_permission or (is_update and reassign_permission.can()):
+def check_owner_is_current_user(owner, **_kwargs):
+    if not owner or reassign_permission.can():
         return
     user = acting_user()
     if user is None or user.id != owner.id:

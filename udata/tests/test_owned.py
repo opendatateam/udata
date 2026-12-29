@@ -345,12 +345,13 @@ class VisibleByCurrentUserTest(APITestCase):
 
         visible = Owned.objects.visible()._query_obj
 
-        # Admin can view everything.
+        # This test model has no catalogue actions, even for a sysadmin.
         self.login(admin)
         result: owned.OwnedQuerySet = Owned.objects.visible_by_current_user(visible)
-        self.assertEqual(len(result), 8)
-        for owned_ in visible_by_user + visible_by_other_user:
-            self.assertIn(owned_, result)
+        assert len(result) == 4
+        assert set(result) == {
+            obj for obj in visible_by_user + visible_by_other_user if Access(obj).can()
+        }
 
         self.login(user)
         result = Owned.objects.visible_by_current_user(visible)

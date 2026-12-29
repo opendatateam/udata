@@ -1,8 +1,8 @@
 from udata.api import API, api, fields
-from udata.auth import admin_permission, current_user, fresh_session_required
+from udata.auth import current_user, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import describe_grants, parse_key_grants
-from udata.auth.grants import Action
+from udata.auth.grant_api import check_grants_change, describe_grants, parse_key_grants
+from udata.auth.grants import Action, Scope
 from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
 from udata.core.user.models import User
 from udata.core.user.tasks import notify_api_token_created
@@ -70,7 +70,7 @@ def token_payload(schema):
 
 def check_manager(org):
     if org is None:
-        admin_permission.test()
+        Access(Scope.PLATFORM, Action.MANAGE_PLATFORM_KEYS).test()
     else:
         Access(org, Action.MANAGE_KEYS).test()
         if org.deleted:
@@ -132,6 +132,8 @@ class ServiceToken(API):
             api.abort(404)
         if api_token.revoked_at:
             api.abort(410)
+        if org is None:
+            check_grants_change(api_token.grants, None, removed=True)
         api_token.revoke()
         ServiceKeyRevoked.emit(org or current_user(), org, extras={"token_id": str(api_token.id)})
         return "", 204

@@ -29,7 +29,6 @@ from udata.auth import current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action, Grant, Scope
 from udata.auth.grants import Role as GrantRole
-from udata.auth.helpers import current_user_is_admin_or_self
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
 from udata.core.linkable import Linkable
@@ -65,11 +64,11 @@ def _is_org_private_context():
     return org is not None and org.permissions["private"].can()
 
 
-def _can_read_email(_user):
+def _can_read_user_field(action):
     if not has_request_context():
         return False
     return (current_user_or_none() is not None and request.endpoint == "api.me") or Access(
-        Scope.PLATFORM, Action.READ_EMAIL
+        Scope.PLATFORM, action
     ).can()
 
 
@@ -80,7 +79,7 @@ def _visible_email(user):
     - org member context with private access → partially obfuscated
     - otherwise → domain only
     """
-    if _can_read_email(user):
+    if _can_read_user_field(Action.READ_EMAIL):
         return user.email
     if not user.email:
         return None
@@ -91,9 +90,8 @@ def _visible_email(user):
     return f"***@{domain}"
 
 
-def _admin_or_self(_user) -> bool:
-    """A `visible_if` for the fields only a sysadmin or the user themselves may read."""
-    return current_user_is_admin_or_self()
+def _can_read_private(_user) -> bool:
+    return _can_read_user_field(Action.READ_PRIVATE_USER)
 
 
 # Flask-Security's datastore expects a role model. Application rights live in grants.
@@ -142,7 +140,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     email = field(
         StringField(max_length=255, required=True, unique=True),
         # Only organization contexts expose a masked fallback.
-        visible_if=_can_read_email,
+        visible_if=lambda _user: _can_read_user_field(Action.READ_EMAIL),
         # The address is an identity: `Organization.create_invitation` resolves one into
         # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
         # the `/change-email` flow carries that proof over, by mailing a token to the new
@@ -203,13 +201,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         DateTimeField(),
         auditable=False,
         readonly=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     password_rotation_performed = field(
         DateTimeField(),
         auditable=False,
         readonly=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
 
     # The 5 fields below are required for Flask-security when SECURITY_TRACKABLE is True.
@@ -222,7 +220,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         auditable=False,
         readonly=True,
         attribute="current_login_at",
-        visible_if=lambda _user: current_user_is_admin_or_self() or _is_org_private_context(),
+        visible_if=lambda user: _can_read_private(user) or _is_org_private_context(),
     )
     current_login_at = DateTimeField()
     last_login_ip = StringField()
@@ -240,7 +238,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         allow_null=True,
         auditable=False,
         readonly=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
 
     deleted = field(
@@ -261,13 +259,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     # them is decided by their `NotificationSetting` rules; this is only the rhythm.
     mail_cadence = field(
         EnumField(MailCadence, default=MailCadence.IMMEDIATE, required=True),
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     # "Turn everything off": nothing reaches the user but what asks for an action. A
     # field rather than a rule, so that no rule, however precise, can bring anything back.
     notifications_paused = field(
         BooleanField(default=False),
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
 
     before_save = Signal()
@@ -323,8 +321,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
 
     @property
     def sysadmin(self):
-        """Whether the user holds the role. What the current request may do as one is
-        `admin_permission`: an API key can withhold the role."""
+        """Whether the account holds the role, regardless of the current credential."""
         return any(grant.role == GrantRole.SYSADMIN for grant in self.grants)
 
     @property
@@ -364,7 +361,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether this session may drop the password and the udata 2FA of the account",
         allow_null=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     def can_switch_to_proconnect_only(self) -> bool:
         # Circular import: the ProConnect login imports this model.
@@ -375,7 +372,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether the account can sign in with a password",
         allow_null=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     def has_password(self) -> bool:
         return bool(self.password)
@@ -383,7 +380,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether the account has set up the udata 2FA",
         allow_null=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     def has_two_factor(self) -> bool:
         return bool(self.tf_primary_method)

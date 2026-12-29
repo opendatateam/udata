@@ -18,7 +18,7 @@ from wtforms.widgets import TextInput
 from wtforms_json import flatten_json
 
 from udata import tags, uris
-from udata.auth import admin_permission, current_user_or_none
+from udata.auth import current_user_or_none
 from udata.auth.access import reassign_permission
 from udata.flask_mongoengine.fields import ModelSelectField as BaseModelSelectField
 from udata.forms import ModelForm
@@ -762,9 +762,6 @@ class ExtrasField(Field):
         else:
             return value
 
-    def can_write(self, key) -> bool:
-        return not self.extras.is_reserved(key) or admin_permission.can()
-
     def process_formdata(self, valuelist):
         if valuelist:
             data = valuelist[0]
@@ -776,7 +773,9 @@ class ExtrasField(Field):
         # key it reads: a reserved key carrying a bad value would fail the whole
         # payload with a 400 naming a key the caller may not write anyway, while
         # the same key with a valid value is silently dropped.
-        self.data = self.parse({key: value for key, value in data.items() if self.can_write(key)})
+        self.data = self.parse(
+            {key: value for key, value in data.items() if not self.extras.is_reserved(key)}
+        )
 
     def populate_obj(self, obj, name):
         # Unlike the apiv2 extras endpoints, where every key is an explicit write intent
@@ -785,9 +784,7 @@ class ExtrasField(Field):
         setattr(
             obj,
             name,
-            self.extras.merge_input(
-                stored, self.data or {}, lambda _pattern: admin_permission.can()
-            ),
+            self.extras.merge_input(stored, self.data or {}, lambda _pattern: False),
         )
 
     def validate(self, form, extra_validators=()):

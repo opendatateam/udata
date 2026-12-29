@@ -64,7 +64,7 @@ class DelegationTest(PytestOnlyAPITestCase):
         with pytest.raises(TypeError):
             access & access
 
-    def test_only_organization_admins_and_sysadmins_see_permission_changes(self):
+    def test_organization_admins_and_platform_auditors_see_permission_changes(self):
         manager = self.login()
         user = UserFactory()
         org = OrganizationFactory(admins=[manager], partial_editors=[user])
@@ -83,6 +83,8 @@ class DelegationTest(PytestOnlyAPITestCase):
         assert all("grants" not in str(item["changes"]) for item in public)
         self.login(AdminFactory())
         self.assert201(self.post(url_for("api.user_grants", user=user), data))
+        self.login(grantee(Action.READ_AUDIT))
+        assert key in {item["key"] for item in self.get(feed).json["data"]}
         assert "user:permissions" in {
             item["key"] for item in self.get(url_for("api.activity")).json["data"]
         }

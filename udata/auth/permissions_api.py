@@ -2,7 +2,6 @@ from flask import request
 
 from udata.api import API, api, fields
 from udata.auth import (
-    admin_permission,
     current_user,
     current_user_or_none,
     fresh_session_required,
@@ -117,12 +116,12 @@ class UserGrants(API):
     @api.secure
     @api.marshal_with(grant_list)
     def get(self, user):
-        """List direct platform-issued grants, to their holder or a sysadmin."""
+        """List direct platform-issued grants for the holder or a permission manager."""
         if current_user() != user:
-            admin_permission.test()
+            Access(Scope.PLATFORM, Action.MANAGE_PERMISSIONS).test()
         return {"grants": [present(grant) for grant in user.grants]}
 
-    @api.secure(admin_permission)
+    @api.require(None, Action.MANAGE_PERMISSIONS)
     @fresh_session_required
     @api.expect(new_grant_fields)
     @api.response(200, "Already granted", grant_fields)
@@ -146,12 +145,13 @@ class UserGrants(API):
 
 @ns.route("/users/<user:user>/grants/<string:id>/", endpoint="user_grant")
 class UserGrant(API):
-    @api.secure(admin_permission)
+    @api.require(None, Action.MANAGE_PERMISSIONS)
     @fresh_session_required
     @api.response(204, "Revoked")
     def delete(self, user, id):
         """Revoke one direct grant."""
         grant = find_grant(user.grants, id)
+        check_grants_change([grant], None, removed=True)
         result = User.objects(id=user.id).update_one(
             __raw__={"$pull": {"grants": {"id": grant.id}}}, full_result=True
         )
@@ -170,7 +170,7 @@ class EffectivePermissions(API):
     def get(self, user):
         """Inspect the user's combined permissions on one scope."""
         if current_user() != user:
-            admin_permission.test()
+            Access(Scope.PLATFORM, Action.MANAGE_PERMISSIONS).test()
         scope, target = parse_scope(request.args.get("scope", "platform"))
         obj = load_target(scope, target)
         identity = user_identity(user)

@@ -114,6 +114,17 @@ def check_object_grant(grant, organization):
 
 def check_grants_change(grants, organization, *, personal=False, removed=False):
     """Check that the caller may add or remove these grants."""
+    if organization is None and not personal:
+        # A platform grant survives leaving an organization. Membership alone
+        # must not be enough to turn its permissions into permanent rights.
+        available = resolve(current_user().grants)
+        for requested in resolve(grants):
+            missing = set(requested.actions)
+            for right in available:
+                if right.covers(requested.organization, requested.subject):
+                    missing.difference_update(right.actions)
+            if missing:
+                api.abort(403, f"Cannot grant or remove {', '.join(sorted(missing))}")
     targets = grant_targets(grants, organization)
     for grant in grants:
         scope, target, action = grant.scope, grant.target, grant.permission

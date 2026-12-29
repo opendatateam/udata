@@ -36,9 +36,9 @@ Public organization lists exclude deleted content.
 The activity feed records who changed a member's rights and which grants were added
 or removed, including assignments accepted by invitation. Changing a member's role
 preserves their explicit grants, including assignments. Removing the member clears them.
-Organization administrators and sysadmins can see these events and service key
-creation and revocation for that organization. Only sysadmins can see direct
-user grant changes and platform key events. Key events include the key ID, never its secret.
+Organization administrators see these events and service key creation and revocation
+for their organization. `site:read_audit` gives access across organizations, including
+direct user grant changes and platform key events. Key events include the key ID, never its secret.
 Moderators cannot manage membership through the moderator role.
 
 All paths below are relative to `/api/1/permissions/`.
@@ -46,9 +46,9 @@ All paths below are relative to `/api/1/permissions/`.
 | Path | Methods | Access |
 | --- | --- | --- |
 | `/` | GET | Signed-in users can list roles, actions, scopes, membership restrictions and reserved extras. |
-| `users/<user>/grants/` | GET, POST | Super-admins manage direct grants, including for non-members. Users can read their own. |
-| `users/<user>/grants/<id>/` | DELETE | Super-admins revoke a direct grant. |
-| `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a super-admin can inspect combined actions for a scope. The default is `platform`. |
+| `users/<user>/grants/` | GET, POST | `user:manage_permissions` manages direct grants. Users can read their own. |
+| `users/<user>/grants/<id>/` | DELETE | `user:manage_permissions` revokes a direct grant. |
+| `users/<user>/effective/?scope=dataset:<id>` | GET | The user or a permission manager can inspect combined actions for a scope. The default is `platform`. |
 | `organizations/<org>/members/<user>/grants/` | GET, POST | Callers with `organization:manage_roles` manage assignments and additional permissions within this organization. Members can read their own. |
 | `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke an assignment or an additional permission. |
 
@@ -103,11 +103,13 @@ use platform grants. For example, `report:read` allows listing and inspecting
 reports while `report:handle` allows updating and dismissing them.
 Scheduled jobs must use a registered schedulable task. A job whose task has
 been removed can still be disabled.
+`site:bypass_read_only` allows otherwise authorized operations during read-only mode.
+`user:read_private` exposes account preferences, sign-in details and personal key
+labels. Email addresses require `user:read_email` separately.
 `article:create` includes reading the author's own drafts, including in lists with
 `with_drafts=true`. `article:update` includes publishing and unpublishing site articles. Organization
 pages use `post:update`. Updating an account's active status requires
-`user:change_status` in addition to the creation or update right. Assigning
-platform roles and creating platform keys still require a super-admin. Delegated
+`user:change_status` in addition to the creation or update right. Delegated
 account deletion keeps comments and sends the standard notification. Only
 super-admins can suppress the notification or remove all comments on deletion.
 
@@ -166,7 +168,12 @@ Use it as `X-API-KEY` without a session cookie.
 | --- | --- |
 | `/api/1/me/api_tokens/` | Account holder |
 | `/api/1/api_tokens/organizations/<org>/` | Anyone with `organization:manage_tokens` on this organization, including its administrators and sysadmins |
-| `/api/1/api_tokens/platform/` | Sysadmin |
+| `/api/1/api_tokens/platform/` | `site:manage_tokens` |
+
+Issuing or revoking a direct user grant or a platform key also requires holding
+all the affected actions through direct grants covering the same scope.
+Ownership and membership rights cannot be delegated this way because the
+result would outlive the membership or follow a transferred object.
 
 Example request body for an organization key, substituting an existing dataset ID.
 

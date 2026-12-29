@@ -5,9 +5,8 @@ from mongoengine import Q
 from mongoengine.errors import DoesNotExist
 
 from udata.api import API, api
-from udata.auth import admin_permission
 from udata.auth.access import Access, rights
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Scope
 from udata.core.owned import Owned
 from udata.core.user.activities import (
     MemberPermissionsChanged,
@@ -28,7 +27,7 @@ class SiteActivityAPI(API):
     def get(self):
         """Fetch site activity, optionally filtered by user or org."""
         activities = Activity.objects
-        if not admin_permission.can():
+        if not Access(Scope.PLATFORM, Action.READ_AUDIT).can():
             member_events = [
                 MemberPermissionsChanged._class_name,
                 ServiceKeyCreated._class_name,

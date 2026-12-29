@@ -7,9 +7,8 @@ from mongoengine.fields import EmbeddedDocumentListField
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
-from udata.auth import admin_permission
 from udata.auth.access import Access
-from udata.auth.grants import Action, Grant, intersect, resolve
+from udata.auth.grants import Action, Grant, Scope, intersect, resolve
 from udata.core.api_token.hashing import hash_token
 from udata.models import db
 
@@ -55,12 +54,21 @@ class ApiToken(db.Document):
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
         visible_if=lambda token: (
-            admin_permission.can()
-            or bool(token.user and Access(token.user).can())
-            or bool(token.organization and Access(token.organization, Action.MANAGE_KEYS).can())
+            (
+                token.user
+                and (
+                    Access(token.user).can()
+                    or Access(Scope.PLATFORM, Action.READ_PRIVATE_USER).can()
+                )
+            )
+            or (token.organization and Access(token.organization, Action.MANAGE_KEYS).can())
+            or (
+                token.owner_type == "platform"
+                and Access(Scope.PLATFORM, Action.MANAGE_PLATFORM_KEYS).can()
+            )
         ),
         show_as_ref=True,
-        description="Label visible to the owner, organization key managers and sysadmins",
+        description="Label visible to the owner, private account readers or service key managers",
     )
     scopes = field(
         db.ListField(db.StringField(choices=["sysadmin"])),

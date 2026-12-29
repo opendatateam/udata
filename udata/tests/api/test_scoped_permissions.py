@@ -25,6 +25,36 @@ from .permission_helpers import grantee
 
 
 class GrantManagementTest(APITestCase):
+    def test_platform_manager_can_only_grant_and_revoke_rights_they_hold(self):
+        target = AdminFactory()
+        url = url_for("api.user_grants", user=target)
+        self.login(grantee(Action.MANAGE_PERMISSIONS, Action.UPDATE_DATASET))
+        response = self.get(url)
+        self.assert200(response)
+        existing = response.json["grants"][0]
+        self.assert403(self.delete(f"{url}{existing['id']}/"))
+        self.assert403(self.post(url, {"role": "moderator", "scope": "platform"}))
+        dataset = DatasetFactory()
+        scope = f"dataset:{dataset.id}"
+        self.assert403(self.post(url, {"permission": "dataset:delete", "scope": scope}))
+        added = self.post(url, {"permission": "dataset:update", "scope": scope})
+        self.assert201(added)
+        self.assert204(self.delete(f"{url}{added.json['id']}/"))
+        assert target.reload().sysadmin
+
+    def test_platform_manager_cannot_promote_themselves(self):
+        manager = self.login(grantee(Action.MANAGE_PERMISSIONS))
+        url = url_for("api.user_grants", user=manager)
+        self.assert403(self.post(url, {"role": "sysadmin", "scope": "platform"}))
+        assert not manager.reload().sysadmin
+
+    def test_manager_cannot_turn_membership_into_permanent_direct_grants(self):
+        manager = self.login(grantee(Action.MANAGE_PERMISSIONS))
+        org = OrganizationFactory(admins=[manager])
+        request = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
+        self.assert403(self.post(url_for("api.user_grants", user=manager), request))
+        assert len(manager.reload().grants) == 1
+
     def test_sysadmin_promotion_and_revocation(self):
         self.login(AdminFactory())
         target = UserFactory()
@@ -242,6 +272,15 @@ class ScopedContentTest(APITestCase):
         self.assert403(self.put(url, {"active": False}))
         assert target.reload().first_name == "Alice"
         assert target.active and not target.sysadmin
+
+    def test_read_private_user_fields_does_not_include_email_or_update(self):
+        target = UserFactory(notifications_paused=True)
+        self.login(grantee(Action.READ_PRIVATE_USER))
+        url = url_for("api.user", user=target)
+        data = self.get(url).json
+        assert data["notifications_paused"] is True
+        assert data["email"] is None
+        self.assert403(self.put(url, {"notifications_paused": False}))
 
     def test_user_delete_does_not_allow_removing_comments_or_changing_notification(self):
         target = UserFactory()
@@ -593,18 +632,24 @@ class ScopedDatasetTest(APITestCase):
         )
         assert self.get(url).json == []
 
-    def test_platform_key_requires_a_platform_admin(self):
+    def test_platform_key_requires_management_and_delegated_actions(self):
         url = url_for("api.platform_tokens")
         payload = {"grants": [{"scope": "platform", "permission": "resource:write_checks"}]}
         self.login()
         self.assert403(self.post(url, payload))
         self.logout()
-        self.login(AdminFactory())
+        manager = self.login(grantee(Action.MANAGE_PLATFORM_KEYS))
+        self.assert403(self.post(url, payload))
+        issuer = self.login(grantee(Action.MANAGE_PLATFORM_KEYS, Action.RESOURCE_CHECKS))
         result = self.post(url, payload)
         self.assert201(result)
         assert result.json["owner_type"] == "platform"
         assert self.get(url).json[0]["grants"] == payload["grants"]
-        self.assert204(self.delete(url_for("api.platform_token", api_token=result.json["id"])))
+        revoke = url_for("api.platform_token", api_token=result.json["id"])
+        self.login(manager)
+        self.assert403(self.delete(revoke))
+        self.login(issuer)
+        self.assert204(self.delete(revoke))
 
     def test_org_lists_include_only_accessible_drafts(self):
         reuse = ReuseFactory(organization=self.org, private=True)

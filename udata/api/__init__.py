@@ -21,12 +21,12 @@ from flask_storage import UnauthorizedFileType
 
 from udata.app import csrf
 from udata.auth import (
-    Permission,
     PermissionDenied,
-    admin_permission,
     authenticate_request,
     current_user_or_none,
 )
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.i18n import get_locale
 from udata.mongo import db
 
@@ -71,19 +71,8 @@ class UDataApi(Api):
         self.authorizations = {"apikey": {"type": "apiKey", "in": "header", "name": HEADER_API_KEY}}
 
     def secure(self, func):
-        """Enforce authentication on a given method/verb
-        and optionally check a given permission
-        """
-        if isinstance(func, Permission):
-            return self._apply_permission(func)
-        else:
-            return self._apply_secure(func)
-
-    def _apply_permission(self, permission):
-        def wrapper(func):
-            return self._apply_secure(func, permission)
-
-        return wrapper
+        """Require a user and reject scoped keys."""
+        return self._apply_secure(func)
 
     def authenticated_or_scoped(self, func):
         """The endpoint checks actions itself after parsing the request."""
@@ -91,15 +80,11 @@ class UDataApi(Api):
 
     def require(self, target, action, *alternatives):
         """Require any listed action on a route parameter or on the platform (None)."""
-        from udata.auth.grants import Scope
-
         actions = (action, *alternatives)
 
         def decorate(func):
             @wraps(func)
             def check(*args, **kwargs):
-                from udata.auth.access import Access
-
                 obj = kwargs[target] if target else Scope.PLATFORM
                 checks = [Access(obj, candidate) for candidate in actions]
                 if not any(check.can() for check in checks):
@@ -114,7 +99,7 @@ class UDataApi(Api):
 
         return decorate
 
-    def _apply_secure(self, func, permission=None, *, scoped=False):
+    def _apply_secure(self, func, *, scoped=False):
         """Enforce authentication on a given method/verb"""
         self._build_doc(func, {"security": "apikey"})
 
@@ -124,9 +109,9 @@ class UDataApi(Api):
             key = getattr(g, "scoped_key", None)
             if (
                 (user is not None or key is not None)
-                and not admin_permission.can()
                 and current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
+                and not Access(Scope.PLATFORM, Action.BYPASS_READ_ONLY).can()
             ):
                 self.abort(
                     423,
@@ -138,11 +123,7 @@ class UDataApi(Api):
             if key is None and (user is None or user.deleted):
                 self.abort(401)
 
-            if permission is not None:
-                with permission.require():
-                    return func(*args, **kwargs)
-            else:
-                return func(*args, **kwargs)
+            return func(*args, **kwargs)
 
         return wrapper
 
