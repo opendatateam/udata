@@ -72,7 +72,7 @@ class UDataApi(Api):
         self.authorizations = {"apikey": {"type": "apiKey", "in": "header", "name": HEADER_API_KEY}}
 
     def require(self, target, action, *alternatives):
-        """Require any listed action on the current user, a route parameter or the platform (None)."""
+        """Require any listed action on the current user, a route parameter or Scope.PLATFORM."""
         actions = (action, *alternatives)
 
         def decorate(func):
@@ -80,8 +80,10 @@ class UDataApi(Api):
             def check(*args, **kwargs):
                 if target is current_user:
                     obj = current_user_or_none()
+                elif target is Scope.PLATFORM:
+                    obj = Scope.PLATFORM
                 else:
-                    obj = kwargs[target] if target else Scope.PLATFORM
+                    obj = kwargs[target]
                 checks = [Access(obj, candidate) for candidate in actions]
                 if not any(check.can() for check in checks):
                     missing = ", ".join(check.action for check in checks)

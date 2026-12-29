@@ -371,7 +371,7 @@ class RefuseOrgInvitationAPI(API):
 class UserListAPI(API):
     model = User
 
-    @api.require(None, Action.LIST_USERS)
+    @api.require(Scope.PLATFORM, Action.LIST_USERS)
     @api.doc("list_users")
     @api.expect(user_parser.parser)
     @api.marshal_with(User.__page_fields__)
@@ -399,7 +399,7 @@ class UserListAPI(API):
             return users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
         return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
 
-    @api.require(None, Action.CREATE_USER)
+    @api.require(Scope.PLATFORM, Action.CREATE_USER)
     @api.doc("create_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__, code=201)
@@ -415,7 +415,7 @@ class UserListAPI(API):
 
 @ns.route("/<user:user>/avatar/", endpoint="user_avatar")
 class UserAvatarAPI(API):
-    @api.require(None, Action.UPDATE_USER)
+    @api.require(Scope.PLATFORM, Action.UPDATE_USER)
     @api.doc("user_avatar")
     @api.expect(image_parser)
     @api.marshal_with(uploaded_image_fields)
@@ -461,7 +461,7 @@ class UserAPI(API):
                 api.abort(410, "User has been deleted")
         return user
 
-    @api.require(None, Action.UPDATE_USER)
+    @api.require(Scope.PLATFORM, Action.UPDATE_USER)
     @api.doc("update_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)
@@ -485,7 +485,7 @@ class UserAPI(API):
         user.save()
         return user
 
-    @api.require(None, Action.DELETE_USER)
+    @api.require(Scope.PLATFORM, Action.DELETE_USER)
     @api.doc("delete_user")
     @api.expect(delete_parser)
     @api.response(204, "Object deleted")
@@ -516,7 +516,7 @@ class UserAPI(API):
 @ns.route("/<user:user>/rotate_password/", endpoint="rotate_user_password")
 @api.response(404, "User not found")
 class UserRotatePasswordAPI(API):
-    @api.require(None, Action.ROTATE_PASSWORD)
+    @api.require(Scope.PLATFORM, Action.ROTATE_PASSWORD)
     @api.doc("rotate_user_password")
     @api.response(204, "Password rotation requested")
     def post(self, user):

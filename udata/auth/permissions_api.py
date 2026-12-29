@@ -98,7 +98,7 @@ class UserGrants(API):
         """List direct platform-issued grants for the holder or a permission manager."""
         return {"grants": [present(grant) for grant in user.grants]}
 
-    @api.require(None, Action.MANAGE_PERMISSIONS)
+    @api.require(Scope.PLATFORM, Action.MANAGE_PERMISSIONS)
     @fresh_session_required
     @api.expect(new_grant_fields)
     @api.response(200, "Already granted", grant_fields)
@@ -122,7 +122,7 @@ class UserGrants(API):
 
 @ns.route("/users/<user:user>/grants/<string:id>/", endpoint="user_grant")
 class UserGrant(API):
-    @api.require(None, Action.MANAGE_PERMISSIONS)
+    @api.require(Scope.PLATFORM, Action.MANAGE_PERMISSIONS)
     @fresh_session_required
     @api.response(204, "Revoked")
     def delete(self, user, id):

@@ -5,7 +5,7 @@ from flask import request
 from udata.api import API, api, fields
 from udata.api_fields import patch
 from udata.auth import current_user_or_none
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Scope
 
 from .constants import reports_reasons_translations
 from .models import Report
@@ -18,7 +18,7 @@ class ReportsAPI(API):
     @api.doc("list_reports")
     @api.expect(Report.__index_parser__)
     @api.marshal_with(Report.__page_fields__)
-    @api.require(None, Action.READ_REPORTS)
+    @api.require(Scope.PLATFORM, Action.READ_REPORTS)
     def get(self):
         query = Report.objects
 
@@ -40,12 +40,12 @@ class ReportsAPI(API):
 class ReportAPI(API):
     @api.doc("get_report")
     @api.marshal_with(Report.__read_fields__)
-    @api.require(None, Action.READ_REPORTS)
+    @api.require(Scope.PLATFORM, Action.READ_REPORTS)
     def get(self, report):
         return report
 
     @api.doc("update_report", responses={400: "Validation error"})
-    @api.require(None, Action.HANDLE_REPORTS)
+    @api.require(Scope.PLATFORM, Action.HANDLE_REPORTS)
     @api.expect(Report.__write_fields__)
     @api.marshal_with(Report.__read_fields__, code=200)
     def patch(self, report):
@@ -57,7 +57,7 @@ class ReportAPI(API):
 @ns.route("/<report:report>/dismiss/", endpoint="dismiss_report")
 class DismissReportAPI(API):
     @api.doc("dismiss_report")
-    @api.require(None, Action.HANDLE_REPORTS)
+    @api.require(Scope.PLATFORM, Action.HANDLE_REPORTS)
     @api.marshal_with(Report.__read_fields__)
     def post(self, report):
         """Mark a report as handled without action on its subject"""

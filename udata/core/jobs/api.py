@@ -6,7 +6,7 @@ from kombu.utils.encoding import safe_repr
 
 from udata.api import API, api, fields
 from udata.api_fields import patch
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Scope
 from udata.tasks import celery, schedulables
 from udata.utils import id_or_404
 
@@ -40,14 +40,14 @@ task_fields = api.model(
 
 @ns.route("/jobs/", endpoint="jobs")
 class JobsAPI(API):
-    @api.require(None, Action.READ_JOBS)
+    @api.require(Scope.PLATFORM, Action.READ_JOBS)
     @api.doc(id="list_jobs")
     @api.marshal_list_with(PeriodicTask.__read_fields__)
     def get(self):
         """List all scheduled jobs"""
         return list(PeriodicTask.objects)
 
-    @api.require(None, Action.MANAGE_JOBS)
+    @api.require(Scope.PLATFORM, Action.MANAGE_JOBS)
     @api.expect(PeriodicTask.__write_fields__)
     @api.marshal_with(PeriodicTask.__read_fields__)
     def post(self):
@@ -64,13 +64,13 @@ class JobAPI(API):
             api.abort(404)
         return task
 
-    @api.require(None, Action.READ_JOBS)
+    @api.require(Scope.PLATFORM, Action.READ_JOBS)
     @api.marshal_with(PeriodicTask.__read_fields__)
     def get(self, id):
         """Fetch a single scheduled job"""
         return self.get_or_404(id_or_404(id))
 
-    @api.require(None, Action.MANAGE_JOBS)
+    @api.require(Scope.PLATFORM, Action.MANAGE_JOBS)
     @api.expect(PeriodicTask.__write_fields__)
     @api.marshal_with(PeriodicTask.__read_fields__)
     def put(self, id):
@@ -84,7 +84,7 @@ class JobAPI(API):
             task.crontab = None
         return save_job(task, data)
 
-    @api.require(None, Action.MANAGE_JOBS)
+    @api.require(Scope.PLATFORM, Action.MANAGE_JOBS)
     @api.response(204, "Successfuly deleted")
     def delete(self, id):
         """Delete a single scheduled job"""
@@ -95,7 +95,7 @@ class JobAPI(API):
 
 @ns.route("/tasks/<string:id>/", endpoint="task")
 class TaskAPI(API):
-    @api.require(None, Action.READ_JOBS)
+    @api.require(Scope.PLATFORM, Action.READ_JOBS)
     @api.marshal_with(task_fields)
     def get(self, id):
         """Get a tasks status given its ID"""
@@ -116,7 +116,7 @@ class TaskAPI(API):
 
 @ns.route("/jobs/schedulables/", endpoint="schedulable_jobs")
 class JobsReferenceAPI(API):
-    @api.require(None, Action.READ_JOBS)
+    @api.require(Scope.PLATFORM, Action.READ_JOBS)
     @api.doc(model=[str])
     def get(self):
         """List all schedulable jobs"""
