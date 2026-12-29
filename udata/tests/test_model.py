@@ -289,6 +289,22 @@ class SlugFieldTest(PytestOnlyDBTestCase):
         assert len(last_obj.slug) == SlugTester.slug.max_length
         assert last_obj.slug.endswith("-10")
 
+    def test_crop_with_index_after_a_separator(self):
+        """SlugField should stay normalized when the slug is cropped after a separator"""
+        title = "x" * (SlugTester.slug.max_length - 3) + " yz"
+        SlugTester.objects.create(title=title)
+
+        obj = SlugTester.objects.create(title=title)
+
+        assert obj.slug == "x" * (SlugTester.slug.max_length - 3) + "-1"
+        assert SlugTester.slug.slugify(obj.slug) == obj.slug
+
+    def test_index_without_base(self):
+        """SlugField should stay normalized when there is only an index in the slug"""
+        slugs = [SlugTester.objects.create(title="???").slug for _ in range(3)]
+
+        assert slugs == ["", "1", "2"]
+
     def test_multiple_spaces(self):
         field = SlugField()
         assert field.slugify("a  b") == "a-b"
