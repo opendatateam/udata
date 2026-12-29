@@ -1,6 +1,5 @@
 from mongoengine.connection import get_db
 
-from udata.core.api_token.models import ApiToken
 from udata.core.user.factories import UserFactory
 from udata.core.user.models import Role
 from udata.db import migrations
@@ -17,12 +16,14 @@ def legacy_admin():
     return UserFactory(roles=[Role.objects.create(name="admin")])
 
 
-def legacy_token(user):
-    """A token as stored before the migration: the `admin` scope is no longer a valid
-    choice, so it is written past the model."""
-    token, _plaintext = ApiToken.generate(user)
-    ApiToken._get_collection().update_one({"_id": token.id}, {"$set": {"scopes": ["admin"]}})
-    return token
+def legacy_token(user, *, admin=True):
+    return (
+        get_db()
+        .api_token.insert_one(
+            {"user": user.id, "token_hash": str(user.id), "scopes": ["admin"] if admin else []}
+        )
+        .inserted_id
+    )
 
 
 class RenameApiTokenAdminScopeMigrationTest(PytestOnlyDBTestCase):
@@ -31,7 +32,7 @@ class RenameApiTokenAdminScopeMigrationTest(PytestOnlyDBTestCase):
 
         migrate()
 
-        assert ApiToken.objects.get(id=token.id).scopes == ["sysadmin"]
+        assert get_db().api_token.find_one(token)["scopes"] == ["sysadmin"]
 
     def test_another_user_token_loses_the_scope(self):
         sysadmin_token = legacy_token(legacy_admin())
@@ -39,19 +40,19 @@ class RenameApiTokenAdminScopeMigrationTest(PytestOnlyDBTestCase):
 
         migrate()
 
-        assert ApiToken.objects.get(id=sysadmin_token.id).scopes == ["sysadmin"]
-        assert ApiToken.objects.get(id=user_token.id).scopes == []
+        assert get_db().api_token.find_one(sysadmin_token)["scopes"] == ["sysadmin"]
+        assert get_db().api_token.find_one(user_token)["scopes"] == []
 
     def test_without_any_sysadmin_every_token_loses_the_scope(self):
         token = legacy_token(UserFactory())
 
         migrate()
 
-        assert ApiToken.objects.get(id=token.id).scopes == []
+        assert get_db().api_token.find_one(token)["scopes"] == []
 
     def test_a_token_without_scope_is_left_alone(self):
-        token, _plaintext = ApiToken.generate(legacy_admin())
+        token = legacy_token(legacy_admin(), admin=False)
 
         migrate()
 
-        assert ApiToken.objects.get(id=token.id).scopes == []
+        assert get_db().api_token.find_one(token)["scopes"] == []

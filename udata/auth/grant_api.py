@@ -6,11 +6,22 @@ from bson import ObjectId
 from flask import g
 from mongoengine import ValidationError
 
-from udata.api import api
+from udata.api import api, fields
 from udata.auth import current_user
 from udata.auth.access import Access, authorizes
 from udata.auth.grants import Action, Grant, Role, Scope, resolve
 from udata.mongo import db
+
+new_grant_fields = api.model(
+    "NewGrant",
+    {
+        "scope": fields.String(required=True, example="platform"),
+        "role": fields.String(example="moderator", description="Provide either role or permission"),
+        "permission": fields.String(
+            example="dataset:update", description="Provide either role or permission"
+        ),
+    },
+)
 
 
 def describe_grant(grant):
@@ -63,7 +74,7 @@ def grant_targets(grants, organization):
     return targets
 
 
-def parse_grant(item, *, organization=None, key=False):
+def parse_grant(item, *, organization=None):
     if not isinstance(item, dict):
         api.abort(400, "Expected a grant")
     scope, target = parse_scope(item.get("scope"))
@@ -71,10 +82,8 @@ def parse_grant(item, *, organization=None, key=False):
     try:
         if item.keys() == {"permission", "scope"}:
             grant.permission = Action(item["permission"])
-        elif not key and item.keys() == {"role", "scope"}:
+        elif item.keys() == {"role", "scope"}:
             grant.role = Role(item["role"])
-            if organization and not grant.is_assignment:
-                api.abort(400, f"Members cannot receive the {grant.role} role on {scope}")
         else:
             api.abort(400, "Expected one permission or role and a scope")
     except (TypeError, ValueError):
@@ -93,13 +102,13 @@ def parse_key_grants(data, *, owner_type, organization=None):
         api.abort(400, "Expected a list of grants")
     if not items:
         api.abort(400, "A restricted API key requires at least one grant")
-    if data.get("scopes"):
-        api.abort(400, "API key scopes and grants cannot be combined")
     grants = []
     for item in items:
-        grant = parse_grant(item, organization=organization, key=True)
+        grant = parse_grant(item, organization=organization)
         if describe_grant(grant) in describe_grants(grants):
-            api.abort(400, f"Duplicate grant {grant.permission} on {item['scope'][:100]}")
+            api.abort(
+                400, f"Duplicate grant {grant.permission or grant.role} on {item['scope'][:100]}"
+            )
         grants.append(grant)
     check_grants_change(grants, organization, personal=owner_type == "user")
     return grants
@@ -127,7 +136,7 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
                 api.abort(403, f"Cannot grant or remove {', '.join(sorted(missing))}")
     targets = grant_targets(grants, organization)
     for grant in grants:
-        scope, target, action = grant.scope, grant.target, grant.permission
+        scope, target = grant.scope, grant.target
         obj = targets.get((scope, target))
         if target and obj is None:
             if removed:
@@ -139,16 +148,14 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
             elif personal:
                 if not Access(obj).can():
                     api.abort(400, f"Invalid target {scope}:{target}")
-                if not Access(obj, action).can():
-                    api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
+                for action in grant.actions:
+                    if not Access(obj, action).can():
+                        api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
         elif personal or organization is not None:
             owner = target if scope == Scope.USER else None
             if personal and scope == Scope.PLATFORM:
                 owner = current_user().id
-            if not authorizes(
-                g.identity,
-                action,
-                organization=target if scope == Scope.ORGANIZATION else None,
-                owner=owner,
-            ):
-                api.abort(403, f"Cannot grant or remove {action} on {scope}")
+            org_id = target if scope == Scope.ORGANIZATION else None
+            for action in grant.actions:
+                if not authorizes(g.identity, action, organization=org_id, owner=owner):
+                    api.abort(403, f"Cannot grant or remove {action} on {scope}")

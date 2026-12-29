@@ -50,7 +50,7 @@ class APITestCaseMixin:
         self.client = app.test_client()
 
     @contextmanager
-    def api_user(self, user=None, scopes=None):
+    def api_user(self, user=None, grants=None):
         """
         Context manager for API key authentication.
 
@@ -59,7 +59,7 @@ class APITestCaseMixin:
                 response = self.get(url)
         """
         self._user = user or UserFactory()
-        _token, plaintext = ApiToken.generate(self._user, scopes=scopes)
+        _token, plaintext = ApiToken.generate(self._user, grants=grants)
         self._api_key = plaintext
         yield self._user
         self._user = None

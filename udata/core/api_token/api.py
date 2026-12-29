@@ -1,7 +1,12 @@
 from udata.api import API, api, fields
 from udata.auth import current_user, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import check_grants_change, describe_grants, parse_key_grants
+from udata.auth.grant_api import (
+    check_grants_change,
+    describe_grants,
+    new_grant_fields,
+    parse_key_grants,
+)
 from udata.auth.grants import Action, Scope
 from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
 from udata.core.user.models import User
@@ -9,18 +14,11 @@ from udata.core.user.tasks import notify_api_token_created
 
 from .models import ApiToken, parse_future_datetime
 
-grant_fields = api.model(
-    "TokenGrant",
-    {
-        "permission": fields.String(required=True, example="dataset:update"),
-        "scope": fields.String(required=True, example="organization:507f1f77bcf86cd799439011"),
-    },
-)
 personal_token_input = api.model(
     "PersonalTokenInput",
     {
         **ApiToken.__write_fields__,
-        "grants": fields.List(fields.Nested(grant_fields), min_items=1),
+        "grants": fields.List(fields.Nested(new_grant_fields), min_items=1),
     },
 )
 service_token_input = api.model(
@@ -28,7 +26,7 @@ service_token_input = api.model(
     {
         "name": ApiToken.__write_fields__["name"],
         "expires_at": ApiToken.__write_fields__["expires_at"],
-        "grants": fields.List(fields.Nested(grant_fields), required=True, min_items=1),
+        "grants": fields.List(fields.Nested(new_grant_fields), required=True, min_items=1),
     },
 )
 
@@ -40,7 +38,8 @@ managed_token_fields = api.model(
         "inherit_permissions": fields.Boolean(),
         "created_by": fields.Nested(User.__ref_fields__, allow_null=True),
         "grants": fields.List(
-            fields.Nested(grant_fields), attribute=lambda token: describe_grants(token.grants)
+            fields.Nested(new_grant_fields, skip_none=True),
+            attribute=lambda token: describe_grants(token.grants),
         ),
     },
 )

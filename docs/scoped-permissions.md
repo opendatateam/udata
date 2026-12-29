@@ -163,7 +163,7 @@ validation reports, DCAT, dataset extras and ordinary edits remain out of scope.
 ```
 
 Switch Hydra to the new key and verify its callbacks before revoking the previous
-key. Existing sysadmin keys keep their previous privileges until revoked.
+key. Existing sysadmin keys retain platform-wide access while the holder remains a sysadmin.
 
 ## Key management
 
@@ -225,14 +225,17 @@ Omitting `grants` on the personal endpoint creates an unrestricted key
 (`inherit_permissions: true`). All other keys keep `inherit_permissions: false`
 even if their last grant is removed when its target is purged. An empty
 list or an unknown field such as `permissions` returns 400. Service keys require
-explicit permissions. Organization keys cannot write reserved extras.
-The existing `scopes` array controls sysadmin access for unrestricted personal keys.
-Each `grants[].scope` identifies where a restricted key may act.
+explicit grants. Organization keys cannot write reserved extras.
 
-Unrestricted keys and OAuth clients exclude direct user grants except for
-`sysadmin`. OAuth retains that role and unrestricted keys require its matching scope.
-A moderator
-can correct the catalogue in a data.gouv.fr session. A vertical using OAuth
+Each grant specifies a scope and either a permission or a role. For example, use
+`{"grants": [{"scope": "organization:<id>", "role": "editor"}]}` for an editor key
+or `{"grants": [{"scope": "platform", "role": "sysadmin"}]}` for a sysadmin key.
+Issuers must hold all the actions granted by a role on the requested scope.
+Personal keys follow promotions and demotions within their requested grants.
+
+Unrestricted keys exclude all direct user grants. OAuth clients retain only the
+`sysadmin` role among direct grants. A moderator can correct the catalogue in a
+data.gouv.fr session. A vertical using OAuth
 cannot use that role to edit another producer's topics. Check this workflow
 before replacing a vertical's sysadmin access with moderator access. An invalid,
 expired or revoked key returns 401 even with an active session. A scoped key
@@ -252,8 +255,10 @@ IDs and creation times. Repeating the copy skips roles already present.
 
 The migration `2026-12-29-sysadmin-grants.py` moves the old `admin` role to
 a platform grant, dated at migration time. It preserves other grants.
-The migration `2026-12-29-token-inheritance.py` preserves the permissions of
-existing personal keys. Use a coordinated maintenance window. The previous
+The migration `2026-12-29-token-inheritance.py` converts `scopes: ["sysadmin"]`
+to a platform role grant on existing keys. Ordinary personal keys inherit
+ownership and membership rights. The API rejects the old `scopes` field.
+Use a coordinated maintenance window. The previous
 version cannot read a migrated key or a
 member or user containing `grants`. New accounts and members can carry
 `grants: []` even without assignments. A request to `/api/1/me/` from another member

@@ -4,7 +4,7 @@ from functools import wraps
 
 from flask import abort, current_app, g, render_template
 from flask_mail import Message
-from flask_principal import Identity, Permission, identity_changed
+from flask_principal import Identity, identity_changed
 from flask_principal import PermissionDenied as PermissionDenied
 from flask_principal import identity_loaded as identity_loaded
 from flask_security import Security as Security
@@ -14,7 +14,6 @@ from flask_security import login_user as login_user
 from flask_security import mail_util
 from flask_security.utils import check_and_update_authn_fresh
 
-from udata.auth.grants import SYSADMIN
 from udata.mail import mail_sent
 
 from . import mails
@@ -65,9 +64,6 @@ def render_security_template(template_name_or_list, **kwargs):
         return result
 
     return render_template(template_name_or_list, **kwargs)
-
-
-admin_permission = Permission(SYSADMIN)
 
 
 def authenticate_request(credential) -> bool:

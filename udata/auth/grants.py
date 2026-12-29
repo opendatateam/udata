@@ -380,9 +380,6 @@ class Entitlement:
         )
 
 
-SYSADMIN = Entitlement(ROLES[Role.SYSADMIN])
-
-
 def resolve(grants, organization=None):
     rights = set()
     for grant in grants:

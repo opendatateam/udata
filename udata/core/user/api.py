@@ -7,7 +7,7 @@ from slugify import slugify
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user, current_user_or_none, fresh_session_required
+from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
 from udata.auth.grant_api import parse_key_grants
 from udata.auth.grants import Action, Scope
@@ -248,23 +248,16 @@ class ApiTokenListAPI(API):
     @api.expect(personal_token_input)
     @api.marshal_with(apitoken_created_fields, code=201)
     @api.response(401, "The session must be reauthenticated")
-    @api.response(403, "Only a sysadmin can create a token with the sysadmin scope")
+    @api.response(403, "The requested grants exceed the holder's permissions")
     def post(self):
         """Create a new API token. The plaintext token is returned only once."""
         data = token_payload(personal_token_input)
-        scopes = data.get("scopes") or []
-        ApiToken.scopes.validate(scopes)
-        # The scope would hand the token the sysadmin rights on a later promotion of its
-        # owner, rights nobody granted it then.
-        if "sysadmin" in scopes and not admin_permission.can():
-            api.abort(403, "Only a sysadmin can create a token with the sysadmin scope")
         user = current_user()
         expires_at = parse_future_datetime(data["expires_at"]) if data.get("expires_at") else None
         token, plaintext = ApiToken.generate(
             user,
             name=data.get("name"),
             expires_at=expires_at,
-            scopes=scopes,
             grants=parse_key_grants(data, owner_type="user") if "grants" in data else None,
         )
         token._plaintext = plaintext

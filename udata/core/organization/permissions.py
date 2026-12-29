@@ -40,12 +40,8 @@ def check_delegation(org, role, assignments=()):
         check_object_grant(Grant.editor(subject), org)
 
 
-def user_rights(user, *, include_direct=True, include_sysadmin=True) -> set[Entitlement]:
-    rights = resolve(
-        grant
-        for grant in user.grants
-        if (include_sysadmin if grant.role == Role.SYSADMIN else include_direct)
-    )
+def user_rights(user, *, grants=None) -> set[Entitlement]:
+    rights = resolve(user.grants if grants is None else grants)
     rights.add(
         Entitlement(
             PERSONAL_ACTIONS | CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},
@@ -73,6 +69,8 @@ def inject_user_rights(sender, identity, **kwargs):
         if key := current_api_key():
             identity.provides.update(key.effective_rights())
         else:
-            identity.provides.update(
-                user_rights(user, include_direct=not hasattr(g, "api_credential"))
-            )
+            grants = user.grants
+            if hasattr(g, "api_credential"):
+                # OAuth retains the sysadmin role but excludes other direct grants.
+                grants = (grant for grant in grants if grant.role == Role.SYSADMIN)
+            identity.provides.update(user_rights(user, grants=grants))

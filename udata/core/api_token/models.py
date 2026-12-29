@@ -70,10 +70,6 @@ class ApiToken(db.Document):
         show_as_ref=True,
         description="Label visible to the owner, private account readers or service key managers",
     )
-    scopes = field(
-        db.ListField(db.StringField(choices=["sysadmin"])),
-        description="Token scopes: a sysadmin's token only has the sysadmin rights with `sysadmin`",
-    )
     kind = field(
         db.StringField(choices=["api_key"], default="api_key"),
         readonly=True,
@@ -130,7 +126,6 @@ class ApiToken(db.Document):
     grants = EmbeddedDocumentListField(Grant)
     # Purging the last target must never turn a restricted key into an unrestricted key.
     inherit_permissions = db.BooleanField(default=False)
-    issued_as_sysadmin = db.BooleanField(default=False)
 
     def clean(self):
         self._validated_rights()
@@ -144,8 +139,6 @@ class ApiToken(db.Document):
             if self.owner_type != "user" or self.grants:
                 raise ValidationError("Only personal keys without grants can inherit permissions")
             return set()
-        if self.scopes or any(grant.role for grant in self.grants):
-            raise ValidationError("Restricted tokens accept explicit permissions only")
         return resolve(self.grants, self.organization.id if self.organization else None)
 
     @classmethod
@@ -154,7 +147,6 @@ class ApiToken(db.Document):
         user=None,
         name=None,
         expires_at=None,
-        scopes=None,
         *,
         grants=None,
         organization=None,
@@ -175,11 +167,9 @@ class ApiToken(db.Document):
             owner_type=owner_type,
             created_by=created_by,
             inherit_permissions=grants is None,
-            issued_as_sysadmin=bool(grants and user and user.sysadmin),
             grants=grants or [],
             name=name,
             expires_at=expires_at,
-            scopes=scopes or [],
         )
         token.save()
         return token, plaintext
@@ -210,13 +200,9 @@ class ApiToken(db.Document):
 
         requested = self._validated_rights()
         if self.inherit_permissions:
-            return user_rights(
-                self.user, include_direct=False, include_sysadmin="sysadmin" in self.scopes
-            )
-        # A later promotion must not elevate an existing personal key.
+            return user_rights(self.user, grants=())
         if self.user:
-            available = user_rights(self.user, include_sysadmin=self.issued_as_sysadmin)
-            return set(intersect(requested, available))
+            return set(intersect(requested, user_rights(self.user)))
         return requested
 
     def revoke(self):

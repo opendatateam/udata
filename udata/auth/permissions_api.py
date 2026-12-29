@@ -7,6 +7,7 @@ from udata.auth.grant_api import (
     check_grants_change,
     describe_grant,
     load_target,
+    new_grant_fields,
     parse_grant,
     parse_scope,
 )
@@ -24,14 +25,6 @@ from udata.core.user.activities import MemberPermissionsChanged, UserPermissions
 from udata.core.user.models import User
 
 ns = api.namespace("permissions", "Permission catalogue and direct grants")
-new_grant_fields = api.model(
-    "NewDirectGrant",
-    {
-        "scope": fields.String(required=True, example="platform"),
-        "role": fields.String(example="moderator"),
-        "permission": fields.String(example="dataset:update"),
-    },
-)
 grant_fields = api.inherit(
     "DirectGrant",
     new_grant_fields,
@@ -214,6 +207,8 @@ class MemberGrants(API):
             api.abort(410)
         member = member_or_404(org, user)
         grant = parse_grant(api.json_payload(), organization=org)
+        if grant.role and not grant.is_assignment:
+            api.abort(400, f"Members cannot receive the {grant.role} role on {grant.scope}")
         if held := same_grant(member.grants, grant):
             return present(held)
         check_grants_change([grant], org)

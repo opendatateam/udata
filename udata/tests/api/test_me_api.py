@@ -480,34 +480,32 @@ class MeAPITest(APITestCase):
         self.assert201(response)
         self.assertEqual(response.json["name"], "My CI token")
 
-    def test_create_token_scopes(self):
+    def test_create_token_with_sysadmin_role(self):
         self.login(AdminFactory())
 
         default = self.post(url_for("api.my_api_tokens"))
-        sysadmin = self.post(url_for("api.my_api_tokens"), {"scopes": ["sysadmin"]})
-        unknown = self.post(url_for("api.my_api_tokens"), {"scopes": ["admin"]})
+        grants = [{"scope": "platform", "role": "sysadmin"}]
+        sysadmin = self.post(url_for("api.my_api_tokens"), {"grants": grants})
 
         self.assert201(sysadmin)
-        self.assertEqual(ApiToken.objects.get(id=default.json["id"]).scopes, [])
-        self.assertEqual(ApiToken.objects.get(id=sysadmin.json["id"]).scopes, ["sysadmin"])
-        self.assert400(unknown)
+        assert default.json["inherit_permissions"] and default.json["grants"] == []
+        assert not sysadmin.json["inherit_permissions"]
+        assert sysadmin.json["grants"] == grants
+        assert "scopes" not in sysadmin.json
 
-    def test_create_token_with_sysadmin_scope_as_a_plain_user(self):
+    def test_create_token_with_sysadmin_role_as_a_plain_user(self):
         user = self.login()
 
-        response = self.post(url_for("api.my_api_tokens"), {"scopes": ["sysadmin"]})
+        grants = [{"scope": "platform", "role": "sysadmin"}]
+        response = self.post(url_for("api.my_api_tokens"), {"grants": grants})
 
         self.assert403(response)
         self.assertEqual(ApiToken.objects(user=user).count(), 0)
 
-    def test_create_token_with_scopes_not_a_list(self):
-        user = self.login()
+    def test_create_token_rejects_obsolete_scopes(self):
+        user = self.login(AdminFactory())
 
-        number = self.post(url_for("api.my_api_tokens"), {"scopes": 5})
-        string = self.post(url_for("api.my_api_tokens"), {"scopes": "sysadmin"})
-
-        self.assert400(number)
-        self.assert400(string)
+        self.assert400(self.post(url_for("api.my_api_tokens"), {"scopes": ["sysadmin"]}))
         self.assertEqual(ApiToken.objects(user=user).count(), 0)
 
     def test_create_token_with_expiration(self):

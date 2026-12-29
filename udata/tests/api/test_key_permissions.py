@@ -272,7 +272,7 @@ class KeysTest(PytestOnlyAPITestCase):
         )
         assert dataset.reload().organization == target
 
-    def test_promotion_does_not_expand_existing_key(self):
+    def test_platform_permission_follows_promotion_within_its_action(self):
         user = self.login()
         grant = {"scope": "platform", "permission": "dataset:delete"}
         response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
@@ -283,7 +283,8 @@ class KeysTest(PytestOnlyAPITestCase):
         self.assert403(self.delete(url, headers=headers))
         user.update(push__grants=Grant(scope=Scope.PLATFORM, role=Role.SYSADMIN))
         assert user.reload().sysadmin
-        self.assert403(self.delete(url, headers=headers))
+        self.assert403(self.put(url, {"title": "Changed"}, headers=headers))
+        self.assert204(self.delete(url, headers=headers))
         self.assert204(
             self.delete(
                 url_for("api.dataset", dataset=DatasetFactory(owner=user).id), headers=headers
@@ -359,6 +360,25 @@ class KeysTest(PytestOnlyAPITestCase):
             self.assert403(
                 self.put(url_for("api.dataset", dataset=dataset), payload, headers=headers)
             )
+
+    def test_personal_editor_key_is_limited_to_its_owner(self):
+        alice = self.login()
+        org = OrganizationFactory(editors=[alice])
+        grant = {"scope": f"user:{alice.id}", "role": "editor"}
+        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        self.assert201(response)
+        self.logout()
+        headers = {"X-API-KEY": response.json["token"]}
+        own = url_for("api.dataset", dataset=DatasetFactory(owner=alice))
+        other = url_for("api.dataset", dataset=DatasetFactory(organization=org))
+        self.assert204(self.delete(own, headers=headers))
+        self.assert403(self.delete(other, headers=headers))
+
+    def test_personal_editor_key_requires_every_action_on_the_target(self):
+        dataset = DatasetFactory()
+        self.login(grantee(Action.UPDATE_DATASET, scope=Scope.DATASET, target=dataset.id))
+        grant = {"scope": f"dataset:{dataset.id}", "role": "editor"}
+        self.assert403(self.post(url_for("api.my_api_tokens"), {"grants": [grant]}))
 
     def test_user_scope_requires_rights_on_that_owner(self):
         alice = self.login()

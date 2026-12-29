@@ -1004,14 +1004,40 @@ class ScopedDatasetTest(APITestCase):
         assert created.organization == self.org
         assert created.owner is None
 
-    def test_no_role_or_platform_grant_on_an_organization_key(self):
+    def test_no_platform_grant_on_an_organization_key(self):
         for grant in (
-            Grant(scope=Scope.ORGANIZATION, target=self.org.id, role=Role.EDITOR),
+            Grant(scope=Scope.PLATFORM, role=Role.SYSADMIN),
             Grant(scope=Scope.PLATFORM, permission=Action.UPDATE_DATASET),
             Grant(scope=Scope.ORGANIZATION, target=self.org.id, permission=Action.RESOURCE_CHECKS),
         ):
             with pytest.raises(ValidationError):
                 ApiToken.generate(owner_type="organization", organization=self.org, grants=[grant])
+
+    def test_organization_editor_key_is_limited_to_the_organization(self):
+        self.login(AdminFactory())
+        grant = {"scope": f"organization:{self.org.id}", "role": "editor"}
+        url = url_for("api.organization_tokens", org=self.org)
+        result = self.post(url, {"grants": [grant]})
+        self.assert201(result)
+        assert self.get(url).json[0]["grants"] == [grant]
+        self.logout()
+        headers = {"X-API-KEY": result.json["token"]}
+        self.assert200(self.put(self.url, {"title": "Changed"}, headers=headers))
+        other = url_for("api.dataset", dataset=DatasetFactory())
+        self.assert403(self.put(other, {"title": "Changed"}, headers=headers))
+
+    def test_platform_moderator_key(self):
+        url = url_for("api.platform_tokens")
+        data = {"grants": [{"scope": "platform", "role": "moderator"}]}
+        self.login(grantee(Action.MANAGE_PLATFORM_KEYS, Action.UPDATE_DATASET))
+        self.assert403(self.post(url, data))
+        self.login(AdminFactory())
+        result = self.post(url, data)
+        self.assert201(result)
+        self.logout()
+        headers = {"X-API-KEY": result.json["token"]}
+        self.assert403(self.delete(self.url, headers=headers))
+        self.assert200(self.put(self.url, {"title": "Changed"}, headers=headers))
 
     def test_only_platform_can_delegate_feature_to_a_service_key(self):
         grant = Grant(
