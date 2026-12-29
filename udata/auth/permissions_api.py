@@ -20,7 +20,7 @@ from udata.auth.grants import (
     Scope,
 )
 from udata.core.organization.models import Organization
-from udata.core.organization.permissions import user_identity
+from udata.core.organization.permissions import user_rights
 from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
 from udata.core.user.models import User
 
@@ -158,12 +158,12 @@ class EffectivePermissions(API):
         """Inspect the user's combined permissions on one scope."""
         scope, target = parse_scope(request.args.get("scope", "platform"))
         obj = load_target(scope, target)
-        identity = user_identity(user)
+        rights = user_rights(user)
         return {
             "permissions": sorted(
                 action
                 for action in Action
-                if scope.accepts(action) and Access(obj, action).allows(identity)
+                if scope.accepts(action) and Access(obj, action).allows(rights)
             )
         }
 

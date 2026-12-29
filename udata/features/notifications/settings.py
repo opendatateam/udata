@@ -17,7 +17,7 @@ from udata.api_fields import field, generate_fields
 from udata.core.discussions.constants import DISCUSSION_SUBJECTS
 from udata.core.discussions.models import Discussion
 from udata.core.organization.models import Organization
-from udata.core.organization.permissions import user_identity
+from udata.core.organization.permissions import user_rights
 from udata.core.user.models import User
 from udata.features.notifications.constants import (
     ORGANIZATION_BADGES,
@@ -367,9 +367,8 @@ def readable_by(user: User, scope) -> bool:
 
     A follow reaches people the event would not reach by itself, and anybody can follow
     an organization: without this, its private datasets would leak through their
-    discussions. The permission is checked against the needs `user` would have once
-    logged in, not against `current_user`, who is whoever triggered the event."""
+    discussions. Check the recipient's rights independently of whoever triggered the event."""
     read = read_permission(scope)
     if read is None:
         return True
-    return read.allows(user_identity(user))
+    return read.allows(user_rights(user))

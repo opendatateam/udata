@@ -3,12 +3,11 @@
 from collections import defaultdict
 
 from bson import ObjectId
-from flask import g
 from mongoengine import ValidationError
 
 from udata.api import api, fields
 from udata.auth import current_user
-from udata.auth.access import Access, authorizes
+from udata.auth.access import Access, authorizes, current_rights
 from udata.auth.grants import Action, Grant, Role, Scope, resolve
 from udata.mongo import db
 
@@ -126,7 +125,7 @@ def parse_key_grants(data, *, owner_type, organization=None):
 def check_object_grant(grant, organization):
     # Access freezes pages of a deleted organization, but admins can still remove members.
     for action in grant.actions:
-        if not authorizes(g.identity, action, organization.id, (grant.scope, grant.target)):
+        if not authorizes(current_rights(), action, organization.id, (grant.scope, grant.target)):
             api.abort(403, f"Cannot grant or remove {action} on {grant.scope}:{grant.target}")
 
 
@@ -166,5 +165,5 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
                 owner = current_user().id
             org_id = target if scope == Scope.ORGANIZATION else None
             for action in grant.actions:
-                if not authorizes(g.identity, action, organization=org_id, owner=owner):
+                if not authorizes(current_rights(), action, organization=org_id, owner=owner):
                     api.abort(403, f"Cannot grant or remove {action} on {scope}")

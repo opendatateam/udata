@@ -1,5 +1,6 @@
-"""Evaluate the same grants for request identities and notification recipients."""
+"""Evaluate the same rights for requests and notification recipients."""
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from flask import g, has_request_context
@@ -15,14 +16,13 @@ ARTICLE_ACTIONS = {
 }
 
 
-def rights(identity):
-    return (right for right in identity.provides if isinstance(right, Entitlement))
+def current_rights() -> Collection[Entitlement]:
+    # Flask-Principal replaces the identity on every login, logout and new request.
+    return getattr(g.identity, "rights", ())
 
 
-def authorizes(identity, action, organization=None, subject=None, owner=None):
-    return any(
-        action in r.actions and r.covers(organization, subject, owner) for r in rights(identity)
-    )
+def authorizes(rights, action, organization=None, subject=None, owner=None):
+    return any(action in r.actions and r.covers(organization, subject, owner) for r in rights)
 
 
 def readable(right, scope, deleted):
@@ -65,31 +65,31 @@ class Access:
         self.alternative = alternative
 
     def can(self):
-        return self.allows(g.identity)
+        return self.allows(current_rights())
 
     def test(self):
         if not self.can():
             raise PermissionDenied(self)
 
-    def allows(self, identity):
-        if self.alternative is not None and self.alternative.allows(identity):
+    def allows(self, rights: Collection[Entitlement]):
+        if self.alternative is not None and self.alternative.allows(rights):
             return True
         obj = self.obj
         if obj is Scope.PLATFORM:
-            return authorizes(identity, self.action)
+            return authorizes(rights, self.action)
         if obj is None:
             return False
         kind = type(obj).__name__
         if kind == "User":
             if self.action is None:
-                return any(r.producer and r.owner == obj.id for r in rights(identity))
+                return any(r.producer and r.owner == obj.id for r in rights)
             if self.action in PERSONAL_ACTIONS:
-                return any(r.owner == obj.id and self.action in r.actions for r in rights(identity))
-            return authorizes(identity, self.action, owner=obj.id)
+                return any(r.owner == obj.id and self.action in r.actions for r in rights)
+            return authorizes(rights, self.action, owner=obj.id)
         if kind == "Organization":
             if self.action is None:
-                return any(r.producer and r.organization == obj.id for r in rights(identity))
-            return authorizes(identity, self.action, obj.id)
+                return any(r.producer and r.organization == obj.id for r in rights)
+            return authorizes(rights, self.action, obj.id)
         org = obj.organization
         scope = Scope.for_model(type(obj))
         subject = (scope, obj.id)
@@ -97,7 +97,7 @@ class Access:
             # Speaking for a different organization requires a mandate across all subjects.
             if org != self.organization:
                 subject = None
-            return authorizes(identity, self.action, self.organization.id, subject)
+            return authorizes(rights, self.action, self.organization.id, subject)
         organization = org.id if org else None
         owner = obj.owner.id if not org and obj.owner else None
         if scope == Scope.POST:
@@ -109,32 +109,31 @@ class Access:
                     self.action is None
                     and obj.owner
                     and (
-                        Access(obj.owner).allows(identity)
+                        Access(obj.owner).allows(rights)
                         or (
                             has_request_context()
-                            and identity is g.identity
+                            and rights is current_rights()
                             and current_user_or_none() == obj.owner
                         )
                     )
-                    and authorizes(identity, Action.CREATE_ARTICLE)
+                    and authorizes(rights, Action.CREATE_ARTICLE)
                 ):
                     return True
                 if self.action in SUBJECT_ACTIONS:
-                    return authorizes(identity, self.action, subject=subject)
+                    return authorizes(rights, self.action, subject=subject)
                 action = Action.UPDATE_ARTICLE if self.action is None else self.action
-                return action in ARTICLE_ACTIONS.values() and authorizes(identity, action)
+                return action in ARTICLE_ACTIONS.values() and authorizes(rights, action)
             if not obj.has_active_organization:
                 return False
         if self.action:
             if scope and not scope.accepts(self.action) and self.action != f"{scope}:create":
                 return False
-            return authorizes(identity, self.action, organization, subject, owner)
+            return authorizes(rights, self.action, organization, subject, owner)
         deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
         if scope != Scope.POST and not getattr(obj, "private", False) and not deleted:
             return True
         return any(
-            r.covers(organization, subject, owner) and readable(r, scope, deleted)
-            for r in rights(identity)
+            r.covers(organization, subject, owner) and readable(r, scope, deleted) for r in rights
         )
 
 
@@ -195,10 +194,9 @@ def check_content_changes(obj, changes):
 
 
 def visible_query_for(model, public):
-    identity = g.identity
+    available = current_rights()
     scope = Scope.for_model(model)
     deleted = next((name for name in ("deleted", "deleted_at") if name in model._fields), None)
-    available = list(rights(identity))
     memberships = {r.organization for r in available if r.producer and r.organization}
     for right in available:
         if right.subject and right.organization in memberships:

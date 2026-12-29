@@ -431,6 +431,13 @@ class ReadAccessTest(APITestCase):
         obj = Owned.objects.create(owner=UserFactory(), private=True)
         assert Access(obj).can() is False
 
+    def test_logout_immediately_removes_draft_access(self):
+        owner = self.login()
+        draft = DatasetFactory(owner=owner, private=True)
+        assert Access(draft).can()
+        self.logout()
+        assert not Access(draft).can()
+
     def test_private_object_not_visible_by_other_user(self):
         """Private objects should not be visible by other users."""
         obj = Owned.objects.create(owner=UserFactory(), private=True)

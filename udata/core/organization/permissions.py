@@ -1,5 +1,4 @@
 from flask import g
-from flask_principal import Identity
 
 from udata.api import api
 from udata.auth import current_api_key, current_user_or_none, identity_loaded
@@ -57,20 +56,16 @@ def user_rights(user, *, grants=None) -> set[Entitlement]:
     return rights
 
 
-def user_identity(user):
-    identity = Identity(user.id)
-    identity.provides.update(user_rights(user))
-    return identity
-
-
 @identity_loaded.connect
 def inject_user_rights(sender, identity, **kwargs):
-    if user := current_user_or_none():
-        if key := current_api_key():
-            identity.provides.update(key.effective_rights())
-        else:
-            grants = user.grants
-            if hasattr(g, "api_credential"):
-                # OAuth retains the sysadmin role but excludes other direct grants.
-                grants = (grant for grant in grants if grant.role == Role.SYSADMIN)
-            identity.provides.update(user_rights(user, grants=grants))
+    # Flask-Security switches to an anonymous identity before clearing the logged-in user.
+    if identity.id is None or not (user := current_user_or_none()):
+        return
+    if key := current_api_key():
+        identity.rights = key.effective_rights()
+        return
+    grants = user.grants
+    if hasattr(g, "api_credential"):
+        # OAuth retains the sysadmin role but excludes other direct grants.
+        grants = (grant for grant in grants if grant.role == Role.SYSADMIN)
+    identity.rights = user_rights(user, grants=grants)

@@ -5,7 +5,7 @@ from mongoengine.fields import ReferenceField, StringField
 
 from udata.api_fields import field, generate_fields
 from udata.auth.grants import ROLES, Action
-from udata.core.organization.permissions import user_identity
+from udata.core.organization.permissions import user_rights
 from udata.core.user.models import User
 from udata.features.notifications.constants import NotificationReason, NotificationType
 from udata.features.notifications.events import NotificationEvent, Recipient
@@ -67,7 +67,7 @@ class HarvestSourcePending(HarvestSourceEvent):
         return [
             Recipient(user)
             for user in User.objects(candidates, active=True)
-            if validate.allows(user_identity(user))
+            if validate.allows(user_rights(user))
         ]
 
 

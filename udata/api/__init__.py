@@ -153,7 +153,7 @@ class UDataApi(Api):
                             self.abort(401, "Inactive API key holder")
                     else:
                         g.api_credential = api_token
-                        g.identity.provides = api_token.effective_rights()
+                        g.identity.rights = api_token.effective_rights()
                 except mongoengine.ValidationError:
                     self.abort(401, "Invalid API key permissions")
                 api_token.update_usage(request.headers.get("User-Agent"))

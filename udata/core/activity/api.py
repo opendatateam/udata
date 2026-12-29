@@ -1,11 +1,10 @@
 import logging
 
-from flask import g
 from mongoengine import Q
 from mongoengine.errors import DoesNotExist
 
 from udata.api import API, api
-from udata.auth.access import Access, rights
+from udata.auth.access import Access, current_rights
 from udata.auth.grants import Action, Scope
 from udata.core.owned import Owned
 from udata.core.user.activities import (
@@ -36,7 +35,7 @@ class SiteActivityAPI(API):
             visible = Q(_cls__nin=[UserPermissionsChanged._class_name, *member_events])
             admin_orgs = [
                 right.organization
-                for right in rights(g.identity)
+                for right in current_rights()
                 if right.producer and right.organization and Action.ROLES in right.actions
             ]
             if admin_orgs:
