@@ -52,8 +52,10 @@ All paths below are relative to `/api/1/permissions/`.
 | `organizations/<org>/members/<user>/grants/<id>/` | DELETE | Callers with `organization:manage_roles` revoke one grant. |
 
 The public catalogue lists role definitions under `roles`, keyed by role name.
-Each definition includes a localized `label` and `description` and the list of
-`permissions` it grants. It contains no account or membership data.
+Each definition includes a localized `label` and `description`, the `permissions`
+it grants and the `scopes` on which it can be assigned. For example,
+`roles.contributor.scopes` is `["organization", "user"]`. The catalogue contains
+no account or membership data.
 
 On the grant endpoints, GET and POST return each grant with its read-only `id`
 and `created_at` timestamp in UTC.
@@ -74,7 +76,8 @@ and `/api/1/organizations/roles/`.
 Membership alone gives read access. Grant `contributor` on the organization to
 allow creating all supported content types, or just `dataset:create` for datasets.
 The organization-wide `editor` role includes creation and editing across the
-organization. The `admin` role adds organization management. An `editor` grant
+organization. The `admin` role is specific to organizations and adds organization
+management. The `editor` role is available on every grant scope. An `editor` grant
 on an individual object is an assignment. Members without an organization-wide
 `editor` or `admin` role receive it automatically on objects they create.
 The read-only `roles` list on a member shows their organization-wide roles.
@@ -278,6 +281,9 @@ Each grant specifies a scope and either a permission or a role. For example, use
 `{"grants": [{"scope": "organization:<id>", "role": "editor"}]}` for an editor key
 or `{"grants": [{"scope": "platform", "role": "sysadmin"}]}` for a sysadmin key.
 Issuers must hold all the actions granted by a role on the requested scope.
+With only `{"scope": "user:<id>", "role": "contributor"}`, a personal key can
+create a dataset for its owner. It cannot edit it later or create a dataset
+for one of the owner's organizations.
 Personal keys follow promotions and demotions within their requested grants.
 
 Unrestricted keys exclude all direct user grants. OAuth clients retain only the

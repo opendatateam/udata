@@ -361,6 +361,26 @@ class KeysTest(PytestOnlyAPITestCase):
                 self.put(url_for("api.dataset", dataset=dataset), payload, headers=headers)
             )
 
+    def test_personal_contributor_key_can_only_create_in_its_own_catalogue(self):
+        alice = self.login()
+        org = OrganizationFactory(editors=[alice])
+        grant = {"scope": f"user:{alice.id}", "role": "contributor"}
+        response = self.post(url_for("api.my_api_tokens"), {"grants": [grant]})
+        self.assert201(response)
+        self.logout()
+        headers = {"X-API-KEY": response.json["token"]}
+
+        datasets = url_for("api.datasets")
+        created = self.post(datasets, DatasetFactory.as_dict(), headers=headers)
+        self.assert201(created)
+        assert created.json["owner"]["id"] == str(alice.id)
+        url = url_for("api.dataset", dataset=created.json["id"])
+        self.assert403(self.put(url, {"title": "Changed"}, headers=headers))
+        data = DatasetFactory.as_dict()
+        data["organization"] = str(org.id)
+        self.assert400(self.post(datasets, data, headers=headers))
+        assert not Dataset.objects(organization=org).count()
+
     def test_personal_editor_key_is_limited_to_its_owner(self):
         alice = self.login()
         org = OrganizationFactory(editors=[alice])

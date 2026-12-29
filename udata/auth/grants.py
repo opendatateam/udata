@@ -289,6 +289,7 @@ ADMIN = PRODUCER | {
 }
 EDITOR = CONTENT_ACTIONS | CREATE | {Action.SPEAK}
 ORGANIZATION_ACTIONS = EDITOR | ADMIN
+GRANT_SCOPES = tuple(scope for scope in Scope if scope != Scope.COMMUNITY)
 
 
 @dataclass(frozen=True)
@@ -296,6 +297,7 @@ class RoleDefinition:
     label: str
     description: str
     permissions: frozenset[Action]
+    scopes: tuple[Scope, ...]
 
 
 ROLES = {
@@ -303,21 +305,25 @@ ROLES = {
         _("Platform administrator"),
         _("Can manage the entire platform."),
         frozenset(Action),
+        (Scope.PLATFORM,),
     ),
     Role.ADMIN: RoleDefinition(
         _("Administrator"),
         _("Can manage the organization, its members and all its content."),
         ORGANIZATION_ACTIONS,
+        (Scope.ORGANIZATION,),
     ),
     Role.EDITOR: RoleDefinition(
         _("Editor"),
         _("Can create and edit content."),
         EDITOR,
+        GRANT_SCOPES,
     ),
     Role.CONTRIBUTOR: RoleDefinition(
         _("Contributor"),
         _("Can create content."),
         CREATE,
+        (Scope.ORGANIZATION, Scope.USER),
     ),
     Role.MODERATOR: RoleDefinition(
         _("Moderator"),
@@ -332,6 +338,7 @@ ROLES = {
                 Action.VALIDATE,
             }
         ),
+        (Scope.PLATFORM,),
     ),
 }
 CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
@@ -370,17 +377,15 @@ class Grant(EmbeddedDocument):
         return self.to_mongo(fields=("scope", "target", "permission", "role"))
 
     def clean(self, organization=None):
-        if self.role in (Role.SYSADMIN, Role.MODERATOR) and self.scope != Scope.PLATFORM:
-            raise ValidationError(f"{self.role} requires platform scope")
-        if self.role in (Role.ADMIN, Role.CONTRIBUTOR) and self.scope != Scope.ORGANIZATION:
-            raise ValidationError(f"{self.role} requires organization scope")
         if self.scope == Scope.COMMUNITY:
             raise ValidationError("Community resources use producer scopes only")
         if (self.scope == Scope.PLATFORM) != (self.target is None):
             raise ValidationError("Only platform grants have no target")
         if (self.role is None) == (self.permission is None):
             raise ValidationError("A grant needs exactly one role or permission")
-        if self.permission and not self.scope.accepts(self.permission):
+        if (self.role and self.scope not in ROLES[self.role].scopes) or (
+            self.permission and not self.scope.accepts(self.permission)
+        ):
             raise ValidationError(
                 f"Invalid grant {self.role or self.permission} for scope {self.scope}"
             )

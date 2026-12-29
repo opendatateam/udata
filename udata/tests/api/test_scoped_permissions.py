@@ -122,6 +122,10 @@ class GrantManagementTest(APITestCase):
         assert set(roles) == set(Role)
         for role in roles.values():
             assert role["label"] and role["description"] and role["permissions"]
+        assert roles["sysadmin"]["scopes"] == roles["moderator"]["scopes"] == ["platform"]
+        assert roles["admin"]["scopes"] == ["organization"]
+        assert roles["contributor"]["scopes"] == ["organization", "user"]
+        assert roles["editor"]["scopes"] == sorted(catalogue["scopes"])
         assert roles["admin"]["label"] == "Administrateur"
         assert roles["contributor"]["description"] == "Peut créer des contenus."
         assert "dataset:create" in roles["contributor"]["permissions"]
