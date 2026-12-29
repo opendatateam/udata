@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from importlib.metadata import entry_points
 
 import flask_babel
 from flask import current_app, g, request
@@ -6,7 +7,6 @@ from flask_babel import Babel, refresh
 from werkzeug.local import LocalProxy
 
 from udata.app import Blueprint
-from udata.entrypoints import get_entry_points
 from udata.errors import ConfigError
 
 
@@ -14,7 +14,7 @@ def get_translation_directories_and_domains():
     translations_dirs = []
     domains = []
 
-    for pkg in get_entry_points("udata.i18n"):
+    for pkg in entry_points(group="udata.i18n"):
         module = pkg.load()
         translations_dirs.append(module.__path__[0])
         domains.append(pkg.name)

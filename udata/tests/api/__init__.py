@@ -34,12 +34,14 @@ class APITestCaseMixin:
     user = None
     _user = None  # For API key authentication context
 
-    @pytest.fixture(autouse=True)
-    def load_api_routes(self, app):
+    @classmethod
+    def build_app(cls):
         from udata import api, frontend
 
+        app = super().build_app()
         api.init_app(app)
         frontend.init_app(app)
+        return app
 
     @pytest.fixture(autouse=True)
     def inject_client(self, app):

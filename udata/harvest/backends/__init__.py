@@ -1,8 +1,7 @@
 from fnmatch import fnmatch
+from importlib.metadata import entry_points
 
 from flask import current_app
-
-from udata.entrypoints import get_entry_points
 
 from .base import (  # noqa
     BaseBackend,
@@ -22,7 +21,7 @@ def get_backend(name: str) -> type[BaseBackend]:
 def get_all_backends() -> dict[str, type[BaseBackend]]:
     # Note that we use the `BaseBackend.name` and not `ep.name`. The entrypoint name
     # is not used anymore.
-    return {ep.load().name: ep.load() for ep in get_entry_points("udata.harvesters")}
+    return {ep.load().name: ep.load() for ep in entry_points(group="udata.harvesters")}
 
 
 def is_backend_enabled(backend: type[BaseBackend]) -> bool:
