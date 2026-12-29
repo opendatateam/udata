@@ -136,7 +136,7 @@ class TestOwned(DBTestCase):
         self.assertTrue(getattr(handler, "called", False))
 
     def test_owner_changed_with_both_fields_set_at_once(self):
-        # As forms do: they set `owner` and `organization` together, one of them to None.
+        # `owner` and `organization` are written together, one of them to None.
         user = UserFactory()
         org = OrganizationFactory()
         owned = Owned.objects.create(owner=user)

@@ -231,11 +231,7 @@ class TopicElementsAPI(API):
     @apiv2.response(404, "Topic not found")
     @apiv2.response(403, "Forbidden")
     def delete(self, topic):
-        """Delete all elements from a Topic
-
-        This a workaround for https://github.com/kvesteri/wtforms-json/issues/43
-        -> we can't use PUT /api/2/topics/{topic}/ with an empty list of elements
-        """
+        """Delete all elements from a Topic"""
         # TODO: still one activity and one element reindex task per element on a huge topic
         with TopicElementsWriter(topic) as writer:
             for element in topic.elements.no_cache():

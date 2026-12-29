@@ -22,7 +22,6 @@ from udata.core.dataset.models import Dataset
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
-from udata.forms import Form, fields, validators
 from udata.tests.api import PytestOnlyAPITestCase, basic_header
 from udata.tests.helpers import (
     assert200,
@@ -39,12 +38,6 @@ REFRESH_WINDOW = 30 * 24 * 60 * 60
 ns = api.namespace("fake", "A Fake namespace")
 
 
-class FakeForm(Form):
-    required = fields.StringField(validators=[validators.DataRequired()])
-    choices = fields.SelectField(choices=["first", "second"])
-    email = fields.StringField(validators=[validators.Email()])
-
-
 @ns.route("/", endpoint="fake")
 class FakeAPI(API):
     @api.secure
@@ -52,10 +45,6 @@ class FakeAPI(API):
         return {"success": True}
 
     def get(self):
-        return {"success": True}
-
-    def put(self):
-        api.validate(FakeForm)
         return {"success": True}
 
 
@@ -214,31 +203,6 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert401(response)
         assert response.content_type == "application/json"
         assert "message" in response.json
-
-    def test_validation_errors(self):
-        """Should raise a HTTP 400 and returns errors on validation error"""
-        response = self.put(url_for("api.fake"), {"email": "wrong"})
-
-        assert400(response)
-        assert response.content_type == "application/json"
-
-        for field in "required", "email", "choices":
-            assert field in response.json["errors"]
-            assert isinstance(response.json["errors"][field], list)
-
-    def test_no_validation_error(self):
-        """Should pass if no validation error"""
-        response = self.put(
-            url_for("api.fake"),
-            {
-                "required": "value",
-                "email": "coucou@cmoi.fr",
-                "choices": "first",
-            },
-        )
-
-        assert200(response)
-        assert response.json == {"success": True}
 
     def test_authorization_head(self, oauth):
         """Should answer HEAD requests, which Flask routes alongside GET"""

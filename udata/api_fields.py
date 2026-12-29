@@ -1080,6 +1080,18 @@ def _expect_list(value, field: str) -> list:
     return value
 
 
+def read_boolean(value):
+    """Read the integer or the string some clients serialize a boolean as.
+
+    Any other value is returned as is, for the validation of the model to refuse.
+    """
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    return value
+
+
 def patch(obj: _T, request) -> _T:
     """Patch the object with the data from the request.
 
@@ -1107,12 +1119,8 @@ def patch(obj: _T, request) -> _T:
                 and not value.strip()
             ):
                 value = None
-            # Some clients serialize a boolean as an integer or a string.
             if isinstance(model_attribute, mongo_fields.BooleanField):
-                if type(value) is int and value in (0, 1):
-                    value = bool(value)
-                elif isinstance(value, str) and value.lower() in ("true", "false"):
-                    value = value.lower() == "true"
+                value = read_boolean(value)
             # MongoEngine only checks the type at validation, after `clean()` and the
             # pre-save signals read the value (e.g. a slug built from a number), as a 500.
             if (

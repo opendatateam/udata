@@ -289,6 +289,22 @@ class SlugFieldTest(PytestOnlyDBTestCase):
         assert len(last_obj.slug) == SlugTester.slug.max_length
         assert last_obj.slug.endswith("-10")
 
+    def test_crop_with_index_after_a_separator(self):
+        """SlugField should stay normalized when the slug is cropped after a separator"""
+        title = "x" * (SlugTester.slug.max_length - 3) + " yz"
+        SlugTester.objects.create(title=title)
+
+        obj = SlugTester.objects.create(title=title)
+
+        assert obj.slug == "x" * (SlugTester.slug.max_length - 3) + "-1"
+        assert SlugTester.slug.slugify(obj.slug) == obj.slug
+
+    def test_index_without_base(self):
+        """SlugField should stay normalized when there is only an index in the slug"""
+        slugs = [SlugTester.objects.create(title="???").slug for _ in range(3)]
+
+        assert slugs == ["", "1", "2"]
+
     def test_multiple_spaces(self):
         field = SlugField()
         assert field.slugify("a  b") == "a-b"
@@ -645,6 +661,31 @@ class ExtrasFieldTest(PytestOnlyDBTestCase):
                 "float": 5.5,
             },
         )
+
+    @pytest.mark.parametrize(
+        "key, reserved",
+        (
+            ("analysis:parsing:parquet_url", True),
+            ("analysis:", True),
+            ("analysis", False),
+            ("recommendations", True),
+            ("recommendations:sources", True),
+            ("recommendations_note", True),
+            ("dcat", True),
+            ("dcatIdentifier", False),
+            ("custom:key", False),
+        ),
+    )
+    def test_reserved_patterns_are_globs(self, key, reserved):
+        """`dcat` is an exact key while `analysis:*` and `recommendations*` are namespaces.
+
+        The three shapes coexist in the dataset and resource registries, and a
+        stray `*` is the kind of typo that silently freezes user keys: `dcat*`
+        would swallow `dcatIdentifier`, which the DCAT harvester does not own.
+        """
+        field = ExtrasField(reserved=("analysis:*", "recommendations*", "dcat"))
+
+        assert field.is_reserved(key) is reserved
 
 
 class ModelResolutionTest(PytestOnlyDBTestCase):
