@@ -57,6 +57,12 @@ discussion_permissions_fields = api.model(
 )
 
 
+def speak_as(organization, subject) -> Access:
+    """A grant on the subject only allows speaking for its producer."""
+    target = subject if subject is None or subject.organization == organization else organization
+    return Access(target, Action.SPEAK)
+
+
 @generate_fields()
 class Message(SpamMixin, EmbeddedDocument):
     verbose_name = _("message")
@@ -95,7 +101,7 @@ class Message(SpamMixin, EmbeddedDocument):
     def permissions(self):
         subject = getattr(self._instance, "subject", None)
         author = (
-            Access(subject, Action.SPEAK, organization=self.posted_by_organization)
+            speak_as(self.posted_by_organization, subject)
             if self.posted_by_organization
             else Access(self.posted_by, Action.PARTICIPATE)
         )
@@ -234,9 +240,12 @@ def check_organization_voice(organization, obj, **_kwargs):
 
     Also run on replies, whose organization is not a `Discussion` field.
     """
-    if organization and not Organization.objects(id=organization.id).first():
+    if not organization:
+        return
+    organization = Organization.objects(id=organization.id).first()
+    if not organization:
         raise FieldValidationError(_("Unknown organization"), field="organization")
-    if organization and not Access(obj.subject, Action.SPEAK, organization=organization).can():
+    if not speak_as(organization, obj.subject).can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )
@@ -351,7 +360,7 @@ class Discussion(SpamMixin, Linkable, Document):
     @field(nested_fields=discussion_permissions_fields)
     def permissions(self):
         author = (
-            Access(self.subject, Action.SPEAK, organization=self.organization)
+            speak_as(self.organization, self.subject)
             if self.organization
             else Access(self.user, Action.PARTICIPATE)
         )

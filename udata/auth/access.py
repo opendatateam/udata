@@ -52,17 +52,9 @@ class Access:
     Use alternative for an independent way to qualify.
     """
 
-    def __init__(
-        self,
-        obj,
-        action: Action | None = None,
-        *,
-        organization=None,
-        alternative=None,
-    ):
+    def __init__(self, obj, action: Action | None = None, *, alternative=None):
         self.obj = obj
         self.action = Action(action) if action is not None else None
-        self.organization = organization
         self.alternative = alternative
 
     def can(self):
@@ -94,11 +86,6 @@ class Access:
         org = obj.organization
         scope = Scope.for_model(type(obj))
         subject = (scope, obj.id)
-        if self.organization is not None:
-            # Speaking for a different organization requires a mandate across all subjects.
-            if org != self.organization:
-                subject = None
-            return authorizes(rights, self.action, self.organization.id, subject)
         organization = org.id if org else None
         owner = obj.owner.id if not org and obj.owner else None
         if (
