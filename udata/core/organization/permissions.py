@@ -17,7 +17,6 @@ from udata.auth.grants import (
     resolve,
 )
 from udata.core.organization.models import Organization
-from udata.utils import get_by
 
 
 def membership_actions(role):
@@ -46,8 +45,11 @@ def user_rights(user, *, grants=None) -> set[Entitlement]:
             producer=True,
         )
     )
-    for org in Organization.objects(members__user=user.id).only("members"):
-        membership = get_by(org.members, user=user)
+    organizations = Organization.objects(members__user=user.id).fields(
+        elemMatch__members={"user": user.id}
+    )
+    for org in organizations:
+        membership = org.members[0]
         rights.update(resolve(membership.grants, org.id))
         actions = membership_actions(membership.role)
         rights.add(Entitlement(actions, organization=org.id, producer=True))
