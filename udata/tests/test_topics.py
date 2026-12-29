@@ -20,7 +20,7 @@ from udata.core.topic.factories import (
 from udata.core.topic.models import Topic, TopicElement
 from udata.core.user.factories import UserFactory
 from udata.search import reindex
-from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.api import PytestOnlyAPITestCase, PytestOnlyDBTestCase
 from udata.tests.helpers import assert_emit
 
 
@@ -33,6 +33,19 @@ def job_reindex(mocker):
 def job_reindex_undelayed(mocker):
     """Mock the reindex.delay fn to access the underlying reindex fn"""
     return mocker.patch.object(reindex, "delay", side_effect=reindex)
+
+
+class TopicReindexTest(PytestOnlyAPITestCase):
+    @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
+    def test_pre_save_reindex(self, job_reindex_undelayed, mocker):
+        """This will call the real reindex method and thus bubble up errors"""
+        client = mocker.patch("udata.search.get_elastic_client").return_value
+
+        topic = TopicWithElementsFactory()
+
+        indexed = client.index_topic.call_args.args[0]
+        assert indexed.id == str(topic.id)
+        assert indexed.elements_titles == [element.title for element in topic.elements]
 
 
 class TopicModelTest(PytestOnlyDBTestCase):
@@ -49,13 +62,6 @@ class TopicModelTest(PytestOnlyDBTestCase):
 
         topic.elements.delete()
         topic.save()
-        job_reindex.assert_called()
-
-    @pytest.mark.options(ELASTICSEARCH_URL="http://localhost:9200")
-    def test_pre_save_reindex(self, job_reindex):
-        """This will call the real reindex method and thus bubble up errors"""
-        # creates a topic with elements, thus calls reindex
-        TopicWithElementsFactory()
         job_reindex.assert_called()
 
     def test_topic_activities(self, app, mocker):
