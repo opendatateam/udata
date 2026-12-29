@@ -345,18 +345,4 @@ class CsvTest(APITestCase):
             self.assertEqual(row[3], str(obj.value))
 
     def test_stream_unicode(self):
-        fake = FakeFactory(title="é\xe9")
-        response = self.get(url_for("testcsv.from_adapter"))
-
-        self.assert200(response)
-        self.assertEqual(response.mimetype, "text/csv")
-
-        csvfile = StringIO(response.data.decode("utf8"))
-        reader = csv.get_reader(csvfile)
-        header = next(reader)
-        self.assertEqual(header, ["title", "description"])
-
-        row = next(reader)
-        self.assertEqual(len(row), len(header))
-        self.assertEqual(row[0], fake.title)
-        self.assertEqual(row[1], fake.description)
+        self.assert_csv("testcsv.from_adapter", [FakeFactory(title="é\xe9")])
