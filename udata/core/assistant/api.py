@@ -71,6 +71,7 @@ from udata.core.assistant.tools import (
     MODEL_REQUEST_LIMIT,
     ActiveResource,
     AssistantDeps,
+    CurrentVisualization,
     load_active_resource,
     render_profile,
     serialize_dataset_metadata,
@@ -276,13 +277,6 @@ def _extract_context(extra: dict | None) -> ChatContext:
             api.abort(400, _("Unknown assistant model."))
         api.abort(400, _("Invalid visualization context."))
     return context
-
-
-def _content_class(visualization: dict | None) -> str | None:
-    """The `content.class` of the client's visualization, None unless it is a string."""
-    content = (visualization or {}).get("content")
-    cls = content.get("class") if isinstance(content, dict) else None
-    return cls if isinstance(cls, str) else None
 
 
 def _escape_untrusted(text: str) -> str:
@@ -654,7 +648,9 @@ class AssistantChatAPI(API):
             resource_id=active.resource.id if active else None,
             columns=active.profile.columns() if active and active.profile else None,
             profile_error=active.profile_error if active else None,
-            visualization_class=_content_class(chat_context.visualization),
+            visualization=CurrentVisualization.of_content(
+                (chat_context.visualization or {}).get("content")
+            ),
         )
         agent = get_agent(model)
         adapter = AssistantAdapter(
