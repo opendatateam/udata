@@ -118,7 +118,7 @@ class PostAPI(API):
     @api.marshal_with(Post.__read_fields__)
     def get(self, post):
         """Get a given post"""
-        if not post.permissions["read"].can():
+        if not Access(post).can():
             api.abort(404)
         return post
 

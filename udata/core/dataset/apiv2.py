@@ -28,9 +28,7 @@ from .models import (
     License,
     Resource,
     Schema,
-    community_resource_permissions_fields,
     dataset_internal_fields,
-    dataset_permissions_fields,
     frequency_fields,
     get_dataset_and_resource_by_id,
     resource_internal_fields,
@@ -176,10 +174,8 @@ apiv2.inherit("ResourceInternals", resource_internal_fields)
 apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("Schema (read)", Schema.__read_fields__)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
-apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
 apiv2.inherit("DatasetReference", Dataset.__ref_fields__)
 apiv2.inherit("CommunityResource (read)", CommunityResource.__read_fields__)
-apiv2.inherit("CommunityResourcePermissions", community_resource_permissions_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")
@@ -229,7 +225,7 @@ class DatasetAPI(API):
     @apiv2.marshal_with(dataset_fields)
     def get(self, dataset):
         """Get a dataset given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
@@ -272,7 +268,7 @@ class DatasetExtrasAPI(API):
     @apiv2.doc("get_dataset_extras")
     def get(self, dataset):
         """Get a dataset extras given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
@@ -332,7 +328,7 @@ class ResourcesAPI(API):
     @apiv2.marshal_with(resource_page_fields)
     def get(self, dataset):
         """Get the given dataset resources, paginated."""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
@@ -392,7 +388,7 @@ class DatasetSchemasAPI(API):
     @apiv2.marshal_with(Schema.__read_fields__)
     def get(self, dataset):
         """Get a dataset schemas given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
@@ -435,7 +431,7 @@ class ResourceAPI(API):
     def get(self, rid):
         dataset, resource = get_dataset_and_resource_by_id(rid)
         if dataset:
-            if not dataset.permissions["read"].can():
+            if not Access(dataset).can():
                 if not dataset.private and dataset.deleted:
                     apiv2.abort(410, "Dataset has been deleted")
                 apiv2.abort(404)
@@ -463,7 +459,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
     @apiv2.doc("get_resource_extras")
     def get(self, dataset, rid):
         """Get a resource extras given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)

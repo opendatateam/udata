@@ -6,6 +6,7 @@ from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
 
 from udata.api import API, api, errors
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
@@ -145,7 +146,7 @@ class ReuseAPI(API):
     @api.marshal_with(Reuse.__read_fields__)
     def get(self, reuse):
         """Fetch a given reuse"""
-        if not reuse.permissions["read"].can():
+        if not Access(reuse).can():
             if not reuse.private and reuse.deleted:
                 api.abort(410, "This reuse has been deleted")
             api.abort(404)
@@ -173,7 +174,7 @@ class ReuseAPI(API):
         args = reuse_delete_parser.parse_args()
         if reuse.deleted:
             api.abort(410, "This reuse has been deleted")
-        reuse.permissions["delete"].test()
+        Access(reuse, Action.DELETE_REUSE).test()
         send_legal_notice_on_deletion(reuse, args)
 
         reuse.deleted = datetime.now(UTC)

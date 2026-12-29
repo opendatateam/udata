@@ -2,7 +2,7 @@ from flask import request
 
 from udata.api import API, api, fields
 from udata.auth import fresh_session_required
-from udata.auth.access import Access
+from udata.auth.access import Access, effective_permissions
 from udata.auth.grant_api import (
     check_grants_change,
     describe_grant,
@@ -152,14 +152,7 @@ class EffectivePermissions(API):
         """Inspect the user's combined permissions on one scope."""
         scope, target = parse_scope(request.args.get("scope", "platform"))
         obj = load_target(scope, target)
-        rights = user_rights(user)
-        return {
-            "permissions": sorted(
-                action
-                for action in Action
-                if scope.accepts(action) and Access(obj, action).allows(rights)
-            )
-        }
+        return {"permissions": effective_permissions(obj, scope, user_rights(user))}
 
 
 def member_or_404(org, user):

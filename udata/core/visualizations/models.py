@@ -15,9 +15,7 @@ from mongoengine.fields import (
 )
 from mongoengine.signals import post_delete
 
-from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth.access import content_permissions
 from udata.core.dataset.models import get_resource
 from udata.core.linkable import Linkable
 from udata.core.metrics.models import WithMetrics
@@ -38,14 +36,6 @@ from udata.uris import cdata_url
 from .constants import IMAGE_MAX_SIZE, MAX_CHART_SERIES
 
 __all__ = ("Visualization",)
-
-visualization_permissions_fields = api.model(
-    "VisualizationPermissions",
-    {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-    },
-)
 
 
 class VisualizationQuerySet(OwnedQuerySet):
@@ -267,13 +257,6 @@ class Visualization(Datetimed, WithMetrics, Linkable, Owned, UDataDocument[Visua
         readonly=True,
         show_as_ref=True,
     )
-
-    @property
-    @field(
-        nested_fields=visualization_permissions_fields,
-    )
-    def permissions(self):
-        return content_permissions(self)
 
     def self_web_url(self, **kwargs):
         return cdata_url(f"/visualizations/{self._link_id(**kwargs)}", **kwargs)

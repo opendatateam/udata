@@ -17,7 +17,6 @@ from mongoengine.signals import post_save, pre_save
 from werkzeug.utils import cached_property
 
 from udata.api_fields import field, generate_fields
-from udata.auth.access import content_permissions
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.dataservices.models import Dataservice
@@ -26,7 +25,7 @@ from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
-from udata.core.reuse.api_fields import BIGGEST_IMAGE_SIZE, reuse_permissions_fields
+from udata.core.reuse.api_fields import BIGGEST_IMAGE_SIZE
 from udata.core.spam.models import SpamMixin
 from udata.core.storages import default_image_basename, images
 from udata.frontend.markdown import mdstrip
@@ -251,13 +250,6 @@ class Reuse(
     @field(description="Link to the udata web page for this reuse", show_as_ref=True)
     def page(self, *args, **kwargs):
         return self.self_web_url(*args, **kwargs)
-
-    @property
-    @field(
-        nested_fields=reuse_permissions_fields,
-    )
-    def permissions(self):
-        return content_permissions(self)
 
     @property
     def is_visible(self):

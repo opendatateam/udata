@@ -15,7 +15,7 @@ from mongoengine.fields import (
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.core.discussions.constants import DISCUSSION_SUBJECTS
-from udata.core.discussions.models import Discussion
+from udata.core.discussions.models import Discussion, subject_is_readable, subject_read_permission
 from udata.core.organization.models import Organization
 from udata.core.organization.permissions import user_rights
 from udata.core.user.models import User
@@ -50,8 +50,7 @@ def subject_summary(scope) -> SubjectSummary | None:
     naming it."""
     if scope is None:
         return None
-    read = read_permission(scope)
-    if read is not None and not read.can():
+    if not subject_is_readable(subject_of(scope)):
         return None
     return SubjectSummary(
         title=str(scope),
@@ -356,19 +355,13 @@ def subject_of(scope):
     return scope.subject if isinstance(scope, Discussion) else scope
 
 
-def read_permission(scope):
-    """Who may read what a rule on `scope` is about: its `read` permission, `None` when
-    anybody may (an organization, a topic)."""
-    return getattr(subject_of(scope), "permissions", {}).get("read")
-
-
 def readable_by(user: User, scope) -> bool:
-    """Whether `user` may read the subject of `scope`, as its `read` permission says.
+    """Whether `user` may read the subject of `scope`.
 
     A follow reaches people the event would not reach by itself, and anybody can follow
     an organization: without this, its private datasets would leak through their
     discussions. Check the recipient's rights independently of whoever triggered the event."""
-    read = read_permission(scope)
+    read = subject_read_permission(subject_of(scope))
     if read is None or read.allows(()):
         return True
     return read.allows(user_rights(user))

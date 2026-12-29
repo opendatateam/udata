@@ -87,6 +87,12 @@ Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, a grant on the platform triggers
 the same second-factor policy at sign-in as super-admin accounts. A grant limited
 to an organization or an object does not.
 
+Datasets, community resources, reuses, dataservices, topics, visualizations, posts
+and contact points expose `permissions` as a sorted list of actions allowed on
+that object for the current credential. For example, a dataset may return
+`["dataset:update", "resource:replace"]`. An empty list means no actions are
+granted. Reading the object itself does not require a separate named action.
+
 Example user grant for Alice, substituting the actual organization ID.
 
 ```json

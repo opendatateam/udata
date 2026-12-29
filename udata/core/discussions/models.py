@@ -23,7 +23,7 @@ from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
 from udata.auth.access import Access
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Scope
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
 from udata.core.owned import check_producer_change
@@ -220,13 +220,16 @@ def filter_by_closed(base_query, filter_value):
     return base_query(closed=None)
 
 
-def subject_is_readable(subject) -> bool:
-    """Whether the current user may see `subject`, like the subject's own API decides.
+def subject_read_permission(subject) -> Access | None:
+    """Organizations are public and topic drafts can be shared by link."""
+    if subject is None or Scope.of(subject) in {Scope.TOPIC, Scope.ORGANIZATION}:
+        return None
+    return Access(subject)
 
-    `Topic` carries no read permission: its API serves private topics to anyone.
-    """
-    permissions = getattr(subject, "permissions", None) or {}
-    return "read" not in permissions or permissions["read"].can()
+
+def subject_is_readable(subject) -> bool:
+    read = subject_read_permission(subject)
+    return read is None or read.can()
 
 
 def check_subject_is_readable(subject, field, **_kwargs):
@@ -407,7 +410,7 @@ class Discussion(SpamMixin, Linkable, Document):
 
         # On creation the subject may only carry its id.
         self.subject.reload()
-        return self.subject.permissions["edit"].can()
+        return Access(self.subject, Action(f"{Scope.of(self.subject)}:update")).can()
 
     def __str__(self):
         return self.title or ""

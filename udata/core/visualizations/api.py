@@ -5,6 +5,7 @@ from flask import request
 from flask_restx.inputs import int_range
 
 from udata.api import API, api
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.owned import new_content, patch_content
 from udata.core.storages import delete_image_files, stored_image_files
@@ -101,7 +102,7 @@ class VisualizationAPI(API):
     @api.marshal_with(Visualization.__read_fields__)
     def get(self, visualization):
         """Get a visualization given its identifier"""
-        if not visualization.permissions["read"].can():
+        if not Access(visualization).can():
             if not visualization.private and visualization.deleted_at:
                 api.abort(410, "Visualization has been deleted")
             api.abort(404)
@@ -135,7 +136,7 @@ class VisualizationAPI(API):
         if visualization.deleted_at:
             api.abort(410, "Visualization has been deleted")
 
-        visualization.permissions["delete"].test()
+        Access(visualization, Action.DELETE_VISUALIZATION).test()
         visualization.deleted_at = datetime.now(UTC)
         visualization.save()
         return "", 204

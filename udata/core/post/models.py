@@ -16,7 +16,6 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
-from udata.auth.access import content_permissions
 from udata.core.dataset.models import Dataset
 from udata.core.edito_blocs.base import Bloc, check_blocs_layout, check_no_colored_sections
 from udata.core.linkable import Linkable
@@ -32,7 +31,7 @@ from udata.mongo.slug_fields import SlugField
 from udata.mongo.url_field import URLField
 from udata.uris import cdata_url
 
-from .api_fields import post_ancestor_fields, post_permissions_fields
+from .api_fields import post_ancestor_fields
 from .constants import BODY_TYPES, IMAGE_SIZES, POST_KINDS
 
 __all__ = ("Post",)
@@ -243,14 +242,6 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     @property
     def is_visible(self):
         return self.published is not None and (self.is_site or self.has_active_organization)
-
-    @property
-    @field(
-        nested_fields=post_permissions_fields,
-        description="What the current user may do with the post",
-    )
-    def permissions(self):
-        return content_permissions(self)
 
     def fields_to_check_for_spam(self):
         fields = {"name": self.name, "headline": self.headline}

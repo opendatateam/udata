@@ -1,32 +1,17 @@
 from flask import abort
 
-from udata.auth.access import changed_fields, check_content_changes
+from udata.auth.access import Access, changed_fields, check_content_changes
 from udata.auth.grants import Action
 from udata.core.dataset.constants import DEFAULT_LICENSE, UpdateFrequency
-
-CAPABILITIES = {
-    "edit": Action.UPDATE_DATASET,
-    "delete": Action.DELETE_DATASET,
-    "archive": Action.ARCHIVE_DATASET,
-    "restore": Action.RESTORE_DATASET,
-    "transfer": Action.TRANSFER,
-    "change_visibility": Action.DATASET_VISIBILITY,
-    "reorder_resources": Action.REORDER_RESOURCES,
-    "analyze_resource": Action.ANALYZE,
-    "update_resource_metadata": Action.UPDATE_RESOURCE,
-    "create_resource": Action.CREATE_RESOURCE,
-    "replace_resource": Action.REPLACE_RESOURCE,
-    "delete_resource": Action.DELETE_RESOURCE,
-}
 
 
 def check_resource_change(dataset, before, after):
     changed = changed_fields(before, after)
     if "url" in changed:
-        dataset.permissions["replace_resource"].test()
+        Access(dataset, Action.REPLACE_RESOURCE).test()
     # Computed from the URL when the resource is validated.
     if changed - {"url", "urlhash"}:
-        dataset.permissions["update_resource_metadata"].test()
+        Access(dataset, Action.UPDATE_RESOURCE).test()
 
 
 def check_dataset_change(dataset, before):
@@ -47,10 +32,10 @@ def check_dataset_change(dataset, before):
     if len(new) != len(dataset.resources):
         abort(400, "Duplicate resource ids")
     if old.keys() - new.keys():
-        target.permissions["delete_resource"].test()
+        Access(target, Action.DELETE_RESOURCE).test()
     if new.keys() - old.keys():
-        target.permissions["create_resource"].test()
+        Access(target, Action.CREATE_RESOURCE).test()
     if [i for i in old if i in new] != [i for i in new if i in old]:
-        target.permissions["reorder_resources"].test()
+        Access(target, Action.REORDER_RESOURCES).test()
     for rid in old.keys() & new.keys():
         check_resource_change(target, old[rid], new[rid])

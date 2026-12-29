@@ -224,11 +224,13 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert201(self.post(url_for("api.posts"), page_data(org)))
         page = Post.objects.get(id__ne=colleague_page.id)
         url = url_for("api.post", post=page)
-        assert self.get(url).json["permissions"] == {"edit": True, "delete": True}
-        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == {
-            "edit": False,
-            "delete": False,
-        }
+        assert self.get(url).json["permissions"] == [
+            "discussion:close",
+            "discussion:speak_as_organization",
+            "post:delete",
+            "post:update",
+        ]
+        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == []
         assert200(self.put(url, {"name": "Results"}))
         assert200(self.post(url_for("api.publish_post", post=page)))
         assert403(self.put(url_for("api.post", post=colleague_page), {"name": "Changed"}))

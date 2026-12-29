@@ -119,18 +119,13 @@ reassign_permission = Access(Scope.PLATFORM, Action.REASSIGN)
 legal_notice_permission = Access(Scope.PLATFORM, Action.SEND_NOTICE)
 
 
-def content_permissions(obj):
-    scope = Scope.of(obj)
-    permissions = {
-        "read": Access(obj),
-        "edit": Access(obj, Action(f"{scope}:update")),
-        "delete": Access(obj, Action(f"{scope}:delete")),
-    }
-    if scope in {Scope.REUSE, Scope.DATASERVICE}:
-        for verb in ("archive", "change_visibility", "restore"):
-            permissions[verb] = Access(obj, Action(f"{scope}:{verb}"))
-        permissions["transfer"] = Access(obj, Action.TRANSFER)
-    return permissions
+def effective_permissions(obj, scope: Scope, rights: Collection[Entitlement]) -> list[str]:
+    candidates = {action for right in rights for action in right.actions}
+    return sorted(
+        action
+        for action in candidates
+        if scope.accepts(action) and Access(obj, action).allows(rights)
+    )
 
 
 def comparable(value):

@@ -11,6 +11,8 @@ from udata.auth.access import (
     Access,
     changed_fields,
     check_content_changes,
+    current_rights,
+    effective_permissions,
     reassign_permission,
     visible_query_for,
 )
@@ -132,6 +134,11 @@ class Owned:
     """
     A mixin to factorize owning behavior between users and organizations.
     """
+
+    @property
+    @field(description="Actions the current credential may perform on this object")
+    def permissions(self) -> list[str]:
+        return effective_permissions(self, Scope.of(self), current_rights())
 
     owner = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),

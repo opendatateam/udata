@@ -20,7 +20,6 @@ from mongoengine.signals import post_delete, post_save
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth.access import content_permissions
 from udata.core.access_type.constants import AccessType
 from udata.core.access_type.models import WithAccessType
 from udata.core.auditable import Auditable
@@ -48,18 +47,6 @@ from udata.uris import cdata_url
 BADGES: dict[str, LazyString] = {
     HVD: _("Dataservice serving high value datasets"),
 }
-
-dataservice_permissions_fields = api.model(
-    "DataservicePermissions",
-    {
-        "delete": fields.Permission(),
-        "archive": fields.Permission(),
-        "change_visibility": fields.Permission(),
-        "restore": fields.Permission(),
-        "transfer": fields.Permission(),
-        "edit": fields.Permission(),
-    },
-)
 
 dataservice_quality_fields = api.model(
     "DataserviceQuality",
@@ -381,13 +368,6 @@ class Dataservice(
     @property
     def is_hidden(self):
         return self.private or self.deleted_at or self.archived_at
-
-    @property
-    @field(
-        nested_fields=dataservice_permissions_fields,
-    )
-    def permissions(self):
-        return content_permissions(self)
 
     @property
     @field(nested_fields=dataservice_quality_fields)

@@ -462,7 +462,7 @@ class ScopedContentTest(APITestCase):
         result = self.post(url, payload, headers=headers)
         self.assert201(result)
         assert result.json["organization"]["id"] == str(org.id)
-        assert not result.json["permissions"]["edit"]
+        assert result.json["permissions"] == []
         payload = ReuseFactory.as_dict()
         payload["organization"] = OrganizationFactory().id
         self.assert400(self.post(url, payload, headers=headers))
@@ -630,6 +630,27 @@ class ScopedDatasetTest(APITestCase):
         self.url = url_for("api.dataset", dataset=self.dataset)
         self.rid = self.dataset.resources[0].id
         self.resource = url_for("api.resource", dataset=self.dataset, rid=self.rid)
+
+    def test_dataset_permissions_reflect_the_current_credential(self):
+        user = grantee(Action.UPDATE_DATASET, Action.REPLACE_RESOURCE, Action.UPDATE_REUSE)
+        grant = Grant(
+            scope=Scope.DATASET, target=self.dataset.id, permission=Action.REPLACE_RESOURCE
+        )
+        _, secret = ApiToken.generate(user, grants=[grant])
+        urls = (self.url, url_for("apiv2.dataset", dataset=self.dataset))
+        for url in urls:
+            response = self.get(url, headers={"X-API-KEY": secret})
+            self.assert200(response)
+            assert response.json["permissions"] == ["resource:replace"]
+
+        self.login(user)
+        effective = url_for(
+            "api.effective_permissions", user=user, scope=f"dataset:{self.dataset.id}"
+        )
+        expected = ["dataset:update", "resource:replace"]
+        assert self.get(effective).json["permissions"] == expected
+        for url in urls:
+            assert self.get(url).json["permissions"] == expected
 
     def test_reassign_requires_rights_on_the_original_producer(self):
         destination = OrganizationFactory()
@@ -839,8 +860,7 @@ class ScopedDatasetTest(APITestCase):
         self.login(UserFactory(grants=[Grant(scope=Scope.PLATFORM, role=Role.MODERATOR)]))
         result = self.put(self.url, {"description": "Edited"})
         self.assert200(result)
-        assert result.json["permissions"]["edit"]
-        assert not result.json["permissions"]["delete"]
+        assert result.json["permissions"] == ["dataset:update"]
         nested = self.get(self.url).json["resources"]
         nested[0]["url"] = "https://example.org/replaced.csv"
         for changes in (
@@ -891,13 +911,7 @@ class ScopedDatasetTest(APITestCase):
         )
         self.assert200(self.put(self.resource, {"title": "Correction"}))
         self.assert403(self.put(self.resource, {"url": "https://example.org/other.csv"}))
-        permissions = self.get(self.url).json["permissions"]
-        assert permissions["update_resource_metadata"]
-        assert not permissions["replace_resource"]
-        assert not permissions["delete_resource"]
-        assert not permissions["create_resource"]
-        assert not permissions["reorder_resources"]
-        assert not permissions["analyze_resource"]
+        assert self.get(self.url).json["permissions"] == ["resource:update_metadata"]
         assert self.dataset.reload().resources[0].title == "Correction"
 
     def test_reorder_does_not_grant_replacement(self):

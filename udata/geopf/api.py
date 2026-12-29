@@ -3,6 +3,7 @@ from flask import current_app, redirect, request, session, url_for
 
 from udata.api import API, api
 from udata.auth import current_user
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.dataset.api import ResourceMixin
 from udata.core.dataset.models import Dataset
@@ -125,7 +126,7 @@ class GeopfDatasetStatusAPI(API):
         A `status` of `null` means "never run"; otherwise it is one of
         `pending`, `done`, `error` or `timeout`.
         """
-        if not dataset.permissions["replace_resource"].can():
+        if not Access(dataset, Action.REPLACE_RESOURCE).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410, "Dataset has been deleted")
             api.abort(404)
@@ -196,7 +197,7 @@ class GeopfPushAPI(ResourceMixin, API):
     @api.response(424, "Not connected to Géoplateforme")
     def post(self, dataset, rid):
         """Push a resource to Géoplateforme, as the current user."""
-        dataset.permissions["replace_resource"].test()
+        Access(dataset, Action.REPLACE_RESOURCE).test()
 
         if dataset.private:
             api.abort(400, "Private datasets can't be pushed to Géoplateforme")
@@ -246,10 +247,8 @@ class GeopfPullOfferingsAPI(API):
     def post(self, dataset):
         """Pull Géoplateforme offerings into resources for this dataset, as the current user."""
         # A sync can add services, replace their URLs and remove vanished layers.
-        permissions = dataset.permissions
-        permissions["create_resource"].test()
-        permissions["replace_resource"].test()
-        permissions["delete_resource"].test()
+        for action in (Action.CREATE_RESOURCE, Action.REPLACE_RESOURCE, Action.DELETE_RESOURCE):
+            Access(dataset, action).test()
 
         user = current_user()
         try:

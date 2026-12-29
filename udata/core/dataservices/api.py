@@ -7,6 +7,7 @@ from mongoengine import Q
 from mongoengine.errors import ValidationError
 
 from udata.api import API, api, fields
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.access_type.constants import AccessType
 from udata.core.dataset.models import Dataset
@@ -135,7 +136,7 @@ class DataserviceAPI(API):
     @api.doc("get_dataservice")
     @api.marshal_with(Dataservice.__read_fields__)
     def get(self, dataservice):
-        if not dataservice.permissions["read"].can():
+        if not Access(dataservice).can():
             if not dataservice.private and dataservice.deleted_at:
                 api.abort(410, "Dataservice has been deleted")
             api.abort(404)
@@ -170,7 +171,7 @@ class DataserviceAPI(API):
         if dataservice.deleted_at:
             api.abort(410, "dataservice has been deleted")
 
-        dataservice.permissions["delete"].test()
+        Access(dataservice, Action.DELETE_DATASERVICE).test()
         send_legal_notice_on_deletion(dataservice, args)
 
         dataservice.deleted_at = datetime.now(UTC)
@@ -288,7 +289,7 @@ class DataserviceRdfAPI(API):
 class DataserviceRdfFormatAPI(API):
     @api.doc("rdf_dataservice_format")
     def get(self, dataservice: Dataservice, _format):
-        if not dataservice.permissions["read"].can():
+        if not Access(dataservice).can():
             if not dataservice.private and dataservice.deleted_at:
                 api.abort(410)
             api.abort(404)

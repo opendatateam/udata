@@ -718,7 +718,7 @@ class DiscussionsTest(APITestCase):
         self.assertEqual(len(response.json["data"]), len(open_discussions + closed_discussions))
 
     def test_list_discussions_on_every_subject_class(self):
-        """A missing edit permission breaks the whole listing when marshalling permissions.close."""
+        """A visitor can list discussions on any subject but cannot close them."""
         factories = {
             "Dataset": DatasetFactory,
             "Dataservice": DataserviceFactory,
@@ -729,9 +729,8 @@ class DiscussionsTest(APITestCase):
         assert set(factories) == set(DISCUSSION_SUBJECTS)
 
         user = UserFactory()
-        for class_name, subject_factory in factories.items():
+        for subject_factory in factories.values():
             subject = subject_factory()
-            assert "edit" in subject.permissions, class_name
             DiscussionFactory(
                 subject=subject,
                 user=user,
@@ -741,6 +740,7 @@ class DiscussionsTest(APITestCase):
         response = self.get(url_for("api.discussions"))
         self.assert200(response)
         self.assertEqual(len(response.json["data"]), len(DISCUSSION_SUBJECTS))
+        assert all(not item["permissions"]["close"] for item in response.json["data"])
 
     def test_list_discussions_closed_filter(self):
         dataset = Dataset.objects.create(title="Test dataset")

@@ -32,7 +32,7 @@ from werkzeug.utils import cached_property
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.app import cache
-from udata.auth.access import Access, content_permissions
+from udata.auth.access import Access
 from udata.auth.grants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
@@ -42,7 +42,6 @@ from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import only_creation
 from udata.core.constants import HVD
 from udata.core.contact_point.models import ContactPoint, validate_contact_points_ownership
-from udata.core.dataset.access import CAPABILITIES
 from udata.core.dataset.preview import TabularAPIPreview
 from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
@@ -152,13 +151,6 @@ dataset_internal_fields = api.model(
         "last_modified_internal": fields.ISODateTime(
             description="The dataset's internal last modification date", required=True
         ),
-    },
-)
-
-dataset_permissions_fields = api.model(
-    "DatasetPermissions",
-    {
-        **{name: fields.Permission() for name in CAPABILITIES},
     },
 )
 
@@ -1202,14 +1194,6 @@ class Dataset(
                     "Dataset's organization did not define the requested custom metadata."
                 )
 
-    @property
-    @field(nested_fields=dataset_permissions_fields)
-    def permissions(self):
-        return {
-            **{name: Access(self, action) for name, action in CAPABILITIES.items()},
-            "read": Access(self),
-        }
-
     def self_web_url(self, **kwargs):
         return cdata_url(f"/datasets/{self._link_id(**kwargs)}", **kwargs)
 
@@ -1677,15 +1661,6 @@ post_save.connect(Dataset.post_save, sender=Dataset)
 post_save.connect(SpamMixin.post_save, sender=Dataset)
 
 
-community_resource_permissions_fields = api.model(
-    "CommunityResourcePermissions",
-    {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-    },
-)
-
-
 @generate_fields()
 class CommunityResource(
     ResourceMixin, WithMetrics, OwnedUntilFirstOrganization, Document[OwnedQuerySet]
@@ -1714,11 +1689,6 @@ class CommunityResource(
     @property
     def from_community(self):
         return True
-
-    @property
-    @field(nested_fields=community_resource_permissions_fields)
-    def permissions(self):
-        return content_permissions(self)
 
 
 # `CommunityResource` renders its dataset with `Dataset.__ref_fields__`, so it can only be

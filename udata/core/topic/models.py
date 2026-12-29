@@ -16,8 +16,6 @@ from mongoengine.signals import post_delete, post_save
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
-from udata.auth.access import Access
-from udata.auth.grants import Action
 from udata.core.auditable import Auditable
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
@@ -217,14 +215,6 @@ class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
     def count_discussions(self):
         # There are no metrics on Topic to store discussions count
         pass
-
-    @property
-    def permissions(self):
-        # Draft topics can be shared by link, including for discussion.
-        return {
-            "edit": Access(self, Action.UPDATE_TOPIC),
-            "delete": Access(self, Action.DELETE_TOPIC),
-        }
 
     @property
     def elements(self):

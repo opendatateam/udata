@@ -6,6 +6,7 @@ from flask import abort, request, url_for
 from udata import search
 from udata.api import API, api, apiv2, fields
 from udata.api_fields import lazy_reference, patch, patch_and_save
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.discussions.models import Discussion
 from udata.core.owned import new_content, patch_content
@@ -155,7 +156,7 @@ class TopicAPI(API):
         elements_data = data.get("elements")
 
         if elements_data is not None:
-            topic.permissions["edit"].test()
+            Access(topic, Action.UPDATE_TOPIC).test()
         patch_content(topic, data)
         topic.save()
 

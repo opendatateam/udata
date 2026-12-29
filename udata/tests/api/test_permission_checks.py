@@ -310,10 +310,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_reuse_permissions(self):
         self.login(grantee(Action.UPDATE_REUSE))
         reuse = ReuseFactory(organization=OrganizationFactory())
-        flags = self.get(url_for("api.reuse", reuse=reuse)).json["permissions"]
-        assert flags["edit"]
-        for action in ("archive", "change_visibility", "delete", "restore", "transfer"):
-            assert flags[action] is False
+        assert self.get(url_for("api.reuse", reuse=reuse)).json["permissions"] == ["reuse:update"]
 
     def test_restore_organization_only(self):
         self.login(grantee("organization:restore"))

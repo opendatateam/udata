@@ -437,7 +437,7 @@ class DatasetAPI(API):
     @api.marshal_with(Dataset.__read_fields__)
     def get(self, dataset: Dataset):
         """Get a dataset given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410, "Dataset has been deleted")
             api.abort(404)
@@ -481,7 +481,7 @@ class DatasetAPI(API):
         args = dataset_delete_parser.parse_args()
         if dataset.deleted:
             api.abort(410, "Dataset has been deleted")
-        dataset.permissions["delete"].test()
+        Access(dataset, Action.DELETE_DATASET).test()
         if dataset.doi:
             # A DOI is permanent and has to keep resolving, so the dataset page must survive.
             api.abort(409, "Dataset has a DOI and can only be archived, not deleted")
@@ -551,7 +551,7 @@ class DatasetRdfAPI(API):
 class DatasetRdfFormatAPI(API):
     @api.doc("rdf_dataset_format")
     def get(self, dataset, _format):
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410)
             api.abort(404)
@@ -1036,10 +1036,10 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
         resource = self.get_resource_or_404(dataset, rid)
         metadata = self.parse_metadata()
         if metadata:
-            dataset.permissions["update_resource_metadata"].test()
+            Access(dataset, Action.UPDATE_RESOURCE).test()
         fs_filename_to_remove = resource.fs_filename
         infos = self.handle_upload(dataset, resource.id)
-        if metadata is not None or not dataset.permissions["update_resource_metadata"].can():
+        if metadata is not None or not Access(dataset, Action.UPDATE_RESOURCE).can():
             # A filename can supply a title only for uploaders allowed to edit metadata.
             # With explicit metadata the caller controls whether the title changes.
             del infos["title"]
@@ -1103,7 +1103,7 @@ class ResourceAPI(ResourceMixin, API):
     @api.marshal_with(Resource.__read_fields__)
     def get(self, dataset, rid):
         """Get a resource given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410, "Dataset has been deleted")
             api.abort(404)
