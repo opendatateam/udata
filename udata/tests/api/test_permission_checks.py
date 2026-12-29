@@ -110,16 +110,11 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
 
     def test_resource_right_on_another_org(self):
         user = UserFactory()
-        a = OrganizationFactory(partial_editors=[user])
+        a = OrganizationFactory(editors=[user])
         b = OrganizationFactory(editors=[user])
-        headers = personal_key(
-            user, on_org(a, Action.CREATE_DATASET), on_org(b, Action.CREATE_RESOURCE)
-        )
-        data = DatasetFactory.as_dict()
-        data["organization"] = str(a.id)
-        data["resources"] = [REMOTE]
-        response = self.post(url_for("api.datasets"), data, headers=headers)
-        assert (response.status_code, Dataset.objects.count()) == (403, 0)
+        headers = personal_key(user, on_org(b, Action.CREATE_RESOURCE))
+        dataset = DatasetFactory(organization=a)
+        self.assert403(self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers))
 
     def test_key_cannot_set_another_owner(self):
         user, other = UserFactory(), UserFactory()

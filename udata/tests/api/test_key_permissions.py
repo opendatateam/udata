@@ -492,35 +492,9 @@ class KeysTest(PytestOnlyAPITestCase):
                 "format": "csv",
             }
         ]
-        self.assert403(self.post(url_for("api.datasets"), data))
-        assert Dataset.objects.count() == 0
+        self.assert201(self.post(url_for("api.datasets"), data))
 
-    def test_partial_editor_creates_resources_with_key(self):
-        user = self.login()
-        org = OrganizationFactory(partial_editors=[user])
-        grants = [
-            {"permission": action, "scope": f"organization:{org.id}"}
-            for action in (Action.CREATE_DATASET, Action.CREATE_RESOURCE)
-        ]
-        token = self.post(url_for("api.my_api_tokens"), {"grants": grants})
-        self.assert201(token)
-        self.logout()
-        data = DatasetFactory.as_dict()
-        data["organization"] = str(org.id)
-        data["resources"] = [
-            {
-                "title": "r",
-                "url": "https://example.org/a.csv",
-                "filetype": "remote",
-                "type": "main",
-                "format": "csv",
-            }
-        ]
-        self.assert201(
-            self.post(url_for("api.datasets"), data, headers={"X-API-KEY": token.json["token"]})
-        )
-
-    def test_create_with_resources_needs_create_resource(self):
+    def test_organization_key_creates_with_initial_resources(self):
         org = OrganizationFactory()
         data = DatasetFactory.as_dict()
         data["resources"] = [
@@ -533,10 +507,7 @@ class KeysTest(PytestOnlyAPITestCase):
             }
         ]
         url = url_for("api.datasets")
-        refused = self.post(url, data, headers=org_key(org, Action.CREATE_DATASET)[1])
-        assert (refused.status_code, Dataset.objects.count()) == (403, 0)
-        both = org_key(org, Action.CREATE_DATASET, Action.CREATE_RESOURCE)[1]
-        self.assert201(self.post(url, data, headers=both))
+        self.assert201(self.post(url, data, headers=org_key(org, Action.CREATE_DATASET)[1]))
 
     def test_org_key_cannot_target_the_dataset_of_another_org(self):
         admin = self.login()

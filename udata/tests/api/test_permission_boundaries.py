@@ -199,7 +199,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             statuses.append(self.delete(url_for(endpoint, **{name: obj})).status_code)
         assert statuses == [403, 200]
 
-    def test_partial_editor_create_key_cannot_create_resources(self):
+    def test_partial_editor_create_key_only_allows_initial_resources(self):
         user = UserFactory()
         org = OrganizationFactory(partial_editors=[user])
         grant = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.CREATE_DATASET)
@@ -207,11 +207,12 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         headers = {"X-API-KEY": secret}
         data = DatasetFactory.as_dict()
         data["organization"] = str(org.id)
-        data["resources"] = []
-        self.assert201(self.post(url_for("api.datasets"), data, headers=headers))
         data["resources"] = [REMOTE]
         response = self.post(url_for("api.datasets"), data, headers=headers)
-        assert (response.status_code, Dataset.objects.count()) == (403, 1)
+        self.assert201(response)
+        dataset = Dataset.objects.get(id=response.json["id"])
+        assert len(dataset.resources) == 1
+        self.assert403(self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers))
 
     @pytest.mark.parametrize("before", [[], [Action.ARCHIVE_DATASET]])
     def test_concurrent_assignment_changes_conflict(self, before):

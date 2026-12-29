@@ -142,14 +142,6 @@ def check_grants_change(grants, organization, *, personal=False, removed=False):
                 if not Access(obj, action).can():
                     api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
         elif personal or organization is not None:
-            # A partial editor receives the assignment when the new dataset is saved.
-            if (
-                personal
-                and scope == Scope.ORGANIZATION
-                and action == Action.CREATE_RESOURCE
-                and obj.is_partial_editor(current_user())
-            ):
-                continue
             owner = target if scope == Scope.USER else None
             if personal and scope == Scope.PLATFORM:
                 owner = current_user().id

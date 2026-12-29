@@ -36,9 +36,9 @@ from wtforms import validators
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
-from udata.auth import current_api_key, current_user, current_user_or_none, require_user_or_key
+from udata.auth import current_user, require_user_or_key
 from udata.auth.access import Access
-from udata.auth.grants import Action, resolve
+from udata.auth.grants import Action
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
@@ -349,7 +349,7 @@ class DatasetListAPI(API):
     @api.expect(Dataset.__write_fields__)
     @api.marshal_with(Dataset.__read_fields__, code=201)
     def post(self):
-        """Create a new dataset"""
+        """Create a dataset including its initial resources with dataset:create."""
         payload = api.json_payload()
         # Written last: the reserved extras the client may write depend on the producer.
         last = {key: payload[key] for key in ("extras", "resources") if key in payload}
@@ -357,25 +357,6 @@ class DatasetListAPI(API):
         dataset = Dataset()
         new_content(dataset, dataset_input(dataset, first))
         patch(dataset, dataset_input(dataset, last))
-        if dataset.resources and not Access(dataset, Action.CREATE_RESOURCE).can():
-            # Keep in sync with personal key issuance in check_grants_change: partial editors
-            # acquire rights on this dataset at the first save.
-            key = current_api_key()
-            user = current_user_or_none()
-            org = dataset.organization
-            if not (org and user and org.is_partial_editor(user)):
-                api.abort(403, f"Requires {Action.CREATE_RESOURCE}")
-            if (
-                key
-                and not key.inherit_permissions
-                and not any(
-                    Action.CREATE_RESOURCE in right.actions and right.covers(org.id)
-                    for right in resolve(key.grants)
-                )
-            ):
-                api.abort(
-                    403, f"API key requires {Action.CREATE_RESOURCE} on organization:{org.id}"
-                )
         # The dataset form defaulted to it, and the search index and the exports tell it
         # apart from a missing frequency.
         dataset.frequency = dataset.frequency or UpdateFrequency.UNKNOWN
