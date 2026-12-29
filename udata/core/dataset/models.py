@@ -45,17 +45,9 @@ from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
-from udata.core.organization.models import Organization
-from udata.core.owned import (
-    Owned,
-    OwnedQuerySet,
-    check_organization_is_valid_for_current_user,
-    check_owner_is_current_user,
-    check_producer_change,
-)
+from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.spam.models import SpamMixin
 from udata.core.spatial.models import SpatialCoverage, check_granularity
-from udata.core.user.models import User
 from udata.frontend.markdown import mdstrip
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
 from udata.http import http_session
@@ -791,43 +783,6 @@ def validate_badge(value):
 
 class DatasetBadge(Badge):
     kind = StringField(required=True, validation=validate_badge)
-
-
-def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
-    """`only_creation`, except for giving an organization to a community resource that has none.
-
-    A community resource owned by a user can be published by one of their organizations at
-    any time, as the resource forms allowed: once it has an organization, it keeps it.
-
-    The two-request creation of a hosted file relies on it: an upload without metadata
-    creates the resource owned by the uploading user, and the client sets the metadata,
-    including the publishing organization, with a PUT right after.
-    """
-    moves_to_organization = obj.organization and (field != "owner" or value is None)
-    if is_update and moves_to_organization:
-        stored = type(obj).objects.only("organization", "owner").get(pk=obj.pk)
-        if stored.organization is None and stored.owner and stored.owner.is_current_user:
-            return
-    check_producer_change(value, is_update=is_update, field=field, obj=obj, **kwargs)
-
-
-class OwnedUntilFirstOrganization(Owned):
-    """`Owned`, except for `only_creation_or_first_organization`."""
-
-    owner = field(
-        ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
-    organization = field(
-        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
 
 
 def check_temporal_coverage_start(value, field, **_kwargs):
@@ -1662,9 +1617,7 @@ post_save.connect(SpamMixin.post_save, sender=Dataset)
 
 
 @generate_fields()
-class CommunityResource(
-    ResourceMixin, WithMetrics, OwnedUntilFirstOrganization, Document[OwnedQuerySet]
-):
+class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
     """
     Local file, remote file or API added by the community of the users to the
     original dataset

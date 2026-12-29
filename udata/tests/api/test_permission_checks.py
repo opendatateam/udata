@@ -1,4 +1,6 @@
+import json
 from datetime import UTC, datetime
+from io import BytesIO
 
 import pytest
 from flask import url_for
@@ -7,7 +9,7 @@ from udata.auth.grants import Action, Grant, Scope
 from udata.core.activity.models import Activity
 from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.factories import ContactPointFactory
-from udata.core.dataset.factories import DatasetFactory
+from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import MembershipRequest
 from udata.core.reuse.factories import ReuseFactory
@@ -53,6 +55,10 @@ def visualization_payload():
 
 
 CREATIONS = {
+    "community_resource": (
+        "api.community_resources",
+        lambda: {**REMOTE, "dataset": str(DatasetFactory().id)},
+    ),
     "reuse": ("api.reuses", ReuseFactory.as_dict),
     "dataservice": (
         "api.dataservices",
@@ -86,6 +92,29 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         headers = org_key(OrganizationFactory(), Action(f"{kind}:{verb}"))[1]
         response = self.post(url_for(endpoint), payload(), headers=headers)
         assert response.status_code == status, response.json
+
+    def test_reader_cannot_publish_community_resource_for_organization(self):
+        user = self.login()
+        org = OrganizationFactory(readers=[user])
+        dataset = DatasetFactory()
+        data = {"organization": str(org.id), "dataset": str(dataset.id)}
+        self.assert403(self.post(url_for("api.community_resources"), {**REMOTE, **data}))
+        url = url_for("api.upload_new_community_resource", dataset=dataset)
+        upload = {"file": (BytesIO(b"aaa"), "test.csv"), "metadata": json.dumps(data)}
+        self.assert403(self.post(url, upload, json=False))
+        resource = CommunityResourceFactory(owner=user)
+        url = url_for("api.community_resource", community=resource)
+        self.assert403(self.put(url, {"organization": str(org.id)}))
+
+    def test_community_upload_defaults_to_key_organization(self):
+        org = OrganizationFactory()
+        headers = org_key(org, Action.CREATE_COMMUNITY)[1]
+        url = url_for("api.upload_new_community_resource", dataset=DatasetFactory())
+        response = self.post(
+            url, {"file": (BytesIO(b"aaa"), "test.csv")}, headers=headers, json=False
+        )
+        self.assert201(response)
+        assert response.json["organization"]["id"] == str(org.id)
 
     def test_member_manager_cannot_change_roles(self):
         manager, target = self.login(), UserFactory()

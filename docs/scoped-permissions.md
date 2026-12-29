@@ -92,6 +92,9 @@ and individual permissions. Other callers receive `null` for that field.
 Use the grant endpoints instead of the former member PUT to change a role.
 To target a single community resource, use `community_resource:<uuid>` with
 the resource's own UUID. Other individual scopes use ObjectIds.
+Publishing a community resource for an organization requires `community_resource:create`
+on that organization, including when the uploader sets it by PUT after a personal
+upload. An organization key defaults to its own organization.
 
 Invitations and membership approvals accept an optional `grants` list.
 For example, invite a member with
@@ -281,7 +284,7 @@ profile through `GET /me/`. It grants no access to another user's private profil
 | `me:update`, `me:delete` | Edit the profile and avatar, or delete the account, respectively |
 | `me:read_tokens` | List the holder's API keys without their secrets |
 | `me:manage_memberships` | Apply to join an organization or decline an invitation. Acceptance requires a fresh session. |
-| `organization:create`, `community_resource:create` | Create an organization or contribute a community resource |
+| `organization:create` | Create an organization |
 | `follow:manage` | Follow and unfollow subjects |
 | `discussion:participate` | Start discussions, reply and manage personal contributions. Speaking for an organization also requires its mandate. |
 | `notification:read`, `notification:manage` | Read notifications and settings, or change settings and mark notifications as read |

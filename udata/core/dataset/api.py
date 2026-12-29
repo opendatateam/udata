@@ -36,7 +36,7 @@ from mongoengine.queryset.visitor import Q
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, read_boolean
-from udata.auth import current_user, require_user_or_key
+from udata.auth import require_user_or_key
 from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core import storages
@@ -790,11 +790,8 @@ def parse_extras(extras_field: ExtrasField, extras: dict) -> dict:
 
 def assign_community_owner(community: CommunityResource) -> None:
     if community.organization:
-        # Both fields end up written when an organization is given: an upload first makes
-        # the uploading user the owner, and a client moving the resource to an
-        # organization echoes back the user it read (see
-        # `only_creation_or_first_organization`). `Owned.clean` only clears a field
-        # left unwritten.
+        # Clients may echo the uploader when setting the publishing organization.
+        # Owned.clean only clears a field left unwritten.
         community.owner = None
 
 
@@ -979,7 +976,7 @@ class UploadNewDatasetResource(UploadMixin, API):
 @ns.route("/<dataset:dataset>/upload/community/", endpoint="upload_new_community_resource")
 @api.doc(**common_doc)
 class UploadNewCommunityResources(UploadMixin, API):
-    @api.require(current_user, Action.CREATE_COMMUNITY)
+    @api.secure
     @api.doc(
         "upload_new_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -994,15 +991,14 @@ class UploadNewCommunityResources(UploadMixin, API):
         infos["dataset"] = dataset
         with self.dropping_file_on_error(infos["fs_filename"]):
             community_resource = CommunityResource(id=community_resource_id, **infos)
-            if metadata is not None:
-                patch(
-                    community_resource, resource_input(community_resource, metadata, dataset=None)
+            new_content(
+                community_resource, resource_input(community_resource, metadata or {}, dataset=None)
+            )
+            if community_resource.dataset != dataset:
+                api.abort(
+                    400, errors={"dataset": _("The dataset must be the one of the upload URL")}
                 )
-                if community_resource.dataset != dataset:
-                    api.abort(
-                        400, errors={"dataset": _("The dataset must be the one of the upload URL")}
-                    )
-            community_resource.owner = None if community_resource.organization else current_user()
+            assign_community_owner(community_resource)
             community_resource.validate()
         community_resource.save(force_insert=True)
         return community_resource, 201
@@ -1193,7 +1189,7 @@ class CommunityResourcesAPI(API):
             args["page"], args["page_size"]
         )
 
-    @api.require(current_user, Action.CREATE_COMMUNITY)
+    @api.secure
     @api.doc("create_community_resource", responses={400: "Validation error"})
     @api.expect(CommunityResource.__write_fields__)
     @api.marshal_with(CommunityResource.__read_fields__, code=201)
@@ -1201,10 +1197,8 @@ class CommunityResourcesAPI(API):
         """Create a new community resource"""
         # Same "other" default as the resources of a dataset created through the API.
         resource = CommunityResource(type="other")
-        patch(resource, resource_input(resource, api.json_payload(), dataset=None))
+        new_content(resource, resource_input(resource, api.json_payload(), dataset=None))
         check_created_without_upload(resource)
-        if not resource.organization:
-            resource.owner = current_user()
         resource.last_modified_internal = datetime.now(UTC)
         resource.save()
         return resource, 201

@@ -21,7 +21,6 @@ class Action(StrEnum):
     READ_TOKENS = "me:read_tokens"
     MANAGE_MEMBERSHIPS = "me:manage_memberships"
     CREATE_ORGANIZATION = "organization:create"
-    CREATE_COMMUNITY = "community_resource:create"
     MANAGE_FOLLOWS = "follow:manage"
     PARTICIPATE = "discussion:participate"
     READ_NOTIFICATIONS = "notification:read"
@@ -84,6 +83,7 @@ class Action(StrEnum):
     CREATE_CONTACT = "contact_point:create"
     UPDATE_CONTACT = "contact_point:update"
     DELETE_CONTACT = "contact_point:delete"
+    CREATE_COMMUNITY = "community_resource:create"
     UPDATE_COMMUNITY = "community_resource:update"
     DELETE_COMMUNITY = "community_resource:delete"
     PREVIEW = "harvest_source:preview"
@@ -146,7 +146,6 @@ PERSONAL_ACTIONS = frozenset(
         Action.READ_TOKENS,
         Action.MANAGE_MEMBERSHIPS,
         Action.CREATE_ORGANIZATION,
-        Action.CREATE_COMMUNITY,
         Action.MANAGE_FOLLOWS,
         Action.PARTICIPATE,
         Action.READ_NOTIFICATIONS,
@@ -277,6 +276,7 @@ CREATE = frozenset(
         Action.CREATE_VISUALIZATION,
         Action.CREATE_POST,
         Action.CREATE_CONTACT,
+        Action.CREATE_COMMUNITY,
     }
 )
 PRODUCER = frozenset(

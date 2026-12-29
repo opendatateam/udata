@@ -55,10 +55,21 @@ def ownership_filter(owner: Organization | User) -> dict:
 
 
 def check_producer_change(value, is_update, field, obj, **kwargs):
-    # The transfer module imports this one.
+    # Both modules import Owned.
+    from udata.core.dataset.models import CommunityResource
     from udata.features.transfer.models import TRANSFERABLE_SUBJECTS
 
     if is_update and not reassign_permission.can():
+        # Older clients upload a personal file before setting its publisher by PUT.
+        if (
+            isinstance(obj, CommunityResource)
+            and obj.organization
+            and (field != "owner" or value is None)
+        ):
+            stored = CommunityResource.objects.only("organization", "owner").get(pk=obj.pk)
+            if stored.organization is None and stored.owner and stored.owner.is_current_user:
+                Access(obj.organization, Action.CREATE_COMMUNITY).test()
+                return
         if type(obj).__name__ in TRANSFERABLE_SUBJECTS:
             raise FieldValidationError(
                 _("Cannot change owner after creation. Please use transfer feature."), field=field
@@ -90,7 +101,7 @@ def check_organization_is_valid_for_current_user(
 
     if not is_creation and isinstance(obj, Owned) and reassign_permission.can():
         return
-    if is_creation and obj is not None and isinstance(obj, Owned):
+    if isinstance(obj, Owned) and (is_creation or Scope.for_model(type(obj)) == Scope.COMMUNITY):
         create = Action.for_scope(Scope.for_model(type(obj)), "create")
         if create and Access(org, create).can():
             return
