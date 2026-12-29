@@ -2501,8 +2501,6 @@ class DatasetsFeedAPItest(APITestCase):
         self.assert200(response)
 
 
-# Register at least two badges
-@patch.dict(Dataset.__badges__, {"test-1": "Test 1", "test-2": "Test 2"})
 class DatasetBadgeAPITest(APITestCase):
     @classmethod
     def setUpClass(cls):
@@ -2521,11 +2519,11 @@ class DatasetBadgeAPITest(APITestCase):
             self.assertEqual(response.json[kind], label)
 
     def test_list_excludes_hidden_badges(self):
-        self.app.config["DATASET_HIDDEN_BADGES"] = ["test-1"]
+        self.app.config["DATASET_HIDDEN_BADGES"] = ["inspire"]
         response = self.get(url_for("api.available_dataset_badges"))
         self.assertStatus(response, 200)
-        self.assertNotIn("test-1", response.json)
-        self.assertIn("test-2", response.json)
+        self.assertNotIn("inspire", response.json)
+        self.assertIn("hvd", response.json)
 
     def test_create(self):
         data = self.factory.as_dict()
