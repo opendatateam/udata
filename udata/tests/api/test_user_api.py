@@ -3,7 +3,7 @@ from io import BytesIO
 
 from flask import url_for
 
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Grant, Role
 from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
@@ -14,7 +14,7 @@ from udata.core.organization.factories import (
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.features.notifications.constants import NotificationType
 from udata.features.notifications.models import Notification
-from udata.models import Discussion, Follow, Member, MembershipRequest, User
+from udata.models import Discussion, Follow, MembershipRequest, User
 from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
@@ -592,7 +592,7 @@ class UserAPITest(APITestCase):
         )
         other_request = MembershipRequest(user=UserFactory(), comment="mine")
         organization = OrganizationFactory(
-            members=[Member(user=user, role="admin")],
+            admins=[user],
             requests=[pending_request, refused_request, other_request],
         )
         # An account can only have one pending entry per organization, so the
@@ -616,7 +616,7 @@ class UserAPITest(APITestCase):
         applicant = UserFactory()
         pending_request = MembershipRequest(user=applicant, comment="please")
         organization = OrganizationFactory(
-            members=[Member(user=user, role="admin")],
+            admins=[user],
             requests=[pending_request],
         )
         inviting_organization = OrganizationFactory(
@@ -805,12 +805,16 @@ class OrgInvitationsAPITest(APITestCase):
         """Test listing pending organization invitations."""
         user = self.login()
         admin = UserFactory()
+        organization = OrganizationFactory.build(admins=[admin])
         invitation = MembershipRequest(
-            kind="invitation", user=user, created_by=admin, role="editor", comment="Welcome!"
+            kind="invitation",
+            user=user,
+            created_by=admin,
+            grants=[Grant.organization_role(organization.id, Role.EDITOR)],
+            comment="Welcome!",
         )
-        organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[invitation]
-        )
+        organization.requests = [invitation]
+        organization.save()
 
         response = self.get(url_for("api.my_org_invitations"))
         self.assert200(response)
@@ -818,7 +822,9 @@ class OrgInvitationsAPITest(APITestCase):
         assert len(response.json) == 1
         assert response.json[0]["organization"]["id"] == str(organization.id)
         assert response.json[0]["organization"]["name"] == organization.name
-        assert response.json[0]["role"] == "editor"
+        assert response.json[0]["grants"] == [
+            {"scope": f"organization:{organization.id}", "role": "editor"}
+        ]
         assert response.json[0]["comment"] == "Welcome!"
 
     def test_list_org_invitations_empty(self):
@@ -845,12 +851,15 @@ class OrgInvitationsAPITest(APITestCase):
         """Test accepting an organization invitation."""
         user = self.login()
         admin = UserFactory()
+        organization = OrganizationFactory.build(admins=[admin])
         invitation = MembershipRequest(
-            kind="invitation", user=user, created_by=admin, role="editor"
+            kind="invitation",
+            user=user,
+            created_by=admin,
+            grants=[Grant.organization_role(organization.id, Role.EDITOR)],
         )
-        organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[invitation]
-        )
+        organization.requests = [invitation]
+        organization.save()
 
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert200(response)
@@ -858,10 +867,23 @@ class OrgInvitationsAPITest(APITestCase):
         organization.reload()
         assert organization.is_member(user)
         member = organization.member(user)
-        assert member.role == "editor"
+        assert member.roles == [Role.EDITOR]
         assert organization.requests[0].status == "accepted"
         assert organization.requests[0].handled_by == user
         assert organization.requests[0].handled_on is not None
+
+    def test_invitee_cannot_add_grants_when_accepting_a_reader_invitation(self):
+        user = self.login()
+        admin = UserFactory()
+        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
+        org = OrganizationFactory(admins=[admin], requests=[invitation])
+
+        response = self.post(
+            url_for("api.accept_org_invitation", id=invitation.id),
+            {"grants": [{"scope": f"organization:{org.id}", "role": "admin"}]},
+        )
+        self.assert200(response)
+        assert org.reload().member(user).grants == []
 
     def test_accept_org_invitation_not_found(self):
         """Test accepting a non-existent invitation."""
@@ -877,10 +899,11 @@ class OrgInvitationsAPITest(APITestCase):
         user = self.login()
         admin = UserFactory()
         invitation = MembershipRequest(
-            kind="invitation", user=user, created_by=admin, role="editor", status="accepted"
+            kind="invitation", user=user, created_by=admin, status="accepted"
         )
         OrganizationFactory(
-            members=[Member(user=admin, role="admin"), Member(user=user, role="editor")],
+            admins=[admin],
+            editors=[user],
             requests=[invitation],
         )
 
@@ -891,12 +914,8 @@ class OrgInvitationsAPITest(APITestCase):
         """Test refusing an organization invitation."""
         user = self.login()
         admin = UserFactory()
-        invitation = MembershipRequest(
-            kind="invitation", user=user, created_by=admin, role="editor"
-        )
-        organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[invitation]
-        )
+        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
+        organization = OrganizationFactory(admins=[admin], requests=[invitation])
 
         response = self.post(url_for("api.refuse_org_invitation", id=invitation.id))
         self.assert200(response)
@@ -911,12 +930,8 @@ class OrgInvitationsAPITest(APITestCase):
         """Test that accepting an invitation marks the related notification as handled."""
         user = self.login()
         admin = UserFactory()
-        invitation = MembershipRequest(
-            kind="invitation", user=user, created_by=admin, role="editor"
-        )
-        organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[invitation]
-        )
+        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
+        organization = OrganizationFactory(admins=[admin], requests=[invitation])
         notification = MembershipRequestNotificationFactory(
             user=user,
             request_organization=organization,
@@ -933,12 +948,8 @@ class OrgInvitationsAPITest(APITestCase):
         """Test that refusing an invitation marks the related notification as handled."""
         user = self.login()
         admin = UserFactory()
-        invitation = MembershipRequest(
-            kind="invitation", user=user, created_by=admin, role="editor"
-        )
-        organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[invitation]
-        )
+        invitation = MembershipRequest(kind="invitation", user=user, created_by=admin)
+        organization = OrganizationFactory(admins=[admin], requests=[invitation])
         notification = MembershipRequestNotificationFactory(
             user=user,
             request_organization=organization,
@@ -956,10 +967,8 @@ class OrgInvitationsAPITest(APITestCase):
         self.login()
         other_user = UserFactory()
         admin = UserFactory()
-        invitation = MembershipRequest(
-            kind="invitation", user=other_user, created_by=admin, role="editor"
-        )
-        OrganizationFactory(members=[Member(user=admin, role="admin")], requests=[invitation])
+        invitation = MembershipRequest(kind="invitation", user=other_user, created_by=admin)
+        OrganizationFactory(admins=[admin], requests=[invitation])
 
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert404(response)
@@ -968,11 +977,9 @@ class OrgInvitationsAPITest(APITestCase):
         """Test that email invitations are linked to user when they register."""
         admin = UserFactory()
         invitation = MembershipRequest(
-            kind="invitation", email="newuser@example.com", created_by=admin, role="editor"
+            kind="invitation", email="newuser@example.com", created_by=admin
         )
-        organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")], requests=[invitation]
-        )
+        organization = OrganizationFactory(admins=[admin], requests=[invitation])
 
         # Create user with the same email - should trigger match_email_invitations
         with capture_mails() as mails:
