@@ -29,6 +29,7 @@ def job_reindex(mocker):
     return mocker.patch.object(reindex, "delay")
 
 
+# Indexing the datasets of a topic builds their URLs, which needs the API routes.
 class TopicReindexTest(PytestOnlyAPITestCase):
     @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
     def test_save_indexes_topic_with_its_elements(self, mocker):
