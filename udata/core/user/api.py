@@ -505,8 +505,6 @@ class UserAPI(API):
             # Threads with no other participant are deleted in full.
             Access(Scope.PLATFORM, Action.DELETE_MESSAGE).test()
             Access(Scope.PLATFORM, Action.DELETE_DISCUSSION).test()
-        if args["no_mail"]:
-            admin_permission.test()
         if args["send_legal_notice"]:
             legal_notice_permission.test()
         if user.deleted:

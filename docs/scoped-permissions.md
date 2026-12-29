@@ -115,7 +115,8 @@ This does not grant access to the previous address.
 pages use `post:update`. Updating an account's active status requires
 `user:change_status` in addition to the creation or update right. `user:update`
 allows changing notification preferences. Null placeholders leave them unchanged.
-Account deletion requires `user:delete`. Only sysadmins can use `no_mail`.
+`user:delete` allows deleting an account with the default email notification or
+suppressing it with `no_mail=true`.
 The `delete_comments` option requires both
 `discussion:delete_message` and `discussion:delete` on the platform because it
 removes entire threads when the user was their only participant.

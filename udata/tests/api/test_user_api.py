@@ -633,8 +633,7 @@ class UserAPITest(APITestCase):
         assert inviting_organization.requests == []
 
     def test_delete_user_without_notify(self):
-        user = AdminFactory()
-        self.login(user)
+        self.login(grantee(Action.DELETE_USER))
         user_to_delete = UserFactory()
 
         with capture_mails() as mails:

@@ -282,15 +282,16 @@ class ScopedContentTest(APITestCase):
         assert data["email"] is None
         self.assert403(self.put(url, {"notifications_paused": False}))
 
-    def test_user_delete_does_not_allow_removing_comments_or_changing_notification(self):
+    def test_user_delete_does_not_allow_removing_comments_or_sending_legal_notice(self):
         target = UserFactory()
-        grant = Grant(scope=Scope.PLATFORM, permission=Action.DELETE_USER)
-        self.login(UserFactory(grants=[grant]))
+        self.login(grantee(Action.DELETE_USER))
         url = url_for("api.user", user=target)
-        for option in ("delete_comments", "no_mail", "send_legal_notice"):
+        for option in ("delete_comments", "send_legal_notice"):
             self.assert403(self.delete(f"{url}?{option}=true"))
             assert not target.reload().deleted
-        self.assertStatus(self.delete(url), 204)
+        with capture_mails() as mails:
+            self.assert204(self.delete(url))
+        assert [mail.recipients for mail in mails] == [[target.email]]
 
     def test_site_editor_cannot_edit_organization_pages(self):
         article = PostFactory(published=None)
