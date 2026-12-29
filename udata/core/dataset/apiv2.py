@@ -14,6 +14,7 @@ from udata.core.spatial.api_fields import granularity_fields
 from udata.core.spatial.models import GeoZone, SpatialCoverage
 from udata.core.user.models import User
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
+from udata.mongo.datetime_fields import DateRange
 from udata.mongo.queryset import paginate_embedded_list
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
@@ -33,7 +34,6 @@ from .models import (
     frequency_fields,
     get_dataset_and_resource_by_id,
     resource_internal_fields,
-    temporal_coverage_fields,
 )
 from .search import DatasetSearch
 
@@ -147,7 +147,7 @@ apiv2.inherit("SpatialCoverage (read)", SpatialCoverage.__read_fields__)
 apiv2.inherit("SpatialCoverage (write)", SpatialCoverage.__write_fields__)
 apiv2.inherit("GeoZoneReference", GeoZone.__ref_fields__)
 apiv2.inherit("GeoGranularity", granularity_fields)
-apiv2.inherit("TemporalCoverage", temporal_coverage_fields)
+apiv2.inherit("DateRange (read)", DateRange.__read_fields__)
 apiv2.inherit("GeoJSON", geojson)
 apiv2.inherit("Checksum (read)", Checksum.__read_fields__)
 apiv2.inherit("HarvestDatasetMetadata (read)", HarvestDatasetMetadata.__read_fields__)

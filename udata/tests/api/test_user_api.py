@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 
 from flask import url_for
+from flask_restx import marshal
 
 from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory
@@ -13,7 +14,7 @@ from udata.core.organization.factories import (
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.features.notifications.constants import NotificationType
 from udata.features.notifications.models import Notification
-from udata.models import Discussion, Follow, Member, MembershipRequest, User
+from udata.models import Discussion, Follow, Member, MembershipRequest, Organization, User
 from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
@@ -844,11 +845,17 @@ class OrgInvitationsAPITest(APITestCase):
         response = self.get(url_for("api.my_org_invitations"))
         self.assert200(response)
 
-        assert len(response.json) == 1
-        assert response.json[0]["organization"]["id"] == str(organization.id)
-        assert response.json[0]["organization"]["name"] == organization.name
-        assert response.json[0]["role"] == "editor"
-        assert response.json[0]["comment"] == "Welcome!"
+        organization.reload()
+        assert response.json == [
+            {
+                "id": str(invitation.id),
+                "organization": marshal(organization, Organization.__ref_fields__),
+                "role": "editor",
+                "comment": "Welcome!",
+                "created": f"{organization.requests[0].created.isoformat()}+00:00",
+                "assignments": [],
+            }
+        ]
 
     def test_list_org_invitations_empty(self):
         """Test listing invitations when there are none."""

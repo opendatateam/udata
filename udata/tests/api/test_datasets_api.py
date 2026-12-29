@@ -1475,6 +1475,7 @@ class DatasetAPITest(APITestCase):
         }
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
+        assert response.json["temporal_coverage"] == {"start": "2024-01-01", "end": "2024-01-31"}
         dataset.reload()
         self.assertEqual("2024-01-01", str(dataset.temporal_coverage.start))
         self.assertEqual("2024-01-31", str(dataset.temporal_coverage.end))

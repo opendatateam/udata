@@ -234,11 +234,15 @@ class SpatialApiTest(APITestCase):
         self.assertEqual(len(response.json), 0)
 
     def test_spatial_levels(self):
-        levels = [GeoLevelFactory() for _ in range(3)]
+        GeoLevelFactory(id="fr:region", name="French region", admin_level=40)
+        GeoLevelFactory(id="custom", name="Not translated")
 
-        response = self.get(url_for("api.spatial_levels"))
+        response = self.get(url_for("api.spatial_levels", lang="fr"))
         self.assert200(response)
-        self.assertEqual(len(response.json), len(levels))
+        assert sorted(response.json, key=lambda level: level["id"]) == [
+            {"id": "custom", "name": "Not translated"},
+            {"id": "fr:region", "name": "Région française"},
+        ]
 
     def test_spatial_granularities(self):
         levels = [GeoLevelFactory() for _ in range(3)]

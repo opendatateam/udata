@@ -1157,6 +1157,23 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert request.handled_by is None
         assert request.refusal_comment is None
 
+    def test_applicant_cannot_choose_their_assignments(self):
+        organization = OrganizationFactory()
+        dataset = DatasetFactory(organization=organization)
+        self.login()
+
+        response = self.post(
+            url_for("api.request_membership", org=organization),
+            {
+                "comment": "a comment",
+                "assignments": [{"class": "Dataset", "id": str(dataset.id)}],
+            },
+        )
+        assert201(response)
+
+        organization.reload()
+        assert organization.requests[0].assignments == []
+
     def test_request_membership_without_comment(self):
         organization = OrganizationFactory()
         self.login()
@@ -1289,6 +1306,44 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert (
             response.json[0]["user"]["email"] == "th*****@example.org"
         )  # Can see partially obfuscated email of applicant
+
+    def test_membership_request_json(self):
+        """Who handled a request and why it was refused stay out of the API."""
+        admin = self.login()
+        dataset = DatasetFactory()
+        invitation = MembershipRequest(
+            kind="invitation",
+            email="invited@example.org",
+            role="partial_editor",
+            comment="Welcome!",
+            status="refused",
+            created_by=admin,
+            handled_by=admin,
+            handled_on=datetime.now(UTC),
+            refusal_comment="secret comment",
+            assignments=[dataset],
+        )
+        organization = OrganizationFactory(
+            members=[Member(user=admin, role="admin")], requests=[invitation]
+        )
+
+        response = self.get(url_for("api.request_membership", org=organization))
+
+        assert200(response)
+        organization.reload()
+        assert response.json == [
+            {
+                "id": str(invitation.id),
+                "user": None,
+                "email": "invited@example.org",
+                "kind": "invitation",
+                "created": f"{organization.requests[0].created.isoformat()}+00:00",
+                "status": "refused",
+                "role": "partial_editor",
+                "comment": "Welcome!",
+                "assignments": [{"class": "Dataset", "id": str(dataset.id)}],
+            }
+        ]
 
     def test_only_org_member_can_get_membership_requests(self):
         self.login()

@@ -37,7 +37,6 @@ from .api_fields import (
     org_role_fields,
     org_suggestion_fields,
     refuse_membership_fields,
-    request_fields,
 )
 from .assignment import Assignment
 from .constants import (
@@ -339,7 +338,7 @@ class MembershipRequestAPI(API):
     @api.doc("list_membership_requests")
     @api.expect(requests_parser)
     @api.response(403, "Not Authorized")
-    @api.marshal_list_with(request_fields)
+    @api.marshal_list_with(MembershipRequest.__read_fields__)
     def get(self, org):
         """List membership requests for a given organization"""
         args = requests_parser.parse_args()
@@ -365,7 +364,7 @@ class MembershipRequestAPI(API):
     @api.secure
     @api.response(400, "Already a member of or invited to this organization")
     @api.expect(MembershipRequest.__write_fields__)
-    @api.marshal_with(request_fields)
+    @api.marshal_with(MembershipRequest.__read_fields__)
     def post(self, org):
         """Apply for membership to a given organization."""
         user = current_user()
@@ -486,7 +485,7 @@ class MembershipCancelAPI(MembershipAPI):
 class MemberInviteAPI(API):
     @api.secure
     @api.expect(invite_fields)
-    @api.marshal_with(request_fields, code=201)
+    @api.marshal_with(MembershipRequest.__read_fields__, code=201)
     @api.doc("invite_organization_member")
     @api.response(403, "Not Authorized")
     @api.response(400, "Bad Request")

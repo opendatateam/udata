@@ -5,6 +5,7 @@ from blinker import Signal
 from mongoengine.fields import DateTimeField, GenericReferenceField, ReferenceField, StringField
 from mongoengine.signals import post_save
 
+from udata.api_fields import field, generate_fields
 from udata.core.owned import Owned
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
@@ -28,19 +29,51 @@ TRANSFERABLE_SUBJECTS = ["Dataset", "Reuse", "Dataservice", "Topic"]
 TRANSFER_PERSONS = ["User", "Organization"]
 
 
+# Every field is readonly: a transfer is only written by `request_transfer`, `accept_transfer`
+# and `refuse_transfer`.
+@generate_fields()
 class Transfer(Document):
-    user = ReferenceField("User")
-    owner = GenericReferenceField(required=True, choices=TRANSFER_PERSONS)
-    recipient = GenericReferenceField(required=True, choices=TRANSFER_PERSONS)
-    subject = GenericReferenceField(required=True, choices=TRANSFERABLE_SUBJECTS)
-    comment = StringField()
-    status = StringField(choices=list(TRANSFER_STATUS), default="pending")
+    user = field(
+        ReferenceField("User"),
+        readonly=True,
+        allow_null=True,
+        description="The user who requested the transfer",
+    )
+    owner = field(
+        GenericReferenceField(required=True, choices=TRANSFER_PERSONS),
+        readonly=True,
+        description="The user or organization currently owning the transferred object",
+    )
+    recipient = field(
+        GenericReferenceField(required=True, choices=TRANSFER_PERSONS),
+        readonly=True,
+        description="The user or organization receiving the transferred object",
+    )
+    subject = field(
+        GenericReferenceField(required=True, choices=TRANSFERABLE_SUBJECTS),
+        readonly=True,
+        description="The transferred object",
+    )
+    comment = field(
+        StringField(), readonly=True, description="A comment about the transfer request"
+    )
+    status = field(
+        StringField(choices=list(TRANSFER_STATUS), default="pending"),
+        readonly=True,
+        description="The current transfer request status",
+    )
 
-    created = DateTimeField(default=lambda: datetime.now(UTC), required=True)
+    created = field(
+        DateTimeField(default=lambda: datetime.now(UTC), required=True),
+        readonly=True,
+        description="The transfer request date",
+    )
 
-    responded = DateTimeField()
+    responded = field(DateTimeField(), readonly=True, description="The transfer response date")
     responder = ReferenceField("User")
-    response_comment = StringField()
+    response_comment = field(
+        StringField(), readonly=True, description="A comment about the transfer response"
+    )
 
     on_create = Signal()
     after_handle = Signal()
