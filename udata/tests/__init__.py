@@ -20,7 +20,9 @@ class TestCaseMixin:
         """The app shared by the tests of the class: creating one for each test is slow.
 
         Only its config is restored between two tests, and the stored files are deleted. What
-        a class adds to the app, like routes, is added here, once.
+        a class adds to the app, like routes, is added here, once. An extension that a test
+        configures again, like the cache, stays so for the next tests of the class: the test
+        has to restore it.
         """
         # A local `udata.cfg` is loaded too, and can make a test fail on one computer only.
         # We may want to prevent it: tests should only depend on the default settings.
@@ -37,14 +39,14 @@ class TestCaseMixin:
             app.config[f"{name.upper()}_FS_BACKEND"] = "local"
             app.config.pop(f"{name.upper()}_FS_ROOT", None)
         storages.init_app(app)
-        return app, deepcopy(dict(app.config)), app.instance_path
+        return app, dict(app.config)
 
     @pytest.fixture(autouse=True, name="app")
     def _app(self, _class_app):
-        self.app, config, instance_path = _class_app
+        self.app, config = _class_app
         self.app.config.clear()
+        # A deep copy, because a test can also change a list or a dict of the config in place.
         self.app.config.update(deepcopy(config))
-        self.app.instance_path = instance_path
         shutil.rmtree(self.app.config["FS_ROOT"], ignore_errors=True)
         helpers.configure_storages(self.app)
         return self.app
