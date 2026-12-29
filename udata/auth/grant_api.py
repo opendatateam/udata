@@ -89,7 +89,7 @@ def parse_grant(item, *, organization=None, member=False):
         value = item.get("permission", item.get("role"))
         api.abort(400, f"Unknown permission or role {str(value)[:80]}")
     try:
-        resolve([grant], organization.id if organization else None)
+        grant.clean(organization.id if organization else None)
     except ValidationError as error:
         api.abort(400, str(error))
     if member and grant.role and not grant.is_assignment:

@@ -27,7 +27,7 @@ from udata.api import fields as api_fields
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth.access import Access
 from udata.auth.grant_api import grant_targets
-from udata.auth.grants import Action, Grant, Scope, resolve
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import check_is_email
@@ -437,8 +437,8 @@ class Organization(
     def clean(self):
         super().clean()
         for member in self.members:
-            if member.grants:
-                resolve(member.grants, self.id)
+            for grant in member.grants:
+                grant.clean(self.id)
 
     def spam_is_whitelisted(self) -> bool:
         return self.certified

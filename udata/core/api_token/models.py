@@ -125,18 +125,18 @@ class ApiToken(db.Document):
     inherit_permissions = db.BooleanField(default=False)
 
     def clean(self):
-        self._validated_rights()
+        organization = self._validated_organization_id()
+        for grant in self.grants:
+            grant.clean(organization)
 
-    def _validated_rights(self):
+    def _validated_organization_id(self):
         if (self.owner_type == "user") != bool(self.user) or (
             self.owner_type == "organization"
         ) != bool(self.organization):
             raise ValidationError("Token owner does not match its type")
-        if self.inherit_permissions:
-            if self.owner_type != "user" or self.grants:
-                raise ValidationError("Only personal keys without grants can inherit permissions")
-            return set()
-        return resolve(self.grants, self.organization.id if self.organization else None)
+        if self.inherit_permissions and (self.owner_type != "user" or self.grants):
+            raise ValidationError("Only personal keys without grants can inherit permissions")
+        return self.organization.id if self.organization else None
 
     @classmethod
     def generate(
@@ -195,9 +195,10 @@ class ApiToken(db.Document):
     def effective_rights(self):
         from udata.core.organization.permissions import user_rights
 
-        requested = self._validated_rights()
+        organization = self._validated_organization_id()
         if self.inherit_permissions:
             return user_rights(self.user, grants=())
+        requested = resolve(self.grants, organization)
         if self.user:
             return set(intersect(requested, user_rights(self.user)))
         return requested

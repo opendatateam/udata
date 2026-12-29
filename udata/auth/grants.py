@@ -334,8 +334,8 @@ class Grant(EmbeddedDocument):
         """Concurrent requests for the same right differ only in their ID and timestamp."""
         return self.to_mongo(fields=("scope", "target", "permission", "role"))
 
-    def clean(self):
-        if self.role in {Role.SYSADMIN, Role.MODERATOR} and self.scope != Scope.PLATFORM:
+    def clean(self, organization=None):
+        if self.role and self.role != Role.EDITOR and self.scope != Scope.PLATFORM:
             raise ValidationError(f"{self.role} requires platform scope")
         if self.scope == Scope.COMMUNITY:
             raise ValidationError("Community resources use producer scopes only")
@@ -347,6 +347,14 @@ class Grant(EmbeddedDocument):
             raise ValidationError(
                 f"Invalid grant {self.role or self.permission} for scope {self.scope}"
             )
+        if organization is not None:
+            if self.scope in (Scope.PLATFORM, Scope.USER) or (
+                self.scope == Scope.ORGANIZATION and self.target != organization
+            ):
+                raise ValidationError(f"Grant outside the issuing organization {organization}")
+            # The only non-platform role is editor, already included in ORGANIZATION_ACTIONS.
+            if self.permission and self.permission not in ORGANIZATION_ACTIONS:
+                raise ValidationError(f"Organization {organization} cannot grant {self.permission}")
 
     @property
     def actions(self):
@@ -393,18 +401,8 @@ class Entitlement:
 def resolve(grants, organization=None):
     rights = set()
     for grant in grants:
-        grant.clean()
-        right = grant.entitlement(organization)
-        if organization is not None:
-            if grant.scope in (Scope.PLATFORM, Scope.USER) or (
-                grant.scope == Scope.ORGANIZATION and grant.target != organization
-            ):
-                raise ValidationError(f"Grant outside the issuing organization {organization}")
-            if forbidden := right.actions - ORGANIZATION_ACTIONS:
-                raise ValidationError(
-                    f"Organization {organization} cannot grant {', '.join(sorted(forbidden))}"
-                )
-        rights.add(right)
+        grant.clean(organization)
+        rights.add(grant.entitlement(organization))
     return rights
 
 
