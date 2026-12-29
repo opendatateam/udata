@@ -6,7 +6,6 @@ from flask import url_for
 from flask_security.utils import set_request_attr
 from mongoengine.connection import get_db
 
-from udata.auth.access import Access
 from udata.auth.grants import Action, Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.factories import ContactPointFactory
@@ -50,19 +49,6 @@ class DelegationTest(PytestOnlyAPITestCase):
         self.assert401(self.delete(url_for("api.user_grant", user=admin, id=admin.grants[0].id)))
         assert admin.reload().sysadmin
         assert not regular.reload().sysadmin
-
-    def test_access_does_not_support_principal_set_operations(self):
-        access = Access(Scope.PLATFORM, Action.UPDATE_SITE)
-        with pytest.raises(TypeError):
-            access.union(access)
-        with pytest.raises(TypeError):
-            access.difference(access)
-        with pytest.raises(TypeError):
-            access.reverse()
-        with pytest.raises(TypeError):
-            access | access
-        with pytest.raises(TypeError):
-            access & access
 
     def test_organization_admins_and_platform_auditors_see_permission_changes(self):
         manager = self.login()

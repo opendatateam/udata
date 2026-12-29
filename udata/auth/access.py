@@ -3,10 +3,9 @@
 from datetime import UTC, datetime
 
 from flask import g, has_request_context
-from flask_principal import Permission
 from mongoengine import Q
 
-from udata.auth import current_user_or_none
+from udata.auth import PermissionDenied, current_user_or_none
 from udata.auth.grants import CREATE, PERSONAL_ACTIONS, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
 ARTICLE_ACTIONS = {
@@ -38,7 +37,7 @@ def readable(right, scope, deleted):
     return any(scope.accepts(a) for a in right.actions - CREATE - SUBJECT_ACTIONS)
 
 
-class Access(Permission):
+class Access:
     """Without an action, check object visibility or producer identity.
 
     For a user this requires acting as that user, for an organization membership.
@@ -54,7 +53,6 @@ class Access(Permission):
         organization=None,
         alternative=None,
     ):
-        super().__init__()
         self.obj = obj
         self.action = Action(action) if action is not None else None
         if (
@@ -66,13 +64,12 @@ class Access(Permission):
         self.organization = organization
         self.alternative = alternative
 
-    def union(self, other):
-        raise TypeError("Access cannot be combined as Flask-Principal needs")
+    def can(self):
+        return self.allows(g.identity)
 
-    difference = union
-
-    def reverse(self):
-        raise TypeError("Access cannot be inverted as Flask-Principal needs")
+    def test(self):
+        if not self.can():
+            raise PermissionDenied(self)
 
     def allows(self, identity):
         if self.alternative is not None and self.alternative.allows(identity):
