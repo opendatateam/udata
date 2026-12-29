@@ -62,17 +62,10 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         admin.save()
         self.assert403(self.put(url, {"title": "After"}, headers=headers))
 
-    @pytest.mark.parametrize("role", ["editor", "partial_editor"])
-    def test_members_do_not_see_permission_changes(self, role):
+    @pytest.mark.parametrize("members", ["editors", "contributors", "readers"])
+    def test_members_do_not_see_permission_changes(self, members):
         admin, member, target = UserFactory(), UserFactory(), UserFactory()
-        org = OrganizationFactory(
-            admins=[admin],
-            members=[
-                Member(user=admin, role="admin"),
-                Member(user=member, role=role),
-                Member(user=target, role="partial_editor"),
-            ],
-        )
+        org = OrganizationFactory(admins=[admin], **{members: [member, target]})
         dataset = DatasetFactory(organization=org)
         self.login(admin)
         self.assert201(
@@ -199,9 +192,9 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             statuses.append(self.delete(url_for(endpoint, **{name: obj})).status_code)
         assert statuses == [403, 200]
 
-    def test_partial_editor_create_key_only_allows_initial_resources(self):
+    def test_contributor_create_key_only_allows_initial_resources(self):
         user = UserFactory()
-        org = OrganizationFactory(partial_editors=[user])
+        org = OrganizationFactory(contributors=[user])
         grant = Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.CREATE_DATASET)
         _, secret = ApiToken.generate(user, grants=[grant])
         headers = {"X-API-KEY": secret}
@@ -212,12 +205,14 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         self.assert201(response)
         dataset = Dataset.objects.get(id=response.json["id"])
         assert len(dataset.resources) == 1
-        self.assert403(self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers))
+        self.assert403(
+            self.post(url_for("api.resources", dataset=dataset), REMOTE, headers=headers)
+        )
 
     @pytest.mark.parametrize("before", [[], [Action.ARCHIVE_DATASET]])
     def test_concurrent_assignment_changes_conflict(self, before):
         admin, bob = self.login(), UserFactory()
-        org = OrganizationFactory(admins=[admin], partial_editors=[bob])
+        org = OrganizationFactory(admins=[admin], readers=[bob])
 
         def grants(*actions):
             return [
@@ -258,7 +253,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             admins=[admin], requests=[MembershipRequest(user=applicant, comment="Join")]
         )
         stale = Organization.objects.get(id=org.id)
-        org.members.append(Member(user=applicant, role="editor"))
+        org.members.append(Member(user=applicant))
         org.save()
         with pytest.raises(Conflict):
             stale.accept_membership_request(stale.requests[0], handled_by=admin)
@@ -280,7 +275,10 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         self.login(grantee(Action.MEMBERS, *CREATE, scope=Scope.ORGANIZATION, target=org.id))
         response = self.post(
             url_for("api.invite_member", org=org),
-            {"user": str(UserFactory().id), "role": "partial_editor"},
+            {
+                "user": str(UserFactory().id),
+                "grants": [{"scope": f"organization:{org.id}", "role": "contributor"}],
+            },
         )
         assert (response.status_code, len(org.reload().requests)) == (201, 1)
 
@@ -315,7 +313,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
     def test_manager_can_add_rights_but_not_remove_those_they_lack(self):
         manager = grantee(Action.ROLES, Action.MEMBERS)
         target = UserFactory()
-        org = OrganizationFactory(partial_editors=[manager, target])
+        org = OrganizationFactory(contributors=[manager], readers=[target])
         dataset = DatasetFactory(organization=org)
         member = org.member(target)
         member.set_assignments([dataset])

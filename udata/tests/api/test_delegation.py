@@ -6,14 +6,14 @@ from flask import url_for
 from flask_security.utils import set_request_attr
 from mongoengine.connection import get_db
 
-from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assignments_for
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member, MembershipRequest
+from udata.core.organization.models import MembershipRequest
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.topic.factories import TopicElementFactory, TopicFactory
@@ -27,9 +27,9 @@ from .permission_helpers import grantee
 
 def org_with(actor, role, *actions, **kwargs):
     org = OrganizationFactory(**{f"{role}s": [actor]}, **kwargs)
-    org.member(actor).grants = [
+    org.member(actor).grants.extend(
         Grant(scope=Scope.ORGANIZATION, target=org.id, permission=action) for action in actions
-    ]
+    )
     org.save()
     return org
 
@@ -53,7 +53,7 @@ class DelegationTest(PytestOnlyAPITestCase):
     def test_organization_admins_and_platform_auditors_see_permission_changes(self):
         manager = self.login()
         user = UserFactory()
-        org = OrganizationFactory(admins=[manager], partial_editors=[user])
+        org = OrganizationFactory(admins=[manager], readers=[user])
         target = DatasetFactory(organization=org)
         url = url_for("api.member_grants", org=org, user=user)
         data = {"scope": f"dataset:{target.id}", "permission": "dataset:update"}
@@ -81,7 +81,7 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_transferred_dataset_no_longer_blocks_member_grants(self):
         admin, user = self.login(), UserFactory()
-        org = OrganizationFactory(admins=[admin], partial_editors=[user])
+        org = OrganizationFactory(admins=[admin], readers=[user])
         target = DatasetFactory(organization=org)
         url = url_for("api.member_grants", org=org, user=user)
         data = {"scope": f"dataset:{target.id}", "permission": "dataset:update"}
@@ -93,24 +93,28 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_role_manager_cannot_promote_themselves(self):
         manager = self.login()
-        org = org_with(manager, "partial_editor", Action.ROLES)
-        self.assert403(self.put(url_for("api.member", org=org, user=manager), {"role": "admin"}))
-        assert org.reload().member(manager).role == "partial_editor"
+        org = org_with(manager, "contributor", Action.ROLES)
+        url = url_for("api.member_grants", org=org, user=manager)
+        self.assert403(self.post(url, {"role": "admin", "scope": f"organization:{org.id}"}))
+        assert not org.reload().is_admin(manager)
 
     @pytest.mark.parametrize("remove", [False, True])
     def test_manager_cannot_demote_or_remove_admin(self, remove):
         manager, admin = self.login(), UserFactory()
-        org = org_with(manager, "partial_editor", Action.ROLES, Action.MEMBERS, admins=[admin])
-        url = url_for("api.member", org=org, user=admin)
-        self.assert403(self.delete(url) if remove else self.put(url, {"role": "partial_editor"}))
+        org = org_with(manager, "contributor", Action.ROLES, Action.MEMBERS, admins=[admin])
+        [admin_role] = org.member(admin).grants
+        url = (
+            url_for("api.member", org=org, user=admin)
+            if remove
+            else url_for("api.member_grant", org=org, user=admin, id=admin_role.id)
+        )
+        self.assert403(self.delete(url))
         assert org.reload().is_admin(admin)
 
     def test_role_manager_cannot_assign_objects_they_cannot_edit(self):
         manager, target = UserFactory(), UserFactory()
-        org = org_with(manager, "partial_editor", Action.ROLES)
-        org.members.append(Member(user=target, role="partial_editor"))
-        org.save()
-        # Before the login: a partial editor is assigned what they create.
+        org = org_with(manager, "contributor", Action.ROLES, readers=[target])
+        # A contributor is automatically assigned what they create.
         dataset = DatasetFactory(organization=org)
         self.login(manager)
         url = url_for("api.member_assignments", org=org, user=target)
@@ -119,7 +123,7 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_member_manager_cannot_assign(self):
         manager, target = self.login(), UserFactory()
-        org = org_with(manager, "editor", Action.MEMBERS, partial_editors=[target])
+        org = org_with(manager, "editor", Action.MEMBERS, readers=[target])
         dataset = DatasetFactory(organization=org)
         url = url_for("api.member_assignments", org=org, user=target)
         response = self.put(url, ref(dataset))
@@ -127,12 +131,11 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_invitation_assignments_are_bounded(self):
         manager = UserFactory()
-        org = org_with(manager, "partial_editor", Action.MEMBERS)
+        org = org_with(manager, "contributor", Action.MEMBERS)
         dataset = DatasetFactory(organization=org)
         self.login(manager)
         data = {
             "user": str(UserFactory().id),
-            "role": "partial_editor",
             "grants": [{"scope": f"dataset:{dataset.id}", "role": "editor"}],
         }
         response = self.post(url_for("api.invite_member", org=org), data)
@@ -140,31 +143,39 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_approval_is_bounded_by_the_managers_rights(self):
         manager, applicant = self.login(), UserFactory()
-        pending = MembershipRequest(user=applicant, comment="Join", role="editor")
-        org = org_with(manager, "partial_editor", Action.MEMBERS, requests=[pending])
-        response = self.post(url_for("api.accept_membership", org=org, id=pending.id))
+        pending = MembershipRequest(user=applicant, comment="Join")
+        org = org_with(manager, "contributor", Action.MEMBERS, requests=[pending])
+        data = {"grants": [{"scope": f"organization:{org.id}", "role": "editor"}]}
+        response = self.post(url_for("api.accept_membership", org=org, id=pending.id), data)
         assert (response.status_code, org.reload().is_member(applicant)) == (403, False)
 
-    @pytest.mark.parametrize("role", ["partial_editor", "editor", "admin"])
+    @pytest.mark.parametrize("role", ["contributor", "editor", "admin"])
     @pytest.mark.parametrize("scope", ["platform", "organization"])
-    def test_external_manager_cannot_accept_themselves(self, role, scope):
+    def test_external_manager_cannot_grant_themselves_missing_rights_on_approval(self, role, scope):
         org = OrganizationFactory()
         manager = (
             grantee(Action.MEMBERS)
             if scope == "platform"
             else grantee(Action.MEMBERS, scope=Scope.ORGANIZATION, target=org.id)
         )
-        own = MembershipRequest(user=manager, comment="Me", role=role)
+        own = MembershipRequest(user=manager, comment="Me")
         org.requests = [own]
         org.save()
         self.login(manager)
-        response = self.post(url_for("api.accept_membership", org=org, id=own.id))
+        grants = [{"scope": f"organization:{org.id}", "role": role}]
+        response = self.post(
+            url_for("api.accept_membership", org=org, id=own.id), {"grants": grants}
+        )
         assert (response.status_code, org.reload().is_member(manager)) == (403, False)
 
     def test_member_manager_cannot_accept_an_admin(self):
         manager, applicant = self.login(), UserFactory()
-        pending = MembershipRequest(user=applicant, comment="Join", role="admin")
-        org = org_with(manager, "editor", Action.MEMBERS, requests=[pending])
+        org = org_with(manager, "editor", Action.MEMBERS)
+        pending = MembershipRequest(
+            user=applicant, comment="Join", grants=[Grant.organization_role(org.id, Role.ADMIN)]
+        )
+        org.requests = [pending]
+        org.save()
         response = self.post(url_for("api.accept_membership", org=org, id=pending.id))
         assert (response.status_code, org.reload().is_member(applicant)) == (403, False)
 
@@ -178,7 +189,7 @@ class DelegationTest(PytestOnlyAPITestCase):
         statuses = []
         for action in (Action.MEMBERS, Action.MANAGE_KEYS):
             user = UserFactory()
-            org = org_with(user, "partial_editor", action)
+            org = org_with(user, "contributor", action)
             self.login(user)
             statuses.append(self.get(url_for("api.organization_tokens", org=org)).status_code)
         assert statuses == [403, 200]
@@ -201,7 +212,7 @@ class DelegationTest(PytestOnlyAPITestCase):
             url = url_for("api.user_grants", user=user)
             data = {"scope": "platform", "permission": "dataset:update"}
         else:
-            org = OrganizationFactory(admins=[self.login()], partial_editors=[user])
+            org = OrganizationFactory(admins=[self.login()], readers=[user])
             url = url_for("api.member_grants", org=org, user=user)
             data = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
         set_request_attr("fs_paa", 0)
@@ -277,7 +288,11 @@ class DelegationTest(PytestOnlyAPITestCase):
         obj.reload()
         assert (obj.owner, obj.organization) == before
 
-    def migrate(self, org, user, *subjects):
+    def migrate(self, org, user, role, *subjects):
+        get_db().organization.update_one(
+            {"_id": org.id, "members.user": user.id},
+            {"$set": {"members.$.role": role}, "$unset": {"members.$.grants": ""}},
+        )
         get_db().assignment.insert_many(
             [
                 {
@@ -297,21 +312,21 @@ class DelegationTest(PytestOnlyAPITestCase):
         editor, admin = UserFactory(), self.login()
         org = OrganizationFactory(editors=[editor], admins=[admin])
         dataset = DatasetFactory(organization=org)
-        self.migrate(org, editor, dataset)
-        copied = len(org.member(editor).grants)
-        self.assert200(
-            self.put(url_for("api.member", org=org, user=editor), {"role": "partial_editor"})
-        )
-        assert (copied, len(list(assignments_for(org.reload())))) == (0, 0)
+        self.migrate(org, editor, "editor", dataset)
+        [grant] = org.member(editor).grants
+        assert (grant.scope, grant.target, grant.role) == (Scope.ORGANIZATION, org.id, Role.EDITOR)
+        self.assert204(self.delete(url_for("api.member_grant", org=org, user=editor, id=grant.id)))
+        assert org.reload().member(editor).grants == []
 
     def test_migration_copies_every_type(self):
         user = UserFactory()
-        org = OrganizationFactory(partial_editors=[user])
+        org = OrganizationFactory(readers=[user])
         subjects = [
             PostFactory(organization_page=True, organization=org),
             DataserviceFactory(organization=org),
             DatasetFactory(organization=org),
             ReuseFactory(organization=org),
         ]
-        self.migrate(org, user, *subjects)
+        self.migrate(org, user, "partial_editor", *subjects)
+        assert org.member(user).roles == [Role.CONTRIBUTOR]
         assert {a.subject.id for a in assignments_for(org)} == {s.id for s in subjects}
