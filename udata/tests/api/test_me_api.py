@@ -65,6 +65,9 @@ class MeAPITest(APITestCase):
         self.assertTrue(user.avatar)
         self.assertIn(user.avatar.filename, storages.avatars)
         self.assertIn(user.avatar.original, storages.avatars)
+        self.assertEqual(
+            response.json["image"], storages.avatars.url(user.avatar.filename, external=True)
+        )
 
     def test_my_avatar_replacement_removes_previous_files(self):
         user = self.login()

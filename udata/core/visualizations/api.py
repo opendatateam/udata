@@ -8,11 +8,7 @@ from udata.api import API, api
 from udata.api_fields import patch
 from udata.auth import current_user
 from udata.core.storages import delete_image_files
-from udata.core.storages.api import (
-    image_parser,
-    replace_uploaded_image,
-    uploaded_image_fields,
-)
+from udata.core.storages.api import image_upload, replace_uploaded_image
 
 from .models import VISUALIZATION_TYPES, Visualization
 
@@ -151,8 +147,7 @@ class VisualizationAPI(API):
 class VisualizationImageAPI(API):
     @api.secure
     @api.doc("visualization_image")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, visualization):
         """Upload a new visualization image"""
         if visualization.deleted_at:

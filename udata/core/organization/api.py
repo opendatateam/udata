@@ -25,8 +25,8 @@ from udata.core.storages import delete_image_files
 from udata.core.storages.api import (
     get_file_size,
     image_parser,
+    image_upload,
     replace_uploaded_image,
-    uploaded_image_fields,
 )
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
@@ -646,8 +646,7 @@ class OrganizationSuggestAPI(API):
 class AvatarAPI(API):
     @api.secure
     @api.doc("organization_logo")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, org):
         """Upload a new logo"""
         org.permissions["edit"].test()
@@ -660,8 +659,7 @@ class AvatarAPI(API):
 class OrganizationBannerAPI(API):
     @api.secure
     @api.doc("organization_banner_upload")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, org):
         """Upload a new banner image"""
         org.permissions["edit"].test()
