@@ -2501,13 +2501,11 @@ class DatasetsFeedAPItest(APITestCase):
         self.assert200(response)
 
 
+# Register at least two badges
+@patch.dict(Dataset.__badges__, {"test-1": "Test 1", "test-2": "Test 2"})
 class DatasetBadgeAPITest(APITestCase):
     @classmethod
     def setUpClass(cls):
-        # Register at least two badges
-        Dataset.__badges__["test-1"] = "Test 1"
-        Dataset.__badges__["test-2"] = "Test 2"
-
         cls.factory = badge_factory(Dataset)
 
     def setUp(self):
