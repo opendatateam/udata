@@ -114,7 +114,10 @@ reassign_permission = Access(Scope.PLATFORM, Action.REASSIGN)
 legal_notice_permission = Access(Scope.PLATFORM, Action.SEND_NOTICE)
 
 
-def effective_permissions(obj, scope: Scope, rights: Collection[Entitlement]) -> list[str]:
+def effective_permissions(obj, rights: Collection[Entitlement] | None = None) -> list[str]:
+    scope = Scope.PLATFORM if obj is Scope.PLATFORM else Scope.of(obj)
+    if rights is None:
+        rights = current_rights()
     candidates = {action for right in rights for action in right.actions}
     return sorted(
         action

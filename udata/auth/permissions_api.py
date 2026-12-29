@@ -148,7 +148,7 @@ class EffectivePermissions(API):
         """Inspect the user's combined permissions on one scope."""
         scope, target = parse_scope(request.args.get("scope", "platform"))
         obj = load_target(scope, target)
-        return {"permissions": effective_permissions(obj, scope, user_rights(user))}
+        return {"permissions": effective_permissions(obj, user_rights(user))}
 
 
 def member_or_404(org, user):

@@ -369,7 +369,7 @@ class Organization(
     @property
     @field(description="Actions allowed for the current credential", show_as_ref=True)
     def permissions(self) -> list[str]:
-        return effective_permissions(self, Scope.ORGANIZATION, current_rights())
+        return effective_permissions(self)
 
     @property
     @field(

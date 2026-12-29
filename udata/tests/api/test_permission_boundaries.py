@@ -5,7 +5,7 @@ from flask import url_for
 from mongoengine import ValidationError
 from werkzeug.exceptions import Conflict
 
-from udata.auth.access import Access
+from udata.auth.access import Access, effective_permissions
 from udata.auth.grant_api import check_organization_grants
 from udata.auth.grants import CREATE, Action, Grant, Scope
 from udata.core.api_token.models import ApiToken
@@ -33,6 +33,11 @@ REMOTE = {
 
 
 class PermissionBoundaryTest(PytestOnlyAPITestCase):
+    def test_explicit_empty_rights_do_not_inherit_the_callers_permissions(self):
+        self.login(grantee(Action.UPDATE_DATASET))
+        assert effective_permissions(Scope.PLATFORM) == [Action.UPDATE_DATASET]
+        assert effective_permissions(Scope.PLATFORM, set()) == []
+
     def test_dataset_permission_cannot_authorize_a_reuse(self):
         self.login(grantee(Action.UPDATE_DATASET))
         assert not Access(ReuseFactory(), Action.UPDATE_DATASET).can()
