@@ -9,25 +9,16 @@ only referenced there, never modified, so they are shared here instead.
 from flask_restx import namespace
 
 
-def _copy_containers(value):
-    # The exact types: a model is a dict too, and must be shared.
-    if type(value) is dict:
-        return {key: _copy_containers(item) for key, item in value.items()}
-    if type(value) in (list, tuple):
-        return type(value)(_copy_containers(item) for item in value)
-    return value
-
-
 def merge_docs(first, second):
-    """`flask_restx.utils.merge`, which copies its arguments, but sharing what they contain."""
+    """Like `flask_restx.utils.merge`, but without copying what the dicts contain."""
     if not isinstance(second, dict):
         return second
-    result = _copy_containers(first)
+    result = {**first}
     for key, value in second.items():
+        # The exact type: a model is a dict too, and must be shared.
         if type(result.get(key)) is dict:
-            result[key] = merge_docs(result[key], value)
-        else:
-            result[key] = _copy_containers(value)
+            value = merge_docs(result[key], value)
+        result[key] = value
     return result
 
 
