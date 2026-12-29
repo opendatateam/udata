@@ -140,7 +140,7 @@ class OrganizationAPI(API):
     def get(self, org):
         """Get a organization given its identifier"""
         if org.deleted and not (
-            org.permissions["private"].can() or org.permissions["restore"].can()
+            Access(org).can() or Access(org, Action.RESTORE_ORGANIZATION).can()
         ):
             api.abort(410, "Organization has been deleted")
         return org
@@ -162,12 +162,12 @@ class OrganizationAPI(API):
         if restoring:
             if data.get("deleted", True) is not None:
                 api.abort(410, "Organization has been deleted")
-            org.permissions["restore"].test()
+            Access(org, Action.RESTORE_ORGANIZATION).test()
         if not restoring or data.keys() - {"deleted"}:
-            org.permissions["edit"].test()
+            Access(org, Action.UPDATE_ORGANIZATION).test()
         patch(org, request)
         if not restoring and "deleted" in org._get_changed_fields():
-            org.permissions["delete"].test()
+            Access(org, Action.DELETE_ORGANIZATION).test()
         return org.save()
 
     @api.secure
@@ -179,7 +179,7 @@ class OrganizationAPI(API):
         args = org_delete_parser.parse_args()
         if org.deleted:
             api.abort(410, "Organization has been deleted")
-        org.permissions["delete"].test()
+        Access(org, Action.DELETE_ORGANIZATION).test()
         send_legal_notice_on_deletion(org, args)
 
         org.deleted = datetime.now(UTC)
@@ -361,7 +361,7 @@ class MembershipRequestAPI(API):
         if args["user"]:
             user = current_user_or_none()
             own = user and str(user.id) == args["user"] and Access(user, Action.READ_PROFILE).can()
-            if not own and not org.permissions["members"].can():
+            if not own and not Access(org, Action.MEMBERS).can():
                 api.abort(
                     403,
                     "You can only access your own membership requests or the one of your organizations.",
@@ -373,7 +373,7 @@ class MembershipRequestAPI(API):
             if args["status"]:
                 return [r for r in requests if r.status == args["status"]]
             return requests
-        org.permissions["members"].test()
+        Access(org, Action.MEMBERS).test()
         if args["status"]:
             return [r for r in org.requests if r.status == args["status"]]
         else:
@@ -425,7 +425,7 @@ class MembershipAcceptAPI(MembershipAPI):
     @api.marshal_with(Member.__read_fields__)
     def post(self, org, id):
         """Accept user membership to a given organization."""
-        org.permissions["members"].test()
+        Access(org, Action.MEMBERS).test()
         membership_request = self.get_or_404(org, id)
 
         if membership_request.kind == "invitation":
@@ -514,7 +514,7 @@ class MemberInviteAPI(API):
         """Invite a user or email to join the organization."""
         from udata.core.user.models import User
 
-        org.permissions["members"].test()
+        Access(org, Action.MEMBERS).test()
         data = api.json_payload()
 
         user_id = data.get("user")
@@ -590,7 +590,7 @@ class MemberAPI(API):
     @api.doc("delete_organization_member", responses={403: "Not Authorized"})
     def delete(self, org, user):
         """Delete member from an organization"""
-        org.permissions["members"].test()
+        Access(org, Action.MEMBERS).test()
         member = org.member(user)
         if member:
             check_delegation(org, member.role)

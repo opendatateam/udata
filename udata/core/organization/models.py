@@ -22,10 +22,8 @@ from mongoengine.signals import post_save, pre_save
 from werkzeug.exceptions import Conflict
 from werkzeug.utils import cached_property
 
-from udata.api import api
-from udata.api import fields as api_fields
 from udata.api_fields import field, generate_fields, required_if
-from udata.auth.access import Access
+from udata.auth.access import Access, current_rights, effective_permissions
 from udata.auth.grant_api import grant_targets
 from udata.auth.grants import Action, Grant, Scope
 from udata.core.auditable import Auditable
@@ -223,21 +221,6 @@ class OrganizationBadgeMixin(BadgeMixin):
     __badges__ = BADGES
 
 
-org_permissions_fields = api.model(
-    "OrganizationPermissions",
-    {
-        "edit": api_fields.Permission(),
-        "delete": api_fields.Permission(),
-        "restore": api_fields.Permission(),
-        "members": api_fields.Permission(),
-        "roles": api_fields.Permission(),
-        "manage_tokens": api_fields.Permission(),
-        "harvest": api_fields.Permission(),
-        "private": api_fields.Permission(),
-    },
-)
-
-
 def filter_by_name(base_query, value):
     # Case-insensitive so that the uniqueness check on organization creation
     # catches names differing only by case.
@@ -382,26 +365,29 @@ class Organization(
         """Presentation blocs as exposed through the API.
 
         Hidden from the public until they are published (`presentation_blocs_published_at` is
-        set); organization administrators always see them so they can prepare the edito
+        set); anyone who can edit the organization sees them to prepare the edito
         before it goes live.
         """
-        if self.presentation_blocs_published_at is not None or self.permissions["edit"].can():
+        if (
+            self.presentation_blocs_published_at is not None
+            or Access(self, Action.UPDATE_ORGANIZATION).can()
+        ):
             return self.presentation_blocs
         return []
 
     @property
-    @field(nested_fields=org_permissions_fields, show_as_ref=True)
-    def permissions(self):
-        return {
-            "edit": Access(self, Action.UPDATE_ORGANIZATION),
-            "delete": Access(self, Action.DELETE_ORGANIZATION),
-            "restore": Access(self, Action.RESTORE_ORGANIZATION),
-            "members": Access(self, Action.MEMBERS),
-            "roles": Access(self, Action.ROLES),
-            "manage_tokens": Access(self, Action.MANAGE_KEYS),
-            "harvest": Access(self, Action.CREATE_SOURCE),
-            "private": Access(self),
-        }
+    @field(description="Actions allowed for the current credential", show_as_ref=True)
+    def permissions(self) -> list[str]:
+        return effective_permissions(self, Scope.ORGANIZATION, current_rights())
+
+    @property
+    @field(
+        rename="is_member",
+        description="Whether the current credential acts as a member of this organization",
+        show_as_ref=True,
+    )
+    def current_user_is_member(self) -> bool:
+        return Access(self).can()
 
     __metrics_keys__ = [
         "dataservices",

@@ -95,7 +95,7 @@ def check_organization_is_valid_for_current_user(
         create = Action.for_scope(Scope.for_model(type(obj)), "create")
         if create and Access(org, create).can():
             return
-    if not org.permissions["private"].can():
+    if not Access(org).can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )

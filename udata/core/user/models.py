@@ -61,7 +61,7 @@ def _is_org_private_context():
     if request.endpoint != "api.organization":
         return False
     org = request.view_args.get("org")
-    return org is not None and org.permissions["private"].can()
+    return org is not None and Access(org).can()
 
 
 def check_email_change(value, is_update, field, **kwargs):

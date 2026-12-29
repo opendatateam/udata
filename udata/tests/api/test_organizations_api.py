@@ -2390,25 +2390,16 @@ class OrganizationCsvExportsTest(PytestOnlyAPITestCase):
 
 class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
     def test_get_organization_permissions_as_anonymous(self):
-        """It should return all permissions as False for anonymous users"""
         organization = OrganizationFactory()
 
         url = url_for("api.organization", org=organization)
         response = self.get(url)
         assert200(response)
 
-        assert "permissions" in response.json
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is False
-        assert permissions["delete"] is False
-        assert permissions["members"] is False
-        assert permissions["roles"] is False
-        assert permissions["manage_tokens"] is False
-        assert permissions["harvest"] is False
-        assert permissions["private"] is False
+        assert response.json["permissions"] == []
+        assert response.json["is_member"] is False
 
     def test_get_organization_permissions_as_org_admin(self):
-        """It should return admin permissions as True for org admins"""
         user = self.login()
         organization = OrganizationFactory(admins=[user])
 
@@ -2417,16 +2408,20 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert200(response)
 
         permissions = response.json["permissions"]
-        assert permissions["edit"] is True
-        assert permissions["delete"] is True
-        assert permissions["members"] is True
-        assert permissions["roles"] is True
-        assert permissions["manage_tokens"] is True
-        assert permissions["harvest"] is True
-        assert permissions["private"] is True
+        assert permissions == sorted(permissions)
+        assert {
+            "organization:update",
+            "organization:delete",
+            "organization:restore",
+            "organization:manage_members",
+            "organization:manage_roles",
+            "api_token:manage",
+            "harvest_source:create",
+            "dataset:create",
+        } <= set(permissions)
+        assert response.json["is_member"] is True
 
     def test_get_organization_permissions_as_org_editor(self):
-        """It should return limited permissions as True for org editors"""
         user = self.login()
         organization = OrganizationFactory(editors=[user])
 
@@ -2435,11 +2430,11 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         assert200(response)
 
         permissions = response.json["permissions"]
-        assert permissions["edit"] is False
-        assert permissions["delete"] is False
-        assert permissions["members"] is False
-        assert permissions["harvest"] is False
-        assert permissions["private"] is True
+        assert "dataset:create" in permissions
+        assert "dataset:update" in permissions
+        assert not any(action.startswith("organization:") for action in permissions)
+        assert "harvest_source:create" not in permissions
+        assert response.json["is_member"] is True
 
     def test_get_organization_permissions_as_superadmin(self):
         """Platform permissions do not imply membership."""
@@ -2450,15 +2445,15 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         response = self.get(url)
         assert200(response)
 
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is True
-        assert permissions["delete"] is True
-        assert permissions["members"] is True
-        assert permissions["harvest"] is True
-        assert permissions["private"] is False
+        assert {
+            "organization:update",
+            "organization:delete",
+            "organization:manage_members",
+            "harvest_source:create",
+        } <= set(response.json["permissions"])
+        assert response.json["is_member"] is False
 
     def test_get_organization_permissions_as_other_user(self):
-        """It should return all permissions as False for non-member users"""
         self.login()
         organization = OrganizationFactory()  # no members
 
@@ -2466,9 +2461,5 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         response = self.get(url)
         assert200(response)
 
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is False
-        assert permissions["delete"] is False
-        assert permissions["members"] is False
-        assert permissions["harvest"] is False
-        assert permissions["private"] is False
+        assert response.json["permissions"] == []
+        assert response.json["is_member"] is False

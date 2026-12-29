@@ -312,11 +312,21 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         reuse = ReuseFactory(organization=OrganizationFactory())
         assert self.get(url_for("api.reuse", reuse=reuse)).json["permissions"] == ["reuse:update"]
 
+    def test_organization_reference_uses_the_current_key_permissions(self):
+        user = UserFactory()
+        org = OrganizationFactory(editors=[user])
+        dataset = DatasetFactory(organization=org)
+        headers = personal_key(user, on_org(org, Action.CREATE_DATASET))
+        url = url_for("api.dataset", dataset=dataset)
+        reference = self.get(url, headers=headers).json["organization"]
+        assert reference["permissions"] == ["dataset:create"]
+        assert reference["is_member"] is False
+
     def test_restore_organization_only(self):
         self.login(grantee("organization:restore"))
         org = OrganizationFactory(deleted=datetime.now(UTC))
         url = url_for("api.organization", org=org)
-        assert self.get(url).json["permissions"]["restore"]
+        assert self.get(url).json["permissions"] == ["organization:restore"]
         self.assert403(self.put(url, {"deleted": None, "name": "Other"}))
         self.assert200(self.put(url, {"deleted": None}))
         assert org.reload().deleted is None

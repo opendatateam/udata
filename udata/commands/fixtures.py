@@ -67,7 +67,7 @@ UNWANTED_KEYS: dict[str, list[str]] = {
         "permissions",
     ],
     "resource": ["latest", "preview_url", "last_modified"],
-    "organization": ["class", "page", "uri", "logo_thumbnail", "permissions"],
+    "organization": ["class", "page", "uri", "logo_thumbnail", "permissions", "is_member"],
     "reuse": [
         "datasets",
         "image_thumbnail",
@@ -85,7 +85,7 @@ UNWANTED_KEYS: dict[str, list[str]] = {
         "permissions",
     ],
     # The owner is not the exported one: it is whoever owns the object being imported.
-    "contact_point": ["organization", "owner"],
+    "contact_point": ["organization", "owner", "permissions"],
     "discussion": ["subject", "url", "self_web_url", "class", "permissions", "spam"],
     "discussion_message": ["permissions", "spam"],
     "user": ["uri", "page", "class", "avatar_thumbnail", "email"],
