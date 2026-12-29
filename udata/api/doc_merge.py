@@ -1,6 +1,6 @@
 """A cheaper merge of the API documentation carried by flask-restx decorators.
 
-Each decorator (`doc`, `marshal_with`, `secure`…) merges its documentation into the one the
+Each decorator (`doc`, `marshal_with`, `expect`…) merges its documentation into the one the
 function already has. flask-restx deep copies it all to do so, response models and everything
 they nest included: thousands of copies and half a second at each startup. The models are
 only referenced there, never modified, so they are shared here instead.
