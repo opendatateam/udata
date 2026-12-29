@@ -6,7 +6,7 @@ model rejects the new field even on reads. See docs/scoped-permissions.md for ro
 
 import logging
 
-from udata.auth.grants import Grant, Role, Scope
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.organization.constants import ASSIGNABLE_OBJECT_TYPES
 from udata.mongo import db as models
 from udata.utils import camel_to_lodash
@@ -22,15 +22,21 @@ def convert(record, organization_id):
     created = record.get("since") or record.get("created")
     if legacy:
         role = record.pop("role", None) or "editor"
-        grant = Grant.organization_role(
-            organization_id, Role.CONTRIBUTOR if role == "partial_editor" else Role(role)
-        )
-        if created:
-            grant.created_at = created
-        if not any(
-            g.get("scope") == Scope.ORGANIZATION and g.get("role") == grant.role for g in grants
-        ):
-            grants.append(grant.to_mongo())
+        if role == "partial_editor":
+            # Partial editors could also create organization pages.
+            rights = [
+                Grant.organization_role(organization_id, Role.CONTRIBUTOR),
+                Grant(
+                    scope=Scope.ORGANIZATION, target=organization_id, permission=Action.CREATE_POST
+                ),
+            ]
+        else:
+            rights = [Grant.organization_role(organization_id, Role(role))]
+        for grant in rights:
+            if created:
+                grant.created_at = created
+            if not any(grant.identity.items() <= g.items() for g in grants):
+                grants.append(grant.to_mongo())
     for ref in record.pop("assignments", []):
         grants.append(
             Grant(

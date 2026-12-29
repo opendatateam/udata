@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from bson import DBRef, ObjectId
 from mongoengine.connection import get_db
 
-from udata.auth.grants import Role, Scope
+from udata.auth.grants import Action, Role, Scope
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assignments_for
@@ -29,8 +29,10 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
         migration = migrations.get("2026-12-21-member-grants.py")
         migration.migrate(db)
         migration.migrate(db)
-        contributor, grant = org.reload().requests[0].grants
+        contributor, create_post, grant = org.reload().requests[0].grants
         assert (contributor.target, contributor.role) == (org.id, Role.CONTRIBUTOR)
+        assert create_post.permission == Action.CREATE_POST
+        assert (create_post.scope, create_post.target) == (Scope.ORGANIZATION, org.id)
         assert (grant.scope, grant.target, grant.role) == (Scope.DATASET, dataset.id, Role.EDITOR)
 
     def test_assignment_without_a_date_is_dated_when_migrated(self):
@@ -97,6 +99,9 @@ class MemberGrantsMigrationTest(PytestOnlyDBTestCase):
             rows[2]["_id"]: contact,
         }
         assert org.member(other).roles == ["contributor"]
+        assert [g.permission for g in org.member(other).grants if g.permission] == [
+            Action.CREATE_POST
+        ]
 
     def test_only_legacy_members_default_to_editor(self):
         admin, editor, reader = UserFactory.create_batch(3)

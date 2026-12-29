@@ -74,7 +74,10 @@ The user and profile APIs no longer expose `roles`. The user creation and update
 endpoints reject that field. The permission catalogue replaces `/api/1/users/roles/`
 and `/api/1/organizations/roles/`.
 Membership alone gives read access. Grant `contributor` on the organization to
-allow creating all supported content types, or just `dataset:create` for datasets.
+allow creating catalogue content, or just `dataset:create` for datasets.
+Organization pages are editorial content. Creating one requires `editor`,
+`admin` or an explicit `post:create` grant. Keep `post:update` and `post:delete`
+in `editor` so it can also be granted on a single page.
 The organization-wide `editor` role includes creation and editing across the
 organization. The `admin` role is specific to organizations and adds organization
 management. The `editor` role is available on every grant scope. An `editor` grant
@@ -300,7 +303,7 @@ issuer and, for organization keys, the organization's administrators.
 ## Existing assignments
 
 The migration `2026-12-21-member-grants.py` converts membership and request
-roles to organization grants, mapping `partial_editor` to `contributor` and
+roles to organization grants, mapping `partial_editor` to `contributor` plus `post:create` and
 preserving the historical `editor` default. It converts invitation assignments
 and copies current assignments on objects still owned by the organization,
 preserving their IDs and creation times.

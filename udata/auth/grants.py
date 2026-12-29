@@ -322,7 +322,7 @@ ROLES = {
     Role.CONTRIBUTOR: RoleDefinition(
         _("Contributor"),
         _("Can create content."),
-        CREATE,
+        CREATE - {Action.CREATE_POST},
         (Scope.ORGANIZATION, Scope.USER),
     ),
     Role.MODERATOR: RoleDefinition(

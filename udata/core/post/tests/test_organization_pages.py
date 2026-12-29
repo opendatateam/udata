@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from flask import url_for
 
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
@@ -212,15 +213,24 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert400(self.post(url_for("api.posts"), page_data(org)))
         assert not Post.objects.count()
 
-    def test_partial_editor_manages_only_their_own_pages(self):
-        partial_editor = UserFactory()
+    def test_contributor_cannot_create_pages(self):
+        contributor = self.login()
+        org = OrganizationFactory(contributors=[contributor])
+        assert403(self.post(url_for("api.posts"), page_data(org)))
+
+    def test_member_with_post_create_manages_only_their_own_pages(self):
+        creator = UserFactory()
         editor = UserFactory()
-        org = OrganizationFactory(editors=[editor], contributors=[partial_editor])
+        org = OrganizationFactory(editors=[editor], readers=[creator])
+        org.member(creator).grants.append(
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.CREATE_POST)
+        )
+        org.save()
         self.login(editor)
         assert201(self.post(url_for("api.posts"), page_data(org, name="Budget")))
         colleague_page = Post.objects.get()
 
-        self.login(partial_editor)
+        self.login(creator)
         assert201(self.post(url_for("api.posts"), page_data(org)))
         page = Post.objects.get(id__ne=colleague_page.id)
         url = url_for("api.post", post=page)
@@ -237,7 +247,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert403(self.post(url_for("api.publish_post", post=colleague_page)))
         assert403(self.delete(url_for("api.post", post=colleague_page)))
         assert204(self.delete(url))
-        assert not any(grant.is_assignment for grant in org.reload().member(partial_editor).grants)
+        assert not any(grant.is_assignment for grant in org.reload().member(creator).grants)
 
     def test_site_post_creation_is_refused_before_validation(self):
         # Validating first would answer 400 on a slug taken by a site draft and 403 otherwise.
