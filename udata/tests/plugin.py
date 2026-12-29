@@ -1,5 +1,6 @@
 import os
 import re
+from functools import cache
 from uuid import uuid4
 
 import pytest
@@ -21,18 +22,11 @@ def compile_url_builders_on_demand():
     """
     compile_builder = Rule._compile_builder
 
-    def compile_builder_on_demand(self, append_unknown=True):
-        builder = None
+    def compile_on_first_use(rule, append_unknown=True):
+        builder = cache(lambda: compile_builder(rule, append_unknown))
+        return lambda _, **values: builder()(rule, **values)
 
-        def build(rule, **values):
-            nonlocal builder
-            if builder is None:
-                builder = compile_builder(rule, append_unknown)
-            return builder(rule, **values)
-
-        return build
-
-    Rule._compile_builder = compile_builder_on_demand
+    Rule._compile_builder = compile_on_first_use
 
 
 def pytest_configure(config):
