@@ -44,16 +44,10 @@ class MemberPermissionsChanged(GrantChanges, Activity):
     related_to = ReferenceField(User)
 
 
-class MemberAssignmentsChanged(GrantChanges, Activity):
-    key = "organization:assignments"
-    label = _("changed a member's assignments")
-    related_to = ReferenceField(User)
-
-
 @MembershipRequest.after_handle.connect
 def record_invited_assignments(request, org, **kwargs):
     if request.kind == "invitation" and request.status == "accepted":
-        MemberAssignmentsChanged.record(request.user, [], org.member(request.user).grants, org)
+        MemberPermissionsChanged.record(request.user, [], org.member(request.user).grants, org)
 
 
 class ServiceKeyCreated(Activity):

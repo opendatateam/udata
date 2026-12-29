@@ -62,10 +62,12 @@ invitations or membership requests, changing organization or platform roles and
 removing members. Membership roles have their own endpoint.
 Each grant specifies exactly one permission or role. Moderation is platform-wide.
 The only role a member can receive this way is `editor` on a dataset, reuse,
-dataservice or organization page. This is an assignment, reserved for partial editors.
+dataservice or organization page. This assignment is independent of the member's
+organization role.
 
-`PUT /api/1/organizations/<org>/member/<user>/assignments/` is deprecated. It
-replaces every assignment, including those made since the client read them.
+`GET /api/1/organizations/<org>/assignments/` and
+`PUT /api/1/organizations/<org>/member/<user>/assignments/` are deprecated. The
+PUT replaces every assignment, including those made since the client read them.
 `GET /api/1/me/` returns `platform_permissions` for the current credential.
 This list excludes ownership, membership and the implicit sysadmin bypass.
 Under `SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN`, a grant on the platform triggers
@@ -79,7 +81,7 @@ Example user grant for Alice, substituting the actual organization ID.
 ```
 
 For platform moderation, use `{"scope": "platform", "role": "moderator"}`.
-To assign a dataset to a partial editor, use `{"scope": "dataset:<id>", "role": "editor"}`.
+To assign a dataset to a member, use `{"scope": "dataset:<id>", "role": "editor"}`.
 Only memberships confer the right to speak for an organization.
 
 ## Delegated administration

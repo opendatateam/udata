@@ -10,7 +10,6 @@ from udata.auth.access import Access, rights
 from udata.auth.grants import Action
 from udata.core.owned import Owned
 from udata.core.user.activities import (
-    MemberAssignmentsChanged,
     MemberPermissionsChanged,
     ServiceKeyCreated,
     ServiceKeyRevoked,
@@ -32,7 +31,6 @@ class SiteActivityAPI(API):
         if not admin_permission.can():
             member_events = [
                 MemberPermissionsChanged._class_name,
-                MemberAssignmentsChanged._class_name,
                 ServiceKeyCreated._class_name,
                 ServiceKeyRevoked._class_name,
             ]

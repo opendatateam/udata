@@ -32,7 +32,7 @@ from udata.core.storages.api import (
     parse_uploaded_image,
     uploaded_image_fields,
 )
-from udata.core.user.activities import MemberAssignmentsChanged, MemberPermissionsChanged
+from udata.core.user.activities import MemberPermissionsChanged
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
@@ -589,7 +589,7 @@ class MemberAPI(API):
         org.permissions["members"].test()
         member = org.member(user)
         if member:
-            check_delegation(org, member.role, (a.subject for a in assignments_for(org, user)))
+            check_delegation(org, member.role)
             check_grants_change(member.grants, org, removed=True)
             removed = Organization.objects(
                 id=org.id, **member_save_condition(org, member)
@@ -601,12 +601,7 @@ class MemberAPI(API):
                 api.abort(409, "Membership changed. Reload the organization and try again.")
             org.reload()
             org.count_members()
-            MemberAssignmentsChanged.record(
-                user, [g for g in member.grants if g.is_assignment], [], org
-            )
-            MemberPermissionsChanged.record(
-                user, [g for g in member.grants if not g.is_assignment], [], org
-            )
+            MemberPermissionsChanged.record(user, member.grants, [], org)
             return "", 204
         else:
             api.abort(404)
@@ -615,6 +610,7 @@ class MemberAPI(API):
 @ns.route("/<org:org>/assignments/", endpoint="organization_assignments", doc=common_doc)
 class AssignmentListAPI(API):
     @api.require("org", Action.MEMBERS)
+    @api.deprecated
     @api.doc("list_organization_assignments")
     @api.marshal_list_with(Assignment.__read_fields__)
     def get(self, org):
@@ -653,7 +649,7 @@ class MemberAssignmentsAPI(API):
         member.set_assignments(subjects)
         if member.grants != before:
             save_member(org, condition)
-            MemberAssignmentsChanged.record(user, before, member.grants, org)
+            MemberPermissionsChanged.record(user, before, member.grants, org)
         return list(assignments_for(org, user))
 
 

@@ -23,14 +23,9 @@ from udata.auth.grants import (
     Action,
     Scope,
 )
-from udata.core.organization.assignment import assignments_for
 from udata.core.organization.models import Organization
-from udata.core.organization.permissions import check_delegation, user_identity
-from udata.core.user.activities import (
-    MemberAssignmentsChanged,
-    MemberPermissionsChanged,
-    UserPermissionsChanged,
-)
+from udata.core.organization.permissions import user_identity
+from udata.core.user.activities import MemberPermissionsChanged, UserPermissionsChanged
 from udata.core.user.models import User
 
 ns = api.namespace("permissions", "Permission catalogue and direct grants")
@@ -205,42 +200,6 @@ def update_member_grants(org, operator, value, member_filter):
     return bool(result.modified_count)
 
 
-def activity_for(grant):
-    return MemberAssignmentsChanged if grant.is_assignment else MemberPermissionsChanged
-
-
-def add_member_grant(org, member, grant):
-    if grant.is_assignment:
-        subject = load_target(grant.scope, grant.target)
-        if subject.organization != org:
-            api.abort(400, f"Invalid target {grant.scope}:{grant.target}")
-        check_delegation(org, member.role, [subject])
-    else:
-        check_grants_change([grant], org)
-    # The role is part of the filter: an assignment must not outlive a concurrent promotion.
-    recipient = {
-        "user": member.user.id,
-        "role": member.role,
-        "grants": {"$not": {"$elemMatch": value_of(grant)}},
-    }
-    if not update_member_grants(org, "$push", grant.to_mongo(), recipient):
-        api.abort(409, "Membership changed. Reload the organization and try again.")
-    activity_for(grant).record(member.user, [], [grant], org)
-    return present(grant), 201
-
-
-def revoke_member_grant(org, member, grant):
-    if grant.is_assignment:
-        # Without its subject when the organization no longer holds it: anyone may clean it up.
-        subjects = [a.subject for a in assignments_for(org, member.user) if a.id == grant.id]
-        check_delegation(org, member.role, subjects)
-    else:
-        check_grants_change([grant], org, removed=True)
-    if update_member_grants(org, "$pull", {"id": grant.id}, {"user": member.user.id}):
-        activity_for(grant).record(member.user, [grant], [], org)
-    return "", 204
-
-
 @ns.route("/organizations/<org:org>/members/<user:user>/grants/", endpoint="member_grants")
 class MemberGrants(API):
     @api.authenticated_or_scoped
@@ -257,17 +216,20 @@ class MemberGrants(API):
     @api.response(200, "Already granted", grant_fields)
     @api.response(201, "Granted", grant_fields)
     def post(self, org, user):
-        """Add one permission, or assign one object to a partial editor."""
+        """Grant a member one permission or an editor role on one object."""
         Access(org, Action.ROLES).test()
         if org.deleted:
             api.abort(410)
         member = member_or_404(org, user)
         grant = parse_grant(api.json_payload(), organization=org)
-        if grant.is_assignment and member.role != "partial_editor":
-            api.abort(400, "Only partial editors can be assigned an object")
         if held := same_grant(member.grants, grant):
             return present(held)
-        return add_member_grant(org, member, grant)
+        check_grants_change([grant], org)
+        recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": value_of(grant)}}}
+        if not update_member_grants(org, "$push", grant.to_mongo(), recipient):
+            api.abort(409, "Membership changed. Reload the organization and try again.")
+        MemberPermissionsChanged.record(user, [], [grant], org)
+        return present(grant), 201
 
 
 @ns.route(
@@ -282,4 +244,7 @@ class MemberGrant(API):
         Access(org, Action.ROLES).test()
         member = member_or_404(org, user)
         grant = find_grant(member.grants, id)
-        return revoke_member_grant(org, member, grant)
+        check_grants_change([grant], org, removed=True)
+        if update_member_grants(org, "$pull", {"id": grant.id}, {"user": user.id}):
+            MemberPermissionsChanged.record(user, [grant], [], org)
+        return "", 204

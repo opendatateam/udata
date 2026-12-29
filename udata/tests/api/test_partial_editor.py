@@ -8,7 +8,7 @@ from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.assignment import assign, assignments_for
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest
-from udata.core.user.activities import MemberAssignmentsChanged
+from udata.core.user.activities import MemberPermissionsChanged
 from udata.core.user.factories import UserFactory
 from udata.features.transfer.actions import accept_transfer
 from udata.features.transfer.factories import TransferFactory
@@ -371,7 +371,7 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         # Verify assignments were created
         assignments = assignments_for(self.org.reload(), invited_user)
         self.assertEqual({a.subject for a in assignments}, {self.dataset1, self.dataset2})
-        event = MemberAssignmentsChanged.objects.get(related_to=invited_user)
+        event = MemberPermissionsChanged.objects.get(related_to=invited_user)
         assert {item["scope"] for item in event.extras["added"]} == {
             f"dataset:{self.dataset1.id}",
             f"dataset:{self.dataset2.id}",
@@ -549,7 +549,7 @@ class AssignmentIntegrityTest(APITestCase):
             self.assert200(self.put(url, {"role": role}))
             grants = self.org.reload().member(self.partial_editor).grants
             assert [grant.to_mongo() for grant in grants] == [before.to_mongo()]
-        assert not MemberAssignmentsChanged.objects(related_to=self.partial_editor)
+        assert not MemberPermissionsChanged.objects(related_to=self.partial_editor)
         self.logout()
         self.login(self.partial_editor)
         self.assert200(self.put(url_for("api.dataset", dataset=self.dataset), {"title": "Mine"}))

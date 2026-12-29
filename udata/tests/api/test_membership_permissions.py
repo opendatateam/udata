@@ -11,10 +11,9 @@ from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest, Organization
-from udata.core.organization.permissions import check_delegation
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
-from udata.core.user.activities import MemberAssignmentsChanged, MemberPermissionsChanged
+from udata.core.user.activities import MemberPermissionsChanged
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
 from udata.tests.api import PytestOnlyAPITestCase
@@ -257,15 +256,14 @@ class OrganizationTest(PytestOnlyAPITestCase):
         ]
         org.save()
         self.assert204(self.delete(url_for("api.member", org=org, user=bob)))
-        for activity, right in (
-            (MemberAssignmentsChanged, {"scope": f"dataset:{dataset.id}", "role": "editor"}),
-            (
-                MemberPermissionsChanged,
+        recorded = MemberPermissionsChanged.objects.get(related_to=bob)
+        assert recorded.extras == {
+            "added": [],
+            "removed": [
+                {"scope": f"dataset:{dataset.id}", "role": "editor"},
                 {"scope": f"organization:{org.id}", "permission": "organization:manage_tokens"},
-            ),
-        ):
-            [recorded] = activity.objects(related_to=bob)
-            assert recorded.extras == {"added": [], "removed": [right]}
+            ],
+        }
 
     def test_no_grants_on_deleted_accounts_and_organizations(self):
         self.login(AdminFactory())
@@ -336,36 +334,16 @@ class OrganizationTest(PytestOnlyAPITestCase):
         assert str(left.target) == created.json["id"]
         self.assert404(self.delete(f"{url}{response.json['id']}/"))
 
-    def test_assignment_does_not_outlive_a_concurrent_promotion(self, mocker):
+    def test_member_roles_are_limited_to_objects_of_the_organization(self):
         admin, bob = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], partial_editors=[bob])
-        dataset = DatasetFactory(organization=org)
-
-        def promoted_meanwhile(*args):
-            Organization.objects(id=org.id, members__user=bob).update_one(
-                set__members__S__role="editor"
-            )
-            return check_delegation(*args)
-
-        mocker.patch("udata.auth.permissions_api.check_delegation", promoted_meanwhile)
-        response = self.post(
-            url_for("api.member_grants", org=org, user=bob),
-            {"scope": f"dataset:{dataset.id}", "role": "editor"},
-        )
-        assert (response.status_code, org.reload().member(bob).grants) == (409, [])
-
-    def test_only_partial_editors_of_the_organization_are_assigned_its_objects(self):
-        admin, partial, editor = self.login(), UserFactory(), UserFactory()
-        org = OrganizationFactory(admins=[admin], partial_editors=[partial], editors=[editor])
-        own = f"dataset:{DatasetFactory(organization=org).id}"
+        url = url_for("api.member_grants", org=org, user=bob)
         elsewhere = f"dataset:{DatasetFactory(organization=OrganizationFactory()).id}"
-        for user, scope, role in (
-            (editor, own, "editor"),
-            (partial, elsewhere, "editor"),
-            (partial, f"organization:{org.id}", "editor"),
-            (partial, "platform", "moderator"),
+        for scope, role in (
+            (elsewhere, "editor"),
+            (f"organization:{org.id}", "editor"),
+            ("platform", "moderator"),
         ):
-            url = url_for("api.member_grants", org=org, user=user)
             self.assert400(self.post(url, {"scope": scope, "role": role}))
         assert not any(member.grants for member in org.reload().members)
 

@@ -1928,10 +1928,6 @@ msgstr "a modifié les permissions d’un utilisateur"
 msgid "changed a member's permissions"
 msgstr "a modifié les permissions d’un membre"
 
-#: udata/core/user/activities.py:37
-msgid "changed a member's assignments"
-msgstr "a modifié les affectations d’un membre"
-
 msgid "created a service API key"
 msgstr "a créé une clé d’API de service"
 

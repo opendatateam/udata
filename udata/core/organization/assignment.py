@@ -1,11 +1,10 @@
 """The assignments API presents targeted editor roles held by members."""
 
-from collections import defaultdict
-
 from mongoengine.signals import post_delete, post_save
 
 from udata.api_fields import field, generate_fields
 from udata.auth import acting_user
+from udata.auth.grant_api import grant_targets
 from udata.auth.grants import Grant, Scope
 from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
@@ -45,28 +44,23 @@ def assign(user, organization, subject):
 
 
 def assignments_for(organization, user=None):
-    by_type = defaultdict(list)
-    for member in organization.members:
-        if user is None or member.user == user:
-            for grant in member.grants:
-                if grant.is_assignment:
-                    by_type[grant.scope].append((member.user, grant))
-    for scope, entries in by_type.items():
-        subjects = {
-            s.id: s
-            for s in db.resolve_model(scope.model_name).objects(
-                organization=organization, id__in=[grant.target for _, grant in entries]
+    entries = [
+        (member.user, grant)
+        for member in organization.members
+        if user is None or member.user == user
+        for grant in member.grants
+        if grant.is_assignment
+    ]
+    subjects = grant_targets((grant for _, grant in entries), organization)
+    for recipient, grant in entries:
+        if subject := subjects.get((grant.scope, grant.target)):
+            yield Assignment(
+                id=grant.id,
+                user=recipient,
+                organization=organization,
+                subject=subject,
+                created_at=grant.created_at,
             )
-        }
-        for recipient, grant in entries:
-            if grant.target in subjects:
-                yield Assignment(
-                    id=grant.id,
-                    user=recipient,
-                    organization=organization,
-                    subject=subjects[grant.target],
-                    created_at=grant.created_at,
-                )
 
 
 @post_save.connect

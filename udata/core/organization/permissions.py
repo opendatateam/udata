@@ -3,7 +3,8 @@ from flask_principal import Identity, RoleNeed
 
 from udata.api import api
 from udata.auth import current_user_or_none, identity_loaded
-from udata.auth.access import Access, authorizes
+from udata.auth.access import Access
+from udata.auth.grant_api import check_object_grant
 from udata.auth.grants import (
     CONTENT_ACTIONS,
     CREATE,
@@ -12,8 +13,8 @@ from udata.auth.grants import (
     ROLES,
     Action,
     Entitlement,
+    Grant,
     Role,
-    Scope,
     resolve,
 )
 from udata.core.organization.models import Organization
@@ -37,14 +38,7 @@ def check_delegation(org, role, assignments=()):
             f"Managing the {role} role requires these missing permissions: {', '.join(missing)}",
         )
     for subject in assignments:
-        scope = Scope.of(subject)
-        for action in ROLES[Role.EDITOR]:
-            # Not `Access`, which freezes the pages of a deleted organization: its members
-            # stay manageable.
-            if scope.accepts(action) and not authorizes(
-                g.identity, action, org.id, (scope, subject.id)
-            ):
-                api.abort(403, f"Assignment requires {action} on {scope}:{subject.id}")
+        check_object_grant(Grant.editor(subject), org)
 
 
 def user_rights(user, *, include_direct=True) -> set[Entitlement]:

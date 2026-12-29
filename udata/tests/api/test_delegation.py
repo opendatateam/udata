@@ -85,12 +85,12 @@ class DelegationTest(PytestOnlyAPITestCase):
         self.assert201(self.post(url, data))
         self.assert201(self.post(url, {"scope": f"dataset:{target.id}", "role": "editor"}))
         feed = url_for("api.activity", organization=org.id)
-        keys = {"organization:member_permissions", "organization:assignments"}
+        key = "organization:member_permissions"
         items = self.get(feed).json["data"]
-        assert keys <= {item["key"] for item in items}
+        assert [item["key"] for item in items].count(key) == 2
         self.logout()
         public = self.get(feed).json["data"]
-        assert not keys.intersection(item["key"] for item in public)
+        assert key not in {item["key"] for item in public}
         assert all("grants" not in str(item["changes"]) for item in public)
         self.login(AdminFactory())
         self.assert201(self.post(url_for("api.user_grants", user=user), data))

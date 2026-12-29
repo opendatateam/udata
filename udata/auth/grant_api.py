@@ -1,5 +1,7 @@
 """Common wire format for explicit grants and API keys."""
 
+from collections import defaultdict
+
 from bson import ObjectId
 from flask import g
 from mongoengine import ValidationError
@@ -37,13 +39,28 @@ def parse_scope(value):
     return scope, ObjectId(identifier)
 
 
-def load_target(scope, target, *, allow_missing=False):
+def load_target(scope, target):
     if scope == Scope.PLATFORM:
         return scope
     obj = db.resolve_model(scope.model_name).objects(id=target).first()
-    if obj is None and not allow_missing:
+    if obj is None:
         api.abort(400, f"Invalid target {scope}:{target}")
     return obj
+
+
+def grant_targets(grants, organization):
+    """Load each kind of target once, including when removing a member with many grants."""
+    ids = defaultdict(set)
+    for grant in grants:
+        if grant.target:
+            ids[grant.scope].add(grant.target)
+    targets = {}
+    for scope, identifiers in ids.items():
+        objects = db.resolve_model(scope.model_name).objects(id__in=identifiers)
+        if organization and scope.targeted:
+            objects = objects.filter(organization=organization)
+        targets.update({(scope, obj.id): obj for obj in objects})
+    return targets
 
 
 def parse_grant(item, *, organization=None, key=False):
@@ -92,49 +109,41 @@ def parse_key_grants(data, *, owner_type, organization=None):
     return grants
 
 
-def check_grants_change(grants, organization, *, personal=False, removed=False):
-    """Check that the caller may add or remove these grants.
+def check_object_grant(grant, organization):
+    # Access freezes pages of a deleted organization, but admins can still remove members.
+    for action in grant.actions:
+        if not authorizes(g.identity, action, organization.id, (grant.scope, grant.target)):
+            api.abort(403, f"Cannot grant or remove {action} on {grant.scope}:{grant.target}")
 
-    The assignments of members are left to `check_delegation`."""
-    targets = {}
+
+def check_grants_change(grants, organization, *, personal=False, removed=False):
+    """Check that the caller may add or remove these grants."""
+    targets = grant_targets(grants, organization)
     for grant in grants:
-        if organization and grant.is_assignment:
-            continue
         scope, target, action = grant.scope, grant.target, grant.permission
-        if target and (scope, target) not in targets:
-            targets[scope, target] = load_target(scope, target, allow_missing=True)
-        if target and (
-            targets[scope, target] is None
-            or (
-                organization
-                and scope.targeted
-                and targets[scope, target].organization != organization
-            )
-        ):
+        obj = targets.get((scope, target))
+        if target and obj is None:
             if removed:
                 continue
             api.abort(400, f"Invalid target {scope}:{target}")
-        if personal and scope.targeted and not Access(targets[scope, target]).can():
-            api.abort(400, f"Invalid target {scope}:{target}")
-        if personal or organization is not None:
+        if scope.targeted:
+            if organization:
+                check_object_grant(grant, organization)
+            elif personal:
+                if not Access(obj).can():
+                    api.abort(400, f"Invalid target {scope}:{target}")
+                if not Access(obj, action).can():
+                    api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
+        elif personal or organization is not None:
             # A partial editor receives the assignment when the new dataset is saved.
             if (
                 personal
                 and scope == Scope.ORGANIZATION
                 and action == Action.CREATE_RESOURCE
-                and targets[scope, target].is_partial_editor(current_user())
+                and obj.is_partial_editor(current_user())
             ):
                 continue
-            if scope.targeted:
-                # As in `check_delegation`, the pages of a deleted organization stay manageable.
-                held = (
-                    authorizes(g.identity, action, organization.id, (scope, target))
-                    if organization
-                    else Access(targets[scope, target], action).can()
-                )
-                if not held:
-                    api.abort(403, f"Cannot grant or remove {action} on {scope}:{target}")
-            elif not authorizes(
+            if not authorizes(
                 g.identity,
                 action,
                 organization=target,

@@ -295,7 +295,12 @@ class Grant(EmbeddedDocument):
 
     @property
     def actions(self):
-        return ROLES[self.role] if self.role else frozenset({self.permission})
+        if self.permission:
+            return frozenset({self.permission})
+        actions = ROLES[self.role]
+        if self.scope.targeted:
+            return frozenset(action for action in actions if self.scope.accepts(action))
+        return actions
 
     @property
     def is_assignment(self):
@@ -338,8 +343,6 @@ def resolve(grants, organization=None):
                 raise ValidationError(
                     f"Organization {organization} cannot grant {', '.join(sorted(forbidden))}"
                 )
-        if grant.scope.targeted:
-            actions = frozenset(a for a in actions if grant.scope.accepts(a))
         if organization is None:
             actions = actions - {Action.SPEAK}
         rights.add(
