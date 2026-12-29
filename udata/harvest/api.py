@@ -1,8 +1,9 @@
-from flask import request
+from flask import current_app, request
 from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save
+from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
@@ -229,7 +230,10 @@ class RunSourceAPI(API):
     @api.require("source", Action.RUN, Action.FORCE_RUN)
     @api.marshal_with(HarvestSource.__read_fields__)
     def post(self, source: HarvestSource):
-        if not source.permissions["run"].can():
+        if (
+            not current_app.config["HARVEST_ENABLE_MANUAL_RUN"]
+            and not Access(source, Action.FORCE_RUN).can()
+        ):
             api.abort(
                 400,
                 "Cannot run source manually. Please contact the platform if you need to reschedule the harvester.",

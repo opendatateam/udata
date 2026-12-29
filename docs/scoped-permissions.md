@@ -151,7 +151,8 @@ removes entire threads when the user was their only participant.
 
 For validated harvest sources, `harvest_source:run` allows manual runs when
 `HARVEST_ENABLE_MANUAL_RUN` is enabled. `harvest_source:force_run` alone works
-with either setting. The source's `permissions.run` reflects this setting.
+with either setting. The source's `permissions` lists the actions granted to the
+caller regardless of this setting or the source's validation status.
 Reading error details requires `harvest_error:read_details` on the platform.
 
 The following privileges are opt-in. The moderator role includes none of them.

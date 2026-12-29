@@ -283,8 +283,9 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert self.get(url, query_string={"q": "@@"}).json["total"] == 0
         assert self.get(url, query_string={"q": "Martin Zoé"}).json["total"] == 1
 
-    @pytest.mark.options(HARVEST_ENABLE_MANUAL_RUN=False)
-    def test_force_run_alone(self, mocker):
+    @pytest.mark.parametrize("manual_run", [True, False])
+    def test_force_run_alone(self, mocker, app, manual_run):
+        app.config["HARVEST_ENABLE_MANUAL_RUN"] = manual_run
         launch = mocker.patch("udata.harvest.actions.launch")
         self.login(grantee(Action.FORCE_RUN))
         source = HarvestSourceFactory(
@@ -294,7 +295,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         )
         response = self.post(url_for("api.run_harvest_source", source=source))
         self.assert200(response)
-        assert response.json["permissions"]["run"]
+        assert response.json["permissions"] == ["harvest_source:force_run"]
         launch.assert_called_once()
         pending = HarvestSourceFactory(backend="factory", owner=UserFactory())
         self.assert400(self.post(url_for("api.run_harvest_source", source=pending)))

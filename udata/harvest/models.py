@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from flask import current_app, url_for
+from flask import url_for
 from mongoengine import CASCADE, NULLIFY, EmbeddedDocument
 from mongoengine.fields import (
     BooleanField,
@@ -33,7 +33,6 @@ from udata.mongo.errors import FieldValidationError
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.url_field import URLField
 
-from .api_fields import source_permissions_fields
 from .signals import harvest_source_created
 
 log = logging.getLogger(__name__)
@@ -346,24 +345,6 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
         if not self.periodic_task:
             return None
         return self.periodic_task.schedule_display
-
-    @property
-    @field(nested_fields=source_permissions_fields, readonly=True)
-    def permissions(self):
-        return {
-            "edit": Access(self, Action.UPDATE_SOURCE),
-            "delete": Access(self, Action.DELETE_SOURCE),
-            "run": Access(
-                self,
-                Action.FORCE_RUN,
-                alternative=Access(self, Action.RUN)
-                if current_app.config.get("HARVEST_ENABLE_MANUAL_RUN")
-                else None,
-            ),
-            "preview": Access(self, Action.PREVIEW),
-            "validate": Access(self, Action.VALIDATE),
-            "schedule": Access(self, Action.SCHEDULE),
-        }
 
     meta = {
         "indexes": [

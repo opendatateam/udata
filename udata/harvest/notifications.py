@@ -4,6 +4,7 @@ from mongoengine import EmbeddedDocument, Q
 from mongoengine.fields import ReferenceField, StringField
 
 from udata.api_fields import field, generate_fields
+from udata.auth.access import Access
 from udata.auth.grants import ROLES, Action
 from udata.core.organization.permissions import user_rights
 from udata.core.user.models import User
@@ -63,7 +64,7 @@ class HarvestSourcePending(HarvestSourceEvent):
     def recipients(self):
         reviewers = [role for role, actions in ROLES.items() if Action.VALIDATE in actions]
         candidates = Q(grants__role__in=reviewers) | Q(grants__permission=Action.VALIDATE)
-        validate = self.source.permissions["validate"]
+        validate = Access(self.source, Action.VALIDATE)
         return [
             Recipient(user)
             for user in User.objects(candidates, active=True)
