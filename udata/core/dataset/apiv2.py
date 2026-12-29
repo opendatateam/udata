@@ -127,22 +127,7 @@ dataset_fields = apiv2.model(
 )
 
 
-resource_page_fields = apiv2.model(
-    "ResourcePage",
-    {
-        "data": fields.List(
-            fields.Nested(Resource.__read_fields__, description="The dataset resources")
-        ),
-        "next_page": fields.String(),
-        "previous_page": fields.String(),
-        "page": fields.Integer(),
-        "page_size": fields.Integer(),
-        "total": fields.Integer(),
-    },
-)
-
-dataset_page_fields = apiv2.model("DatasetPage", fields.pager(dataset_fields))
-dataset_search_page_fields = apiv2.model("DatasetSearchPage", fields.search_pager(dataset_fields))
+dataset_page_fields, dataset_search_page_fields = apiv2.page_models("Dataset", dataset_fields)
 
 specific_resource_fields = apiv2.model(
     "SpecificResource",
@@ -157,6 +142,7 @@ apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
 apiv2.inherit("UserReference", User.__ref_fields__)
 apiv2.inherit("MemberUserWithEmail", Member.__read_fields__)
 apiv2.inherit("Resource (read)", Resource.__read_fields__)
+apiv2.inherit("ResourcePage", Resource.__page_fields__)
 apiv2.inherit("SpatialCoverage (read)", SpatialCoverage.__read_fields__)
 apiv2.inherit("SpatialCoverage (write)", SpatialCoverage.__write_fields__)
 apiv2.inherit("GeoZoneReference", GeoZone.__ref_fields__)
@@ -318,7 +304,7 @@ class DatasetExtrasAPI(API):
 class ResourcesAPI(API):
     @apiv2.doc("list_resources")
     @apiv2.expect(resources_parser)
-    @apiv2.marshal_with(resource_page_fields)
+    @apiv2.marshal_with(Resource.__page_fields__)
     def get(self, dataset):
         """Get the given dataset resources, paginated."""
         if not dataset.permissions["read"].can():
@@ -326,11 +312,6 @@ class ResourcesAPI(API):
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
         args = resources_parser.parse_args()
-        page = args["page"]
-        page_size = args["page_size"]
-        list_resources_url = url_for("apiv2.resources", dataset=dataset.id, _external=True)
-        next_page = f"{list_resources_url}?page={page + 1}&page_size={page_size}"
-        previous_page = f"{list_resources_url}?page={page - 1}&page_size={page_size}"
 
         # Filter the resources server-side so a dataset with many or heavy
         # resources isn't fully loaded just to serve a single page (the route
@@ -338,8 +319,6 @@ class ResourcesAPI(API):
         conditions = []
         if args["type"]:
             conditions.append({"$eq": ["$$item.type", args["type"]]})
-            next_page += f"&type={args['type']}"
-            previous_page += f"&type={args['type']}"
         if args["q"]:
             # re.escape to match the previous substring (not regex) behaviour
             conditions.append(
@@ -351,26 +330,16 @@ class ResourcesAPI(API):
                     }
                 }
             )
-            next_page += f"&q={args['q']}"
-            previous_page += f"&q={args['q']}"
 
-        paginated_result, total = paginate_embedded_list(
+        return paginate_embedded_list(
             Dataset,
             dataset.id,
             "resources",
             Resource,
-            page=page,
-            page_size=page_size,
+            page=args["page"],
+            page_size=args["page_size"],
             condition={"$and": conditions} if conditions else None,
         )
-        return {
-            "data": paginated_result,
-            "next_page": next_page if page * page_size < total else None,
-            "page": page,
-            "page_size": page_size,
-            "previous_page": previous_page if page > 1 else None,
-            "total": total,
-        }
 
 
 @ns.route("/<dataset:dataset>/schemas/", endpoint="dataset_schemas", doc=common_doc)
