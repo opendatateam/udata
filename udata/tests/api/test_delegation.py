@@ -187,14 +187,17 @@ class DelegationTest(PytestOnlyAPITestCase):
             user = UserFactory()
             org = org_with(user, "contributor", action)
             self.login(user)
-            statuses.append(self.get(url_for("api.organization_tokens", org=org)).status_code)
+            url = url_for("api.api_tokens", owner=f"organization:{org.id}")
+            statuses.append(self.get(url).status_code)
         assert statuses == [403, 200]
 
     def test_no_key_on_a_deleted_organization(self):
         admin = self.login()
         org = OrganizationFactory(admins=[admin], deleted=datetime.now(UTC))
         grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
-        response = self.post(url_for("api.organization_tokens", org=org.id), {"grants": [grant]})
+        response = self.post(
+            url_for("api.api_tokens"), {"owner": grant["scope"], "grants": [grant]}
+        )
         assert (response.status_code, ApiToken.objects.count()) == (410, 0)
 
     @pytest.mark.options(
@@ -218,9 +221,12 @@ class DelegationTest(PytestOnlyAPITestCase):
 
     def test_platform_key_notifies_its_creator(self):
         admin = self.login(AdminFactory())
-        data = {"grants": [{"scope": "platform", "permission": "resource:write_checks"}]}
+        data = {
+            "owner": "platform",
+            "grants": [{"scope": "platform", "permission": "resource:write_checks"}],
+        }
         with capture_mails() as mails:
-            self.assert201(self.post(url_for("api.platform_tokens"), data))
+            self.assert201(self.post(url_for("api.api_tokens"), data))
         assert [mail.recipients[0] for mail in mails] == [admin.email]
 
     def test_restore_and_delete_are_separate(self):

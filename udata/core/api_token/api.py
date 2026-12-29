@@ -1,7 +1,15 @@
+from flask import request
+
 from udata.api import API, api, fields
-from udata.auth import current_user, fresh_session_required
+from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access
-from udata.auth.grant_api import describe_grants, new_grant_fields, parse_key_grants
+from udata.auth.grant_api import (
+    describe_grants,
+    load_target,
+    new_grant_fields,
+    parse_key_grants,
+    parse_scope,
+)
 from udata.auth.grants import Action, Scope
 from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
 from udata.core.user.models import User
@@ -9,19 +17,27 @@ from udata.core.user.tasks import notify_api_token_created
 
 from .models import ApiToken, parse_future_datetime
 
+OWNER_DESCRIPTION = "me, organization:<id> or platform"
+
 personal_token_input = api.model(
     "PersonalTokenInput",
     {
         **ApiToken.__write_fields__,
-        "grants": fields.List(fields.Nested(new_grant_fields), min_items=1),
+        "grants": fields.List(
+            fields.Nested(new_grant_fields),
+            min_items=1,
+            description=(
+                "Required for organization and platform keys. "
+                "Omit for a personal key that inherits permissions."
+            ),
+        ),
     },
 )
-service_token_input = api.model(
-    "ServiceTokenInput",
+token_input = api.model(
+    "ApiTokenInput",
     {
-        "name": ApiToken.__write_fields__["name"],
-        "expires_at": ApiToken.__write_fields__["expires_at"],
-        "grants": fields.List(fields.Nested(new_grant_fields), required=True, min_items=1),
+        **personal_token_input,
+        "owner": fields.String(required=True, description=OWNER_DESCRIPTION),
     },
 )
 
@@ -52,7 +68,7 @@ apitoken_created_fields = api.inherit(
 )
 
 
-ns = api.namespace("api_tokens", "Organization and platform API keys")
+ns = api.namespace("api_tokens", "Personal, organization and platform API keys")
 
 
 def token_payload(schema):
@@ -62,66 +78,100 @@ def token_payload(schema):
     return data
 
 
-def check_manager(org):
-    Access(org or Scope.PLATFORM, Action.MANAGE_KEYS).test()
-    if org and org.deleted:
+def check_manager(owner):
+    Access(owner, Action.MANAGE_KEYS).test()
+    if owner is not Scope.PLATFORM and owner.deleted:
         api.abort(410)
 
 
-@ns.route("/platform/", endpoint="platform_tokens")
-@ns.route("/organizations/<org:org>/", endpoint="organization_tokens")
-class ServiceTokens(API):
-    @api.secure
-    @api.marshal_list_with(managed_token_fields)
-    def get(self, org=None):
-        """List active API keys for the organization or platform."""
-        check_manager(org)
-        return list(
-            ApiToken.objects(
-                owner_type="organization" if org else "platform", organization=org, revoked_at=None
-            )
-        )
+def resolve_token_owner(value):
+    if value == "me":
+        if not (user := current_user_or_none()):
+            api.abort(403, "A personal key requires a user")
+        return user
+    if not isinstance(value, str) or not value:
+        api.abort(400, f"Expected owner to be {OWNER_DESCRIPTION}")
+    scope, target = parse_scope(value)
+    if scope not in (Scope.ORGANIZATION, Scope.PLATFORM):
+        api.abort(400, f"Invalid API key owner {value[:80]}")
+    owner = load_target(scope, target)
+    check_manager(owner)
+    return owner
 
-    @api.secure
-    @fresh_session_required
-    @api.expect(service_token_input)
-    @api.marshal_with(apitoken_created_fields, code=201)
-    def post(self, org=None):
-        """Create an organization or platform API key and return its secret once."""
-        check_manager(org)
-        data = token_payload(service_token_input)
-        owner = org or Scope.PLATFORM
-        token, secret = ApiToken.generate(
-            owner,
-            name=data.get("name"),
-            created_by=current_user(),
-            expires_at=parse_future_datetime(data["expires_at"])
-            if data.get("expires_at")
-            else None,
-            grants=parse_key_grants(data, owner),
-        )
-        token._plaintext = secret
+
+def list_tokens(value):
+    owner = resolve_token_owner(value)
+    if isinstance(owner, User):
+        Access(owner, Action.READ_TOKENS).test()
+        return list(ApiToken.objects(user=owner, revoked_at=None))
+    if owner is Scope.PLATFORM:
+        return list(ApiToken.objects(owner_type="platform", revoked_at=None))
+    return list(ApiToken.objects(owner_type="organization", organization=owner, revoked_at=None))
+
+
+def create_token(owner, data):
+    personal = isinstance(owner, User)
+    token, secret = ApiToken.generate(
+        owner,
+        name=data.get("name"),
+        created_by=None if personal else current_user(),
+        expires_at=parse_future_datetime(data["expires_at"]) if data.get("expires_at") else None,
+        grants=None if personal and "grants" not in data else parse_key_grants(data, owner),
+    )
+    token._plaintext = secret
+    if not personal:
         ServiceKeyCreated.emit(
             current_user(),
-            org,
+            token.organization,
             extras={"token_id": str(token.id), "grants": describe_grants(token.grants)},
         )
-        notify_api_token_created.delay(str(token.id))
-        return token, 201
+    # Queued: should SMTP fail, the plaintext, returned only once, would be lost.
+    notify_api_token_created.delay(str(token.id))
+    return token, 201
 
 
-@ns.route("/platform/<api_token:api_token>/", endpoint="platform_token")
-@ns.route("/organizations/<org:org>/<api_token:api_token>/", endpoint="organization_token")
-class ServiceToken(API):
+def revoke_token(token):
+    if token.owner_type == "user":
+        if token.user != current_user():
+            api.abort(404, "Token not found")
+    else:
+        check_manager(Scope.PLATFORM if token.owner_type == "platform" else token.organization)
+    if token.revoked_at:
+        api.abort(410, "Token already revoked")
+    token.revoke()
+    if token.owner_type != "user":
+        ServiceKeyRevoked.emit(
+            token.organization or current_user(),
+            token.organization,
+            extras={"token_id": str(token.id)},
+        )
+    return "", 204
+
+
+@ns.route("/", endpoint="api_tokens")
+class Tokens(API):
+    @api.secure
+    @api.doc(params={"owner": {"description": OWNER_DESCRIPTION, "required": True}})
+    @api.marshal_list_with(managed_token_fields)
+    def get(self):
+        """List unrevoked API keys for one owner."""
+        return list_tokens(request.args.get("owner"))
+
     @api.secure
     @fresh_session_required
-    def delete(self, api_token, org=None):
-        """Revoke an organization or platform API key."""
-        check_manager(org)
-        if api_token.user or api_token.organization != org:
-            api.abort(404)
-        if api_token.revoked_at:
-            api.abort(410)
-        api_token.revoke()
-        ServiceKeyRevoked.emit(org or current_user(), org, extras={"token_id": str(api_token.id)})
-        return "", 204
+    @api.expect(token_input)
+    @api.marshal_with(apitoken_created_fields, code=201)
+    def post(self):
+        """Create an API key and return its secret once."""
+        data = token_payload(token_input)
+        return create_token(resolve_token_owner(data.get("owner")), data)
+
+
+@ns.route("/<api_token:api_token>/", endpoint="api_token")
+class Token(API):
+    @api.secure
+    @fresh_session_required
+    @api.response(204, "Token revoked")
+    def delete(self, api_token):
+        """Revoke an API key."""
+        return revoke_token(api_token)

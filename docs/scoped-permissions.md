@@ -203,12 +203,14 @@ the entire PUT or DELETE if any key is unauthorized, including null values.
 Community resources retain their separate `community_resource:write_reserved_extras`
 permission.
 
-Create a platform key for Hydra with the following body. It can write
-`check:*` and `analysis:*` on dataset resources, including removals. CSV exports,
-validation reports, DCAT, dataset extras and ordinary edits remain out of scope.
+To create a platform key for Hydra, send this body to `POST /api/1/api_tokens/`.
+The key can write and remove `check:*` and `analysis:*` on dataset resources.
+CSV exports, validation reports, DCAT, dataset extras and ordinary edits
+remain out of scope.
 
 ```json
 {
+  "owner": "platform",
   "name": "Hydra",
   "grants": [
     {"scope": "platform", "permission": "resource:write_checks"},
@@ -222,16 +224,26 @@ key. Existing sysadmin keys retain platform-wide access while the holder remains
 
 ## Key management
 
-Use GET to list keys, POST to create one and DELETE with `<key_id>/` appended
-to revoke one. Both creation and revocation require a fresh session.
-The secret appears only in the creation response.
-Use it as `X-API-KEY` without a session cookie.
-
-| Collection | Manager |
+| Operation | Request |
 | --- | --- |
-| `/api/1/me/api_tokens/` | Account holder |
-| `/api/1/api_tokens/organizations/<org>/` | `api_token:manage` on this organization or the platform |
-| `/api/1/api_tokens/platform/` | `api_token:manage` on the platform |
+| List keys | `GET /api/1/api_tokens/?owner=<owner>` |
+| Create a key | `POST /api/1/api_tokens/` with `owner` in the JSON body |
+| Revoke a key | `DELETE /api/1/api_tokens/<key_id>/` |
+
+Listing and creating keys require an explicit `owner`. Revocation uses the
+owner stored on the key. Both creation and revocation require a fresh session.
+The secret appears only in the creation response. Use it as `X-API-KEY`
+without a session cookie.
+
+| `owner` | Manager |
+| --- | --- |
+| `me` | Account holder |
+| `organization:<id>` | `api_token:manage` on this organization or the platform |
+| `platform` | `api_token:manage` on the platform |
+
+The deprecated aliases `/api/1/me/api_tokens/` and
+`/api/1/me/api_tokens/<key_id>/` manage only the current user's personal keys.
+They do not require an `owner` parameter.
 
 Key managers can revoke any service key in their scope, even when they cannot
 issue it. To create a platform key or change a user's direct grants, you must
@@ -239,10 +251,12 @@ hold all the affected actions through direct grants covering the same scope.
 Ownership and membership rights cannot be delegated this way because the
 result would outlive the membership or follow a transferred object.
 
-Example request body for an organization key, substituting an existing dataset ID.
+To let an organization replace files in one of its datasets, use the
+organization's ID in `owner` and the dataset's ID in the grant's `scope`.
 
 ```json
 {
+  "owner": "organization:661c4d8c128f8bdc21234568",
   "name": "Daily upload",
   "grants": [
     {"permission": "resource:replace", "scope": "dataset:661c4d8c128f8bdc21234567"}
@@ -277,15 +291,17 @@ profile through `GET /me/`. It grants no access to another user's private profil
 | `notification:read`, `notification:manage` | Read notifications and settings, or change settings and mark notifications as read |
 | `image:upload`, `assistant:use`, `geopf:use` | Upload content images, use the assistant or use the holder's Géoplateforme connection |
 
-Omitting `grants` on the personal endpoint creates an unrestricted key
+Omitting `grants` with `"owner": "me"` creates an unrestricted personal key
 (`inherit_permissions: true`). All other keys keep `inherit_permissions: false`
 even if their last grant is removed when its target is purged. An empty
 list or an unknown field such as `permissions` returns 400. Service keys require
 explicit grants. Organization keys cannot write reserved extras.
 
 Each grant specifies a scope and either a permission or a role. For example, use
-`{"grants": [{"scope": "organization:<id>", "role": "editor"}]}` for an editor key
-or `{"grants": [{"scope": "platform", "role": "sysadmin"}]}` for a sysadmin key.
+`{"owner": "me", "grants": [{"scope": "organization:<id>", "role": "editor"}]}`
+for a personal editor key or
+`{"owner": "me", "grants": [{"scope": "platform", "role": "sysadmin"}]}`
+for a personal sysadmin key.
 Issuers must hold all the actions granted by a role on the requested scope.
 With only `{"scope": "user:<id>", "role": "contributor"}`, a personal key can
 create a dataset for its owner. It cannot edit it later or create a dataset

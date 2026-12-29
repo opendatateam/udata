@@ -311,7 +311,9 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             "scope": f"community_resource:{resource.id}",
             "permission": "community_resource:update",
         }
-        response = self.post(url_for("api.organization_tokens", org=org), {"grants": [grant]})
+        response = self.post(
+            url_for("api.api_tokens"), {"owner": f"organization:{org.id}", "grants": [grant]}
+        )
         self.assert201(response)
         self.logout()
         headers = {"X-API-KEY": response.json["token"]}

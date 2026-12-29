@@ -24,8 +24,8 @@ from .permission_helpers import grantee, org_key
 class KeysTest(PytestOnlyAPITestCase):
     def personal_key(self, user, *permissions):
         self.login(user)
-        data = {"grants": [{"scope": "platform", "permission": p} for p in permissions]}
-        response = self.post(url_for("api.my_api_tokens"), data)
+        grants = [{"scope": "platform", "permission": p} for p in permissions]
+        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": grants})
         self.assert201(response)
         self.logout()
         return {"X-API-KEY": response.json["token"]}
@@ -44,6 +44,7 @@ class KeysTest(PytestOnlyAPITestCase):
             self.post(url_for("api.user_followers", id=UserFactory().id), headers=headers)
         )
         self.assert403(self.get(url_for("api.notifications"), headers=headers))
+        self.assert403(self.get(url_for("api.api_tokens", owner="me"), headers=headers))
         self.assert401(self.get(me))
 
     def test_personal_key_can_edit_profile_follow_and_create_an_organization(self):
@@ -103,17 +104,57 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_personal_key_cannot_create_another_key(self):
         headers = self.personal_key(UserFactory(), "me:read_tokens")
-        url = url_for("api.my_api_tokens")
-        self.assert200(self.get(url, headers=headers))
-        self.assert401(self.post(url, {}, headers=headers))
+        self.assert200(self.get(url_for("api.api_tokens", owner="me"), headers=headers))
+        self.assert401(self.post(url_for("api.api_tokens"), {"owner": "me"}, headers=headers))
+
+    def test_owner_is_required_and_cannot_name_another_user(self):
+        self.login(AdminFactory())
+        url = url_for("api.api_tokens")
+        for owner in (None, "organization:invalid", f"user:{UserFactory().id}", "site"):
+            self.assert400(self.get(url_for("api.api_tokens", owner=owner)))
+            payload = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
+            if owner is not None:
+                payload["owner"] = owner
+            self.assert400(self.post(url, payload))
+        assert not ApiToken.objects.count()
+
+    def test_only_personal_keys_may_omit_grants(self):
+        user = self.login(AdminFactory())
+        org = OrganizationFactory(admins=[user])
+        url = url_for("api.api_tokens")
+        for owner in ("platform", f"organization:{org.id}"):
+            self.assert400(self.post(url, {"owner": owner}))
+            self.assert400(self.post(url, {"owner": owner, "grants": []}))
+        created = self.post(url, {"owner": "me"})
+        self.assert201(created)
+        assert created.json["inherit_permissions"] is True
+        assert created.json["owner"]["id"] == str(user.id)
+        listed = self.get(url_for("api.api_tokens", owner="me")).json
+        assert [item["id"] for item in listed] == [created.json["id"]]
+        assert "token" not in listed[0]
+        revoke = url_for("api.api_token", api_token=created.json["id"])
+        self.assert204(self.delete(revoke))
+        self.assertStatus(self.delete(revoke), 410)
+
+    def test_personal_alias_cannot_manage_organization_keys(self):
+        org = OrganizationFactory(admins=[self.login()])
+        token, _ = org_key(org, Action.UPDATE_DATASET)
+        owner = f"organization:{org.id}"
+        payload = {"owner": owner, "grants": [{"scope": owner, "role": "editor"}]}
+        self.assert400(self.post(url_for("api.my_api_tokens"), payload))
+        assert self.get(url_for("api.my_api_tokens", owner=owner)).json == []
+        self.assert404(self.delete(url_for("api.my_api_token", api_token=token.id)))
+        assert token.reload().revoked_at is None
 
     def test_key_manager_key_can_list_but_cannot_revoke(self):
         org = OrganizationFactory()
         headers = org_key(org, Action.MANAGE_KEYS)[1]
-        self.assert200(self.get(url_for("api.organization_tokens", org=org), headers=headers))
+        self.assert200(
+            self.get(url_for("api.api_tokens", owner=f"organization:{org.id}"), headers=headers)
+        )
         for target in [OrganizationFactory(), org]:
             token = org_key(target, Action.UPDATE_DATASET)[0]
-            url = url_for("api.organization_token", org=target, api_token=token.id)
+            url = url_for("api.api_token", api_token=token.id)
             self.assert403(self.delete(url, headers=headers))
             assert token.reload().revoked_at is None
 
@@ -124,10 +165,8 @@ class KeysTest(PytestOnlyAPITestCase):
         personal, _ = ApiToken.generate(user)
         service, _ = org_key(org, Action.UPDATE_DATASET)
         set_request_attr("fs_paa", 0)
-        self.assert401(self.delete(url_for("api.my_api_token", api_token=personal.id)))
-        self.assert401(
-            self.delete(url_for("api.organization_token", org=org, api_token=service.id))
-        )
+        self.assert401(self.delete(url_for("api.api_token", api_token=personal.id)))
+        self.assert401(self.delete(url_for("api.api_token", api_token=service.id)))
         assert personal.reload().revoked_at is service.reload().revoked_at is None
 
     def discussion(self, subject):
@@ -188,9 +227,10 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_contact_permissions_are_independent_and_scoped(self):
         manager = self.login()
         org = OrganizationFactory(admins=[manager])
-        url = url_for("api.organization_tokens", org=org)
         grant = {"scope": f"organization:{org.id}", "permission": "contact_point:create"}
-        response = self.post(url, {"grants": [grant]})
+        response = self.post(
+            url_for("api.api_tokens"), {"owner": grant["scope"], "grants": [grant]}
+        )
         self.assert201(response)
         self.logout()
         headers = {"X-API-KEY": response.json["token"]}
@@ -217,7 +257,7 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_platform_key_needs_each_user_permission(self):
         self.login(AdminFactory())
         grants = [{"scope": "platform", "permission": "user:list"}]
-        response = self.post(url_for("api.platform_tokens"), {"grants": grants})
+        response = self.post(url_for("api.api_tokens"), {"owner": "platform", "grants": grants})
         self.assert201(response)
         self.logout()
         headers = {"X-API-KEY": response.json["token"]}
@@ -465,20 +505,16 @@ class KeysTest(PytestOnlyAPITestCase):
 
     def test_org_admin_cannot_revoke_key_of_another_org(self):
         admin = self.login()
-        mine, other = OrganizationFactory(admins=[admin]), OrganizationFactory()
-        token, _ = org_key(other, Action.UPDATE_DATASET)
-        response = self.delete(url_for("api.organization_token", org=mine, api_token=token.id))
-        assert (response.status_code, token.reload().revoked_at) == (404, None)
+        mine = OrganizationFactory(admins=[admin])
+        token, _ = org_key(OrganizationFactory(), Action.UPDATE_DATASET)
+        url = url_for("api.api_token", api_token=token.id, owner=f"organization:{mine.id}")
+        assert (self.delete(url).status_code, token.reload().revoked_at) == (403, None)
 
-    def test_personal_key_is_not_revoked_by_service_routes(self):
-        admin = self.login(AdminFactory())
-        org = OrganizationFactory(admins=[admin])
+    def test_platform_admin_cannot_revoke_another_users_personal_key(self):
+        self.login(AdminFactory())
         token, _ = ApiToken.generate(UserFactory())
-        org_status = self.delete(
-            url_for("api.organization_token", org=org, api_token=token.id)
-        ).status_code
-        platform_status = self.delete(url_for("api.platform_token", api_token=token.id)).status_code
-        assert (org_status, platform_status, token.reload().revoked_at) == (404, 404, None)
+        self.assert404(self.delete(url_for("api.api_token", api_token=token.id)))
+        assert token.reload().revoked_at is None
 
     def test_scoped_key_of_disabled_or_deleted_user(self):
         statuses = []
@@ -560,8 +596,11 @@ class KeysTest(PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[admin])
         foreign = DatasetFactory(organization=OrganizationFactory())
         response = self.post(
-            url_for("api.organization_tokens", org=org),
-            {"grants": [{"scope": f"dataset:{foreign.id}", "permission": "dataset:update"}]},
+            url_for("api.api_tokens"),
+            {
+                "owner": f"organization:{org.id}",
+                "grants": [{"scope": f"dataset:{foreign.id}", "permission": "dataset:update"}],
+            },
         )
         assert (response.status_code, ApiToken.objects.count()) == (400, 0)
 
@@ -574,8 +613,11 @@ class KeysTest(PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[admin])
         set_request_attr("fs_paa", 0)
         response = self.post(
-            url_for("api.organization_tokens", org=org),
-            {"grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]},
+            url_for("api.api_tokens"),
+            {
+                "owner": f"organization:{org.id}",
+                "grants": [{"scope": f"organization:{org.id}", "permission": "dataset:update"}],
+            },
         )
         assert (response.status_code, ApiToken.objects.count()) == (401, 0)
         assert response.json["response"]["reauth_required"]

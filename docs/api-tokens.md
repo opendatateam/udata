@@ -32,7 +32,7 @@ Personal keys without grants inherit ownership and membership rights. Direct gra
 
 With explicit grants, a personal key receives the intersection of its permissions or roles and the holder's current rights. For example, a key with `dataset:update` on `platform` can edit any dataset after the holder becomes a sysadmin. Use `user:<id>` to limit the key to personally owned datasets.
 
-Organization and platform keys have independent grants and survive the departure of their creator. See [Scoped permissions](scoped-permissions.md) for examples.
+Organization and platform keys have independent grants and survive the departure of their creator. See [Key management](scoped-permissions.md#key-management) for endpoints and examples.
 
 ### Revocation as soft-delete
 

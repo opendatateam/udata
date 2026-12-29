@@ -338,10 +338,11 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_expiry_typo(self):
         self.login(AdminFactory())
         data = {
+            "owner": "platform",
             "grants": [{"scope": "platform", "permission": "resource:write_checks"}],
             "expire_at": "2027-01-01",
         }
-        self.assert400(self.post(url_for("api.platform_tokens"), data))
+        self.assert400(self.post(url_for("api.api_tokens"), data))
         assert ApiToken.objects.count() == 0
 
     def test_my_platform_permissions_exclude_memberships(self):
@@ -379,10 +380,10 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         manager = self.login()
         org = OrganizationFactory(admins=[manager])
         grants = [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]
-        token = self.post(url_for("api.organization_tokens", org=org), {"grants": grants}).json
-        self.assert204(
-            self.delete(url_for("api.organization_token", org=org, api_token=token["id"]))
-        )
+        token = self.post(
+            url_for("api.api_tokens"), {"owner": f"organization:{org.id}", "grants": grants}
+        ).json
+        self.assert204(self.delete(url_for("api.api_token", api_token=token["id"])))
         feed = url_for("api.activity", organization=org.id)
         items = self.get(feed).json["data"]
         keys = {"api_token:created", "api_token:revoked"}

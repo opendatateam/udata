@@ -74,15 +74,12 @@ def paris_timezone(monkeypatch):
 class APIAuthTest(PytestOnlyAPITestCase):
     def test_token_request_schemas(self):
         spec = self.get(url_for("api.specs")).json
-        for path in (
-            "/me/api_tokens/",
-            "/api_tokens/platform/",
-            "/api_tokens/organizations/{org}/",
-        ):
+        for path in ("/me/api_tokens/", "/api_tokens/"):
             params = spec["paths"][path]["post"]["parameters"]
             body = next(p for p in params if p["in"] == "body")
             model = spec["definitions"][unquote(body["schema"]["$ref"].split("/")[-1])]
-            assert ("grants" in model.get("required", [])) == (not path.startswith("/me/"))
+            assert ("owner" in model.get("required", [])) == (path == "/api_tokens/")
+            assert "grants" not in model.get("required", [])
             items = model["properties"]["grants"]["items"]
             grant = spec["definitions"][items["$ref"].split("/")[-1]]
             assert set(grant["required"]) == {"scope"}
