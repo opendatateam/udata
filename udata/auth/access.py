@@ -19,7 +19,20 @@ def authorizes(rights, action, organization=None, subject=None, owner=None):
     return any(action in r.actions and r.covers(organization, subject, owner) for r in rights)
 
 
+def _site_draft_author_id(rights):
+    if not authorizes(rights, Action.CREATE_POST):
+        return None
+    # Personal keys retain the author's identity without inheriting producer rights.
+    if has_request_context() and rights is current_rights():
+        user = current_user_or_none()
+        return user.id if user else None
+    return next((r.owner for r in rights if r.producer and r.owner), None)
+
+
 def readable(right, scope, deleted):
+    # A site post's owner is its author, not its producer.
+    if scope == Scope.POST and right.owner:
+        return False
     if right.producer:
         return True
     if scope is None:
@@ -98,21 +111,13 @@ class Access:
         if scope == Scope.POST:
             if self.action is None and obj.is_visible:
                 return True
-            if not obj.is_organization_page:
-                # Site post authorship alone carries no editing rights.
-                if self.action:
-                    return authorizes(rights, self.action, subject=subject)
-                if authorizes(rights, Action.UPDATE_POST, subject=subject):
-                    return True
-                if not obj.owner or not authorizes(rights, Action.CREATE_POST):
+            if obj.is_organization_page:
+                if not obj.has_active_organization:
                     return False
-                return Access(obj.owner).allows(rights) or (
-                    has_request_context()
-                    and rights is current_rights()
-                    and current_user_or_none() == obj.owner
-                )
-            if not obj.has_active_organization:
-                return False
+            else:
+                owner = None
+                if not self.action and obj.owner and obj.owner.id == _site_draft_author_id(rights):
+                    return True
         if self.action:
             return authorizes(rights, self.action, organization, subject, owner)
         deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
@@ -182,6 +187,8 @@ def check_content_changes(obj, changes):
 def visible_query_for(model, public):
     available = current_rights()
     scope = Scope.for_model(model)
+    if scope == Scope.POST and (author := _site_draft_author_id(available)):
+        public |= Q(is_site__ne=False, owner=author)
     deleted = next((name for name in ("deleted", "deleted_at") if name in model._fields), None)
     memberships = {r.organization for r in available if r.producer and r.organization}
     for right in available:

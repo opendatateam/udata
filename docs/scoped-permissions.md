@@ -121,13 +121,13 @@ This does not grant access to the previous address.
 
 Site posts and organization pages share `post:create`, `post:update` and `post:delete`.
 Creating site posts requires platform scope. To edit or delete a single post,
-use `post:<id>`. A targeted `post:update` grant also makes that draft readable.
+use `post:<id>`. Both `post:update` and `post:delete` allow reading drafts
+within their scope, including in lists with `with_drafts=true`.
 Authorship and `user:<id>` grants do not confer editing rights on site posts.
 A platform grant also covers organization pages. Use an organization or page
 scope to restrict edits.
-At platform scope, `post:create` includes reading the author's own drafts,
-including in lists with `with_drafts=true`. `post:update` includes reading all
-drafts, publishing and unpublishing. The platform `editor` role includes all
+At platform scope, `post:create` includes reading the author's own drafts.
+`post:update` includes publishing and unpublishing. The platform `editor` role includes all
 three post permissions.
 
 Updating an account's active status requires

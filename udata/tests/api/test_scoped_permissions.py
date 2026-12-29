@@ -384,9 +384,13 @@ class ScopedContentTest(APITestCase):
         self.assert403(self.put(other_url, {"name": "Denied"}))
 
     def test_targeted_post_delete_is_limited_to_one_site_post(self):
-        post = PostFactory()
-        other = PostFactory()
+        post = PostFactory(published=None)
+        other = PostFactory(published=None)
         self.login(grantee(Action.DELETE_POST, scope=Scope.POST, target=post.id))
+        listed = self.get(url_for("api.posts", with_drafts=True))
+        assert [p["id"] for p in listed.json["data"]] == [str(post.id)]
+        self.assert200(self.get(url_for("api.post", post=post.id)))
+        self.assert404(self.get(url_for("api.post", post=other.id)))
         self.assert403(self.delete(url_for("api.post", post=other.id)))
         self.assert204(self.delete(url_for("api.post", post=post.id)))
 
