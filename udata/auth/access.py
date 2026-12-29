@@ -49,13 +49,11 @@ class Access:
 
     For a user this requires acting as that user, for an organization membership.
     Explicit grants alone do not confer either identity.
-    Use alternative for an independent way to qualify.
     """
 
-    def __init__(self, obj, action: Action | None = None, *, alternative=None):
+    def __init__(self, obj, action: Action | None = None):
         self.obj = obj
         self.action = Action(action) if action is not None else None
-        self.alternative = alternative
 
     def can(self):
         return self.allows(current_rights())
@@ -65,8 +63,6 @@ class Access:
             raise PermissionDenied(self)
 
     def allows(self, rights: Collection[Entitlement]):
-        if self.alternative is not None and self.alternative.allows(rights):
-            return True
         obj = self.obj
         if obj is Scope.PLATFORM:
             return authorizes(rights, self.action)

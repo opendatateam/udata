@@ -41,7 +41,7 @@ from udata.db.migrations import load_migration
 from udata.features.notifications.constants import MailCadence, NotificationType
 from udata.features.notifications.models import Notification
 from udata.features.notifications.tasks import send_notification_digests
-from udata.models import Dataset, License, Member
+from udata.models import Dataset, License
 from udata.mongo import db
 from udata.tests.helpers import capture_mails
 from udata.utils import faker
@@ -740,7 +740,7 @@ class DiscussionsTest(APITestCase):
         response = self.get(url_for("api.discussions"))
         self.assert200(response)
         self.assertEqual(len(response.json["data"]), len(DISCUSSION_SUBJECTS))
-        assert all(not item["permissions"]["close"] for item in response.json["data"])
+        assert all(item["permissions"] == [] for item in response.json["data"])
 
     def test_list_discussions_closed_filter(self):
         dataset = Dataset.objects.create(title="Test dataset")
@@ -1372,9 +1372,7 @@ class DiscussionsTest(APITestCase):
         user1 = UserFactory()
         user2 = UserFactory()
         user3 = UserFactory()
-        org = OrganizationFactory(
-            members=[Member(user=user1, role="editor"), Member(user=user2, role="editor")]
-        )
+        org = OrganizationFactory(editors=[user1, user2])
         dataset = Dataset.objects.create(title="Test dataset", owner=subject_owner)
         message = Message(content="bla bla", posted_by=user1)
         message2 = Message(content="bla bla bla", posted_by=user2)
@@ -1386,65 +1384,25 @@ class DiscussionsTest(APITestCase):
             discussion=[message, message2, message3],
         )
 
-        self.login(admin)
-        response = self.get(url_for("api.discussion", id=discussion.id))
-        assert not response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert response.json["permissions"]["delete"]
-        assert not response.json["discussion"][0]["permissions"]["edit"]
-        assert response.json["discussion"][0]["permissions"]["delete"]
-        assert not response.json["discussion"][1]["permissions"]["edit"]
-        assert response.json["discussion"][1]["permissions"]["delete"]
-        assert response.json["discussion"][2]["permissions"]["edit"]
-        assert response.json["discussion"][2]["permissions"]["delete"]
-
-        self.login(subject_owner)
-        response = self.get(url_for("api.discussion", id=discussion.id))
-        assert not response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert not response.json["permissions"]["delete"]
-        assert not response.json["discussion"][0]["permissions"]["edit"]
-        assert not response.json["discussion"][0]["permissions"]["delete"]
-        assert not response.json["discussion"][1]["permissions"]["edit"]
-        assert not response.json["discussion"][1]["permissions"]["delete"]
-        assert not response.json["discussion"][2]["permissions"]["edit"]
-        assert not response.json["discussion"][2]["permissions"]["delete"]
-
-        self.login(user1)
-        response = self.get(url_for("api.discussion", id=discussion.id))
-        assert response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert response.json["permissions"]["delete"]
-        assert response.json["discussion"][0]["permissions"]["edit"]
-        assert response.json["discussion"][0]["permissions"]["delete"]
-        assert not response.json["discussion"][1]["permissions"]["edit"]
-        assert not response.json["discussion"][1]["permissions"]["delete"]
-        assert response.json["discussion"][2]["permissions"]["edit"]
-        assert response.json["discussion"][2]["permissions"]["delete"]
-
-        self.login(user2)
-        response = self.get(url_for("api.discussion", id=discussion.id))
-        assert not response.json["permissions"]["edit"]
-        assert not response.json["permissions"]["close"]
-        assert not response.json["permissions"]["delete"]
-        assert not response.json["discussion"][0]["permissions"]["edit"]
-        assert not response.json["discussion"][0]["permissions"]["delete"]
-        assert response.json["discussion"][1]["permissions"]["edit"]
-        assert response.json["discussion"][1]["permissions"]["delete"]
-        assert response.json["discussion"][2]["permissions"]["edit"]
-        assert response.json["discussion"][2]["permissions"]["delete"]
-
-        self.login(user3)
-        response = self.get(url_for("api.discussion", id=discussion.id))
-        assert not response.json["permissions"]["edit"]
-        assert not response.json["permissions"]["close"]
-        assert not response.json["permissions"]["delete"]
-        assert not response.json["discussion"][0]["permissions"]["edit"]
-        assert not response.json["discussion"][0]["permissions"]["delete"]
-        assert not response.json["discussion"][1]["permissions"]["edit"]
-        assert not response.json["discussion"][1]["permissions"]["delete"]
-        assert not response.json["discussion"][2]["permissions"]["edit"]
-        assert not response.json["discussion"][2]["permissions"]["delete"]
+        own_thread = ["discussion:close", "discussion:delete", "discussion:update"]
+        own_message = ["discussion:delete_message", "discussion:update_message"]
+        delete_message = ["discussion:delete_message"]
+        for viewer, thread, messages in (
+            (
+                admin,
+                ["discussion:close", "discussion:delete"],
+                [delete_message, delete_message, own_message],
+            ),
+            (subject_owner, ["discussion:close"], [[], [], []]),
+            (user1, own_thread, [own_message, [], own_message]),
+            (user2, [], [[], own_message, own_message]),
+            (user3, [], [[], [], []]),
+        ):
+            self.login(viewer)
+            response = self.get(url_for("api.discussion", id=discussion.id))
+            self.assert200(response)
+            assert response.json["permissions"] == thread
+            assert [m["permissions"] for m in response.json["discussion"]] == messages
 
         discussion_by_org = Discussion.objects.create(
             subject=dataset,
@@ -1454,45 +1412,26 @@ class DiscussionsTest(APITestCase):
             discussion=[message3],
         )
 
-        self.login(admin)
-        response = self.get(url_for("api.discussion", id=discussion_by_org.id))
-        assert response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert response.json["permissions"]["delete"]
-        assert response.json["discussion"][0]["permissions"]["edit"]
-        assert response.json["discussion"][0]["permissions"]["delete"]
-
-        self.login(subject_owner)
-        response = self.get(url_for("api.discussion", id=discussion_by_org.id))
-        assert not response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert not response.json["permissions"]["delete"]
-        assert not response.json["discussion"][0]["permissions"]["edit"]
-        assert not response.json["discussion"][0]["permissions"]["delete"]
+        for viewer, thread, message_permissions in (
+            (admin, own_thread, own_message),
+            (subject_owner, ["discussion:close"], []),
+            (user1, own_thread, own_message),
+            (user2, own_thread, own_message),
+            (user3, [], []),
+        ):
+            self.login(viewer)
+            response = self.get(url_for("api.discussion", id=discussion_by_org.id))
+            self.assert200(response)
+            assert response.json["permissions"] == thread
+            assert response.json["discussion"][0]["permissions"] == message_permissions
 
         self.login(user1)
-        response = self.get(url_for("api.discussion", id=discussion_by_org.id))
-        assert response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert response.json["permissions"]["delete"]
-        assert response.json["discussion"][0]["permissions"]["edit"]
-        assert response.json["discussion"][0]["permissions"]["delete"]
-
-        self.login(user2)
-        response = self.get(url_for("api.discussion", id=discussion_by_org.id))
-        assert response.json["permissions"]["edit"]
-        assert response.json["permissions"]["close"]
-        assert response.json["permissions"]["delete"]
-        assert response.json["discussion"][0]["permissions"]["edit"]
-        assert response.json["discussion"][0]["permissions"]["delete"]
-
-        self.login(user3)
-        response = self.get(url_for("api.discussion", id=discussion_by_org.id))
-        assert not response.json["permissions"]["edit"]
-        assert not response.json["permissions"]["close"]
-        assert not response.json["permissions"]["delete"]
-        assert not response.json["discussion"][0]["permissions"]["edit"]
-        assert not response.json["discussion"][0]["permissions"]["delete"]
+        personal = url_for("api.discussion_comment", id=discussion.id, cidx=1)
+        signed = url_for("api.discussion_comment", id=discussion.id, cidx=2)
+        self.assert403(self.put(personal, {"comment": "No"}))
+        self.assert403(self.delete(personal))
+        self.assert200(self.put(signed, {"comment": "Typo fixed"}))
+        self.assert204(self.delete(signed))
 
     def test_edit_discussion_title(self):
         user1 = self.login()
@@ -1744,7 +1683,7 @@ class DiscussionOnBehalfOfOrgAsPartialEditorTest(APITestCase):
         super().setUp()
         self.partial_editor = UserFactory()
         self.editor = UserFactory()
-        self.org = OrganizationFactory(partial_editors=[self.partial_editor], editors=[self.editor])
+        self.org = OrganizationFactory(contributors=[self.partial_editor], editors=[self.editor])
         self.assigned_dataset = DatasetFactory(organization=self.org)
         self.unassigned_dataset = DatasetFactory(organization=self.org)
         assign(self.partial_editor, self.org, self.assigned_dataset)
@@ -1806,7 +1745,7 @@ class DiscussionOnBehalfOfOrgAsPartialEditorTest(APITestCase):
         """The assignment is on a dataset of `self.org`: it grants nothing to speak
         in the name of another organization the user is also a partial editor of.
         """
-        other_org = OrganizationFactory(partial_editors=[self.partial_editor])
+        other_org = OrganizationFactory(contributors=[self.partial_editor])
         self.login(self.partial_editor)
 
         response = self.start_discussion(self.assigned_dataset, other_org)
@@ -1861,7 +1800,7 @@ class DiscussionOnBehalfOfOrgAsPartialEditorTest(APITestCase):
         assert len(discussion.discussion) == 1
 
     def test_cannot_reply_in_the_name_of_another_org_of_theirs(self):
-        other_org = OrganizationFactory(partial_editors=[self.partial_editor])
+        other_org = OrganizationFactory(contributors=[self.partial_editor])
         discussion = self.existing_discussion(self.assigned_dataset)
         self.login(self.partial_editor)
 

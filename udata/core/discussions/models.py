@@ -19,7 +19,7 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save
 
 from udata import uris
-from udata.api import api, fields
+from udata.api import api
 from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
 from udata.auth.access import Access
@@ -46,21 +46,21 @@ from .signals import (
 log = logging.getLogger(__name__)
 
 
-message_permissions_fields = api.model(
-    "DiscussionMessagePermissions",
-    {"delete": fields.Permission(), "edit": fields.Permission()},
-)
-
-discussion_permissions_fields = api.model(
-    "DiscussionPermissions",
-    {"delete": fields.Permission(), "edit": fields.Permission(), "close": fields.Permission()},
-)
+# Editing is reserved for the author. These actions cannot be granted to a moderator.
+UPDATE_DISCUSSION = "discussion:update"
+UPDATE_MESSAGE = "discussion:update_message"
 
 
 def speak_as(organization, subject) -> Access:
     """A grant on the subject only allows speaking for its producer."""
     target = subject if subject is None or subject.organization == organization else organization
     return Access(target, Action.SPEAK)
+
+
+def can_edit(subject, user, organization):
+    if organization:
+        return speak_as(organization, subject).can()
+    return Access(user, Action.PARTICIPATE).can()
 
 
 @generate_fields()
@@ -97,18 +97,12 @@ class Message(SpamMixin, EmbeddedDocument):
     )
 
     @property
-    @field(nested_fields=message_permissions_fields)
-    def permissions(self):
+    @field(description="Actions the current credential may perform on this message")
+    def permissions(self) -> list[str]:
         subject = getattr(self._instance, "subject", None)
-        author = (
-            speak_as(self.posted_by_organization, subject)
-            if self.posted_by_organization
-            else Access(self.posted_by, Action.PARTICIPATE)
-        )
-        return {
-            "delete": Access(subject, Action.DELETE_MESSAGE, alternative=author),
-            "edit": author,
-        }
+        if can_edit(subject, self.posted_by, self.posted_by_organization):
+            return [Action.DELETE_MESSAGE, UPDATE_MESSAGE]
+        return [Action.DELETE_MESSAGE] if Access(subject, Action.DELETE_MESSAGE).can() else []
 
     @property
     def posted_by_name(self):
@@ -360,18 +354,15 @@ class Discussion(SpamMixin, Linkable, Document):
     }
 
     @property
-    @field(nested_fields=discussion_permissions_fields)
-    def permissions(self):
-        author = (
-            speak_as(self.organization, self.subject)
-            if self.organization
-            else Access(self.user, Action.PARTICIPATE)
-        )
-        return {
-            "delete": Access(self.subject, Action.DELETE_DISCUSSION, alternative=author),
-            "edit": author,
-            "close": Access(self.subject, Action.CLOSE, alternative=author),
-        }
+    @field(description="Actions the current credential may perform on this discussion")
+    def permissions(self) -> list[str]:
+        if can_edit(self.subject, self.user, self.organization):
+            return [Action.CLOSE, Action.DELETE_DISCUSSION, UPDATE_DISCUSSION]
+        return [
+            action
+            for action in (Action.CLOSE, Action.DELETE_DISCUSSION)
+            if Access(self.subject, action).can()
+        ]
 
     @property
     def closed_by_name(self):
