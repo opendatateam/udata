@@ -2,13 +2,14 @@ from flask import g
 from flask_principal import Identity
 
 from udata.api import api
-from udata.auth import current_user_or_none, identity_loaded
+from udata.auth import current_api_key, current_user_or_none, identity_loaded
 from udata.auth.access import Access
 from udata.auth.grant_api import check_object_grant
 from udata.auth.grants import (
     CONTENT_ACTIONS,
     CREATE,
     ORGANIZATION_ACTIONS,
+    PERSONAL_ACTIONS,
     PRODUCER,
     ROLES,
     Action,
@@ -47,7 +48,7 @@ def user_rights(user, *, include_direct=True, include_sysadmin=True) -> set[Enti
     )
     rights.add(
         Entitlement(
-            CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},
+            PERSONAL_ACTIONS | CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},
             owner=user.id,
             producer=True,
         )
@@ -69,6 +70,9 @@ def user_identity(user):
 @identity_loaded.connect
 def inject_user_rights(sender, identity, **kwargs):
     if user := current_user_or_none():
-        identity.provides.update(
-            user_rights(user, include_direct=not getattr(g, "external_credential", False))
-        )
+        if key := current_api_key():
+            identity.provides.update(key.effective_rights())
+        else:
+            identity.provides.update(
+                user_rights(user, include_direct=not hasattr(g, "api_credential"))
+            )

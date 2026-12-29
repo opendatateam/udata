@@ -147,7 +147,7 @@ class TransferRequestsAPI(API):
             or Access(transfer.recipient, Action.RESPOND).can()
         ]
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("request_transfer")
     @api.expect(transfer_request_fields)
     @api.marshal_with(transfer_fields)
@@ -173,7 +173,7 @@ class TransferRequestAPI(API):
         """Fetch a transfer request given its identifier"""
         return Transfer.objects.get_or_404(id=id_or_404(id))
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("respond_to_transfer")
     @api.expect(transfer_response_fields)
     @api.marshal_with(transfer_fields)

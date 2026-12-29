@@ -1,11 +1,7 @@
 from flask import request
 
 from udata.api import API, api, fields
-from udata.auth import (
-    current_user,
-    current_user_or_none,
-    fresh_session_required,
-)
+from udata.auth import fresh_session_required
 from udata.auth.access import Access
 from udata.auth.grant_api import (
     check_grants_change,
@@ -113,12 +109,10 @@ class Catalogue(API):
 
 @ns.route("/users/<user:user>/grants/", endpoint="user_grants")
 class UserGrants(API):
-    @api.secure
+    @api.require("user", Action.READ_PROFILE, Action.MANAGE_PERMISSIONS)
     @api.marshal_with(grant_list)
     def get(self, user):
         """List direct platform-issued grants for the holder or a permission manager."""
-        if current_user() != user:
-            Access(Scope.PLATFORM, Action.MANAGE_PERMISSIONS).test()
         return {"grants": [present(grant) for grant in user.grants]}
 
     @api.require(None, Action.MANAGE_PERMISSIONS)
@@ -162,15 +156,13 @@ class UserGrant(API):
 
 @ns.route("/users/<user:user>/effective/", endpoint="effective_permissions")
 class EffectivePermissions(API):
-    @api.secure
+    @api.require("user", Action.READ_PROFILE, Action.MANAGE_PERMISSIONS)
     @api.doc(params={"scope": "A scope such as platform or dataset:<id>"})
     @api.marshal_with(
         api.model("EffectivePermissions", {"permissions": fields.List(fields.String)})
     )
     def get(self, user):
         """Inspect the user's combined permissions on one scope."""
-        if current_user() != user:
-            Access(Scope.PLATFORM, Action.MANAGE_PERMISSIONS).test()
         scope, target = parse_scope(request.args.get("scope", "platform"))
         obj = load_target(scope, target)
         identity = user_identity(user)
@@ -202,11 +194,11 @@ def update_member_grants(org, operator, value, member_filter):
 
 @ns.route("/organizations/<org:org>/members/<user:user>/grants/", endpoint="member_grants")
 class MemberGrants(API):
-    @api.authenticated_or_scoped
+    @api.secure
     @api.marshal_with(grant_list)
     def get(self, org, user):
         """List the assignments and additional permissions of a member, without their role."""
-        if current_user_or_none() != user:
+        if not Access(user, Action.READ_PROFILE).can():
             Access(org, Action.ROLES).test()
         return {"grants": [present(grant) for grant in member_or_404(org, user).grants]}
 

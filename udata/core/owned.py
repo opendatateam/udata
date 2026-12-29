@@ -1,13 +1,12 @@
 import logging
 
 from blinker import signal
-from flask import g
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
 
 from udata.api import api
 from udata.api_fields import field, patch
-from udata.auth import acting_user
+from udata.auth import current_api_key, current_user_or_none
 from udata.auth.access import (
     Access,
     changed_fields,
@@ -69,7 +68,7 @@ def check_producer_change(value, is_update, field, obj, **kwargs):
 def check_owner_is_current_user(owner, **_kwargs):
     if not owner or reassign_permission.can():
         return
-    user = acting_user()
+    user = current_user_or_none()
     if user is None or user.id != owner.id:
         raise FieldValidationError(_("You can only set yourself as owner"), field="owner")
 
@@ -104,11 +103,11 @@ def new_content(obj, data):
     """Populate a new object and authorize creation for its resolved producer."""
     patch(obj, data)
     if not obj.owner and not obj.organization:
-        key = getattr(g, "scoped_key", None)
+        key = current_api_key()
         if key and key.organization:
             obj.organization = key.organization
         else:
-            obj.owner = acting_user()
+            obj.owner = current_user_or_none()
     if not obj.owner and not obj.organization:
         api.abort(403, f"Creating a {Scope.of(obj)} requires a user or organization as producer")
     Access(obj, Action(f"{Scope.of(obj)}:create")).test()

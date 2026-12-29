@@ -13,6 +13,20 @@ from udata.core.dataset.constants import DCAT_EXTRAS_KEY
 
 
 class Action(StrEnum):
+    READ_PROFILE = "profile:read"
+    UPDATE_PROFILE = "profile:update"
+    DELETE_PROFILE = "profile:delete"
+    READ_TOKENS = "profile:read_tokens"
+    MANAGE_MEMBERSHIPS = "profile:manage_memberships"
+    CREATE_ORGANIZATION = "organization:create"
+    CREATE_COMMUNITY = "communityresource:create"
+    MANAGE_FOLLOWS = "follow:manage"
+    PARTICIPATE = "discussion:participate"
+    READ_NOTIFICATIONS = "notification:read"
+    MANAGE_NOTIFICATIONS = "notification:manage"
+    UPLOAD_IMAGE = "image:upload"
+    USE_ASSISTANT = "assistant:use"
+    USE_GEOPF = "geopf:use"
     CREATE_DATASET = "dataset:create"
     UPDATE_DATASET = "dataset:update"
     DATASET_VISIBILITY = "dataset:change_visibility"
@@ -126,6 +140,26 @@ class Action(StrEnum):
             return None
 
 
+PERSONAL_ACTIONS = frozenset(
+    {
+        Action.READ_PROFILE,
+        Action.UPDATE_PROFILE,
+        Action.DELETE_PROFILE,
+        Action.READ_TOKENS,
+        Action.MANAGE_MEMBERSHIPS,
+        Action.CREATE_ORGANIZATION,
+        Action.CREATE_COMMUNITY,
+        Action.MANAGE_FOLLOWS,
+        Action.PARTICIPATE,
+        Action.READ_NOTIFICATIONS,
+        Action.MANAGE_NOTIFICATIONS,
+        Action.UPLOAD_IMAGE,
+        Action.USE_ASSISTANT,
+        Action.USE_GEOPF,
+    }
+)
+
+
 SUBJECT_ACTIONS = frozenset(
     {
         Action.SPEAK,
@@ -179,6 +213,8 @@ class Scope(StrEnum):
     def accepts(self, action):
         if self == Scope.PLATFORM:
             return True
+        if action in PERSONAL_ACTIONS:
+            return False
         prefix, verb = action.split(":")
         if self == Scope.ORGANIZATION:
             return prefix in ORGANIZATION_PREFIXES

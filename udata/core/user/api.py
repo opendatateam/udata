@@ -7,7 +7,7 @@ from slugify import slugify
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import acting_user, admin_permission, current_user, fresh_session_required
+from udata.auth import admin_permission, current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access, legal_notice_permission
 from udata.auth.grant_api import parse_key_grants
 from udata.auth.grants import Action, Scope
@@ -77,14 +77,14 @@ filter_parser.add_argument(
 
 @me.route("/", endpoint="me")
 class MeAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("get_me")
     @api.marshal_with(me_fields)
     def get(self):
         """Fetch the current user (me) identity"""
         return current_user()
 
-    @api.secure
+    @api.require(current_user, Action.UPDATE_PROFILE)
     @api.doc("update_me")
     @api.expect(User.__write_fields__)
     @api.marshal_with(me_fields)
@@ -94,7 +94,7 @@ class MeAPI(API):
         user = current_user()
         return patch_and_save(user, request)
 
-    @api.secure
+    @api.require(current_user, Action.DELETE_PROFILE)
     @api.doc("delete_me")
     @api.response(204, "Object deleted")
     def delete(self, **kwargs):
@@ -107,7 +107,7 @@ class MeAPI(API):
 
 @me.route("/avatar/", endpoint="my_avatar")
 class AvatarAPI(API):
-    @api.secure
+    @api.require(current_user, Action.UPDATE_PROFILE)
     @api.doc("my_avatar")
     @api.expect(image_parser)
     @api.marshal_with(uploaded_image_fields)
@@ -121,7 +121,7 @@ class AvatarAPI(API):
 
 @me.route("/reuses/", endpoint="my_reuses")
 class MyReusesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_reuses")
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self):
@@ -131,7 +131,7 @@ class MyReusesAPI(API):
 
 @me.route("/datasets/", endpoint="my_datasets")
 class MyDatasetsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_datasets")
     @api.marshal_list_with(Dataset.__read_fields__)
     def get(self):
@@ -141,7 +141,7 @@ class MyDatasetsAPI(API):
 
 @me.route("/metrics/", endpoint="my_metrics")
 class MyMetricsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_metrics")
     @api.marshal_list_with(me_metrics_fields)
     def get(self):
@@ -151,7 +151,7 @@ class MyMetricsAPI(API):
 
 @me.route("/org_datasets/", endpoint="my_org_datasets")
 class MyOrgDatasetsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_datasets")
     @api.expect(filter_parser)
     @api.marshal_list_with(Dataset.__read_fields__)
@@ -168,7 +168,7 @@ class MyOrgDatasetsAPI(API):
 
 @me.route("/org_community_resources/", endpoint="my_org_community_resources")
 class MyOrgCommunityResourcesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_community_resources")
     @api.expect(filter_parser)
     @api.marshal_list_with(CommunityResource.__read_fields__)
@@ -185,7 +185,7 @@ class MyOrgCommunityResourcesAPI(API):
 
 @me.route("/org_reuses/", endpoint="my_org_reuses")
 class MyOrgReusesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_reuses")
     @api.expect(filter_parser)
     @api.marshal_list_with(Reuse.__read_fields__)
@@ -202,7 +202,7 @@ class MyOrgReusesAPI(API):
 
 @me.route("/org_discussions/", endpoint="my_org_discussions")
 class MyOrgDiscussionsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_discussions")
     @api.expect(filter_parser)
     @api.marshal_list_with(Discussion.__read_fields__)
@@ -233,7 +233,7 @@ class SessionFreshnessAPI(API):
 
 @me.route("/api_tokens/", endpoint="my_api_tokens")
 class ApiTokenListAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_TOKENS)
     @api.doc("list_api_tokens")
     @api.marshal_list_with(managed_token_fields)
     def get(self):
@@ -293,7 +293,7 @@ class ApiTokenAPI(API):
 
 @me.route("/org_invitations/", endpoint="my_org_invitations")
 class MyOrgInvitationsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("list_org_invitations")
     @api.marshal_list_with(pending_invitation_fields)
     def get(self):
@@ -348,7 +348,7 @@ class AcceptOrgInvitationAPI(API):
 
 @me.route("/org_invitations/<uuid:id>/refuse/", endpoint="refuse_org_invitation")
 class RefuseOrgInvitationAPI(API):
-    @api.secure
+    @api.require(current_user, Action.MANAGE_MEMBERSHIPS)
     @api.doc("refuse_org_invitation")
     @api.response(200, "Invitation refused")
     @api.response(400, "Invitation is not pending")
@@ -509,7 +509,7 @@ class UserAPI(API):
             legal_notice_permission.test()
         if user.deleted:
             api.abort(410, "User has already been deleted")
-        if user == acting_user():
+        if user == current_user_or_none():
             api.abort(
                 403, "You cannot delete yourself with this API. " + 'Use the "me" API instead.'
             )
@@ -558,7 +558,7 @@ class OrgContactAPI(API):
 class FollowUserAPI(FollowAPI):
     model = User
 
-    @api.secure
+    @api.require(current_user, Action.MANAGE_FOLLOWS)
     @api.doc(notes="You can't follow yourself.")
     @api.response(403, "When trying to follow yourself")
     def post(self, id):

@@ -6,24 +6,14 @@ from flask import g, has_request_context
 from flask_principal import Permission
 from mongoengine import Q
 
-from udata.auth.grants import CREATE, SUBJECT_ACTIONS, Action, Entitlement, Scope
+from udata.auth import current_user_or_none
+from udata.auth.grants import CREATE, PERSONAL_ACTIONS, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
 ARTICLE_ACTIONS = {
     Action.CREATE_POST: Action.CREATE_ARTICLE,
     Action.UPDATE_POST: Action.UPDATE_ARTICLE,
     Action.DELETE_POST: Action.DELETE_ARTICLE,
 }
-
-
-def key_holder(identity):
-    """The holder of the restricted personal key behind the request, if `identity` is its own.
-
-    Such a key holds explicit rights only, not the identity of its holder.
-    """
-    if not has_request_context() or identity is not getattr(g, "identity", None):
-        return None
-    key = getattr(g, "scoped_key", None)
-    return key.user if key else None
 
 
 def rights(identity):
@@ -96,6 +86,8 @@ class Access(Permission):
         if kind == "User":
             if self.action is None:
                 return any(r.producer and r.owner == obj.id for r in rights(identity))
+            if self.action in PERSONAL_ACTIONS:
+                return any(r.owner == obj.id and self.action in r.actions for r in rights(identity))
             return authorizes(identity, self.action, owner=obj.id)
         if kind == "Organization":
             if self.action is None:
@@ -119,7 +111,14 @@ class Access(Permission):
                 if (
                     self.action is None
                     and obj.owner
-                    and (Access(obj.owner).allows(identity) or key_holder(identity) == obj.owner)
+                    and (
+                        Access(obj.owner).allows(identity)
+                        or (
+                            has_request_context()
+                            and identity is g.identity
+                            and current_user_or_none() == obj.owner
+                        )
+                    )
                     and authorizes(identity, Action.CREATE_ARTICLE)
                 ):
                     return True

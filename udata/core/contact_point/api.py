@@ -16,7 +16,7 @@ ns = api.namespace("contacts", "Contact points related operations")
 class ContactPointsListAPI(API):
     """Contact points collection endpoint"""
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("create_contact_point")
     @api.expect(ContactPoint.__write_fields__)
     @api.marshal_with(ContactPoint.__read_fields__)

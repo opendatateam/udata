@@ -157,7 +157,7 @@ class SourcesAPI(API):
         sources = HarvestSource.apply_sort_filters(base)
         return HarvestSource.apply_pagination(sources)
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("create_harvest_source")
     @api.expect(HarvestSource.__write_fields__)
     @api.marshal_with(HarvestSource.__read_fields__)
@@ -268,7 +268,7 @@ class ScheduleSourceAPI(API):
 
 @ns.route("/source/preview/", endpoint="preview_harvest_source_config")
 class PreviewSourceConfigAPI(API):
-    @api.authenticated_or_scoped
+    @api.secure
     @api.expect(HarvestSource.__write_fields__)
     @api.doc("preview_harvest_source_config")
     @api.marshal_with(preview_job_fields)

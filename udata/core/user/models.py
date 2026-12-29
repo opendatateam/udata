@@ -74,9 +74,9 @@ def check_email_change(value, is_update, field, **kwargs):
 def _can_read_user_field(action):
     if not has_request_context():
         return False
-    return (current_user_or_none() is not None and request.endpoint == "api.me") or Access(
-        Scope.PLATFORM, action
-    ).can()
+    if request.endpoint == "api.me" and Access(current_user_or_none(), Action.READ_PROFILE).can():
+        return True
+    return Access(Scope.PLATFORM, action).can()
 
 
 def _visible_email(user):

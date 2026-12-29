@@ -22,6 +22,91 @@ from .permission_helpers import grantee, org_key
 
 
 class KeysTest(PytestOnlyAPITestCase):
+    def personal_key(self, user, *permissions):
+        self.login(user)
+        data = {"grants": [{"scope": "platform", "permission": p} for p in permissions]}
+        response = self.post(url_for("api.my_api_tokens"), data)
+        self.assert201(response)
+        self.logout()
+        return {"X-API-KEY": response.json["token"]}
+
+    def test_personal_key_authenticates_only_for_requested_actions(self):
+        user = UserFactory()
+        headers = self.personal_key(user, "profile:read")
+        me = url_for("api.me")
+        response = self.get(me, headers=headers)
+        self.assert200(response)
+        assert response.json["id"] == str(user.id)
+        self.assert403(self.put(me, {"first_name": "Denied"}, headers=headers))
+        self.assert403(self.delete(me, headers=headers))
+        self.assert403(self.post(url_for("api.organizations"), {}, headers=headers))
+        self.assert403(
+            self.post(url_for("api.user_followers", id=UserFactory().id), headers=headers)
+        )
+        self.assert403(self.get(url_for("api.notifications"), headers=headers))
+        self.assert401(self.get(me))
+
+    def test_personal_key_can_edit_profile_follow_and_create_an_organization(self):
+        user = UserFactory()
+        headers = self.personal_key(user, "profile:update", "follow:manage", "organization:create")
+        response = self.put(url_for("api.me"), {"first_name": "Alice"}, headers=headers)
+        self.assert200(response)
+        assert response.json["email"] is None
+        assert user.reload().first_name == "Alice"
+        self.assert201(
+            self.post(url_for("api.user_followers", id=UserFactory().id), headers=headers)
+        )
+        self.assert201(
+            self.post(
+                url_for("api.organizations"),
+                {"name": "Org", "description": "Test organization"},
+                headers=headers,
+            )
+        )
+
+    def test_personal_key_can_participate_without_moderating(self):
+        user = UserFactory()
+        headers = self.personal_key(user, "discussion:participate")
+        dataset = DatasetFactory()
+        data = {
+            "title": "Question",
+            "comment": "Hello",
+            "subject": {"class": "Dataset", "id": dataset.id},
+        }
+        self.assert201(self.post(url_for("api.discussions"), data, headers=headers))
+        discussion = self.discussion(dataset)
+        url = url_for("api.discussion", id=discussion.id)
+        self.assert200(self.post(url, {"comment": "Reply"}, headers=headers))
+        assert discussion.reload().discussion[-1].posted_by == user
+        self.assert403(self.post(url, {"close": True}, headers=headers))
+
+    def test_personal_resource_key_cannot_act_as_its_holder(self):
+        user = UserFactory()
+        headers = self.personal_key(user, "resource:replace")
+        self.assert403(self.get(url_for("api.me"), headers=headers))
+        self.assert403(self.put(url_for("api.me"), {"first_name": "Denied"}, headers=headers))
+        self.assert403(self.get(url_for("api.user_grants", user=user), headers=headers))
+        discussion = self.discussion(DatasetFactory(owner=user))
+        url = url_for("api.discussion", id=discussion.id)
+        self.assert403(self.post(url, {"comment": "Denied"}, headers=headers))
+        org = OrganizationFactory(editors=[user])
+        self.assert403(self.get(url_for("api.member_grants", org=org, user=user), headers=headers))
+
+    def test_personal_key_can_close_without_participating(self):
+        user = UserFactory()
+        discussion = self.discussion(DatasetFactory(owner=user))
+        headers = self.personal_key(user, "discussion:close")
+        url = url_for("api.discussion", id=discussion.id)
+        self.assert403(self.post(url, {"close": True, "comment": "Denied"}, headers=headers))
+        self.assert200(self.post(url, {"close": True}, headers=headers))
+        assert discussion.reload().closed_by == user
+
+    def test_personal_key_cannot_create_another_key(self):
+        headers = self.personal_key(UserFactory(), "profile:read_tokens")
+        url = url_for("api.my_api_tokens")
+        self.assert200(self.get(url, headers=headers))
+        self.assert401(self.post(url, {}, headers=headers))
+
     def test_key_manager_key_can_list_but_cannot_revoke(self):
         org = OrganizationFactory()
         headers = org_key(org, Action.MANAGE_KEYS)[1]

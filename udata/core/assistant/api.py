@@ -62,6 +62,7 @@ from werkzeug.exceptions import TooManyRequests
 
 from udata.api import API, api, fields
 from udata.auth import current_user
+from udata.auth.grants import Action
 from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
 from udata.core.assistant.history import asks, compact_history
 from udata.core.assistant.models import AssistantConversation
@@ -553,7 +554,7 @@ model_fields = api.model(
 
 @ns.route("/models/", endpoint="assistant_models")
 class AssistantModelsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_ASSISTANT)
     @api.doc("assistant_models")
     @api.marshal_list_with(model_fields)
     def get(self):
@@ -587,7 +588,7 @@ chat_fields = api.model(
 
 @ns.route("/chat/", endpoint="assistant_chat")
 class AssistantChatAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_ASSISTANT)
     @api.doc("assistant_chat")
     @api.expect(chat_fields)
     @api.response(400, "Invalid body, context, model or conversation id")

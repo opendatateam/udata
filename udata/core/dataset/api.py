@@ -28,7 +28,7 @@ import mongoengine
 import requests
 from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
-from flask import abort, current_app, g, make_response, redirect, request, url_for
+from flask import abort, current_app, make_response, redirect, request, url_for
 from flask_restx.inputs import boolean
 from mongoengine.queryset.visitor import Q
 from wtforms import validators
@@ -36,7 +36,7 @@ from wtforms import validators
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch
-from udata.auth import acting_user, current_user, require_user_or_key
+from udata.auth import current_api_key, current_user, current_user_or_none, require_user_or_key
 from udata.auth.access import Access
 from udata.auth.grants import Action, resolve
 from udata.core import storages
@@ -344,7 +344,7 @@ class DatasetListAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return datasets.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("create_dataset", responses={400: "Validation error"})
     @api.expect(Dataset.__write_fields__)
     @api.marshal_with(Dataset.__read_fields__, code=201)
@@ -360,14 +360,18 @@ class DatasetListAPI(API):
         if dataset.resources and not Access(dataset, Action.CREATE_RESOURCE).can():
             # Keep in sync with personal key issuance in check_grants_change: partial editors
             # acquire rights on this dataset at the first save.
-            key = getattr(g, "scoped_key", None)
-            user = acting_user()
+            key = current_api_key()
+            user = current_user_or_none()
             org = dataset.organization
             if not (org and user and org.is_partial_editor(user)):
                 api.abort(403, f"Requires {Action.CREATE_RESOURCE}")
-            if key and not any(
-                Action.CREATE_RESOURCE in right.actions and right.covers(org.id)
-                for right in resolve(key.grants)
+            if (
+                key
+                and not key.inherit_permissions
+                and not any(
+                    Action.CREATE_RESOURCE in right.actions and right.covers(org.id)
+                    for right in resolve(key.grants)
+                )
             ):
                 api.abort(
                     403, f"API key requires {Action.CREATE_RESOURCE} on organization:{org.id}"
@@ -489,7 +493,7 @@ class DatasetAPI(API):
         dataset.save()
         return dataset
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("delete_dataset")
     @api.expect(dataset_delete_parser)
     @api.response(204, "Dataset deleted")
@@ -970,7 +974,7 @@ class UploadNewDatasetResource(UploadMixin, API):
 @ns.route("/<dataset:dataset>/upload/community/", endpoint="upload_new_community_resource")
 @api.doc(**common_doc)
 class UploadNewCommunityResources(UploadMixin, API):
-    @api.secure
+    @api.require(current_user, Action.CREATE_COMMUNITY)
     @api.doc(
         "upload_new_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -1184,7 +1188,7 @@ class CommunityResourcesAPI(API):
             args["page"], args["page_size"]
         )
 
-    @api.secure
+    @api.require(current_user, Action.CREATE_COMMUNITY)
     @api.doc("create_community_resource", responses={400: "Validation error"})
     @api.expect(CommunityResource.__write_fields__)
     @api.marshal_with(CommunityResource.__read_fields__, code=201)

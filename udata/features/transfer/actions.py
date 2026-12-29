@@ -1,7 +1,7 @@
 import logging
 from datetime import UTC, datetime
 
-from udata.auth import acting_user
+from udata.auth import current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.models import Organization, User
@@ -19,7 +19,7 @@ def request_transfer(subject, recipient, comment):
     if Transfer.objects(subject=subject, status="pending").count():
         raise ValueError("A transfer of this object is already pending")
     transfer = Transfer.objects.create(
-        user=acting_user(),
+        user=current_user_or_none(),
         owner=subject.organization or subject.owner,
         recipient=recipient,
         subject=subject,
@@ -46,7 +46,7 @@ def accept_transfer(transfer, comment=None):
     ]
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = acting_user()
+    transfer.responder = current_user_or_none()
     transfer.status = "accepted"
     transfer.response_comment = comment
     transfer.save()
@@ -69,7 +69,7 @@ def refuse_transfer(transfer, comment=None):
     Access(transfer.recipient, Action.RESPOND).test()
 
     transfer.responded = datetime.now(UTC)
-    transfer.responder = acting_user()
+    transfer.responder = current_user_or_none()
     transfer.status = "refused"
     transfer.response_comment = comment
     transfer.save()

@@ -80,7 +80,7 @@ def check_manager(org):
 @ns.route("/platform/", endpoint="platform_tokens")
 @ns.route("/organizations/<org:org>/", endpoint="organization_tokens")
 class ServiceTokens(API):
-    @api.authenticated_or_scoped
+    @api.secure
     @api.marshal_list_with(managed_token_fields)
     def get(self, org=None):
         """List active API keys for the organization or platform."""

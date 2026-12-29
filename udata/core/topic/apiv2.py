@@ -102,7 +102,7 @@ class TopicsAPI(API):
         sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
         return topics.order_by(sort).paginate(args["page"], args["page_size"])
 
-    @apiv2.authenticated_or_scoped
+    @apiv2.secure
     @apiv2.doc("create_topic")
     @apiv2.expect(topic_input_fields)
     @apiv2.marshal_with(topic_fields)
@@ -140,7 +140,7 @@ class TopicAPI(API):
         """Get a given topic"""
         return topic
 
-    @apiv2.authenticated_or_scoped
+    @apiv2.secure
     @apiv2.doc("update_topic")
     @apiv2.expect(topic_input_fields)
     @apiv2.marshal_with(topic_fields)

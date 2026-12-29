@@ -209,6 +209,10 @@ class ApiToken(db.Document):
         from udata.core.organization.permissions import user_rights
 
         requested = self._validated_rights()
+        if self.inherit_permissions:
+            return user_rights(
+                self.user, include_direct=False, include_sysadmin="sysadmin" in self.scopes
+            )
         # A later promotion must not elevate an existing personal key.
         if self.user:
             available = user_rights(self.user, include_sysadmin=self.issued_as_sysadmin)

@@ -3,6 +3,7 @@ from flask import current_app, redirect, request, session, url_for
 
 from udata.api import API, api
 from udata.auth import current_user
+from udata.auth.grants import Action
 from udata.core.dataset.api import ResourceMixin
 from udata.core.dataset.models import Dataset
 from udata.uris import cdata_url, homepage_url
@@ -53,7 +54,7 @@ def _redirect_target(dataset_id: str | None) -> str:
 
 @ns.route("/login/", endpoint="geopf_login")
 class GeopfLoginAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_login")
     def get(self):
         """Start the OAuth link between the current user and their geopf identity."""
@@ -64,7 +65,7 @@ class GeopfLoginAPI(API):
 
 @ns.route("/auth", endpoint="geopf_auth")
 class GeopfAuthAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_auth")
     def get(self):
         """OAuth callback: exchange the code, persist the token, bounce back to cdata."""
@@ -76,7 +77,7 @@ class GeopfAuthAPI(API):
 
 @ns.route("/status/", endpoint="geopf_status")
 class GeopfStatusAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_status")
     @api.marshal_with(geopf_status_fields)
     def get(self):
@@ -107,7 +108,7 @@ def _resource_summary(resource) -> dict:
 
 @ns.route("/status/<dataset:dataset>/", endpoint="geopf_dataset_status", doc=dataset_doc)
 class GeopfDatasetStatusAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_dataset_status")
     @api.marshal_with(geopf_dataset_status_fields)
     def get(self, dataset):
@@ -151,7 +152,7 @@ class GeopfDatasetStatusAPI(API):
 
 @ns.route("/token/", endpoint="geopf_token")
 class GeopfTokenAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_disconnect")
     @api.response(204, "Disconnected")
     def delete(self):
@@ -165,7 +166,7 @@ class GeopfTokenAPI(API):
 
 @ns.route("/datastores/", endpoint="geopf_datastores")
 class GeopfDatastoresAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_datastores")
     @api.marshal_list_with(geopf_datastore_fields)
     @api.response(424, "Not connected to Géoplateforme")
@@ -185,7 +186,7 @@ class GeopfDatastoresAPI(API):
 
 @ns.route("/push/<dataset:dataset>/<uuid:rid>/", endpoint="geopf_push", doc=resource_doc)
 class GeopfPushAPI(ResourceMixin, API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_push")
     @api.expect(geopf_push_request_fields)
     @api.marshal_with(geopf_task_fields, code=202)
@@ -238,7 +239,7 @@ class GeopfPushAPI(ResourceMixin, API):
 
 @ns.route("/pull-offerings/<dataset:dataset>/", endpoint="geopf_pull_offerings", doc=dataset_doc)
 class GeopfPullOfferingsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_GEOPF)
     @api.doc("geopf_pull_offerings")
     @api.marshal_with(geopf_task_fields, code=202)
     @api.response(424, "Not connected to Géoplateforme")

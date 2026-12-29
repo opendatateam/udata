@@ -97,7 +97,7 @@ class Message(SpamMixin, EmbeddedDocument):
         author = (
             Access(subject, Action.SPEAK, organization=self.posted_by_organization)
             if self.posted_by_organization
-            else Access(self.posted_by)
+            else Access(self.posted_by, Action.PARTICIPATE)
         )
         return {
             "delete": Access(subject, Action.DELETE_MESSAGE, alternative=author),
@@ -353,7 +353,7 @@ class Discussion(SpamMixin, Linkable, Document):
         author = (
             Access(self.subject, Action.SPEAK, organization=self.organization)
             if self.organization
-            else Access(self.user)
+            else Access(self.user, Action.PARTICIPATE)
         )
         return {
             "delete": Access(self.subject, Action.DELETE_DISCUSSION, alternative=author),

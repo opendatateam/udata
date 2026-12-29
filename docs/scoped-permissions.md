@@ -194,9 +194,27 @@ Example request body for an organization key, substituting an existing dataset I
 }
 ```
 
-Keys use the same action and scope catalogue as users. A grant cannot replace a
-required user identity or a fresh session. Personal keys intersect
-their explicit permissions with the holder's current rights on each request.
+Both kinds of personal key authenticate their holder for one request. A restricted
+key receives the intersection of its explicit permissions and the holder's current
+rights. A service key acts without a user. No key provides a fresh session.
+
+Users have the following permissions on their own account by default. A restricted
+personal key must request them explicitly with `"scope": "platform"`. For example,
+`{"scope": "platform", "permission": "profile:read"}` allows reading the holder's
+profile through `GET /me/`. It grants no access to another user's private profile.
+
+| Action | Use |
+| --- | --- |
+| `profile:read` | Read the profile, personal lists, invitations and own grants |
+| `profile:update`, `profile:delete` | Edit the profile and avatar, or delete the account, respectively |
+| `profile:read_tokens` | List the holder's API keys without their secrets |
+| `profile:manage_memberships` | Apply to join an organization or decline an invitation. Acceptance requires a fresh session. |
+| `organization:create`, `communityresource:create` | Create an organization or contribute a community resource |
+| `follow:manage` | Follow and unfollow subjects |
+| `discussion:participate` | Start discussions, reply and manage personal contributions. Speaking for an organization also requires its mandate. |
+| `notification:read`, `notification:manage` | Read notifications and settings, or change settings and mark notifications as read |
+| `image:upload`, `assistant:use`, `geopf:use` | Upload content images, use the assistant or use the holder's Géoplateforme connection |
+
 Omitting `grants` on the personal endpoint creates an unrestricted key
 (`inherit_permissions: true`). All other keys keep `inherit_permissions: false`
 even if their last grant is removed when its target is purged. An empty

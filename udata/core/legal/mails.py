@@ -2,7 +2,7 @@ from flask import current_app
 from flask_babel import LazyString
 from flask_restx.inputs import boolean
 
-from udata.auth import acting_user
+from udata.auth import current_user_or_none
 from udata.auth.access import legal_notice_permission
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
@@ -70,7 +70,7 @@ def send_legal_notice_on_deletion(obj: DeletableObject, args: dict):
 
 
 def _content_deleted(content_type_label: LazyString) -> MailMessage:
-    admin = acting_user()
+    admin = current_user_or_none()
     terms_of_use_url = current_app.config.get("TERMS_OF_USE_URL")
     terms_of_use_deletion_article = current_app.config.get("TERMS_OF_USE_DELETION_ARTICLE")
     telerecours_url = current_app.config.get("TELERECOURS_URL")

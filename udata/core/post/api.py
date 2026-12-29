@@ -1,13 +1,13 @@
 from datetime import UTC, datetime
 
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
-from flask import g, make_response, request
+from flask import make_response, request
 from flask_restx.inputs import boolean
 from mongoengine import Q
 
 from udata.api import API, api
 from udata.api_fields import patch_and_save
-from udata.auth import acting_user
+from udata.auth import current_api_key, current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action, Scope
 from udata.core.discussions.models import Discussion
@@ -68,7 +68,7 @@ class PostsAPI(API):
                 if Access(Scope.PLATFORM, Action.CREATE_ARTICLE).can():
                     readable = Q(published__ne=None)
                     # A platform key has no holder, hence no drafts of its own.
-                    if author := acting_user():
+                    if author := current_user_or_none():
                         readable |= Q(owner=author)
                     posts = posts(readable)
                 else:
@@ -77,14 +77,14 @@ class PostsAPI(API):
         return Post.apply_pagination(posts)
 
     @api.doc("create_post")
-    @api.authenticated_or_scoped
+    @api.secure
     @api.expect(Post.__write_fields__)
     @api.marshal_with(Post.__read_fields__)
     @api.response(400, "Validation error")
     def post(self):
         """Create a post"""
         # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
-        key = getattr(g, "scoped_key", None)
+        key = current_api_key()
         if not api.json_payload().get("organization") and not (key and key.organization):
             Access(Scope.PLATFORM, Action.CREATE_ARTICLE).test()
         post = new_content(Post(), request)

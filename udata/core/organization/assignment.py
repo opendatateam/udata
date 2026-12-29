@@ -3,7 +3,7 @@
 from mongoengine.signals import post_delete, post_save
 
 from udata.api_fields import field, generate_fields
-from udata.auth import acting_user
+from udata.auth import current_user_or_none
 from udata.auth.grant_api import grant_targets
 from udata.auth.grants import Grant, Scope
 from udata.core.api_token.models import ApiToken
@@ -67,7 +67,7 @@ def assignments_for(organization, user=None):
 def auto_assign(sender, document, created=False, **kwargs):
     if not created or sender.__name__ not in ASSIGNABLE_OBJECT_TYPES or not document.organization:
         return
-    user = acting_user()
+    user = current_user_or_none()
     if user and document.organization.is_partial_editor(user):
         assign(user, document.organization, document)
 

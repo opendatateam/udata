@@ -9,6 +9,8 @@ from PIL import Image, UnidentifiedImageError
 from werkzeug.datastructures import FileStorage
 
 from udata.api import API, api, fields
+from udata.auth import current_user
+from udata.auth.grants import Action
 
 from . import chunks, delete_image_files, images, stored_image_files, utils
 
@@ -342,7 +344,7 @@ def content_image_extension(file) -> str:
 
 @ns.route("/", endpoint="content_images")
 class ContentImagesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.UPLOAD_IMAGE)
     @api.doc("upload_content_image")
     @api.expect(content_image_parser)
     @api.marshal_with(uploaded_content_image_fields, code=201)

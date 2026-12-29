@@ -6,7 +6,7 @@ from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
 from udata.api_fields import patch
-from udata.auth import acting_user, current_user, current_user_or_none, fresh_session_required
+from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.access import Access
 from udata.auth.grant_api import check_grants_change
 from udata.auth.grants import Action
@@ -113,7 +113,7 @@ class OrganizationListAPI(API):
         organizations = Organization.objects(deleted=None)
         return Organization.apply_pagination(Organization.apply_sort_filters(organizations))
 
-    @api.secure
+    @api.require(current_user, Action.CREATE_ORGANIZATION)
     @api.doc("create_organization", responses={400: "Validation error"})
     @api.expect(Organization.__write_fields__)
     @api.marshal_with(Organization.__read_fields__, code=201)
@@ -145,7 +145,7 @@ class OrganizationAPI(API):
             api.abort(410, "Organization has been deleted")
         return org
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("update_organization")
     @api.expect(Organization.__write_fields__)
     @api.marshal_with(Organization.__read_fields__)
@@ -170,7 +170,7 @@ class OrganizationAPI(API):
             org.permissions["delete"].test()
         return org.save()
 
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("delete_organization")
     @api.expect(org_delete_parser)
     @api.response(204, "Organization deleted")
@@ -350,7 +350,7 @@ requests_parser.add_argument(
 
 @ns.route("/<org:org>/membership/", endpoint="request_membership", doc=common_doc)
 class MembershipRequestAPI(API):
-    @api.authenticated_or_scoped
+    @api.secure
     @api.doc("list_membership_requests")
     @api.expect(requests_parser)
     @api.response(403, "Not Authorized")
@@ -360,7 +360,8 @@ class MembershipRequestAPI(API):
         args = requests_parser.parse_args()
         if args["user"]:
             user = current_user_or_none()
-            if not (user and str(user.id) == args["user"]) and not org.permissions["members"].can():
+            own = user and str(user.id) == args["user"] and Access(user, Action.READ_PROFILE).can()
+            if not own and not org.permissions["members"].can():
                 api.abort(
                     403,
                     "You can only access your own membership requests or the one of your organizations.",
@@ -378,7 +379,7 @@ class MembershipRequestAPI(API):
         else:
             return org.requests
 
-    @api.secure
+    @api.require(current_user, Action.MANAGE_MEMBERSHIPS)
     @api.response(400, "Already a member of or invited to this organization")
     @api.expect(MembershipRequest.__write_fields__)
     @api.marshal_with(request_fields)
@@ -461,7 +462,7 @@ class MembershipRefuseAPI(MembershipAPI):
         comment = api.json_payload().get("comment")
 
         membership_request.status = "refused"
-        membership_request.handled_by = acting_user()
+        membership_request.handled_by = current_user_or_none()
         membership_request.handled_on = datetime.now(UTC)
         membership_request.refusal_comment = comment or None
 
@@ -489,7 +490,7 @@ class MembershipCancelAPI(MembershipAPI):
             api.abort(400, "Only pending invitations can be canceled")
 
         membership_request.status = "canceled"
-        membership_request.handled_by = acting_user()
+        membership_request.handled_by = current_user_or_none()
         membership_request.handled_on = datetime.now(UTC)
 
         org.save()
