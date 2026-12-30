@@ -264,7 +264,8 @@ apiv2 = UDataApi(
 
 # flask-restx refuses to document a model its API doesn't know, and most models of the API v2
 # are the ones of the v1. Its own models come first and are written there only: `DatasetPage`
-# doesn't describe the same page in both.
+# doesn't describe the same page in both. The lookup is by name, so a v2 endpoint returning the
+# `DatasetPage` of the v1 would be documented with the one of the v2, without any error.
 apiv2.models = ChainMap(apiv2.models, api.models)
 
 
