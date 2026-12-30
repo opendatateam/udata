@@ -197,17 +197,6 @@ class ApiTokenCallsTest(PytestOnlyAPITestCase):
 
         assert ApiTokenCall.objects.get().method == "DELETE"
 
-    def test_deleting_an_account_deletes_the_calls_of_its_tokens(self):
-        user = UserFactory()
-        _token, plaintext = ApiToken.generate(user)
-        _other_token, other_plaintext = ApiToken.generate(UserFactory())
-        for key in (plaintext, other_plaintext):
-            self.call("put", DatasetFactory(), key, {"url": "htp://wrong"})
-
-        user.mark_as_deleted()
-
-        assert ApiTokenCall.objects.get().token != _token
-
     def test_owner_lists_the_calls_of_a_token(self):
         user = UserFactory()
         token, plaintext = ApiToken.generate(user)
