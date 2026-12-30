@@ -225,20 +225,3 @@ class ApiTokenCallsTest(PytestOnlyAPITestCase):
         for user in (UserFactory(), AdminFactory()):
             self.login(user)
             assert404(self.get(url))
-
-    def test_a_token_only_lists_its_own_calls(self):
-        """The responses given to a script are none of the business of another one"""
-        user = UserFactory()
-        token, plaintext = ApiToken.generate(user)
-        _other_token, other_plaintext = ApiToken.generate(user)
-        OAuth2TokenFactory(user=user, access="access-token")
-        url = url_for("api.my_api_token_calls", api_token=token)
-
-        for headers, assert_status in (
-            ({"X-API-KEY": plaintext}, assert200),
-            ({"X-API-KEY": other_plaintext}, assert403),
-            ({"Authorization": "Bearer access-token"}, assert403),
-        ):
-            assert_status(self.get(url, headers=headers))
-            self.logout()
-            g.pop("api_credential")

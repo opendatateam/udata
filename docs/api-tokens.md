@@ -45,7 +45,7 @@ Many API clients only log the status of a failed call, not the response explaini
 These responses can repeat personal data sent by the client (an invalid email address, a URL):
 
 - the body of the request is never stored, nor are the values of the query string
-- only the token's owner reads them, not the sysadmins, nor another token of the same owner
+- only the token's owner reads them, not the sysadmins
 - they are deleted after `API_TOKEN_CALLS_RETENTION_DAYS` by the `purge-api-token-calls` job. **It must be scheduled every day** (`udata job schedule "0 4 * * *" purge-api-token-calls`), otherwise they are kept forever
 
 An unknown route or method, and the errors returned to an OAuth2 token, are not recorded.

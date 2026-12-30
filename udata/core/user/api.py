@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from flask import g, request
+from flask import request
 from flask_security import logout_user
 from slugify import slugify
 
@@ -301,7 +301,6 @@ class ApiTokenCallsAPI(API):
     @api.doc("list_api_token_calls")
     @api.expect(ApiTokenCall.__index_parser__)
     @api.marshal_with(ApiTokenCall.__page_fields__)
-    @api.response(403, "Another token can't read these calls")
     @api.response(404, "Token not found")
     def get(self, api_token):
         """List the last errors returned to an API token, counted by day, route and status.
@@ -309,10 +308,6 @@ class ApiTokenCallsAPI(API):
         The calls to an unknown route or method are not counted."""
         if api_token.user != current_user():
             api.abort(404, "Token not found")
-        # The responses may repeat what a script sent: not for another script, nor for the
-        # application behind an OAuth2 token.
-        if g.get("api_credential", api_token) != api_token:
-            api.abort(403, "Another token can't read these calls")
         return ApiTokenCall.apply_pagination(ApiTokenCall.objects(token=api_token))
 
 
