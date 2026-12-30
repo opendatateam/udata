@@ -202,8 +202,8 @@ class MaafBackend(BaseBackend):
             if metadata.get("territorial_coverage_code"):
                 dataset.spatial.zones = [ZONES[metadata["territorial_coverage_code"]]]
 
-        # The descriptors give their resources no id: a harvested resource is found by its url.
         cle = get_by(metadata["resources"], format="cle")
+        # The descriptors give their resources no id: a harvested resource is found by its url.
         published = set()
         for row in metadata["resources"]:
             if row["format"] == "cle":
