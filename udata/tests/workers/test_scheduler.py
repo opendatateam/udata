@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from bson import ObjectId
 from mongoengine.connection import get_db
-from mongoengine.errors import ValidationError
 
 from udata.core.jobs.models import PeriodicTask
 from udata.core.jobs.scheduler import Scheduler
@@ -12,6 +11,7 @@ from udata.tasks import celery
 from udata.tests.api import PytestOnlyDBTestCase
 
 MIGRATION = "2026-08-11-clean-periodic-task-legacy-fields.py"
+CRONTAB_ONLY_MIGRATION = "2026-12-30-remove-periodic-task-interval-and-enabled.py"
 
 #: A crontab job as `celerybeat-mongo` 0.2.0 left it in production.
 LEGACY_CRONTAB_JOB = {
@@ -45,7 +45,7 @@ LEGACY_INTERVAL_JOB = {
     "enabled": True,
     "args": [],
     "kwargs": {},
-    "interval": {"_cls": "Interval", "every": 5, "period": "minutes"},
+    "interval": {"_cls": "Interval", "every": 1, "period": "hours"},
     "last_run_at": datetime(2026, 8, 10, 9, 5),
     "total_run_count": 3,
     "run_immediately": False,
@@ -60,11 +60,10 @@ GHOST_JOB = {
 
 
 class SchedulerTest(PytestOnlyDBTestCase):
-    def test_schedules_an_enabled_crontab_job(self):
+    def test_schedules_a_job(self):
         PeriodicTask.objects.create(
             name="a crontab job",
             task="a-job",
-            enabled=True,
             args=["an-arg"],
             kwargs={"a-key": "a-value"},
             crontab=PeriodicTask.Crontab(minute="5", hour="2"),
@@ -78,37 +77,14 @@ class SchedulerTest(PytestOnlyDBTestCase):
         assert entry.schedule.minute == {5}
         assert entry.schedule.hour == {2}
 
-    def test_schedules_an_enabled_interval_job(self):
-        PeriodicTask.objects.create(
-            name="an interval job",
-            task="a-job",
-            enabled=True,
-            interval=PeriodicTask.Interval(every=5, period="minutes"),
-        )
-
-        entry = Scheduler(app=celery).schedule["an interval job"]
-
-        assert entry.schedule.run_every == timedelta(minutes=5)
-
-    def test_ignores_a_disabled_job(self):
-        PeriodicTask.objects.create(
-            name="a disabled job",
-            task="a-job",
-            enabled=False,
-            crontab=PeriodicTask.Crontab(minute="5"),
-        )
-
-        assert "a disabled job" not in Scheduler(app=celery).schedule
-
     def test_picks_up_a_job_created_after_startup_on_next_tick(self):
         scheduler = Scheduler(app=celery)
-        # Ran a minute ago: not due, so the tick does not try to reach the broker.
+        # Just ran: not due, so the tick does not try to reach the broker.
         PeriodicTask.objects.create(
             name="a new job",
             task="a-job",
-            enabled=True,
-            interval=PeriodicTask.Interval(every=1, period="hours"),
-            last_run_at=datetime.now(UTC) - timedelta(minutes=1),
+            crontab=PeriodicTask.Crontab(minute="0", hour="0"),
+            last_run_at=datetime.now(UTC),
         )
 
         scheduler.tick()
@@ -119,9 +95,8 @@ class SchedulerTest(PytestOnlyDBTestCase):
         task = PeriodicTask.objects.create(
             name="a due job",
             task="a-job",
-            enabled=True,
-            interval=PeriodicTask.Interval(every=5, period="minutes"),
-            last_run_at=datetime.now(UTC) - timedelta(minutes=10),
+            crontab=PeriodicTask.Crontab(minute="0", hour="0"),
+            last_run_at=datetime.now(UTC) - timedelta(days=2),
         )
         scheduler = Scheduler(app=celery)
         assert scheduler.schedule["a due job"].is_due().is_due
@@ -136,8 +111,7 @@ class SchedulerTest(PytestOnlyDBTestCase):
         task = PeriodicTask.objects.create(
             name="a new daily job",
             task="a-job",
-            enabled=True,
-            interval=PeriodicTask.Interval(every=1, period="days"),
+            crontab=PeriodicTask.Crontab(minute="0", hour="0"),
         )
 
         first_start = Scheduler(app=celery).schedule["a new daily job"].last_run_at
@@ -154,14 +128,17 @@ class PeriodicTaskMigrationTest(PytestOnlyDBTestCase):
         interval_id = get_db().schedules.insert_one(dict(LEGACY_INTERVAL_JOB)).inserted_id
 
         load_migration(MIGRATION).migrate(get_db())
+        # Twice: running it again is how to clean a job saved by the old code during a deployment.
+        load_migration(CRONTAB_ONLY_MIGRATION).migrate(get_db())
+        load_migration(CRONTAB_ONLY_MIGRATION).migrate(get_db())
 
         crontab_job = PeriodicTask.objects.get(id=crontab_id)
         assert crontab_job.crontab.minute == "5"
         assert crontab_job.last_run_at == LEGACY_CRONTAB_JOB["last_run_at"]
-        assert PeriodicTask.objects.get(id=interval_id).interval.every == 5
+        assert str(PeriodicTask.objects.get(id=interval_id).crontab) == "0 * * * *"
         schedule = Scheduler(app=celery).schedule
         assert schedule["a legacy crontab job"].schedule.minute == {5}
-        assert schedule["a legacy interval job"].schedule.run_every == timedelta(minutes=5)
+        assert schedule["a legacy interval job"].schedule.minute == {0}
 
     def test_removes_keys_no_one_listed(self):
         """Any undeclared key goes, not only the ones seen on data.gouv.fr."""
@@ -174,7 +151,7 @@ class PeriodicTaskMigrationTest(PytestOnlyDBTestCase):
         document = get_db().schedules.find_one({"_id": inserted.inserted_id})
         assert "foo" not in document
         assert "bar" not in document["crontab"]
-        assert PeriodicTask.objects.get(id=inserted.inserted_id).name == "a legacy crontab job"
+        assert document["name"] == "a legacy crontab job"
 
     def test_deletes_documents_left_without_a_job(self):
         ghost_id = get_db().schedules.insert_one({"_id": ObjectId(), **GHOST_JOB}).inserted_id
@@ -185,17 +162,15 @@ class PeriodicTaskMigrationTest(PytestOnlyDBTestCase):
         assert get_db().schedules.find_one({"_id": ghost_id}) is None
         assert PeriodicTask.objects(id=job_id).count() == 1
 
+    def test_stops_on_a_job_it_can_not_convert(self):
+        unsupported = {
+            "disabled": {**LEGACY_CRONTAB_JOB, "enabled": False},
+            "interval": {**LEGACY_INTERVAL_JOB, "interval": {"every": 5, "period": "minutes"}},
+        }
+        for name, document in unsupported.items():
+            get_db().schedules.insert_one({**document, "name": name})
 
-class PeriodicTaskTest(PytestOnlyDBTestCase):
-    def test_refuses_both_a_crontab_and_an_interval(self):
-        with pytest.raises(ValidationError):
-            PeriodicTask.objects.create(
-                name="a mixed job",
-                task="a-job",
-                crontab=PeriodicTask.Crontab(minute="5"),
-                interval=PeriodicTask.Interval(every=5, period="minutes"),
-            )
+        with pytest.raises(ValueError, match="'disabled', 'interval'"):
+            load_migration(CRONTAB_ONLY_MIGRATION).migrate(get_db())
 
-    def test_refuses_neither_a_crontab_nor_an_interval(self):
-        with pytest.raises(ValidationError):
-            PeriodicTask.objects.create(name="a scheduleless job", task="a-job")
+        assert get_db().schedules.count_documents({"enabled": {"$exists": True}}) == 2

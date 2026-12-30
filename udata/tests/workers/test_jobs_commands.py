@@ -58,7 +58,6 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
         assert task.crontab.day_of_month == "2"
         assert task.crontab.month_of_year == "3"
         assert task.crontab.day_of_week == "sunday"
-        assert task.enabled
         assert task.name == f"Job {JOB_NAME}"
 
     def test_schedule_job_with_parameters(self):
@@ -75,7 +74,6 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
         assert task.crontab.day_of_month == "2"
         assert task.crontab.month_of_year == "3"
         assert task.crontab.day_of_week == "sunday"
-        assert task.enabled
         # kwargs are sorted
         expected = "Job {0}(arg0, arg1, key0=value0, key1=value1)"
         assert task.name == expected.format(JOB_NAME)
@@ -86,14 +84,12 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
                 task=JOB_NAME,
                 name="job-1",
                 description="I'm a scheduled job",
-                enabled=True,
                 crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
             ),
             PeriodicTask.objects.create(
                 task=JOB_NAME,
                 name="job-2",
                 description="I'm a scheduled job",
-                enabled=True,
                 args=["arg"],
                 kwargs={"key": "value"},
                 crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
@@ -109,21 +105,19 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
             label = job_label(task.task, task.args, task.kwargs)
             assert label in result.output
             assert task.name in result.output
-            assert task.schedule_display in result.output
+            assert str(task.crontab) in result.output
 
     def test_scheduled_jobs_flags_unknown_job(self):
         PeriodicTask.objects.create(
             task=JOB_NAME,
             name="known",
             description="I'm a scheduled job",
-            enabled=True,
             crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
         )
         PeriodicTask.objects.create(
             task="removed-job",
             name="orphan",
             description="My job has been removed from the code",
-            enabled=True,
             crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
         )
         result = self.cli("job scheduled")
@@ -140,7 +134,6 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
             task="removed-job",
             name="orphan",
             description="My job has been removed from the code",
-            enabled=True,
             crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
         )
         self.cli("job unschedule removed-job")
@@ -152,7 +145,6 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
             task=JOB_NAME,
             name="job",
             description="I'm a scheduled job",
-            enabled=True,
             crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
         )
         self.cli(f"job unschedule {JOB_NAME}")
@@ -164,7 +156,6 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
             task=JOB_NAME,
             name="job",
             description="I'm a scheduled job",
-            enabled=True,
             args=["arg"],
             kwargs={"key": "value"},
             crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
@@ -178,7 +169,6 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
             task=JOB_NAME,
             name="job",
             description="I'm a scheduled job",
-            enabled=True,
             crontab=PeriodicTask.Crontab.parse("0 0 0 0 0"),
         )
         result = self.cli(f"job unschedule {JOB_NAME} arg", expect_error=True)
@@ -201,5 +191,4 @@ class JobsCommandsTest(PytestOnlyDBTestCase):
         assert task.crontab.day_of_month == "0"
         assert task.crontab.month_of_year == "0"
         assert task.crontab.day_of_week == "*"
-        assert task.enabled
         assert task.name == f"Job {JOB_NAME}"

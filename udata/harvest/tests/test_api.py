@@ -923,7 +923,6 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert periodic_task.crontab.day_of_week == "*"
         assert periodic_task.crontab.day_of_month == "*"
         assert periodic_task.crontab.month_of_year == "*"
-        assert periodic_task.enabled
 
     def test_schedule_source_is_admin_only(self):
         """It should only allow admins to schedule a source"""
@@ -945,7 +944,6 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
             task="harvest",
             name=faker.name(),
             description=faker.sentence(),
-            enabled=True,
             crontab=PeriodicTask.Crontab(),
         )
         source = HarvestSourceFactory(periodic_task=periodic_task)
@@ -964,7 +962,6 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
             task="harvest",
             name=faker.name(),
             description=faker.sentence(),
-            enabled=True,
             crontab=PeriodicTask.Crontab(),
         )
         source = HarvestSourceFactory(periodic_task=periodic_task)

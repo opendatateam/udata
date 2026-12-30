@@ -84,7 +84,7 @@ def sources(scheduled=False):
         for source in sources:
             msg = "{source.name} [{source.slug}] ({source.backend}): {cron}"
             if source.periodic_task:
-                cron = source.periodic_task.schedule_display
+                cron = source.periodic_task.crontab
             else:
                 cron = "not scheduled"
             log.info(msg.format(source=source, cron=cron))
