@@ -9,8 +9,8 @@ from flask import current_app
 from werkzeug.http import http_date
 from werkzeug.routing import Rule
 
-# The listings which duplicate `/datasets/`, `/reuses/` or `/discussions/` with a filter, each
-# with its own rules: https://github.com/datagouv/data.gouv.fr/issues/2171
+# The listings which duplicate `/datasets/`, `/reuses/`, `/discussions/` or `/topics/` with a
+# filter, each with its own rules: https://github.com/datagouv/data.gouv.fr/issues/2171
 DUPLICATED_LISTINGS_DEPRECATED_SINCE = date(2026, 12, 30)
 
 

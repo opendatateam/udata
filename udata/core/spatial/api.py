@@ -4,6 +4,7 @@ from flask_restx import inputs
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api
+from udata.api.deprecation import DUPLICATED_LISTINGS_DEPRECATED_SINCE
 from udata.i18n import _
 from udata.models import Dataset
 
@@ -132,6 +133,10 @@ class ZonesAPI(API):
 @ns.route("/zone/<id>/datasets/", endpoint="zone_datasets")
 class ZoneDatasetsAPI(API):
     @api.doc("spatial_zone_datasets", params={"id": "A zone identifier"})
+    @api.deprecated_route(
+        replacement="`/api/1/datasets/?geozone=<id>`",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.expect(dataset_parser)
     @api.marshal_with(Dataset.__ref_fields__)
     def get(self, id):
