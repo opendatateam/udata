@@ -2,7 +2,7 @@
 
 ## Overview
 
-Opaque, randomly generated tokens that authenticate API requests via the `X-API-KEY` header. Each user can have multiple active tokens. The plaintext is returned only once at creation.
+Users, organizations and the platform can own API keys. Send a key in the `X-API-KEY` header. The plaintext is returned only once at creation.
 
 Tokens are stored as HMAC-SHA256 hashes in a dedicated `api_token` MongoDB collection. Revoked tokens are kept for audit (soft-delete via `revoked_at`).
 
@@ -26,13 +26,13 @@ A configurable prefix (default: `udata_`) is prepended to every generated token.
 
 Since the plaintext is never stored, we also save a `token_prefix`: the global prefix followed by the first 8 characters of the random part (e.g. `udata_abc123xy`). This lets users match the beginning of their token as they see it with what's displayed in the UI.
 
-### The `sysadmin` scope
+### Scoped keys
 
-A token grants its owner's rights, except the sysadmin ones: those come only with the `sysadmin` scope, held by a sysadmin. Without it, a sysadmin's token does what its owner could do as a plain user, so that a script can be handed a key that cannot act on behalf of the platform. Tokens have no scope by default.
+Personal keys without grants inherit ownership and membership rights. Direct grants on the account, including the `sysadmin` role, are excluded.
 
-Only a sysadmin can create a token with the `sysadmin` scope. Anyone else holding it would get the sysadmin rights on a later promotion, rights nobody granted the token then.
+With explicit grants, a personal key receives the intersection of its permissions or roles and the holder's current rights. For example, a key with `dataset:update` on `platform` can edit any dataset after the holder becomes a sysadmin. Use `user:<id>` to limit the key to personally owned datasets.
 
-The scope is enforced on API keys only: OAuth2 tokens still grant their owner's sysadmin rights.
+Organization and platform keys have independent grants and survive the departure of their creator. See [Key management](scoped-permissions.md#key-management) for endpoints and examples.
 
 ### Revocation as soft-delete
 
@@ -47,7 +47,7 @@ Deleting a token marks it as revoked (`revoked_at` timestamp) rather than removi
 
 ## Future work
 
-- **OAuth2 scopes**: enforce the `admin` scope on OAuth2 tokens, as the `sysadmin` scope is on API keys
+- **OAuth2 scopes**: enforce the `admin` scope on OAuth2 tokens
 - **Refresh tokens**: add `refresh` kind for short-lived JWT access tokens in the SPA
 - **Bulk revocation**: `DELETE /api/1/me/tokens/` (all my tokens), admin endpoint for revoking a user's tokens
 - **Default expiration**: configurable duration applied when no explicit `expires_at` is provided

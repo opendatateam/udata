@@ -36,7 +36,7 @@ from mongoengine.queryset.visitor import Q
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, read_boolean
-from udata.auth import current_user
+from udata.auth import require_user_or_key
 from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core import storages
@@ -275,19 +275,19 @@ class DatasetApiParser(ModelApiParser):
             else:
                 datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
         if args.get("archived") is not None:
-            current_user()
+            require_user_or_key()
             if args["archived"] is True:
                 datasets = datasets.filter(archived__exists=True)
             else:
                 datasets = datasets.filter(archived=None)
         if args.get("deleted") is not None:
-            current_user()
+            require_user_or_key()
             if args["deleted"] is True:
                 datasets = datasets.filter(deleted__exists=True)
             else:
                 datasets = datasets.filter(deleted=None)
         if args.get("private") is not None:
-            current_user()
+            require_user_or_key()
             datasets = datasets.filter(private=args["private"])
         return datasets
 

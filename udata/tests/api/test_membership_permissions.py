@@ -5,8 +5,8 @@ from flask import url_for
 from flask_security.utils import set_request_attr
 from mongoengine import ValidationError
 
-from udata.auth.grant_api import check_organization_grants
-from udata.auth.grants import Action, Grant, Role
+from udata.auth.grant_api import check_organization_grants, check_platform_grants
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Member, MembershipRequest, Organization
@@ -14,6 +14,7 @@ from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.activities import MemberPermissionsChanged
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.user.models import User
 from udata.tests.api import PytestOnlyAPITestCase
 
 from .permission_helpers import grant, grantee
@@ -58,9 +59,9 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
         assert [g.target for g in org.member(partial).grants if g.is_assignment] == [dataset.id]
 
     def test_member_manager_cannot_read_invitation_email(self):
+        self.login(grantee(Action.MEMBERS))
         invitation = MembershipRequest(email="invited@example.org", kind="invitation")
         org = OrganizationFactory(requests=[invitation])
-        self.login(grantee(Action.MEMBERS, target=org))
         response = self.get(url_for("api.request_membership", org=org))
         self.assert200(response)
         assert response.json[0]["email"] is None
@@ -93,7 +94,7 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
     def test_manager_cannot_delegate_missing_rights(self):
         user = UserFactory()
         org = OrganizationFactory(readers=[user])
-        self.login(grantee(Action.MEMBERS, Action.ROLES, target=org))
+        manager = self.login(grantee(Action.MEMBERS, Action.ROLES, Action.MANAGE_KEYS, target=org))
         scope = f"organization:{org.id}"
         self.assert403(
             self.post(
@@ -105,6 +106,16 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
         self.assert403(self.post(url, {"scope": scope, "role": "admin"}))
         grant = {"scope": scope, "permission": "dataset:delete"}
         self.assert403(self.post(url, grant))
+        self.assert403(
+            self.post(url_for("api.api_tokens"), {"organization": str(org.id), "grants": [grant]})
+        )
+        assert not org.reload().is_member(manager)
+
+    def test_moderator_cannot_invite_themselves_by_id(self):
+        user = self.login(grantee(Role.MODERATOR))
+        org = OrganizationFactory()
+        response = self.post(url_for("api.invite_member", org=org), {"user": str(user.id)})
+        assert (response.status_code, len(org.reload().requests)) == (403, 0)
 
     @pytest.fixture
     def concurrent_departure(self, mocker):
@@ -211,18 +222,18 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
         manager, bob = self.login(), UserFactory()
         org = OrganizationFactory(readers=[manager, bob])
         org.member(manager).grants = [grant(Action.MEMBERS, org)]
-        org.member(bob).grants = [grant(Action.UPDATE_ORGANIZATION, org)]
+        org.member(bob).grants = [grant(Action.MANAGE_KEYS, org)]
         org.save()
         url = url_for("api.member", org=org, user=bob)
         self.assert403(self.delete(url))
-        org.add_member_grant(manager, grant(Action.UPDATE_ORGANIZATION, org))
+        org.add_member_grant(manager, grant(Action.MANAGE_KEYS, org))
         self.assert204(self.delete(url))
 
     @pytest.mark.parametrize("role", [Role.ADMIN, Role.EDITOR])
     def test_role_revocation_keeps_other_roles_and_individual_permissions(self, role):
         admin, bob = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], contributors=[bob])
-        org.add_member_grant(bob, grant(Action.UPDATE_ORGANIZATION, org))
+        org.add_member_grant(bob, grant(Action.MANAGE_KEYS, org))
         before = org.reload().member(bob).grants
         url = url_for("api.member_grants", org=org, user=bob)
         response = self.post(url, {"role": role, "scope": f"organization:{org.id}"})
@@ -252,7 +263,7 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
         admin, bob = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], readers=[bob])
         dataset = DatasetFactory(organization=org)
-        org.member(bob).grants = [Grant.editor(dataset), grant(Action.UPDATE_ORGANIZATION, org)]
+        org.member(bob).grants = [Grant.editor(dataset), grant(Action.MANAGE_KEYS, org)]
         org.save()
         self.assert204(self.delete(url_for("api.member", org=org, user=bob)))
         recorded = MemberPermissionsChanged.objects.get(related_to=bob)
@@ -260,17 +271,54 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
             "added": [],
             "removed": [
                 {"scope": f"dataset:{dataset.id}", "role": "editor"},
-                {"scope": f"organization:{org.id}", "permission": "organization:update"},
+                {"scope": f"organization:{org.id}", "permission": "api_token:manage"},
             ],
         }
 
-    def test_no_grants_on_deleted_organizations(self):
+    def test_no_grants_on_deleted_accounts_and_organizations(self):
         self.login(AdminFactory())
         bob = UserFactory()
         org = OrganizationFactory(editors=[bob], deleted=datetime.now(UTC))
         grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
         member = url_for("api.member_grants", org=org, user=bob)
         self.assert410(self.post(member, grant))
+        gone = UserFactory(deleted=datetime.now(UTC))
+        self.assert410(self.post(url_for("api.user_grants", user=gone), grant))
+
+    @pytest.mark.parametrize(
+        "before, concurrent, status",
+        [
+            ([], Action.DELETE_DATASET, 201),
+            ([Action.ARCHIVE_DATASET], Action.DELETE_DATASET, 201),
+            ([], Action.UPDATE_DATASET, 409),
+        ],
+    )
+    def test_concurrent_user_grants_preserve_each_right_once(
+        self, before, concurrent, status, mocker
+    ):
+        self.login(AdminFactory())
+        bob = grantee(*before)
+        other = Grant(
+            scope=Scope.PLATFORM,
+            permission=concurrent,
+            created_at=datetime(2025, 6, 12, tzinfo=UTC),
+        )
+
+        def other_admin_grants(*args, **kwargs):
+            User.objects(id=bob.id).update_one(push__grants=other)
+            return check_platform_grants(*args, **kwargs)
+
+        mocker.patch("udata.auth.permissions_api.check_platform_grants", other_admin_grants)
+        url = url_for("api.user_grants", user=bob)
+        data = {"scope": "platform", "permission": "dataset:update"}
+        self.assertStatus(self.post(url, data), status)
+        expected = [*before, concurrent]
+        if status == 201:
+            expected.append(Action.UPDATE_DATASET)
+        assert [g.permission for g in bob.reload().grants] == expected
+        assert (
+            self.get(url).json["grants"][len(before)]["created_at"] == other.created_at.isoformat()
+        )
 
     def test_assigning_keeps_what_the_member_creates_meanwhile(self):
         """An administrator assigns A with a page opened before Bob created B."""
@@ -317,7 +365,7 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
         admin, bob = self.login(), UserFactory()
         org = OrganizationFactory(admins=[admin], readers=[bob])
         dataset = DatasetFactory(organization=org)
-        individual = grant(Action.UPDATE_ORGANIZATION, org)
+        individual = grant(Action.MANAGE_KEYS, org)
         assignment = Grant.editor(DatasetFactory(organization=org))
         org.member(bob).grants = [individual, assignment]
         org.save()

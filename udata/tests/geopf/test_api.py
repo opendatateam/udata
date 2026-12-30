@@ -5,13 +5,12 @@ import pytest
 from authlib.oauth2.rfc6749 import OAuth2Token
 from flask import redirect, url_for
 
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.dataset.factories import (
     DatasetFactory,
     HiddenDatasetFactory,
     ResourceFactory,
 )
-from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import UserFactory
 from udata.geopf.api import DATASET_SESSION_KEY
 from udata.geopf.models import (
@@ -24,7 +23,6 @@ from udata.geopf.models import (
     GeopfToken,
 )
 from udata.tests.api import APITestCase
-from udata.tests.api.permission_helpers import grantee
 from udata.tests.geopf import TEST_API_BASE, TEST_GEOPF_CONF, create_geopf_token
 
 CDATA_BASE_URL = "https://cdata.example.com"
@@ -215,8 +213,9 @@ class GeopfDatastoresApiTest(APITestCase):
 class GeopfPushApiTest(APITestCase):
     def test_replace_allows_push_but_not_pull(self):
         resource = ResourceFactory.build(format="gpkg")
-        dataset = DatasetFactory(resources=[resource], organization=OrganizationFactory())
-        self.login(grantee(Action.REPLACE_RESOURCE, target=dataset))
+        dataset = DatasetFactory(resources=[resource])
+        grant = Grant(scope=Scope.DATASET, target=dataset.id, permission=Action.REPLACE_RESOURCE)
+        self.login(UserFactory(grants=[grant]))
 
         self.assert200(self.get(url_for("api.geopf_dataset_status", dataset=dataset)))
         self.assertStatus(
@@ -438,14 +437,17 @@ class GeopfPushApiTest(APITestCase):
 @TEST_GEOPF_CONF
 class GeopfPullOfferingsApiTest(APITestCase):
     def test_pull_requires_creating_replacing_and_deleting_resources(self):
-        dataset = DatasetFactory(organization=OrganizationFactory())
-        actions = {Action.CREATE_RESOURCE, Action.REPLACE_RESOURCE, Action.DELETE_RESOURCE}
+        dataset = DatasetFactory()
+        grants = [
+            Grant(scope=Scope.DATASET, target=dataset.id, permission=action)
+            for action in (Action.CREATE_RESOURCE, Action.REPLACE_RESOURCE, Action.DELETE_RESOURCE)
+        ]
         url = url_for("api.geopf_pull_offerings", dataset=dataset)
-        for missing in actions:
-            self.login(grantee(*(actions - {missing}), target=dataset))
+        for missing in grants:
+            self.login(UserFactory(grants=[grant for grant in grants if grant != missing]))
             self.assert403(self.post(url))
             self.logout()
-        self.login(grantee(*actions, target=dataset))
+        self.login(UserFactory(grants=grants))
         self.assertStatus(self.post(url), 424)
 
     def test_requires_edit_permission(self):

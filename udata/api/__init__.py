@@ -112,7 +112,7 @@ class UDataApi(Api):
         @wraps(func)
         def wrapper(*args, **kwargs):
             user = current_user_or_none()
-            if user is None or user.deleted:
+            if not hasattr(g, "api_credential") and (user is None or user.deleted):
                 self.abort(401)
             if (
                 current_app.config["READ_ONLY_MODE"]
@@ -135,7 +135,8 @@ class UDataApi(Api):
         def wrapper(*args, **kwargs):
             from udata.api.oauth2 import check_credentials
 
-            if current_user_or_none() is not None:
+            g.pop("api_credential", None)
+            if current_user_or_none() is not None and not request.headers.get(HEADER_API_KEY):
                 return func(*args, **kwargs)
 
             apikey = request.headers.get(HEADER_API_KEY)
@@ -150,8 +151,21 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                if not authenticate_request(api_token):
-                    self.abort(401, "Inactive user")
+                if current_user_or_none() is not None:
+                    if api_token.inherit_permissions:
+                        return func(*args, **kwargs)
+                    self.abort(400, "Use a scoped key without a login session")
+                if api_token.organization and api_token.organization.deleted:
+                    self.abort(401, "Inactive API key organization")
+                try:
+                    if api_token.user:
+                        if not authenticate_request(api_token):
+                            self.abort(401, "Inactive API key holder")
+                    else:
+                        g.api_credential = api_token
+                        g.identity.rights = api_token.effective_rights()
+                except mongoengine.ValidationError:
+                    self.abort(401, "Invalid API key permissions")
                 api_token.update_usage(request.headers.get("User-Agent"))
             else:
                 check_credentials()
@@ -299,6 +313,8 @@ default_error_v2 = apiv2.inherit("Error", default_error)
 @api.marshal_with(default_error, code=403)
 def handle_permission_denied(error):
     """Error occuring when the user does not have the required permissions"""
+    from udata.auth.access import Access
+
     message = "You do not have the permission to modify that object."
     permission = error.args[0] if error.args else None
     if isinstance(permission, Access) and permission.action:
@@ -411,6 +427,7 @@ def init_app(app):
     # Load all core APIs
     import udata.core.access_type.api  # noqa
     import udata.core.activity.api  # noqa
+    import udata.core.api_token.api  # noqa
     import udata.core.spatial.api  # noqa
     import udata.core.user.api  # noqa
     import udata.core.user.apiv2  # noqa

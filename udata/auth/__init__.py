@@ -19,6 +19,7 @@ from udata.mail import mail_sent
 from . import mails
 
 if t.TYPE_CHECKING:
+    from udata.core.api_token.models import ApiToken
     from udata.core.user.models import User
 
 log = logging.getLogger(__name__)
@@ -34,6 +35,18 @@ def current_user_or_none() -> "User | None":
     if not _current_user_proxy or not _current_user_proxy.is_authenticated:
         return None
     return _current_user_proxy._get_current_object()
+
+
+def current_api_key() -> "ApiToken | None":
+    from udata.core.api_token.models import ApiToken
+
+    credential = getattr(g, "api_credential", None)
+    return credential if isinstance(credential, ApiToken) else None
+
+
+def require_user_or_key():
+    if current_user_or_none() is None and not hasattr(g, "api_credential"):
+        abort(401)
 
 
 def current_user() -> "User":
@@ -84,6 +97,8 @@ def fresh_session_required(func):
 
     @wraps(func)
     def wrapper(*args, **kwargs):
+        if hasattr(g, "api_credential") and current_user_or_none() is None:
+            abort(403, "This operation requires a fresh session")
         within = current_app.config["SECURITY_FRESHNESS"]
         grace = current_app.config["SECURITY_FRESHNESS_GRACE_PERIOD"]
         if hasattr(g, "api_credential") or not check_and_update_authn_fresh(within, grace):

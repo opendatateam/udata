@@ -3,10 +3,10 @@
 from collections.abc import Collection
 from datetime import UTC, datetime
 
-from flask import g
+from flask import g, has_request_context
 from mongoengine import Q
 
-from udata.auth import PermissionDenied
+from udata.auth import PermissionDenied, current_user_or_none
 from udata.auth.grants import CREATE, PERSONAL_ACTIONS, SUBJECT_ACTIONS, Action, Entitlement, Scope
 
 
@@ -22,6 +22,10 @@ def authorizes(rights, action, organization=None, subject=None, owner=None):
 def _site_draft_author_id(rights):
     if not authorizes(rights, Action.CREATE_POST):
         return None
+    # Personal keys retain the author's identity without inheriting producer rights.
+    if has_request_context() and rights is current_rights():
+        user = current_user_or_none()
+        return user.id if user else None
     return next((r.owner for r in rights if r.producer and r.owner), None)
 
 

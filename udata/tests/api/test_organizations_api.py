@@ -2499,6 +2499,7 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
             "organization:restore",
             "organization:manage_members",
             "organization:manage_roles",
+            "api_token:manage",
             "harvest_source:create",
             "dataset:create",
         } <= set(permissions)

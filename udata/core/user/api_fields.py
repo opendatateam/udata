@@ -1,4 +1,5 @@
 from udata.api import api, fields
+from udata.auth.access import current_rights
 from udata.core.organization.models import Organization
 from udata.core.user.models import User, _visible_email
 
@@ -14,6 +15,26 @@ User.__read_fields__["organizations"] = fields.List(
     attribute=lambda u: list(u.organizations),
     description="The organizations the user belongs to",
     readonly=True,
+)
+
+me_fields = api.inherit(
+    "CurrentUser",
+    User.__read_fields__,
+    {
+        "platform_permissions": fields.List(
+            fields.String,
+            readonly=True,
+            attribute=lambda user: sorted(
+                {
+                    action
+                    for right in current_rights()
+                    if right.covers(None)
+                    for action in right.actions
+                }
+            ),
+            description="Platform permissions for the active credential.",
+        ),
+    },
 )
 
 me_metrics_fields = api.model(
@@ -52,12 +73,5 @@ user_suggestion_fields = api.model(
             readonly=True,
         ),
         "slug": fields.String(description="The user permalink string", readonly=True),
-    },
-)
-
-user_role_fields = api.model(
-    "UserRole",
-    {
-        "name": fields.String(description="The role name", readonly=True),
     },
 )

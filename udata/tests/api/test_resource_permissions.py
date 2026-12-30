@@ -5,7 +5,7 @@ from io import BytesIO
 import pytest
 from flask import url_for
 
-from udata.auth.grants import Action
+from udata.auth.grants import Action, Role
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.constants import DEFAULT_LICENSE
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
@@ -14,7 +14,7 @@ from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory
 from udata.tests.api import PytestOnlyAPITestCase
 
-from .permission_helpers import REMOTE, grantee
+from .permission_helpers import REMOTE, grantee, key_headers
 
 
 def remote_dataset(count=1, **kwargs):
@@ -24,18 +24,18 @@ def remote_dataset(count=1, **kwargs):
 
 
 class DatasetPutTest(PytestOnlyAPITestCase):
-    def test_replace_only_on_full_dataset(self):
+    def test_replace_only_key_on_full_dataset(self):
         LicenseFactory(id=DEFAULT_LICENSE["id"])
         # Read as their defaults, which the client sends back.
         dataset = remote_dataset(frequency_date=datetime.now(UTC), license=None, frequency=None)
         url = url_for("api.dataset", dataset=dataset)
-        self.login(grantee(Action.REPLACE_RESOURCE, target=dataset))
-        body = self.get(url).json
+        headers = key_headers(dataset.organization, Action.REPLACE_RESOURCE)
+        body = self.get(url, headers=headers).json
         body["resources"][0]["url"] = "https://example.org/new.csv"
-        self.assert200(self.put(url, body))
+        self.assert200(self.put(url, body, headers=headers))
         assert dataset.reload().resources[0].url == "https://example.org/new.csv"
         body["title"] = "Denied"
-        self.assert403(self.put(url, body))
+        self.assert403(self.put(url, body, headers=headers))
 
     @pytest.mark.parametrize("role", ["admins", "editors", "contributors"])
     def test_owner_must_transfer_personal_dataset(self, role):
@@ -54,14 +54,14 @@ class DatasetPutTest(PytestOnlyAPITestCase):
             (DataserviceFactory, "dataservice", "patch", "archived_at", Action.ARCHIVE_DATASERVICE),
         ],
     )
-    def test_archive_can_echo_blank_values(self, factory, arg, method, field, action):
+    def test_archive_key_can_echo_blank_values(self, factory, arg, method, field, action):
         """Values stored blank are read back as null, which changes nothing."""
         obj = factory(organization=OrganizationFactory())
         type(obj)._get_collection().update_one({"_id": obj.id}, {"$set": {"acronym": ""}})
-        self.login(grantee(action, target=obj))
+        headers = key_headers(obj.organization, action)
         url = url_for(f"api.{arg}", **{arg: obj.id})
         payload = {"acronym": self.get(url).json["acronym"], field: datetime.now(UTC).isoformat()}
-        self.assert200(self.perform(method, url, data=payload))
+        self.assert200(self.perform(method, url, data=payload, headers=headers))
         assert obj.reload()[field]
 
     def test_duplicate_ids_are_refused(self):
@@ -81,18 +81,28 @@ class DatasetPutTest(PytestOnlyAPITestCase):
         assert "DOI" in response.get_data(as_text=True)
 
 
-class MetadataPermissionsTest(PytestOnlyAPITestCase):
+class ModeratorPermissionsTest(PytestOnlyAPITestCase):
+    @pytest.fixture(autouse=True)
+    def login_moderator(self):
+        self.login(grantee(Role.MODERATOR))
+
+    def test_deleted_dataset_requires_restore(self):
+        dataset = DatasetFactory(deleted=datetime.now(UTC), private=False)
+        url = url_for("api.dataset", dataset=dataset)
+        self.assertStatus(self.get(url), 410)
+        assert self.get(url_for("api.datasets", deleted="true")).json["total"] == 0
+        self.assert403(self.delete(url))
+
     @pytest.mark.parametrize(
-        "factory,arg,method,field,action",
+        "factory,arg,method,field",
         [
-            (DatasetFactory, "dataset", "put", "archived", Action.UPDATE_DATASET),
-            (ReuseFactory, "reuse", "put", "archived", Action.UPDATE_REUSE),
-            (DataserviceFactory, "dataservice", "patch", "archived_at", Action.UPDATE_DATASERVICE),
+            (DatasetFactory, "dataset", "put", "archived"),
+            (ReuseFactory, "reuse", "put", "archived"),
+            (DataserviceFactory, "dataservice", "patch", "archived_at"),
         ],
     )
-    def test_can_echo_archive_date_but_not_clear_it(self, factory, arg, method, field, action):
+    def test_can_echo_archive_date_but_not_clear_it(self, factory, arg, method, field):
         obj = factory(organization=OrganizationFactory(), **{field: datetime.now(UTC)})
-        self.login(grantee(action, target=obj))
         url = url_for(f"api.{arg}", **{arg: obj.id})
         data = {field: self.get(url).json[field], "description": "Corrected"}
         self.assert200(self.perform(method, url, data=data))
@@ -104,10 +114,9 @@ class MetadataPermissionsTest(PytestOnlyAPITestCase):
     def test_can_echo_resources_including_empty_metadata(self, field):
         if field:
             resource = ResourceFactory.build(filetype="remote", **{field: ""})
-            dataset = DatasetFactory(org=True, resources=[resource])
+            dataset = DatasetFactory(resources=[resource])
         else:
             dataset = remote_dataset(2)
-        self.login(grantee(Action.UPDATE_DATASET, target=dataset))
         url = url_for("api.dataset", dataset=dataset)
         resources = self.get(url).json["resources"]
         self.assert200(self.put(url, {"resources": resources}))
@@ -128,7 +137,6 @@ class MetadataPermissionsTest(PytestOnlyAPITestCase):
     )
     def test_cannot_change_resources(self, change):
         dataset = remote_dataset(2)
-        self.login(grantee(Action.UPDATE_DATASET, target=dataset))
         url = url_for("api.dataset", dataset=dataset)
         resources = self.get(url).json["resources"]
         before = [(r.id, r.url) for r in dataset.resources]
@@ -146,7 +154,7 @@ class ResourcePermissionsTest(PytestOnlyAPITestCase):
     )
     @pytest.mark.parametrize("upload", [False, True], ids=["remote", "upload"])
     def test_adding_a_resource_requires_create(self, dataset, action, status, count, upload):
-        self.login(grantee(action, target=dataset))
+        self.login(grantee(action))
         if upload:
             url = url_for("api.upload_new_dataset_resource", dataset=dataset)
             response = self.post(url, {"file": (BytesIO(b"aaa"), "test.csv")}, json=False)
@@ -159,18 +167,18 @@ class ResourcePermissionsTest(PytestOnlyAPITestCase):
         "action,status,count", [(Action.UPDATE_RESOURCE, 403, 1), (Action.DELETE_RESOURCE, 204, 0)]
     )
     def test_removing_a_resource_requires_delete(self, dataset, action, status, count):
-        self.login(grantee(action, target=dataset))
+        self.login(grantee(action))
         url = url_for("api.resource", dataset=dataset, rid=dataset.resources[0].id)
         self.assertStatus(self.delete(url), status)
         assert len(dataset.reload().resources) == count
 
     @pytest.mark.parametrize("metadata,status", [({}, 200), ({"title": "New title"}, 403)])
-    def test_replace_cannot_send_metadata(self, dataset, metadata, status):
+    def test_replace_key_cannot_send_metadata(self, dataset, metadata, status):
         resource = dataset.resources[0]
         url = url_for("api.upload_dataset_resource", dataset=dataset, rid=resource.id)
-        self.login(grantee(Action.REPLACE_RESOURCE, target=dataset))
+        headers = key_headers(dataset.organization, Action.REPLACE_RESOURCE)
         upload = {"file": (BytesIO(b"aaa"), "test.csv")}
         if metadata:
             upload["metadata"] = json.dumps(metadata)
-        self.assertStatus(self.post(url, upload, json=False), status)
+        self.assertStatus(self.post(url, upload, json=False, headers=headers), status)
         assert dataset.reload().resources[0].title == resource.title

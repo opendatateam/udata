@@ -1,4 +1,4 @@
-"""Validate grants for organization members and invitations."""
+"""Common wire format for explicit grants and API keys."""
 
 from collections import defaultdict
 
@@ -6,15 +6,16 @@ from bson.errors import InvalidId
 from mongoengine import ValidationError
 
 from udata.api import api, fields
-from udata.auth.access import authorizes, current_rights
-from udata.auth.grants import Action, Grant, Role, Scope
+from udata.auth import current_user
+from udata.auth.access import Access, authorizes, current_rights
+from udata.auth.grants import Action, Grant, Role, Scope, resolve
 from udata.mongo import db
 
 new_grant_fields = api.model(
     "NewGrant",
     {
-        "scope": fields.String(required=True, example="organization:507f1f77bcf86cd799439011"),
-        "role": fields.String(example="editor", description="Provide either role or permission"),
+        "scope": fields.String(required=True, example="platform"),
+        "role": fields.String(example="moderator", description="Provide either role or permission"),
         "permission": fields.String(
             example="dataset:update", description="Provide either role or permission"
         ),
@@ -59,6 +60,15 @@ def parse_scope(value):
         api.abort(400, f"Invalid scope target {value[:100]}")
 
 
+def load_target(scope, target):
+    if scope == Scope.PLATFORM:
+        return scope
+    obj = db.resolve_model(scope.model_name).objects(id=target).first()
+    if obj is None:
+        api.abort(400, f"Invalid target {scope}:{target}")
+    return obj
+
+
 def grant_targets(grants, organization):
     """Load each kind of target once, including when removing a member with many grants."""
     ids = defaultdict(set)
@@ -74,7 +84,7 @@ def grant_targets(grants, organization):
     return targets
 
 
-def parse_grant(item, *, organization):
+def parse_grant(item, *, organization=None):
     if not isinstance(item, dict):
         api.abort(400, "Expected a grant")
     scope, target = parse_scope(item.get("scope"))
@@ -90,13 +100,13 @@ def parse_grant(item, *, organization):
         value = item.get("permission", item.get("role"))
         api.abort(400, f"Unknown permission or role {str(value)[:80]}")
     try:
-        grant.clean(organization.id)
+        grant.clean(organization.id if organization else None)
     except ValidationError as error:
         api.abort(400, str(error))
     return grant
 
 
-def parse_grants(items, *, organization):
+def parse_grants(items, *, organization=None):
     if not isinstance(items, list):
         api.abort(400, "Expected a list of grants")
     grants = []
@@ -113,6 +123,54 @@ def parse_grants(items, *, organization):
     return grants
 
 
+def parse_key_grants(data, owner):
+    from udata.core.organization.models import Organization
+
+    organization = owner if isinstance(owner, Organization) else None
+    grants = parse_grants(data.get("grants"), organization=organization)
+    if not grants:
+        api.abort(400, "A restricted API key requires at least one grant")
+    if owner is Scope.PLATFORM:
+        check_platform_grants(grants)
+    elif organization:
+        check_organization_grants(grants, organization)
+    else:
+        check_personal_key_grants(grants)
+    return grants
+
+
+def require_delegable(actions, scope, allows):
+    missing = sorted(action for action in actions if not allows(action))
+    if missing:
+        api.abort(403, f"Missing permissions on {scope}: {', '.join(missing)}")
+
+
+def check_grant(grant, rights, *, organization=None, owner=None):
+    requested = grant.entitlement(organization)
+
+    def allows(action):
+        return authorizes(
+            rights, action, requested.organization, requested.subject, requested.owner or owner
+        )
+
+    require_delegable(requested.actions, describe_grant(grant)["scope"], allows)
+
+
+def check_platform_delegation(grants):
+    # Platform grants survive leaving an organization, so membership cannot authorize them.
+    available = resolve(current_user().grants)
+    for grant in grants:
+        check_grant(grant, available)
+
+
+def check_platform_grants(grants):
+    check_platform_delegation(grants)
+    targets = grant_targets(grants, None)
+    for grant in grants:
+        if grant.target and (grant.scope, grant.target) not in targets:
+            api.abort(400, f"Invalid target {grant.scope}:{grant.target}")
+
+
 def check_organization_grants(grants, organization, *, removed=False):
     targets = grant_targets(grants, organization)
     for grant in grants:
@@ -121,12 +179,22 @@ def check_organization_grants(grants, organization, *, removed=False):
             if removed:
                 continue
             api.abort(400, f"Invalid target {grant.scope}:{grant.target}")
-        right = grant.entitlement(organization.id)
-        missing = sorted(
-            action
-            for action in right.actions
-            if not authorizes(current_rights(), action, right.organization, right.subject)
-        )
-        if missing:
-            scope = describe_grant(grant)["scope"]
-            api.abort(403, f"Missing permissions on {scope}: {', '.join(missing)}")
+        check_grant(grant, current_rights(), organization=organization.id)
+
+
+def check_personal_key_grants(grants):
+    targets = grant_targets(grants, None)
+    for grant in grants:
+        scope, target = grant.scope, grant.target
+        obj = targets.get((scope, target))
+        if target and (obj is None or (scope.targeted and not Access(obj).can())):
+            api.abort(400, f"Invalid target {scope}:{target}")
+        if scope.targeted:
+            require_delegable(
+                grant.actions,
+                f"{scope}:{target}",
+                lambda action, obj=obj: Access(obj, action).can(),
+            )
+        else:
+            owner = current_user().id if scope == Scope.PLATFORM else None
+            check_grant(grant, current_rights(), owner=owner)

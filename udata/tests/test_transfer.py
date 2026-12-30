@@ -365,10 +365,12 @@ class TransferRequestNotificationTest(DBTestCase):
             assert notifications[0].details.transfer_subject == subject
 
     def test_transfer_notifies_recipient_members_who_can_respond(self):
-        owner, admin1, admin2 = UserFactory.create_batch(3)
+        owner = grantee(Action.RESPOND)
+        admin1 = grantee(Action.RESPOND)
+        admin2 = UserFactory()
         editor = grantee(Action.RESPOND, target=OrganizationFactory())
-        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2])
-        delegate = grantee(Action.RESPOND, target=org)
+        delegate = grantee(Action.RESPOND)
+        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2], readers=[delegate])
         dataset = DatasetFactory(owner=owner)
 
         login_user(owner)

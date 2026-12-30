@@ -4,7 +4,7 @@ import pytest
 from flask import url_for
 from flask_security.utils import set_request_attr
 
-from udata.auth.grants import Action, Grant, Role
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
@@ -31,7 +31,18 @@ def organization_dataset_with_reader(admin):
 
 
 class DelegationTest(PytestOnlyAPITestCase):
-    def test_member_permission_changes_are_visible_to_org_admins_and_sysadmins(self):
+    @pytest.mark.options(SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0))
+    def test_changing_platform_roles_requires_a_fresh_session(self):
+        self.login(AdminFactory())
+        admin, regular = AdminFactory(), UserFactory()
+        set_request_attr("fs_paa", 0)
+        data = {"scope": "platform", "role": "sysadmin"}
+        self.assert401(self.post(url_for("api.user_grants", user=regular), data))
+        self.assert401(self.delete(url_for("api.user_grant", user=admin, id=admin.grants[0].id)))
+        assert admin.reload().sysadmin
+        assert not regular.reload().sysadmin
+
+    def test_member_permission_changes_are_visible_to_org_admins_and_platform_auditors(self):
         target, user = organization_dataset_with_reader(self.login())
         org = target.organization
         url = url_for("api.member_grants", org=org, user=user)
@@ -46,8 +57,20 @@ class DelegationTest(PytestOnlyAPITestCase):
         public = self.get(feed).json["data"]
         assert key not in {item["key"] for item in public}
         assert all("grants" not in str(item["changes"]) for item in public)
-        self.login(AdminFactory())
+        self.login(grantee(Action.READ_AUDIT))
         assert key in {item["key"] for item in self.get(feed).json["data"]}
+
+    def test_personal_permission_changes_are_visible_only_to_platform_auditors(self):
+        manager = UserFactory()
+        target, user = organization_dataset_with_reader(manager)
+        self.login(AdminFactory())
+        data = {"scope": f"dataset:{target.id}", "permission": "dataset:update"}
+        self.assert201(self.post(url_for("api.user_grants", user=user), data))
+        feed = url_for("api.activity")
+        self.login(grantee(Action.READ_AUDIT))
+        assert "user:permissions" in {item["key"] for item in self.get(feed).json["data"]}
+        self.login(manager)
+        assert "user:permissions" not in {item["key"] for item in self.get(feed).json["data"]}
 
     def test_transferred_dataset_cannot_be_granted_by_previous_organization(self):
         target, user = organization_dataset_with_reader(self.login())
@@ -121,6 +144,22 @@ class DelegationTest(PytestOnlyAPITestCase):
         self.assert403(response)
         assert not org.reload().is_member(applicant)
 
+    @pytest.mark.parametrize("role", ["contributor", "editor", "admin"])
+    @pytest.mark.parametrize("scope", [Scope.PLATFORM, Scope.ORGANIZATION])
+    def test_external_manager_cannot_grant_themselves_missing_rights_on_approval(self, role, scope):
+        org = OrganizationFactory()
+        manager = grantee(Action.MEMBERS, target=org if scope == Scope.ORGANIZATION else None)
+        own = MembershipRequest(user=manager, comment="Me")
+        org.requests = [own]
+        org.save()
+        self.login(manager)
+        grants = [{"scope": f"organization:{org.id}", "role": role}]
+        response = self.post(
+            url_for("api.accept_membership", org=org, id=own.id), {"grants": grants}
+        )
+        self.assert403(response)
+        assert not org.reload().is_member(manager)
+
     def test_member_manager_cannot_accept_an_admin(self):
         manager, applicant = self.login(), UserFactory()
         org = org_with(manager, "editor", Action.MEMBERS)
@@ -133,17 +172,30 @@ class DelegationTest(PytestOnlyAPITestCase):
         self.assert403(response)
         assert not org.reload().is_member(applicant)
 
+    @pytest.mark.parametrize("action, status", [(Action.MEMBERS, 403), (Action.MANAGE_KEYS, 200)])
+    def test_listing_keys_requires_key_management(self, action, status):
+        org = org_with(self.login(), "contributor", action)
+        url = url_for("api.api_tokens", organization=str(org.id))
+        self.assertStatus(self.get(url), status)
+
     @pytest.mark.options(
         SECURITY_FRESHNESS=timedelta(hours=24), SECURITY_FRESHNESS_GRACE_PERIOD=timedelta(0)
     )
-    def test_member_grants_require_a_fresh_session(self):
+    @pytest.mark.parametrize("kind", ["user", "member"])
+    def test_grants_require_a_fresh_session(self, kind):
         user = UserFactory()
-        org = OrganizationFactory(admins=[self.login()], readers=[user])
-        url = url_for("api.member_grants", org=org, user=user)
-        data = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
+        if kind == "user":
+            self.login(AdminFactory())
+            url = url_for("api.user_grants", user=user)
+            data = {"scope": "platform", "permission": "dataset:update"}
+        else:
+            org = OrganizationFactory(admins=[self.login()], readers=[user])
+            url = url_for("api.member_grants", org=org, user=user)
+            data = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
         set_request_attr("fs_paa", 0)
         self.assert401(self.post(url, data))
-        assert org.reload().member(user).grants == []
+        stored = user.reload().grants if kind == "user" else org.reload().member(user).grants
+        assert stored == []
 
 
 class ContentPermissionsTest(PytestOnlyAPITestCase):
@@ -161,7 +213,7 @@ class ContentPermissionsTest(PytestOnlyAPITestCase):
 
     def test_organization_update_does_not_delete(self):
         org = OrganizationFactory()
-        self.login(grantee(Action.UPDATE_ORGANIZATION, target=org))
+        self.login(grantee(Action.UPDATE_ORGANIZATION))
         response = self.put(
             url_for("api.organization", org=org), {"deleted": "2025-01-01T00:00:00"}
         )
@@ -171,7 +223,7 @@ class ContentPermissionsTest(PytestOnlyAPITestCase):
     def test_topic_visibility_does_not_replace_elements(self):
         topic = TopicFactory(organization=OrganizationFactory())
         element = TopicElementFactory(topic=topic)
-        self.login(grantee(Action.TOPIC_VISIBILITY, target=topic))
+        self.login(grantee(Action.TOPIC_VISIBILITY))
         response = self.put(url_for("apiv2.topic", topic=topic), {"elements": []})
         self.assert403(response)
         assert list(topic.elements.no_cache()) == [element]

@@ -9,6 +9,7 @@ from flask import current_app, g, json, url_for
 from flask_security.utils import login_user, logout_user, set_request_attr
 
 from udata.api.factories import CLIENT_SECRET
+from udata.auth import current_user_or_none
 from udata.core.api_token.models import ApiToken
 from udata.core.user.factories import UserFactory
 from udata.core.user.models import User
@@ -50,7 +51,7 @@ class APITestCaseMixin:
         self.client = app.test_client()
 
     @contextmanager
-    def api_user(self, user=None, scopes=None):
+    def api_user(self, user=None, grants=None):
         """
         Context manager for API key authentication.
 
@@ -59,7 +60,7 @@ class APITestCaseMixin:
                 response = self.get(url)
         """
         self._user = user or UserFactory()
-        _token, plaintext = ApiToken.generate(self._user, scopes=scopes)
+        _token, plaintext = ApiToken.generate(self._user, grants=grants)
         self._api_key = plaintext
         yield self._user
         self._user = None
@@ -113,6 +114,11 @@ class APITestCaseMixin:
 
         kwargs["headers"] = headers
         method = getattr(self.client, verb)
+        # pytest-flask shares g across requests. Keep a header login local to this
+        # request while preserving an explicit login for mixed-credential tests.
+        if "X-API-KEY" in headers and current_user_or_none() is None:
+            with current_app.app_context():
+                return method(url, **kwargs)
         return method(url, **kwargs)
 
     def get(self, url, **kwargs):

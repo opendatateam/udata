@@ -4,8 +4,10 @@ from mongoengine.signals import post_delete, post_save
 
 from udata.auth import current_user_or_none
 from udata.auth.grants import Grant, Scope
+from udata.core.api_token.models import ApiToken
 from udata.core.organization.models import Organization
 from udata.core.owned import Owned
+from udata.core.user.models import User
 from udata.mongo import db
 
 from .constants import ASSIGNABLE_OBJECT_TYPES
@@ -28,6 +30,9 @@ def revoke_on_transfer(document, previous, **kwargs):
     Organization.objects(id=previous.id, members__grants__target=document.id).update_one(
         __raw__={"$pull": {"members.$[].grants": target}}
     )
+    ApiToken.objects(organization=previous, grants__target=document.id).update(
+        __raw__={"$pull": {"grants": target}}
+    )
 
 
 def revoke_on_purge(sender, document, **kwargs):
@@ -38,9 +43,11 @@ def revoke_on_purge(sender, document, **kwargs):
     Organization.objects(requests__grants__target=document.id).update(
         __raw__={"$pull": {"requests.$[].grants": target}}
     )
+    for model in (ApiToken, User):
+        model.objects(grants__target=document.id).update(__raw__={"$pull": {"grants": target}})
 
 
 # A global receiver disables MongoEngine bulk deletion even for unrelated models.
 for scope in Scope:
-    if scope.targeted:
+    if scope != Scope.PLATFORM:
         post_delete.connect(revoke_on_purge, sender=db.resolve_model(scope.model_name))

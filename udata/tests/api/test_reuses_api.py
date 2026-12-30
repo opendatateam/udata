@@ -655,7 +655,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -666,7 +667,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to feature an already featured reuse"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -677,7 +679,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -688,7 +691,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to unfeature a not featured reuse"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
