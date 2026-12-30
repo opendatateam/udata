@@ -67,7 +67,11 @@ def check_producer_change(value, is_update, field, obj, **kwargs):
             and (field != "owner" or value is None)
         ):
             stored = CommunityResource.objects.only("organization", "owner").get(pk=obj.pk)
-            if stored.organization is None and stored.owner and stored.owner.is_current_user:
+            if (
+                stored.organization is None
+                and stored.owner
+                and stored.owner == current_user_or_none()
+            ):
                 Access(obj.organization, Action.CREATE_COMMUNITY).test()
                 return
         if type(obj).__name__ in TRANSFERABLE_SUBJECTS:

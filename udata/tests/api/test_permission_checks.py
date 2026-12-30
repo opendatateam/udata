@@ -88,6 +88,28 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         url = url_for("api.community_resource", community=resource)
         self.assert403(self.put(url, {"organization": str(org.id)}))
 
+    def test_personal_key_can_publish_its_own_community_upload_for_an_organization(self):
+        user = grantee(Action.UPDATE_COMMUNITY)
+        org = OrganizationFactory(editors=[user])
+        headers = key_headers(user, Action.CREATE_COMMUNITY, Action.UPDATE_COMMUNITY)
+        upload = url_for("api.upload_new_community_resource", dataset=DatasetFactory())
+        # Multipart requests bypass perform(), which isolates API key authentication.
+        with self.app.app_context():
+            response = self.post(
+                upload, {"file": (BytesIO(b"aaa"), "test.csv")}, headers=headers, json=False
+            )
+        self.assert201(response)
+        data = {"organization": str(org.id)}
+        other = CommunityResourceFactory(owner=UserFactory(), organization=None)
+        self.assert400(
+            self.put(url_for("api.community_resource", community=other), data, headers=headers)
+        )
+        url = url_for("api.community_resource", community=response.json["id"])
+        published = self.put(url, data, headers=headers)
+        self.assert200(published)
+        assert published.json["organization"]["id"] == str(org.id)
+        assert published.json["owner"] is None
+
     def test_community_upload_defaults_to_key_organization(self):
         org = OrganizationFactory()
         headers = key_headers(org, Action.CREATE_COMMUNITY)
