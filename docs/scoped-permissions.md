@@ -148,11 +148,9 @@ organization, or on the platform. Organization members cannot issue this right.
 Badges, DOI minting, resource analysis and harvest scheduling follow the same rule.
 The moderator role does not include these privileges.
 
-Reports, scheduled jobs, site settings, site posts and user administration
+Reports, site settings, site posts and user administration
 use platform grants. For example, `report:read` allows listing and inspecting
 reports while `report:handle` allows updating and dismissing them.
-Scheduled jobs must use a registered schedulable task. A job whose task has
-been removed can still be disabled.
 `site:bypass_read_only` allows otherwise authorized operations during read-only mode.
 `user:read_private` exposes account preferences, sign-in details and personal key
 labels. Email addresses require `user:read_email` separately.

@@ -114,8 +114,6 @@ class Action(StrEnum):
     FEATURE_TOPIC = "topic:feature"
     READ_REPORTS = "report:read"
     HANDLE_REPORTS = "report:handle"
-    READ_JOBS = "job:read"
-    MANAGE_JOBS = "job:manage"
     UPDATE_SITE = "site:update"
     BYPASS_READ_ONLY = "site:bypass_read_only"
     READ_AUDIT = "site:read_audit"

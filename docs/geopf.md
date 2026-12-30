@@ -51,7 +51,7 @@ If there is no token or the refresh fails, calls raise `GeopfReauthRequired`, su
 Both push and pull follow the same two-level pattern:
 
 - **`geopf` metadata**: a typed `GeopfDatasetMetadata`/`GeopfResourceMetadata` embedded document (`dataset.geopf`/`resource.geopf`, see `udata/geopf/models.py`) written at each lifecycle transition. Persist in MongoDB independently of Celery, so they survive broker restarts and result-backend expiry. The primary surface for the API consumer.
-- **Celery results**: the full execution record (return value, exception, traceback, timing) of the task, stored by `ignore_result=False`. Useful for debugging failures. Retrieve via `GET /api/1/workers/tasks/{task_id}/` (admin only), using the stored `task_id` field as the bridge between the two layers. Non-admin callers should rely on the `status`/`error` fields above instead, which are updated by the task itself.
+- **Celery results**: both tasks store results with `ignore_result=False`. To debug a failure before the result expires, run `from udata.tasks import celery` in `udata shell` and inspect `celery.AsyncResult(task_id).traceback` using the `task_id` from the sync state.
 
 Each flow's specific metadata fields are listed in its own section below.
 

@@ -8,7 +8,6 @@ from udata.auth.grants import Action, Role
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory, ResourceFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
-from udata.core.jobs.models import PeriodicTask
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.tasks import purge_organizations
 from udata.core.reports.models import Report
@@ -157,32 +156,6 @@ class AccountDelegationTest(PytestOnlyAPITestCase):
         self.login(grantee(Action.UPDATE_USER, Action.CHANGE_STATUS))
         self.assert200(self.put(url, {"active": False}))
         assert not target.reload().active
-
-
-class JobDelegationTest(PytestOnlyAPITestCase):
-    def test_disable_obsolete_job(self):
-        task = PeriodicTask(
-            name="old", task="removed", enabled=True, crontab=PeriodicTask.Crontab()
-        ).save()
-        self.login(grantee(Action.MANAGE_JOBS))
-        url = url_for("api.job", id=task.id)
-        self.assert200(self.put(url, {"enabled": False}))
-        assert not task.reload().enabled
-        self.assert400(self.put(url, {"enabled": True}))
-
-    def test_job_manager_only_schedules_registered_jobs(self):
-        self.login(grantee(Action.MANAGE_JOBS))
-        data = {"name": "unlisted", "task": "unlisted", "crontab": {"minute": "0", "hour": "0"}}
-        self.assert400(self.post(url_for("api.jobs"), data))
-        assert PeriodicTask.objects.count() == 0
-
-    @pytest.mark.parametrize("action,status", [(Action.READ_JOBS, 403), (Action.MANAGE_JOBS, 204)])
-    def test_delete_job(self, action, status):
-        self.login(grantee(action))
-        task = PeriodicTask.objects.create(
-            name="job", task="test-job", crontab=PeriodicTask.Crontab(minute="0", hour="0")
-        )
-        self.assertStatus(self.delete(url_for("api.job", id=task.id)), status)
 
 
 class DelegatedTest(PytestOnlyAPITestCase):
