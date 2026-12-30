@@ -236,8 +236,9 @@ An optional alternative mongo database used for testing.
 
 ## Celery options
 
-By default, udata is configured to use Redis as Celery backend and a scheduler running the
-jobs managed through the API (`PeriodicTask`).
+By default, udata uses Redis as the Celery backend. Celery beat runs enabled
+jobs stored in MongoDB. Use the [udata job commands](administrative-tasks.md#manage-jobs)
+to manage schedules.
 
 The defaults are:
 
