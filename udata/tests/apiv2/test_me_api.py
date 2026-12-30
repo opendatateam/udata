@@ -35,3 +35,14 @@ class MeAPIv2Test(APITestCase):
         data = response.json["data"]
         assert len(data) == 1
         assert data[0]["id"] == str(topics[0].id)
+
+    def test_my_org_topics_sorts_the_last_modified_first(self):
+        user = self.login()
+        first, second, third = (TopicFactory(owner=user) for _ in range(3))
+        second.color = 1
+        second.save()
+
+        response = self.get(url_for("apiv2.my_org_topics"))
+        assert [topic["id"] for topic in response.json["data"]] == [
+            str(topic.id) for topic in (second, third, first)
+        ]

@@ -22,5 +22,5 @@ class MyOrgTopicsAPI(API):
         owners = list(user.organizations) + [user.id]
         topics = Topic.objects.owned_by(*owners)
         topics = topic_parser.parse_filters(topics, args)
-        sort = args["sort"] or ("$text_score" if args["q"] else None) or "-last-modified"
+        sort = args["sort"] or ("$text_score" if args["q"] else None) or "-last_modified"
         return topics.order_by(sort).paginate(args["page"], args["page_size"])
