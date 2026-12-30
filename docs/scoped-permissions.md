@@ -172,6 +172,10 @@ At platform scope, `post:create` includes reading the author's own drafts.
 `post:update` includes publishing and unpublishing. The platform `editor` role includes all
 three post permissions.
 
+Deleting an organization hides its pages from the public. Users with the
+appropriate permissions can still read or delete them and moderate discussions.
+Saving changes to a page requires an active organization.
+
 Updating an account's active status requires
 `user:change_status` in addition to the creation or update right. `user:update`
 allows changing notification preferences. Null placeholders leave them unchanged.

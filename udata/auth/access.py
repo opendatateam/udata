@@ -93,10 +93,7 @@ class Access:
         if scope == Scope.POST:
             if self.action is None and obj.is_visible:
                 return True
-            if obj.is_organization_page:
-                if not obj.has_active_organization:
-                    return False
-            else:
+            if not obj.is_organization_page:
                 owner = None
                 if not self.action and obj.owner and obj.owner.id == _site_draft_author_id(rights):
                     return True

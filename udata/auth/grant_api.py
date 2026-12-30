@@ -146,8 +146,6 @@ def require_delegable(actions, scope, allows):
 
 
 def check_grant(grant, rights, *, organization=None, owner=None):
-    # Compare scopes directly: Access freezes pages of a deleted organization,
-    # but admins can still remove their members.
     requested = grant.entitlement(organization)
 
     def allows(action):

@@ -5,6 +5,7 @@ from flask import url_for
 
 from udata.auth.grants import Action, Grant, Scope
 from udata.core.dataset.factories import DatasetFactory
+from udata.core.discussions.factories import DiscussionFactory
 from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
@@ -434,7 +435,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert400(self.post(url_for("api.posts"), data))
         assert not Post.objects.count()
 
-    def test_editors_lose_their_pages_with_their_deleted_organization(self):
+    def test_editors_can_delete_but_not_update_pages_of_a_deleted_organization(self):
         editor = UserFactory()
         org = OrganizationFactory(editors=[editor])
         self.login(editor)
@@ -442,9 +443,26 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         page = Post.objects.get()
         org.update(set__deleted=datetime.now(UTC))
         url = url_for("api.post", post=page)
-        assert403(self.put(url, {"name": "Changed"}))
-        assert403(self.delete(url))
-        assert Post.objects.count() == 1
+        assert200(self.get(url))
+        assert400(self.put(url, {"name": "Changed"}))
+        assert page.reload().name == "Élections"
+        assert204(self.delete(url))
+        assert not Post.objects.count()
+
+    @pytest.mark.parametrize("purge", [False, True], ids=["deleted", "purged"])
+    def test_sysadmin_can_moderate_pages_after_organization_deletion(self, purge):
+        org = OrganizationFactory()
+        page = PostFactory(organization_page=True, organization=org)
+        discussion = DiscussionFactory(subject=page)
+        org.update(set__deleted=datetime.now(UTC))
+        if purge:
+            purge_organizations()
+
+        self.login(AdminFactory())
+        url = url_for("api.post", post=page)
+        assert200(self.get(url))
+        assert204(self.delete(url_for("api.discussion", id=discussion.id)))
+        assert204(self.delete(url))
 
     def test_deleted_organization_never_promotes_a_page(self):
         org = OrganizationFactory()
