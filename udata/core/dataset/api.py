@@ -145,9 +145,6 @@ class DatasetApiParser(ModelApiParser):
         self.parser.add_argument("format", type=str, location="args")
         self.parser.add_argument("schema", type=str, location="args")
         self.parser.add_argument("schema_version", type=str, location="args")
-        self.parser.add_argument(
-            "access_type", choices=[elem.value for elem in AccessType], location="args"
-        )
         self.parser.add_argument("topic", type=str, location="args")
         self.parser.add_argument("credit", type=str, location="args")
         self.parser.add_argument("parent", type=str, location="args")
@@ -227,8 +224,6 @@ class DatasetApiParser(ModelApiParser):
             datasets = datasets.filter(resources__schema__name=args["schema"])
         if args.get("schema_version"):
             datasets = datasets.filter(resources__schema__version=args["schema_version"])
-        if args.get("access_type"):
-            datasets = datasets.filter(access_type=args["access_type"])
         if parent_id := args.get("parent"):
             if not ObjectId.is_valid(parent_id):
                 api.abort(400, "Parent arg must be an identifier")
