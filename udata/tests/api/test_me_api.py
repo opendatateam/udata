@@ -585,7 +585,7 @@ class MeAPITest(APITestCase):
 
 class PersonalTokenTest(PytestOnlyAPITestCase):
     def create_token(self, **fields):
-        response = self.post(url_for("api.api_tokens"), {"owner": f"user:{self.user.id}", **fields})
+        response = self.post(url_for("api.api_tokens"), {"owner": str(self.user.id), **fields})
         self.assert201(response)
         return response.json
 
@@ -604,7 +604,7 @@ class PersonalTokenTest(PytestOnlyAPITestCase):
         response = self.post(url_for("api.api_tokens"), body)
         self.assert400(response)
         assert response.json["errors"] == {"request": "expecting a JSON object"}
-        assert self.get(url_for("api.api_tokens", owner=f"user:{self.user.id}")).json == []
+        assert self.get(url_for("api.api_tokens", owner=str(self.user.id))).json == []
 
     def test_create_token_with_sysadmin_role(self):
         self.login(AdminFactory())
@@ -617,7 +617,7 @@ class PersonalTokenTest(PytestOnlyAPITestCase):
     def test_duplicate_key_grants(self):
         org = OrganizationFactory(admins=[self.login()])
         grant = {"scope": f"organization:{org.id}", "permission": "dataset:update"}
-        payload = {"owner": f"user:{self.user.id}", "grants": [grant, grant]}
+        payload = {"owner": str(self.user.id), "grants": [grant, grant]}
         self.assert400(self.post(url_for("api.api_tokens"), payload))
         assert ApiToken.objects.count() == 0
 
@@ -634,7 +634,7 @@ class PersonalTokenTest(PytestOnlyAPITestCase):
     )
     def test_rejected_token_is_not_saved(self, factory, fields, status):
         self.login(factory())
-        response = self.post(url_for("api.api_tokens"), {"owner": f"user:{self.user.id}", **fields})
+        response = self.post(url_for("api.api_tokens"), {"owner": str(self.user.id), **fields})
         self.assertStatus(response, status)
         assert ApiToken.objects.count() == 0
 
@@ -650,7 +650,7 @@ class PersonalTokenTest(PytestOnlyAPITestCase):
         assert first["name"] == "My CI token"
         second = self.create_token(name="Token 2")
 
-        response = self.get(url_for("api.api_tokens", owner=f"user:{self.user.id}"))
+        response = self.get(url_for("api.api_tokens", owner=str(self.user.id)))
         self.assert200(response)
         assert {token["id"] for token in response.json} == {first["id"], second["id"]}
         assert len(response.json) == 2
@@ -670,7 +670,7 @@ class PersonalTokenTest(PytestOnlyAPITestCase):
         assert ApiToken.authenticate(first["token"]) == (None, "revoked")
         assert ApiToken.authenticate(second["token"])[0] is not None
 
-        response = self.get(url_for("api.api_tokens", owner=f"user:{self.user.id}"))
+        response = self.get(url_for("api.api_tokens", owner=str(self.user.id)))
         self.assert200(response)
         assert [token["id"] for token in response.json] == [second["id"]]
         self.assert410(self.delete(url))
@@ -709,7 +709,7 @@ class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
         user = self.sign_in_with_password()
 
         with capture_mails() as mails:
-            response = self.post(url_for("api.api_tokens"), {"owner": f"user:{user.id}", **fields})
+            response = self.post(url_for("api.api_tokens"), {"owner": str(user.id), **fields})
 
         self.assert201(response)
         assert [mail.recipients for mail in mails] == [["jane@example.org"]]
@@ -723,7 +723,7 @@ class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
 
         with capture_mails() as mails:
             response = self.post(
-                url_for("api.api_tokens"), {"owner": f"user:{user.id}", "name": "My CI token"}
+                url_for("api.api_tokens"), {"owner": str(user.id), "name": "My CI token"}
             )
 
         self.assert401(response)
@@ -736,9 +736,7 @@ class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
         self.assert200(self.post(url_for("security.verify"), {"password": "password"}))
 
         self.assert201(
-            self.post(
-                url_for("api.api_tokens"), {"owner": f"user:{user.id}", "name": "My CI token"}
-            )
+            self.post(url_for("api.api_tokens"), {"owner": str(user.id), "name": "My CI token"})
         )
 
         assert ApiToken.objects(user=user).count() == 1
@@ -752,7 +750,7 @@ class ApiTokenCreationTest(SessionCookieMixin, PytestOnlyAPITestCase):
             for _attempt in range(2):
                 response = self.post(
                     url_for("api.api_tokens"),
-                    {"owner": f"user:{user.id}", "name": "Another key"},
+                    {"owner": str(user.id), "name": "Another key"},
                     headers={"X-API-KEY": plaintext},
                 )
                 self.assert401(response)

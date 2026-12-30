@@ -382,7 +382,7 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[manager])
         grants = [{"scope": f"organization:{org.id}", "permission": "dataset:update"}]
         token = self.post(
-            url_for("api.api_tokens"), {"owner": f"organization:{org.id}", "grants": grants}
+            url_for("api.api_tokens"), {"organization": str(org.id), "grants": grants}
         ).json
         self.assert204(self.delete(url_for("api.api_token", api_token=token["id"])))
         feed = url_for("api.activity", organization=org.id)

@@ -112,9 +112,7 @@ class GrantManagementTest(APITestCase):
         self.assert403(self.put(url_for("api.dataset", dataset=other), payload))
         org = OrganizationFactory(admins=[bob])
         self.assert400(
-            self.post(
-                url_for("api.api_tokens"), {"owner": f"organization:{org.id}", "grants": [grant]}
-            )
+            self.post(url_for("api.api_tokens"), {"organization": str(org.id), "grants": [grant]})
         )
 
     def test_public_permission_catalogue(self):
@@ -548,7 +546,7 @@ class ScopedContentTest(PytestOnlyAPITestCase):
         self.assert403(
             self.post(url_for("api.invite_member", org=org), {"email": moderator.email.upper()})
         )
-        self.assert403(self.get(url_for("api.api_tokens", owner=f"organization:{org.id}")))
+        self.assert403(self.get(url_for("api.api_tokens", organization=str(org.id))))
         assert not org.reload().member(applicant)
         assert org.is_admin(admin)
         assert not org.member(moderator)
@@ -658,34 +656,37 @@ class KeyManagementTest(APITestCase):
         self.login(grantee(Role.MODERATOR))
         url = url_for("api.api_tokens")
         for invalid in ([], None, [{"scope": "organization", "permission": "dataset:update"}]):
-            self.assert400(self.post(url, {"owner": f"user:{self.user.id}", "grants": invalid}))
+            self.assert400(self.post(url, {"owner": str(self.user.id), "grants": invalid}))
         dataset = DatasetFactory(organization=OrganizationFactory(), private=True)
         grant = {"scope": f"dataset:{dataset.id}", "permission": "dataset:delete"}
-        self.assert403(self.post(url, {"owner": f"user:{self.user.id}", "grants": [grant]}))
+        self.assert403(self.post(url, {"owner": str(self.user.id), "grants": [grant]}))
         grant["permission"] = "dataset:update"
-        result = self.post(url, {"owner": f"user:{self.user.id}", "grants": [grant]})
+        result = self.post(url, {"owner": str(self.user.id), "grants": [grant]})
         self.assert201(result)
         assert result.json["inherit_permissions"] is False
-        assert self.get(url_for("api.api_tokens", owner=f"user:{self.user.id}")).json[0][
-            "grants"
-        ] == [grant]
+        assert self.get(url_for("api.api_tokens", owner=str(self.user.id))).json[0]["grants"] == [
+            grant
+        ]
 
     def test_organization_key_management_is_local(self):
         user = self.login()
         other_admin = UserFactory()
         org = OrganizationFactory(admins=[user, other_admin], editors=[UserFactory()])
-        owner = f"organization:{org.id}"
-        url = url_for("api.api_tokens", owner=owner)
-        self.assert403(self.get(url_for("api.api_tokens", owner="platform")))
+        scope = f"organization:{org.id}"
+        url = url_for("api.api_tokens", organization=str(org.id))
+        self.assert403(self.get(url_for("api.api_tokens", platform="true")))
         self.assert403(
-            self.get(url_for("api.api_tokens", owner=f"organization:{OrganizationFactory().id}"))
+            self.get(url_for("api.api_tokens", organization=str(OrganizationFactory().id)))
         )
         grant = {"scope": "platform", "permission": "dataset:update"}
-        self.assert400(self.post(url_for("api.api_tokens"), {"owner": owner, "grants": [grant]}))
-        grant["scope"] = owner
+        self.assert400(
+            self.post(url_for("api.api_tokens"), {"organization": str(org.id), "grants": [grant]})
+        )
+        grant["scope"] = scope
         with capture_mails() as mails:
             result = self.post(
-                url_for("api.api_tokens"), {"owner": owner, "name": "Publisher", "grants": [grant]}
+                url_for("api.api_tokens"),
+                {"organization": str(org.id), "name": "Publisher", "grants": [grant]},
             )
         self.assert201(result)
         assert len(mails) == 2
@@ -696,7 +697,7 @@ class KeyManagementTest(APITestCase):
         assert len(listed) == 1 and "token" not in listed[0]
         assert listed[0]["name"] == "Publisher"
         assert listed[0]["created_by"]["id"] == str(user.id)
-        assert self.get(url_for("api.api_tokens", owner=f"user:{user.id}")).json == []
+        assert self.get(url_for("api.api_tokens", owner=str(user.id))).json == []
         token = ApiToken.objects.get(id=result.json["id"])
         assert token.created_by == user and token.user is None
         self.assert204(self.delete(url_for("api.api_token", api_token=token.id)))
@@ -704,9 +705,9 @@ class KeyManagementTest(APITestCase):
 
     def test_token_manager_scope(self):
         org = OrganizationFactory()
-        org_keys = url_for("api.api_tokens", owner=f"organization:{org.id}")
-        other_keys = url_for("api.api_tokens", owner=f"organization:{OrganizationFactory().id}")
-        platform_keys = url_for("api.api_tokens", owner="platform")
+        org_keys = url_for("api.api_tokens", organization=str(org.id))
+        other_keys = url_for("api.api_tokens", organization=str(OrganizationFactory().id))
+        platform_keys = url_for("api.api_tokens", platform="true")
         self.login(grantee(Action.MANAGE_KEYS, target=org))
         self.assert200(self.get(org_keys))
         self.assert403(self.get(other_keys))
@@ -719,7 +720,7 @@ class KeyManagementTest(APITestCase):
     def test_platform_key_requires_delegated_actions_only_at_creation(self):
         url = url_for("api.api_tokens")
         payload = {
-            "owner": "platform",
+            "platform": True,
             "grants": [{"scope": "platform", "permission": "resource:write_checks"}],
         }
         self.login()
@@ -731,7 +732,7 @@ class KeyManagementTest(APITestCase):
         result = self.post(url, payload)
         self.assert201(result)
         assert result.json["owner_type"] == "platform"
-        listed = self.get(url_for("api.api_tokens", owner="platform"))
+        listed = self.get(url_for("api.api_tokens", platform="true"))
         assert listed.json[0]["grants"] == payload["grants"]
         revoke = url_for("api.api_token", api_token=result.json["id"])
         self.login(grantee(Action.RESOURCE_CHECKS))
@@ -1037,9 +1038,11 @@ class ScopedDatasetTest(APITestCase):
     def test_organization_editor_key_is_limited_to_the_organization(self):
         self.login(AdminFactory())
         grant = {"scope": f"organization:{self.org.id}", "role": "editor"}
-        result = self.post(url_for("api.api_tokens"), {"owner": grant["scope"], "grants": [grant]})
+        result = self.post(
+            url_for("api.api_tokens"), {"organization": str(self.org.id), "grants": [grant]}
+        )
         self.assert201(result)
-        listed = self.get(url_for("api.api_tokens", owner=grant["scope"]))
+        listed = self.get(url_for("api.api_tokens", organization=str(self.org.id)))
         assert listed.json[0]["grants"] == [grant]
         self.logout()
         headers = {"X-API-KEY": result.json["token"]}
@@ -1049,7 +1052,7 @@ class ScopedDatasetTest(APITestCase):
 
     def test_platform_moderator_key(self):
         url = url_for("api.api_tokens")
-        data = {"owner": "platform", "grants": [{"scope": "platform", "role": "moderator"}]}
+        data = {"platform": True, "grants": [{"scope": "platform", "role": "moderator"}]}
         self.login(grantee(Action.MANAGE_KEYS, Action.UPDATE_DATASET))
         self.assert403(self.post(url, data))
         self.login(AdminFactory())

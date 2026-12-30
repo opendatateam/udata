@@ -135,7 +135,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
             "permission": "community_resource:update",
         }
         response = self.post(
-            url_for("api.api_tokens"), {"owner": f"organization:{org.id}", "grants": [grant]}
+            url_for("api.api_tokens"), {"organization": str(org.id), "grants": [grant]}
         )
         self.assert201(response)
         self.logout()

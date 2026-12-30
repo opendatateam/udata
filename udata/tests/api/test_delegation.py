@@ -175,7 +175,7 @@ class DelegationTest(PytestOnlyAPITestCase):
     @pytest.mark.parametrize("action, status", [(Action.MEMBERS, 403), (Action.MANAGE_KEYS, 200)])
     def test_listing_keys_requires_key_management(self, action, status):
         org = org_with(self.login(), "contributor", action)
-        url = url_for("api.api_tokens", owner=f"organization:{org.id}")
+        url = url_for("api.api_tokens", organization=str(org.id))
         self.assertStatus(self.get(url), status)
 
     @pytest.mark.options(

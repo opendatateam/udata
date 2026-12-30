@@ -1,3 +1,4 @@
+from bson import ObjectId
 from flask import request
 
 from udata.api import API, api, fields
@@ -8,7 +9,6 @@ from udata.auth.grant_api import (
     load_target,
     new_grant_fields,
     parse_key_grants,
-    parse_scope,
 )
 from udata.auth.grants import Action, Scope
 from udata.core.user.activities import ServiceKeyCreated, ServiceKeyRevoked
@@ -17,13 +17,17 @@ from udata.core.user.tasks import notify_api_token_created
 
 from .models import ApiToken, parse_future_datetime
 
-OWNER_DESCRIPTION = "user:<id> (your own account), organization:<id> or platform"
+owner_fields = {
+    "owner": fields.String(description="Your own user ID"),
+    "organization": fields.String(description="Organization ID"),
+    "platform": fields.Boolean(description="Set to true for platform keys"),
+}
 
 token_input = api.model(
     "ApiTokenInput",
     {
         **ApiToken.__write_fields__,
-        "owner": fields.String(required=True, description=OWNER_DESCRIPTION),
+        **owner_fields,
         "grants": fields.List(
             fields.Nested(new_grant_fields),
             min_items=1,
@@ -71,18 +75,27 @@ def check_manager(owner):
         api.abort(410)
 
 
-def resolve_token_owner(value):
-    if not isinstance(value, str) or not value:
-        api.abort(400, f"Expected owner to be {OWNER_DESCRIPTION}")
-    scope, target = parse_scope(value)
-    if scope == Scope.USER:
+def resolve_token_owner(data):
+    selectors = owner_fields.keys() & data.keys()
+    if len(selectors) != 1:
+        api.abort(400, "Provide exactly one of owner, organization or platform")
+    field = selectors.pop()
+    value = data[field]
+    if field == "platform":
+        if request.method != "POST":
+            value = value.lower() == "true"
+        if value is not True:
+            api.abort(400, "Expected platform to be true")
+        check_manager(Scope.PLATFORM)
+        return Scope.PLATFORM
+    if not ObjectId.is_valid(value):
+        api.abort(400, f"Invalid {field} ID")
+    if field == "owner":
         user = current_user_or_none()
-        if not user or user.id != target:
+        if not user or user.id != ObjectId(value):
             api.abort(403, "You can only manage your own personal API keys")
         return user
-    if scope not in (Scope.ORGANIZATION, Scope.PLATFORM):
-        api.abort(400, f"Invalid API key owner {value[:80]}")
-    owner = load_target(scope, target)
+    owner = load_target(Scope.ORGANIZATION, ObjectId(value))
     check_manager(owner)
     return owner
 
@@ -91,12 +104,12 @@ def resolve_token_owner(value):
 class Tokens(API):
     @api.secure
     @api.doc(
-        "list_api_tokens", params={"owner": {"description": OWNER_DESCRIPTION, "required": True}}
+        "list_api_tokens", params={name: field.description for name, field in owner_fields.items()}
     )
     @api.marshal_list_with(managed_token_fields)
     def get(self):
-        """List unrevoked API keys for one owner."""
-        owner = resolve_token_owner(request.args.get("owner"))
+        """List unrevoked API keys using exactly one of owner, organization or platform."""
+        owner = resolve_token_owner(request.args)
         keys = ApiToken.objects(revoked_at=None)
         if isinstance(owner, User):
             Access(owner, Action.READ_TOKENS).test()
@@ -113,11 +126,11 @@ class Tokens(API):
     @api.response(401, "The session must be reauthenticated")
     @api.response(403, "The requested grants exceed the holder's permissions")
     def post(self):
-        """Create an API key and return its secret once."""
+        """Create a key using exactly one of owner, organization or platform."""
         data = api.json_payload()
         if unknown := data.keys() - token_input.keys():
             api.abort(400, f"Unknown API key field {min(unknown)[:80]}")
-        owner = resolve_token_owner(data.get("owner"))
+        owner = resolve_token_owner(data)
         personal = isinstance(owner, User)
         token, secret = ApiToken.generate(
             owner,

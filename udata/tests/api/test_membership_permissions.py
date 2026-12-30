@@ -106,7 +106,9 @@ class MembershipPermissionsTest(PytestOnlyAPITestCase):
         self.assert403(self.post(url, {"scope": scope, "role": "admin"}))
         grant = {"scope": scope, "permission": "dataset:delete"}
         self.assert403(self.post(url, grant))
-        self.assert403(self.post(url_for("api.api_tokens"), {"owner": scope, "grants": [grant]}))
+        self.assert403(
+            self.post(url_for("api.api_tokens"), {"organization": str(org.id), "grants": [grant]})
+        )
         assert not org.reload().is_member(manager)
 
     def test_moderator_cannot_invite_themselves_by_id(self):

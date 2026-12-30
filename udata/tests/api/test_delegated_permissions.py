@@ -62,7 +62,7 @@ class HarvestDelegationTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.post(
             url_for("api.api_tokens"),
             {
-                "owner": f"user:{user.id}",
+                "owner": str(user.id),
                 "grants": [{"scope": "platform", "permission": Action.VALIDATE}],
             },
         )
