@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from flask import current_app
 from mongoengine.errors import ValidationError
+from werkzeug.exceptions import Conflict
 
 import udata.core.organization.constants as org_constants
 from udata.core import metrics
@@ -11,7 +12,7 @@ from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.factories import DatasetFactory, HiddenDatasetFactory
 from udata.core.followers.signals import on_follow, on_unfollow
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Organization, OrganizationBadge
+from udata.core.organization.models import MembershipRequest, Organization, OrganizationBadge
 from udata.core.reuse.factories import ReuseFactory, VisibleReuseFactory
 from udata.core.user.factories import UserFactory
 from udata.models import Dataset, Follow, Member, Reuse
@@ -23,6 +24,42 @@ class OrganizationModelTest(DBTestCase):
     # Load metrics
     import udata.core.organization.metrics  # noqa
     import udata.core.followers.metrics  # noqa
+
+    def test_concurrent_membership_acceptances_keep_both_members(self):
+        admin, alice, bob = UserFactory.create_batch(3)
+        org = OrganizationFactory(
+            admins=[admin],
+            requests=[MembershipRequest(user=user, comment="Join") for user in (alice, bob)],
+        )
+        stale = Organization.objects.get(id=org.id)
+        org.accept_membership_request(org.requests[0], handled_by=admin)
+        stale.accept_membership_request(stale.requests[1], handled_by=admin)
+
+        org.reload()
+        assert org.is_member(alice) and org.is_member(bob)
+        assert len(org.accepted_requests) == 2
+        assert org.metrics["members"] == 3
+
+    def test_stale_acceptance_does_not_restore_a_canceled_invitation(self):
+        admin, applicant = UserFactory.create_batch(2)
+        invitation = MembershipRequest(user=applicant, kind="invitation", created_by=admin)
+        org = OrganizationFactory(admins=[admin], requests=[invitation])
+        org.update(set__requests__0__status="canceled")
+        with pytest.raises(Conflict):
+            org.accept_membership_request(invitation, handled_by=applicant)
+        assert not org.reload().is_member(applicant)
+
+    def test_account_deletion_preserves_concurrent_role_change(self):
+        departing, remaining = UserFactory.create_batch(2)
+        org = OrganizationFactory(editors=[departing, remaining])
+        assert list(departing.organizations) == [org]
+        org.member(remaining).role = "admin"
+        org.save()
+        with assert_emit(Organization.on_update):
+            departing.mark_as_deleted(notify=False)
+
+        assert org.reload().is_admin(remaining)
+        assert not org.is_member(departing)
 
     def test_organization_metrics(self):
         # We need to init metrics module
