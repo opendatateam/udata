@@ -26,8 +26,9 @@ from werkzeug.utils import cached_property
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.auth import current_user_or_none
-from udata.auth.access import Access
-from udata.auth.grants import Action, Scope
+from udata.auth.access import Access, current_rights
+from udata.auth.grants import Action, Grant, Scope
+from udata.auth.grants import Role as GrantRole
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
 from udata.core.linkable import Linkable
@@ -100,8 +101,8 @@ def _can_read_private(_user) -> bool:
     return _can_read_user_field(Action.READ_PRIVATE_USER)
 
 
+# Flask-Security's datastore expects a role model. Application rights live in grants.
 class Role(Document, RoleMixin):
-    ADMIN = "admin"
     name = StringField(max_length=80, unique=True)
     description = StringField(max_length=255)
     permissions = ListField()
@@ -156,7 +157,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     active = field(BooleanField(), readonly=True)
     fs_uniquifier = StringField(max_length=64, unique=True, sparse=True)
     # Admin-only writable, handled manually in the admin endpoints.
-    roles = field(ListField(ReferenceField(Role), default=list), readonly=True)
+    roles = ListField(ReferenceField(Role))
+    grants = ListField(EmbeddedDocumentField(Grant))
 
     first_name = field(
         StringField(max_length=255, required=True),
@@ -289,6 +291,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             "slug",
             # Every ProConnect login looks the trusted identity up.
             {"fields": ["proconnect.sub"], "sparse": True},
+            {"fields": ["grants.target"], "sparse": True},
         ],
         "ordering": ["-created_at"],
         "auto_create_index_on_save": True,
@@ -322,12 +325,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
 
     @property
     def is_current_user(self) -> bool:
-        return self == current_user_or_none()
+        """Restricted keys do not act as their holder, even on their own content."""
+        return any(r.producer and r.owner == self.id for r in current_rights())
 
     @property
     def sysadmin(self):
         """Whether the account holds the role, regardless of the current credential."""
-        return self.has_role("admin")
+        return any(grant.role == GrantRole.SYSADMIN for grant in self.grants)
 
     @property
     def two_factor_required_by_policy(self) -> bool:
@@ -335,7 +339,10 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         config = current_app.config
         return (
             config["SECURITY_TWO_FACTOR_REQUIRED"]
-            or (config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"] and self.sysadmin)
+            or (
+                config["SECURITY_TWO_FACTOR_REQUIRED_FOR_ADMIN"]
+                and any(grant.scope == Scope.PLATFORM for grant in self.grants)
+            )
             or (
                 config["SECURITY_TWO_FACTOR_REQUIRED_FOR_CERTIFIED_ORGS"]
                 and self.organizations.filter(badges__kind=CERTIFIED).first() is not None
@@ -674,7 +681,7 @@ def match_email_invitations(sender, **kwargs):
     Runs on registration and on email change, keeping a single pending entry per organization.
     An organization the user already belongs to, or is already invited to, keeps that state: the
     email invitation is dropped. A pending request gives way to the invitation instead, since the
-    invitation carries the grants an admin chose.
+    invitation carries the role and grants an admin chose.
     """
     from udata.core.organization.models import Organization
     from udata.core.organization.notifications import MembershipInvitationMatched

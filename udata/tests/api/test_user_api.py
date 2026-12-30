@@ -5,7 +5,7 @@ import pytest
 from flask import url_for
 from flask_restx import marshal
 
-from udata.auth.grants import Role
+from udata.auth.grants import Action, Role
 from udata.core import storages
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory, MessageDiscussionFactory
@@ -21,7 +21,7 @@ from udata.tests.helpers import capture_mails, create_test_image
 from udata.utils import faker
 
 from . import APITestCase, PytestOnlyAPITestCase
-from .permission_helpers import grant
+from .permission_helpers import grant, grantee
 
 
 class UserAPITest(APITestCase):
@@ -404,19 +404,17 @@ class UserAPITest(APITestCase):
         response = self.post(url_for("api.users"), data=data)
         self.assert403(response)
 
-    def test_user_api_create_with_roles_and_active(self):
-        """An admin should be able to set roles and active when creating a user"""
+    def test_user_api_create_with_active(self):
         self.login(AdminFactory())
         data = {
             "first_name": faker.first_name(),
             "last_name": faker.last_name(),
             "email": faker.email(),
-            "roles": ["admin"],
             "active": False,
         }
         response = self.post(url_for("api.users"), data=data)
         self.assert201(response)
-        self.assertEqual(response.json["roles"], ["admin"])
+        assert "roles" not in response.json
         self.assertFalse(response.json["active"])
 
     def test_user_api_create_with_a_non_boolean_active(self):
@@ -482,55 +480,40 @@ class UserAPITest(APITestCase):
 
         self.assertEqual(User.objects.count(), 2)
 
-    def test_user_api_update(self):
-        """It should update a user"""
+    def update_profile_as_admin(self, user, **changes):
         self.login(AdminFactory())
-        user = UserFactory()
-        data = user.to_dict()
-        data["active"] = False
-        response = self.put(url_for("api.user", user=user), data)
+        url = url_for("api.user", user=user)
+        profile = self.get(url)
+        self.assert200(profile)
+        return self.put(url, {**profile.json, **changes})
+
+    def test_user_api_update(self):
+        response = self.update_profile_as_admin(UserFactory(), active=False)
         self.assert200(response)
-        self.assertFalse(response.json["active"])
+        assert response.json["active"] is False
 
     def test_user_api_update_email_as_admin(self):
-        """A sysadmin still moves an address by hand, for the support cases the
-        `/change-email` flow cannot serve (a mailbox the user lost access to)"""
-        self.login(AdminFactory())
+        """Support can replace an inaccessible address without the /change-email flow."""
         user = UserFactory()
-        data = user.to_dict()
-        data["email"] = "new.address@example.org"
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-        user.reload()
-        self.assertEqual(user.email, "new.address@example.org")
+        email = "new.address@example.org"
+        self.assert200(self.update_profile_as_admin(user, email=email))
+        assert user.reload().email == email
 
     def test_user_api_update_email_as_admin_links_pending_email_invitations(self):
-        self.login(AdminFactory())
         user = UserFactory()
         organization = OrganizationFactory(
             requests=[MembershipRequest(kind="invitation", email="new.address@example.org")]
         )
-        data = user.to_dict()
-        data["email"] = "New.Address@example.org"
 
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-
-        organization.reload()
-        assert organization.requests[0].user == user
-        assert organization.requests[0].email is None
+        self.assert200(self.update_profile_as_admin(user, email="New.Address@example.org"))
+        invitation = organization.reload().requests[0]
+        assert invitation.user == user
+        assert invitation.email is None
 
     def test_user_api_update_with_website(self):
-        """It should raise a 400"""
-        self.login(AdminFactory())
         user = UserFactory()
-        data = user.to_dict()
-        data["website"] = "foo"
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert400(response)
-        data["website"] = faker.url()
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
+        self.assert400(self.update_profile_as_admin(user, website="foo"))
+        self.assert200(self.update_profile_as_admin(user, website=faker.url()))
 
     def test_user_api_update_with_a_non_admin_connected_user(self):
         """It should raise a 403"""
@@ -539,49 +522,6 @@ class UserAPITest(APITestCase):
         data = user.to_dict()
         response = self.put(url_for("api.user", user=user), data)
         self.assert403(response)
-
-    def test_user_api_update_with_an_existing_role(self):
-        """It should update a user"""
-        self.login(AdminFactory())
-        user = UserFactory()
-        data = user.to_dict()
-        data["roles"] = ["admin"]
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-        self.assertEqual(response.json["roles"], ["admin"])
-        # Assert on the stored user, not only on the marshalled response: the role name
-        # has to be resolved into a `Role` reference for the grant to survive the save.
-        user.reload()
-        self.assertTrue(user.sysadmin)
-
-    def test_user_api_update_removing_roles(self):
-        """An admin should be able to demote a user with an empty roles list"""
-        self.login(AdminFactory())
-        user = AdminFactory()
-        self.assertTrue(user.sysadmin)
-        data = user.to_dict()
-        data["roles"] = []
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert200(response)
-        user.reload()
-        self.assertEqual(user.roles, [])
-        self.assertFalse(user.sysadmin)
-
-    def test_user_api_update_with_a_non_existing_role(self):
-        """It should raise a 400"""
-        self.login(AdminFactory())
-        user = UserFactory()
-        data = user.to_dict()
-        data["roles"] = ["non_existing_role"]
-        response = self.put(url_for("api.user", user=user), data)
-        self.assert400(response)
-
-    def test_user_roles(self):
-        """It should list the roles"""
-        self.login(AdminFactory())
-        response = self.get(url_for("api.user_roles"))
-        self.assert200(response)
-        self.assertEqual(response.json, [{"name": "admin"}])
 
     def test_delete_user(self):
         user = AdminFactory()
@@ -669,8 +609,7 @@ class UserAPITest(APITestCase):
         assert inviting_organization.requests == []
 
     def test_delete_user_without_notify(self):
-        user = AdminFactory()
-        self.login(user)
+        self.login(grantee(Action.DELETE_USER))
         user_to_delete = UserFactory()
 
         with capture_mails() as mails:
@@ -679,8 +618,9 @@ class UserAPITest(APITestCase):
             self.assertEqual(len(mails), 0)
 
     def test_delete_user_with_comments_deletion(self):
-        user = AdminFactory()
-        self.login(user)
+        user = self.login(
+            grantee(Action.DELETE_USER, Action.DELETE_MESSAGE, Action.DELETE_DISCUSSION)
+        )
         user_to_delete = UserFactory()
         dataset = DatasetFactory(owner=user_to_delete)
         discussion_only_user = DiscussionFactory(
@@ -834,6 +774,20 @@ class UserAPITest(APITestCase):
 
         assert response.json["data"][0]["name"] == data["name"]
         assert response.json["data"][0]["email"] == data["email"]
+
+
+class UserRolesAPITest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize(
+        "factory,roles",
+        [(UserFactory, ["admin"]), (AdminFactory, []), (UserFactory, ["non_existing_role"])],
+        ids=["promotion", "demotion", "unknown-role"],
+    )
+    def test_profile_cannot_change_roles(self, factory, roles):
+        self.login(AdminFactory())
+        user = factory()
+        was_admin = user.sysadmin
+        self.assert400(self.put(url_for("api.user", user=user), {"roles": roles}))
+        assert user.reload().sysadmin == was_admin
 
 
 class OrgInvitationsAPITest(PytestOnlyAPITestCase):

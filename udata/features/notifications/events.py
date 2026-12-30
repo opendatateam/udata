@@ -100,7 +100,8 @@ def members_with_permission(organization: Organization, action: Action) -> list[
     return [
         Recipient.from_member(member)
         for member in organization.members
-        if access.allows(resolve_grants(member.grants, organization.id)) or member.user.sysadmin
+        if access.allows(resolve_grants(member.grants, organization.id))
+        or access.allows(resolve_grants(member.user.grants))
     ]
 
 

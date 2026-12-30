@@ -7,6 +7,7 @@ from mongoengine import Q
 
 from udata.api import API, api
 from udata.api_fields import patch_and_save
+from udata.auth import current_api_key
 from udata.auth.access import Access
 from udata.auth.grants import Action, Scope
 from udata.core.discussions.models import Discussion
@@ -69,7 +70,8 @@ class PostsAPI(API):
     def post(self):
         """Create a post"""
         # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
-        if not api.json_payload().get("organization"):
+        key = current_api_key()
+        if not api.json_payload().get("organization") and not (key and key.organization):
             Access(Scope.PLATFORM, Action.CREATE_POST).test()
         post = new_content(Post(), request)
         post.save()

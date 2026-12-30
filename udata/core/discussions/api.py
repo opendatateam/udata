@@ -4,7 +4,7 @@ from flask_restx.inputs import boolean
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save, wrap_primary_key
-from udata.auth import current_user
+from udata.auth import current_api_key, current_user, current_user_or_none
 from udata.auth.access import Access
 from udata.auth.grants import Action
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
@@ -118,27 +118,31 @@ class DiscussionAPI(API):
         )
         check_organization_voice(organization, discussion)
 
-        user = current_user()
+        user = current_user_or_none()
         if data.get("comment") or not close:
             Access(user, Action.PARTICIPATE).test()
-        message = patch(
-            Message(posted_by=user.id, posted_by_organization=organization),
-            {"content": data.get("comment")},
-        )
-        if not close and not message.content:
+        message = None
+        if user:
+            message = patch(
+                Message(posted_by=user.id, posted_by_organization=organization),
+                {"content": data.get("comment")},
+            )
+        if not close and not (message and message.content):
             api.abort(
                 400, "Can only close without message. Please provide either `close` or a `comment`."
             )
 
         message_idx = None
-        if message.content:
+        if message and message.content:
             discussion.discussion.append(message)
             message_idx = len(discussion.discussion) - 1
 
         if close:
             require_action(discussion, Action.CLOSE)
             discussion.closed_by = user
-            discussion.closed_by_organization = organization
+            key = current_api_key()
+            # An organization key has no user to name as the author.
+            discussion.closed_by_organization = organization or (key and key.organization)
             discussion.closed = datetime.now(UTC)
 
         discussion.save()

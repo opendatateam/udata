@@ -11,7 +11,7 @@ from udata.core.user.factories import UserFactory
 from udata.features.notifications.models import Notification
 from udata.models import Member, MembershipRequest
 from udata.tests.api import APITestCase, PytestOnlyAPITestCase
-from udata.tests.api.permission_helpers import grant
+from udata.tests.api.permission_helpers import grant, grantee
 from udata.tests.helpers import assert_equal_dates, capture_mails
 
 
@@ -20,7 +20,7 @@ class MembershipRequestNotificationTest(APITestCase):
         admin1 = UserFactory()
         admin2 = UserFactory()
         delegate = UserFactory()
-        editor = UserFactory()
+        editor = grantee(Action.RESPOND)
         applicant = UserFactory()
         org = OrganizationFactory(editors=[editor], admins=[admin1, admin2], readers=[delegate])
         org.add_member_grant(delegate, grant(Action.MEMBERS, org))

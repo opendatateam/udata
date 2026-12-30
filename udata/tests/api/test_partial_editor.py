@@ -16,6 +16,7 @@ from udata.features.transfer.factories import TransferFactory
 from udata.models import Dataset
 
 from . import PytestOnlyAPITestCase, PytestOnlyDBTestCase
+from .permission_helpers import key_headers
 
 
 class AutoAssignWithoutRequestContextTest(PytestOnlyDBTestCase):
@@ -68,10 +69,16 @@ class ContributorDatasetAPITest(PytestOnlyAPITestCase):
         self.grants_url = url_for("api.member_grants", org=self.org, user=self.contributor)
         self.assignment = {"scope": f"dataset:{self.dataset.id}", "role": "editor"}
 
-    def test_creation_assigns_the_dataset_to_the_contributor(self):
+    @pytest.mark.parametrize("personal_key", [False, True], ids=["session", "personal-key"])
+    def test_creation_assigns_the_dataset_to_the_contributor(self, personal_key):
         data = DatasetFactory.as_dict() | {"organization": str(self.org.id)}
-        self.login(self.contributor)
-        response = self.post(url_for("api.datasets"), data)
+        if personal_key:
+            headers = key_headers(self.contributor, Action.CREATE_DATASET, target=self.org)
+            data.update(private=True, resources=[])
+        else:
+            headers = {}
+            self.login(self.contributor)
+        response = self.post(url_for("api.datasets"), data, headers=headers)
         self.assert201(response)
         assert Dataset.objects.count() == 3
         created = Dataset.objects.get(id=response.json["id"])
@@ -80,6 +87,7 @@ class ContributorDatasetAPITest(PytestOnlyAPITestCase):
             (Scope.DATASET, created.id)
         ]
 
+        self.login(self.contributor)
         self.assert200(
             self.put(url_for("api.dataset", dataset=created), {"title": "Updated in session"})
         )

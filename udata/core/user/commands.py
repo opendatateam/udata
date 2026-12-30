@@ -7,6 +7,7 @@ from flask_security.forms import RegisterForm
 from flask_security.utils import hash_password
 from werkzeug.datastructures import MultiDict
 
+from udata.auth.grants import Grant, Role, Scope
 from udata.commands import cli, exit_with_error, success
 from udata.models import User, datastore
 
@@ -40,10 +41,9 @@ def create(first_name, last_name, email, password, admin):
         data["password"] = hash_password(data["password"])
         del data["password_confirm"]
         data["confirmed_at"] = datetime.now(UTC)
-        user = datastore.create_user(**data)
         if admin:
-            role = datastore.find_or_create_role("admin")
-            datastore.add_role_to_user(user, role)
+            data["grants"] = [Grant(scope=Scope.PLATFORM, role=Role.SYSADMIN)]
+        user = datastore.create_user(**data)
         success(f"User(id={user.id} email={user.email}) created")
         return user
     errors = "\n".join("\n".join([str(m) for m in e]) for e in form.errors.values())
@@ -79,14 +79,15 @@ def delete():
 @grp.command()
 @click.argument("email")
 def set_admin(email):
-    """Set an user as administrator"""
+    """Grant the platform sysadmin role."""
     user: User = datastore.find_user(email=email)
     if not user:
         exit_with_error(f"User {email} does not exist")
-    log.info("Adding admin role to user %s (%s)", user.fullname, user.email)
-    role = datastore.find_or_create_role("admin")
-    datastore.add_role_to_user(user, role)
-    success(f"User {user.fullname} {user.email}] is now administrator")
+    log.info("Granting sysadmin to user %s (%s)", user.fullname, user.email)
+    User.objects(id=user.id, grants__role__ne=Role.SYSADMIN).update_one(
+        push__grants=Grant(scope=Scope.PLATFORM, role=Role.SYSADMIN)
+    )
+    success(f"User {user.fullname} ({user.email}) is now a sysadmin")
 
 
 @grp.command()

@@ -264,8 +264,7 @@ class Activity(Document, metaclass=EmitNewActivityMetaClass):
         if hasattr(g, "harvest_source"):
             actor = g.harvest_source
         elif hasattr(g, "api_credential"):
-            # An API key or an OAuth2 token acts on behalf of its owner, who stays
-            # reachable as its `user`.
+            # Service keys have no user. Keep the credential itself as the actor.
             actor = g.api_credential
         else:
             actor = current_user_or_none()

@@ -1,13 +1,18 @@
 import secrets
 from datetime import UTC, datetime
+from typing import Literal
 
 from flask import current_app
+from mongoengine import ValidationError
+from mongoengine.fields import EmbeddedDocumentListField
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
 from udata.auth.access import Access
-from udata.auth.grants import Action, Scope
+from udata.auth.grants import Action, Grant, Scope, intersect, resolve
 from udata.core.api_token.hashing import hash_token
+from udata.core.organization.models import Organization
+from udata.core.user.models import User
 from udata.models import db
 
 TOKEN_BYTE_LENGTH = 48
@@ -40,10 +45,11 @@ class ApiToken(db.Document):
     # Exposed as `owner` rather than `user`: the API does not promise that a token
     # always belongs to a person.
     user = field(
-        db.ReferenceField("User", required=True, reverse_delete_rule=db.CASCADE),
+        db.ReferenceField("User", reverse_delete_rule=db.CASCADE),
         readonly=True,
         show_as_ref=True,
         rename="owner",
+        allow_null=True,
         description="On whose behalf the token acts",
     )
     name = field(
@@ -51,14 +57,18 @@ class ApiToken(db.Document):
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
         visible_if=lambda token: (
-            token.user.is_current_user or Access(Scope.PLATFORM, Action.READ_PRIVATE_USER).can()
+            (
+                token.user
+                and (
+                    token.user.is_current_user
+                    or Access(Scope.PLATFORM, Action.READ_PRIVATE_USER).can()
+                )
+            )
+            or (token.organization and Access(token.organization, Action.MANAGE_KEYS).can())
+            or (token.owner_type == "platform" and Access(Scope.PLATFORM, Action.MANAGE_KEYS).can())
         ),
         show_as_ref=True,
-        description="User-given label for this token, only visible to its owner and sysadmins",
-    )
-    scopes = field(
-        db.ListField(db.StringField(choices=["sysadmin"])),
-        description="Token scopes: a sysadmin's token only has the sysadmin rights with `sysadmin`",
+        description="Label visible to the owner, private account readers or service key managers",
     )
     kind = field(
         db.StringField(choices=["api_key"], default="api_key"),
@@ -96,12 +106,51 @@ class ApiToken(db.Document):
             "token_hash",
             "user",
             ("user", "-created_at"),
+            {"fields": ["grants.target"], "sparse": True},
         ],
         "ordering": ["-created_at"],
     }
 
+    owner_type = field(
+        db.StringField(choices=("user", "organization", "platform"), default="user", required=True),
+        readonly=True,
+        show_as_ref=True,
+    )
+    organization = field(
+        db.ReferenceField("Organization", reverse_delete_rule=db.CASCADE),
+        readonly=True,
+        show_as_ref=True,
+        allow_null=True,
+    )
+    created_by = db.ReferenceField("User", reverse_delete_rule=db.NULLIFY)
+    grants = EmbeddedDocumentListField(Grant)
+    # Purging the last target must never turn a restricted key into an unrestricted key.
+    inherit_permissions = db.BooleanField(default=False)
+
+    def clean(self):
+        organization = self._validated_organization_id()
+        for grant in self.grants:
+            grant.clean(organization)
+
+    def _validated_organization_id(self):
+        if (self.owner_type == "user") != bool(self.user) or (
+            self.owner_type == "organization"
+        ) != bool(self.organization):
+            raise ValidationError("Token owner does not match its type")
+        if self.inherit_permissions and (self.owner_type != "user" or self.grants):
+            raise ValidationError("Only personal keys without grants can inherit permissions")
+        return self.organization.id if self.organization else None
+
     @classmethod
-    def generate(cls, user, name=None, expires_at=None, scopes=None):
+    def generate(
+        cls,
+        owner: User | Organization | Literal[Scope.PLATFORM],
+        name=None,
+        expires_at=None,
+        *,
+        grants=None,
+        created_by=None,
+    ):
         """Create a new token. Returns (ApiToken, plaintext_token)."""
         prefix = current_app.config.get("API_TOKEN_PREFIX", "udata_")
         raw = secrets.token_urlsafe(TOKEN_BYTE_LENGTH)
@@ -111,11 +160,21 @@ class ApiToken(db.Document):
         token = cls(
             token_hash=token_hash,
             token_prefix=display_prefix,
-            user=user,
+            created_by=created_by,
+            inherit_permissions=grants is None,
+            grants=grants or [],
             name=name,
             expires_at=expires_at,
-            scopes=scopes or [],
         )
+        if isinstance(owner, User):
+            token.user = owner
+        elif isinstance(owner, Organization):
+            token.owner_type = "organization"
+            token.organization = owner
+        elif owner is Scope.PLATFORM:
+            token.owner_type = "platform"
+        else:
+            raise TypeError("Expected a user, an organization or Scope.PLATFORM")
         token.save()
         return token, plaintext
 
@@ -140,9 +199,21 @@ class ApiToken(db.Document):
                 return None, "expired"
         return token, None
 
+    def effective_rights(self):
+        from udata.core.organization.permissions import user_rights
+
+        organization = self._validated_organization_id()
+        if self.inherit_permissions:
+            return user_rights(self.user, grants=())
+        requested = resolve(self.grants, organization)
+        if self.user:
+            return set(intersect(requested, user_rights(self.user)))
+        return requested
+
     def revoke(self):
         self.revoked_at = datetime.now(UTC)
-        self.save()
+        # Not `save()`, so that a key whose grants no longer validate can still be revoked.
+        self.update(set__revoked_at=self.revoked_at)
 
     def update_usage(self, user_agent=None):
         update_kwargs = {"set__last_used_at": datetime.now(UTC)}

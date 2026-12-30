@@ -1,6 +1,6 @@
 import time
 from datetime import UTC, datetime, timedelta
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 import pytest
 from authlib.common.security import generate_token
@@ -14,6 +14,7 @@ from udata.api import API, api
 from udata.api.factories import CLIENT_SECRET, OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client, OAuth2Token
 from udata.auth import PermissionDenied
+from udata.auth.grants import Role
 from udata.core.api_token.hashing import hash_token
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
@@ -22,6 +23,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
 from udata.tests.api import PytestOnlyAPITestCase, basic_header
+from udata.tests.api.permission_helpers import grant
 from udata.tests.helpers import (
     assert200,
     assert400,
@@ -83,6 +85,23 @@ def paris_timezone(monkeypatch):
 
 
 class APIAuthTest(PytestOnlyAPITestCase):
+    def test_token_request_schema(self):
+        spec = self.get(url_for("api.specs")).json
+
+        def resolve(schema):
+            return spec["definitions"][unquote(schema["$ref"].split("/")[-1])]
+
+        params = spec["paths"]["/api_tokens/"]["post"]["parameters"]
+        body = next(p for p in params if p["in"] == "body")
+        model = resolve(body["schema"])
+        selectors = {"owner", "organization", "platform"}
+        assert selectors <= model["properties"].keys()
+        assert selectors.isdisjoint(model.get("required", []))
+        grant_schema = resolve(model["properties"]["grants"]["items"])
+        assert grant_schema["required"] == ["scope"]
+        assert set(grant_schema["properties"]) == {"scope", "permission", "role"}
+        assert "scopes" not in model["properties"]
+
     def test_no_auth(self):
         """Should not return a content type if there is no content on delete"""
         response = self.get(url_for("api.fake"))
@@ -119,6 +138,18 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert200(response)
         assert response.content_type == "application/json"
         assert response.json == {"success": True}
+
+    def test_oauth_does_not_inherit_later_moderation_rights(self, oauth):
+        user = UserFactory()
+        OAuth2TokenFactory(client=oauth, user=user, access="access-token", refresh="refresh-token")
+        user.update(set__grants=[grant(Role.MODERATOR)])
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        response = self.put(
+            url_for("api.dataset", dataset=dataset),
+            {"title": "Changed"},
+            headers={"Authorization": "Bearer access-token"},
+        )
+        assert response.status_code == 403
 
     def test_oauth_auth_refuses_the_stored_tokens(self, oauth):
         # What a dump of the database gives.
@@ -1079,68 +1110,61 @@ class HeaderAuthTest(PytestOnlyAPITestCase):
         assert token.last_used_at is not None
 
 
-class ApiKeyScopesTest(PytestOnlyAPITestCase):
-    """A sysadmin's key only carries the sysadmin rights with the `sysadmin` scope: without
-    it, the key does what its owner could do as a plain user."""
+class ApiKeyGrantsTest(PytestOnlyAPITestCase):
+    """Personal keys only carry direct grants when explicitly requested."""
 
-    def test_sysadmin_scope_grants_the_sysadmin_rights(self):
-        dataset = DatasetFactory(organization=OrganizationFactory())
-
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
-            response = self.put(url_for("api.dataset", dataset=dataset), {"title": "Renamed"})
-
-        assert200(response)
-        assert Dataset.objects.get(id=dataset.id).title == "Renamed"
-
-    def test_no_sysadmin_scope_withholds_the_sysadmin_rights(self):
+    @pytest.mark.parametrize(
+        "explicit_role,status,title", [(False, 403, "Original"), (True, 200, "Renamed")]
+    )
+    def test_updating_another_organizations_dataset_requires_explicit_sysadmin_role(
+        self, explicit_role, status, title
+    ):
+        admin = AdminFactory()
         dataset = DatasetFactory(organization=OrganizationFactory(), title="Original")
 
-        with self.api_user(AdminFactory(), scopes=[]):
+        with self.api_user(admin, grants=admin.grants if explicit_role else None):
+            response = self.put(url_for("api.dataset", dataset=dataset), {"title": "Renamed"})
+
+        assert_status(response, status)
+        assert dataset.reload().title == title
+
+    def test_sysadmin_role_stops_working_on_demotion(self):
+        admin = AdminFactory()
+        dataset = DatasetFactory(organization=OrganizationFactory(), title="Original")
+        with self.api_user(admin, grants=admin.grants):
+            admin.update(set__grants=[])
             response = self.put(url_for("api.dataset", dataset=dataset), {"title": "Renamed"})
 
         assert403(response)
-        assert Dataset.objects.get(id=dataset.id).title == "Original"
+        assert dataset.reload().title == "Original"
 
-    def test_sysadmin_scope_alone_grants_nothing(self):
-        dataset = DatasetFactory(organization=OrganizationFactory(), title="Original")
-
-        with self.api_user(UserFactory(), scopes=["sysadmin"]):
-            response = self.put(url_for("api.dataset", dataset=dataset), {"title": "Renamed"})
-
-        assert403(response)
-        assert Dataset.objects.get(id=dataset.id).title == "Original"
-
-    def test_no_sysadmin_scope_keeps_the_owner_rights(self):
+    def test_inheritance_keeps_the_owner_rights(self):
         admin = AdminFactory()
         dataset = DatasetFactory(owner=admin)
 
-        with self.api_user(admin, scopes=[]):
+        with self.api_user(admin):
             response = self.put(url_for("api.dataset", dataset=dataset), {"title": "Renamed"})
 
         assert200(response)
-        assert Dataset.objects.get(id=dataset.id).title == "Renamed"
+        assert dataset.reload().title == "Renamed"
 
-    def test_sysadmin_scope_shows_the_private_objects_of_others(self):
+    @pytest.mark.parametrize("explicit_role", [False, True], ids=["inherited", "sysadmin"])
+    def test_visibility_of_private_datasets_of_others(self, explicit_role):
+        admin = AdminFactory()
         private = DatasetFactory(organization=OrganizationFactory(), private=True)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        with self.api_user(admin, grants=admin.grants if explicit_role else None):
             response = self.get(url_for("api.datasets"))
 
-        assert [d["id"] for d in response.json["data"]] == [str(private.id)]
+        assert200(response)
+        expected_ids = [str(private.id)] if explicit_role else []
+        assert [d["id"] for d in response.json["data"]] == expected_ids
 
-    def test_no_sysadmin_scope_hides_the_private_objects_of_others(self):
-        DatasetFactory(organization=OrganizationFactory(), private=True)
-
-        with self.api_user(AdminFactory(), scopes=[]):
-            response = self.get(url_for("api.datasets"))
-
-        assert response.json["data"] == []
-
-    def test_no_sysadmin_scope_sends_no_legal_notice(self):
+    def test_inheritance_sends_no_legal_notice(self):
         admin = AdminFactory()
         dataset = DatasetFactory(owner=admin)
 
-        with self.api_user(admin, scopes=[]), capture_mails() as mails:
+        with self.api_user(admin), capture_mails() as mails:
             response = self.delete(
                 url_for("api.dataset", dataset=dataset) + "?send_legal_notice=true"
             )
@@ -1148,10 +1172,10 @@ class ApiKeyScopesTest(PytestOnlyAPITestCase):
         assert_status(response, 204)
         assert mails == []
 
-    def test_no_sysadmin_scope_hides_the_inactive_users(self):
+    def test_inheritance_hides_the_inactive_users(self):
         user = UserFactory(active=False)
 
-        with self.api_user(AdminFactory(), scopes=[]):
+        with self.api_user(AdminFactory()):
             response = self.get(url_for("api.user", user=user))
 
         assert_status(response, 410)
@@ -1169,20 +1193,14 @@ class ApiKeyScopesTest(PytestOnlyAPITestCase):
         assert200(response)
         assert Dataset.objects.get(id=dataset.id).title == "Renamed"
 
-
-@pytest.mark.options(READ_ONLY_MODE=True)
-class ApiKeyScopesReadOnlyModeTest(PytestOnlyAPITestCase):
-    """The read-only mode lets the sysadmins through, a key only with its `sysadmin` scope."""
-
-    def test_sysadmin_scope_bypasses_the_read_only_mode(self):
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+    @pytest.mark.options(READ_ONLY_MODE=True)
+    @pytest.mark.parametrize("explicit_role,status,count", [(True, 201, 1), (False, 423, 0)])
+    def test_bypassing_read_only_mode_requires_explicit_sysadmin_role(
+        self, explicit_role, status, count
+    ):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants if explicit_role else None):
             response = self.post(url_for("api.datasets"), DatasetFactory.as_dict())
 
-        assert_status(response, 201)
-
-    def test_no_sysadmin_scope_is_held_by_the_read_only_mode(self):
-        with self.api_user(AdminFactory(), scopes=[]):
-            response = self.post(url_for("api.datasets"), DatasetFactory.as_dict())
-
-        assert_status(response, 423)
-        assert Dataset.objects.count() == 0
+        assert_status(response, status)
+        assert Dataset.objects.count() == count

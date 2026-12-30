@@ -26,6 +26,7 @@ from udata.core.organization.models import MembershipRequest
 from udata.core.reuse.activities import UserUpdatedReuse
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
+from udata.core.user.models import Role as LegacyRole
 from udata.db.migrations import load_migration
 from udata.features.notifications.api import MAX_RESOLVED_SUBJECTS
 from udata.features.notifications.constants import (
@@ -2533,7 +2534,7 @@ class FollowWorkedOnSubjectsMigrationTest(PytestOnlyDBTestCase):
         assert self.follows() == [(editor, dataset, FollowOrigin.EDITED)]
 
     def test_sysadmins_follow_nothing(self):
-        sysadmin = AdminFactory()
+        sysadmin = UserFactory(roles=[LegacyRole.objects.create(name="admin")])
         organization = OrganizationFactory(editors=[sysadmin])
         edited, discussed = (
             DatasetFactory(organization=organization),

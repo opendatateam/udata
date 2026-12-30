@@ -18,6 +18,7 @@ class Action(StrEnum):
     READ_PROFILE = "me:read"
     UPDATE_PROFILE = "me:update"
     DELETE_PROFILE = "me:delete"
+    READ_TOKENS = "me:read_tokens"
     MANAGE_MEMBERSHIPS = "me:manage_memberships"
     CREATE_ORGANIZATION = "organization:create"
     MANAGE_FOLLOWS = "follow:manage"
@@ -97,6 +98,7 @@ class Action(StrEnum):
     UPDATE_ORGANIZATION = "organization:update"
     DELETE_ORGANIZATION = "organization:delete"
     RESTORE_ORGANIZATION = "organization:restore"
+    MANAGE_KEYS = "api_token:manage"
     CREATE_SOURCE = "harvest_source:create"
     SCHEDULE = "harvest_source:schedule"
     FORCE_RUN = "harvest_source:force_run"
@@ -139,6 +141,7 @@ PERSONAL_ACTIONS = frozenset(
         Action.READ_PROFILE,
         Action.UPDATE_PROFILE,
         Action.DELETE_PROFILE,
+        Action.READ_TOKENS,
         Action.MANAGE_MEMBERSHIPS,
         Action.CREATE_ORGANIZATION,
         Action.MANAGE_FOLLOWS,
@@ -164,9 +167,11 @@ SUBJECT_ACTIONS = frozenset(
 
 
 class Role(StrEnum):
+    SYSADMIN = "sysadmin"
     ADMIN = "admin"
     CONTRIBUTOR = "contributor"
     EDITOR = "editor"
+    MODERATOR = "moderator"
 
 
 class Scope(StrEnum):
@@ -216,7 +221,7 @@ class Scope(StrEnum):
         if self == Scope.USER:
             return prefix in CONTENT_PREFIXES and action != Action.SPEAK
         if self == Scope.ORGANIZATION:
-            return prefix == "organization" or prefix in CONTENT_PREFIXES
+            return prefix in {"organization", "api_token"} or prefix in CONTENT_PREFIXES
         if prefix == "resource":
             return self == Scope.DATASET
         return (prefix == self and verb != "create") or action in SUBJECT_ACTIONS
@@ -278,6 +283,7 @@ PRODUCER = frozenset(
 ADMIN = PRODUCER | {
     Action.MEMBERS,
     Action.ROLES,
+    Action.MANAGE_KEYS,
     Action.UPDATE_ORGANIZATION,
     Action.DELETE_ORGANIZATION,
     Action.RESTORE_ORGANIZATION,
@@ -296,6 +302,12 @@ class RoleDefinition:
 
 
 ROLES = {
+    Role.SYSADMIN: RoleDefinition(
+        _("Platform administrator"),
+        _("Can manage the entire platform."),
+        frozenset(Action),
+        (Scope.PLATFORM,),
+    ),
     Role.ADMIN: RoleDefinition(
         _("Administrator"),
         _("Can manage the organization, its members and all its content."),
@@ -313,6 +325,21 @@ ROLES = {
         _("Can create content."),
         CREATE - {Action.CREATE_POST},
         (Scope.ORGANIZATION, Scope.USER),
+    ),
+    Role.MODERATOR: RoleDefinition(
+        _("Moderator"),
+        _("Can edit catalogue metadata and review harvest sources."),
+        frozenset(
+            {
+                Action.UPDATE_DATASET,
+                Action.UPDATE_REUSE,
+                Action.UPDATE_DATASERVICE,
+                Action.UPDATE_TOPIC,
+                Action.PREVIEW,
+                Action.VALIDATE,
+            }
+        ),
+        (Scope.PLATFORM,),
     ),
 }
 CONTENT_PREFIXES = {scope for scope in Scope if scope.targeted} | {
@@ -423,3 +450,20 @@ def resolve(grants, organization=None):
         grant.clean(organization)
         rights.add(grant.entitlement(organization))
     return rights
+
+
+def intersect(requested, available):
+    for limit in requested:
+        for right in available:
+            actions = limit.actions & right.actions
+            if not actions:
+                continue
+            organization = limit.organization or right.organization
+            owner = limit.owner or right.owner
+            if organization and owner:
+                continue
+            subject = limit.subject or right.subject
+            if limit.covers(organization, subject, owner) and right.covers(
+                organization, subject, owner
+            ):
+                yield Entitlement(actions, organization, subject, owner)

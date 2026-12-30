@@ -46,17 +46,25 @@ def new_discussion_comment(discussion: Discussion, comment: Message, url: str) -
 
 
 def discussion_closed(discussion: Discussion, comment: Message | None, url: str) -> MailMessage:
+    author = discussion.closed_by_org_or_user
+    if author:
+        closed = _(
+            "The discussion you participated in on the %(type)s %(object)s has been closed by %(user_or_org)s.",
+            user_or_org=author,
+            type=discussion.subject.verbose_name,
+            object=discussion.subject,
+        )
+    else:
+        # Closed with a platform key, which stands for no one.
+        closed = _(
+            "The discussion you participated in on the %(type)s %(object)s has been closed.",
+            type=discussion.subject.verbose_name,
+            object=discussion.subject,
+        )
     return MailMessage(
         subject=_("A discussion has been closed"),
         paragraphs=[
-            ParagraphWithLinks(
-                _(
-                    "The discussion you participated in on the %(type)s %(object)s has been closed by %(user_or_org)s.",
-                    user_or_org=discussion.closed_by_org_or_user,
-                    type=discussion.subject.verbose_name,
-                    object=discussion.subject,
-                )
-            ),
+            ParagraphWithLinks(closed),
             LabelledContent(_("Discussion title:"), discussion.title, inline=True),
             LabelledContent(_("Comment:"), comment.content) if comment else None,
             MailCTA(_("View the discussion"), url),

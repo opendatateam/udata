@@ -7,7 +7,12 @@ from udata.api import API, api
 from udata.auth.access import Access, current_rights
 from udata.auth.grants import ORGANIZATION_ACTIONS, Action, Scope
 from udata.core.owned import Owned
-from udata.core.user.activities import MemberPermissionsChanged
+from udata.core.user.activities import (
+    MemberPermissionsChanged,
+    ServiceKeyCreated,
+    ServiceKeyRevoked,
+    UserPermissionsChanged,
+)
 from udata.models import Activity
 
 log = logging.getLogger(__name__)
@@ -22,14 +27,22 @@ class SiteActivityAPI(API):
         """Fetch site activity, optionally filtered by user or org."""
         activities = Activity.objects
         if not Access(Scope.PLATFORM, Action.READ_AUDIT).can():
-            visible = Q(_cls__ne=MemberPermissionsChanged._class_name)
+            member_events = [
+                MemberPermissionsChanged._class_name,
+                ServiceKeyCreated._class_name,
+                ServiceKeyRevoked._class_name,
+            ]
+            visible = Q(_cls__nin=[UserPermissionsChanged._class_name, *member_events])
+            memberships = {
+                r.organization for r in current_rights() if r.producer and r.organization
+            }
             admin_orgs = [
                 right.organization
                 for right in current_rights()
-                if right.organization and ORGANIZATION_ACTIONS <= right.actions
+                if right.organization in memberships and ORGANIZATION_ACTIONS <= right.actions
             ]
             if admin_orgs:
-                visible |= Q(organization__in=admin_orgs)
+                visible |= Q(_cls__in=member_events, organization__in=admin_orgs)
             activities = activities.filter(visible)
         qs = Activity.apply_sort_filters(activities)
         qs = Activity.apply_pagination(qs)
