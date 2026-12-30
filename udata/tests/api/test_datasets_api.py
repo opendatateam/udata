@@ -379,6 +379,12 @@ class DatasetAPITest(APITestCase):
         response = self.get(url_for("api.datasets", temporal_coverage="2022-05-14-2022-05-31"))
         assert response.json["total"] == 0
 
+        response = self.get(url_for("api.datasets", temporal_coverage="2022-05-01-2022-05-13"))
+        assert response.json["total"] == 1
+
+        response = self.get(url_for("api.datasets", temporal_coverage="2022-05-01-2022-05-12"))
+        assert response.json["total"] == 0
+
     def test_dataset_api_list_with_restricted_filters(self):
         owner = UserFactory()
         org = OrganizationFactory(members=[Member(user=owner)])
