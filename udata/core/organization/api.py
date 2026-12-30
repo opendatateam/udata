@@ -13,6 +13,7 @@ from udata.core.contact_point.models import ContactPoint
 from udata.core.dataservices.csv import DataserviceCsvAdapter
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataservices.search import parse_dataservice_filters
+from udata.core.dataset.api import DEFAULT_SORTING as DATASET_DEFAULT_SORTING
 from udata.core.dataset.api import DatasetApiParser, catalog_parser
 from udata.core.dataset.csv import DatasetCsvAdapter, ResourcesCsvAdapter
 from udata.core.dataset.models import Dataset
@@ -692,24 +693,33 @@ class OrgDatasetsAPI(API):
     @api.expect(dataset_parser.parser)
     @api.marshal_with(Dataset.__page_fields__)
     def get(self, org):
-        """List organization datasets (including private ones when member)"""
+        """List organization datasets (including private, archived and deleted ones when member)"""
         args = dataset_parser.parse()
-        qs = Dataset.objects.owned_by(org)
-        if not org.permissions["private"].can():
-            qs = qs(private__ne=True)
-        return qs.order_by(args["sort"]).paginate(args["page"], args["page_size"])
+        datasets = Dataset.objects.visible_by_current_user(
+            Q(private=False, archived=None, deleted=None)
+        ).owned_by(org)
+        datasets = dataset_parser.parse_filters(datasets, args)
+        sort = args["sort"] or ("$text_score" if args["q"] else None) or DATASET_DEFAULT_SORTING
+        return datasets.order_by(sort).paginate(args["page"], args["page_size"])
+
+
+# The response is a plain list: the pagination arguments would be documented but ignored.
+reuse_parser = Reuse.__index_parser__.copy()
+reuse_parser.remove_argument("page")
+reuse_parser.remove_argument("page_size")
 
 
 @ns.route("/<org:org>/reuses/", endpoint="org_reuses")
 class OrgReusesAPI(API):
     @api.doc("list_organization_reuses")
+    @api.expect(reuse_parser)
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self, org):
-        """List organization reuses (including private ones when member)"""
-        qs = Reuse.objects.owned_by(org)
-        if not org.permissions["private"].can():
-            qs = qs(private__ne=True)
-        return list(qs)
+        """List organization reuses (including private and deleted ones when member)"""
+        reuses = Reuse.objects.visible_by_current_user(Q(private__ne=True, deleted=None)).owned_by(
+            org
+        )
+        return list(Reuse.apply_sort_filters(reuses))
 
 
 @ns.route("/<org:org>/discussions/", endpoint="org_discussions")

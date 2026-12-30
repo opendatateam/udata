@@ -2326,6 +2326,54 @@ class OrganizationDatasetsAPITest(PytestOnlyAPITestCase):
         assert200(response)
         assert len(response.json["data"]) == 2
 
+    @pytest.mark.parametrize("viewer", ["anonymous", "outsider", "member", "sysadmin"])
+    def test_list_org_datasets_shows_what_the_datasets_listing_shows(self, viewer):
+        members = []
+        if viewer != "anonymous":
+            user = self.login(AdminFactory() if viewer == "sysadmin" else None)
+            if viewer == "member":
+                members = [Member(user=user, role="editor")]
+        org = OrganizationFactory(members=members)
+        DatasetFactory(organization=org, title="public")
+        DatasetFactory(organization=org, title="private", private=True)
+        DatasetFactory(organization=org, title="deleted", deleted=datetime.now(UTC))
+        DatasetFactory(organization=org, title="archived", archived=datetime.now(UTC))
+        DatasetFactory(title="of another organization", organization=OrganizationFactory())
+
+        response = self.get(url_for("api.org_datasets", org=org))
+        listing = self.get(url_for("api.datasets", organization=org.id))
+
+        assert200(response)
+        titles = {dataset["title"] for dataset in response.json["data"]}
+        if viewer in ("member", "sysadmin"):
+            assert titles == {"public", "private", "deleted", "archived"}
+        else:
+            assert titles == {"public"}
+        assert response.json["data"] == listing.json["data"]
+
+    @pytest.mark.parametrize("params", [{"tag": "tag-a"}, {"q": "water"}])
+    def test_list_org_datasets_filters(self, params):
+        org = OrganizationFactory()
+        DatasetFactory(organization=org, title="water quality", tags=["tag-a"])
+        DatasetFactory(organization=org, title="roads", tags=["tag-b"])
+        DatasetFactory(title="water of another organization", tags=["tag-a"])
+
+        response = self.get(url_for("api.org_datasets", org=org, **params))
+
+        assert200(response)
+        assert [dataset["title"] for dataset in response.json["data"]] == ["water quality"]
+
+    def test_list_org_datasets_sort(self):
+        org = OrganizationFactory()
+        for title in ("b", "a", "c"):
+            DatasetFactory(organization=org, title=title)
+
+        by_default = self.get(url_for("api.org_datasets", org=org))
+        by_title = self.get(url_for("api.org_datasets", org=org, sort="title"))
+
+        assert [dataset["title"] for dataset in by_default.json["data"]] == ["c", "a", "b"]
+        assert [dataset["title"] for dataset in by_title.json["data"]] == ["a", "b", "c"]
+
 
 class OrganizationReusesAPITest(PytestOnlyAPITestCase):
     def test_list_org_reuses(self):
@@ -2360,6 +2408,52 @@ class OrganizationReusesAPITest(PytestOnlyAPITestCase):
 
         assert200(response)
         assert len(response.json) == len(reuses)
+
+    @pytest.mark.parametrize("viewer", ["anonymous", "outsider", "member", "sysadmin"])
+    def test_list_org_reuses_shows_what_the_reuses_listing_shows(self, viewer):
+        members = []
+        if viewer != "anonymous":
+            user = self.login(AdminFactory() if viewer == "sysadmin" else None)
+            if viewer == "member":
+                members = [Member(user=user, role="editor")]
+        org = OrganizationFactory(members=members)
+        ReuseFactory(organization=org, title="public")
+        ReuseFactory(organization=org, title="private", private=True)
+        ReuseFactory(organization=org, title="deleted", deleted=datetime.now(UTC))
+        ReuseFactory(organization=org, title="archived", archived=datetime.now(UTC))
+        ReuseFactory(title="of another organization", organization=OrganizationFactory())
+
+        response = self.get(url_for("api.org_reuses", org=org))
+        listing = self.get(url_for("api.reuses", organization=org.id))
+
+        assert200(response)
+        titles = [reuse["title"] for reuse in response.json]
+        if viewer in ("member", "sysadmin"):
+            assert set(titles) == {"public", "private", "deleted", "archived"}
+        else:
+            assert set(titles) == {"public", "archived"}
+        assert titles == [reuse["title"] for reuse in listing.json["data"]]
+
+    @pytest.mark.parametrize("params", [{"tag": "tag-a"}, {"q": "water"}])
+    def test_list_org_reuses_filters(self, params):
+        org = OrganizationFactory()
+        ReuseFactory(organization=org, title="water quality", tags=["tag-a"])
+        ReuseFactory(organization=org, title="roads", tags=["tag-b"])
+        ReuseFactory(title="water of another organization", tags=["tag-a"])
+
+        response = self.get(url_for("api.org_reuses", org=org, **params))
+
+        assert200(response)
+        assert [reuse["title"] for reuse in response.json] == ["water quality"]
+
+    def test_list_org_reuses_is_not_paginated(self):
+        org = OrganizationFactory()
+        ReuseFactory.create_batch(3, organization=org)
+
+        response = self.get(url_for("api.org_reuses", org=org, page_size=2))
+
+        assert200(response)
+        assert len(response.json) == 3
 
 
 class OrganizationDiscussionsAPITest(PytestOnlyAPITestCase):
