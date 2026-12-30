@@ -5,13 +5,9 @@ from udata import search
 from udata.api import API, apiv2, fields
 from udata.core.reuse.models import Reuse
 
-from .api_fields import reuse_permissions_fields
 from .search import ReuseSearch
 
 DEFAULT_PAGE_SIZE = 50
-
-apiv2.inherit("ReusePermissions", reuse_permissions_fields)
-apiv2.inherit("Reuse (read)", Reuse.__read_fields__)
 
 #: Lightweight reuse model: the `datasets` reference list is replaced by a link
 #: to the datasets listing endpoint filtered on this reuse, so that listing
