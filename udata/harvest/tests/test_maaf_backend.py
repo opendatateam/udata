@@ -139,6 +139,24 @@ class MaafResourcesTest(PytestOnlyDBTestCase):
         assert [resource.id for resource in resources] == ids
         assert all(resource.harvest for resource in resources)
 
+    def test_reharvest_updates_a_resource_without_harvest_metadata(self, rmock):
+        """The resources harvested before the backend set `harvest` are found by their url too."""
+        source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
+        mock_source(rmock, [CSV_URL])
+        actions.run(source)
+        dataset = Dataset.objects.get()
+        known = dataset.resources[0]
+        known.harvest = None
+        known.title = "Previous title"
+        dataset.save()
+
+        actions.run(source)
+
+        resources = Dataset.objects.get().resources
+        assert [resource.id for resource in resources] == [known.id]
+        assert resources[0].title == "test.csv"
+        assert resources[0].harvest
+
     def test_reharvest_drops_what_the_source_no_longer_publishes_and_keeps_the_rest(self, rmock):
         source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
         mock_source(rmock, [CSV_URL])
