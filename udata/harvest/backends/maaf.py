@@ -228,8 +228,9 @@ class MaafBackend(BaseBackend):
                 resource.last_modified_internal = row["last_modified"]
             resource.harvest.last_update = datetime.now(UTC)
             published.add(resource.id)
-        # A resource the source no longer publishes goes, as one whose url changed: without
-        # ids, the two cannot be told apart. The resources the harvest does not manage stay.
+        # A harvested resource the source no longer publishes is removed, as is one whose url
+        # changed (it comes back under a new id): without ids, the two cannot be told apart.
+        # Resources without `harvest` stay.
         dataset.resources = [r for r in dataset.resources if not r.harvest or r.id in published]
 
         if metadata.get("author"):
