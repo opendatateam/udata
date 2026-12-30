@@ -32,9 +32,11 @@ from udata.auth import (
 from udata.i18n import get_locale
 from udata.mongo import db
 
-from . import fields
+from . import doc_merge, fields
 
 log = logging.getLogger(__name__)
+
+doc_merge.install()
 
 apiv1_blueprint = Blueprint("api", __name__, url_prefix="/api/1")
 apiv2_blueprint = Blueprint("apiv2", __name__, url_prefix="/api/2")
