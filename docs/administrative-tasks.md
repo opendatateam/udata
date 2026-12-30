@@ -104,6 +104,7 @@ count-tags
 delete-expired-notifications
 export-csv
 harvest
+notify-deprecated-calls
 purge-api-token-calls
 purge-datasets
 purge-organizations

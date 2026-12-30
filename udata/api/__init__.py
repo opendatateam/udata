@@ -1,4 +1,5 @@
 import logging
+from datetime import date
 from functools import wraps
 from typing import NamedTuple
 
@@ -33,6 +34,7 @@ from udata.i18n import get_locale
 from udata.mongo import db
 
 from . import doc_merge, fields
+from .deprecation import Deprecation, find_deprecation, mark_deprecated
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +124,18 @@ class UDataApi(Api):
                     return func(*args, **kwargs)
             else:
                 return func(*args, **kwargs)
+
+        return wrapper
+
+    def deprecated_route(self, *, replacement: str, since: date, sunset: date | None = None):
+        """Announce that a method of a resource is going away: in the documentation, in the
+        headers of its responses, and by mail to the owners of the API tokens calling it (see
+        the `notify-deprecated-calls` job)."""
+        deprecation = Deprecation(replacement=replacement, since=since, sunset=sunset)
+
+        def wrapper(func):
+            func = self.doc(deprecated=True, description=f"Deprecated, use {replacement}.")(func)
+            return mark_deprecated(func, deprecation)
 
         return wrapper
 
@@ -296,14 +310,21 @@ def set_api_language():
 
 @apiv1_blueprint.after_request
 @apiv2_blueprint.after_request
-def record_api_token_error(response):
-    """Keep the errors returned to an API token, for its owner to know why a script fails:
-    many only log the status, not the response explaining it.
+def record_api_token_call(response):
+    """Keep the calls of an API token its owner has to know about: the errors, since many
+    scripts only log the status and not the response explaining it, and the calls to a
+    deprecated route.
 
     An unknown route or method isn't recorded: it belongs to no blueprint."""
     from udata.core.api_token.models import ApiToken, ApiTokenCall
 
-    if response.status_code < 400:
+    deprecation = find_deprecation(request.url_rule, request.method)
+    if deprecation:
+        response.headers.update(deprecation.headers)
+
+    # A redirection is followed by the call itself, which would be counted twice.
+    succeeded = 200 <= response.status_code < 300
+    if not (response.status_code >= 400 or (deprecation and succeeded)):
         return response
     try:
         token = g.get("api_credential")
@@ -315,8 +336,8 @@ def record_api_token_error(response):
         if isinstance(token, ApiToken):
             ApiTokenCall.record(token, request, response)
     except Exception:
-        # The client must get the error explaining what is wrong with their request, not ours.
-        log.exception("Unable to record the error returned to an API token")
+        # The client must get the response to their request, not our error.
+        log.exception("Unable to record the call of an API token")
     return response
 
 
