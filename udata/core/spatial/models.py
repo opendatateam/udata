@@ -1,3 +1,6 @@
+import json
+import logging
+
 import geojson
 from mongoengine import EmbeddedDocument
 from mongoengine.errors import ValidationError
@@ -18,6 +21,7 @@ from udata.app import cache
 from udata.core.metrics.models import WithMetrics
 from udata.i18n import _, get_locale, language
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import UDataQuerySet
 
 from . import geoids
@@ -26,10 +30,18 @@ from .constants import ADMIN_LEVEL_MAX, ADMIN_LEVEL_MIN, BASE_GRANULARITIES
 
 __all__ = ("GeoLevel", "GeoZone", "SpatialCoverage", "spatial_granularities")
 
+log = logging.getLogger(__name__)
 
+
+@generate_fields()
 class GeoLevel(Document):
-    id = StringField(primary_key=True)
-    name = StringField(required=True)
+    id = field(StringField(primary_key=True), readonly=True, description="The level identifier")
+    name = field(
+        StringField(required=True),
+        attribute=lambda level: _(level.name),
+        readonly=True,
+        description="The level name",
+    )
     admin_level = IntField(min_value=ADMIN_LEVEL_MIN, max_value=ADMIN_LEVEL_MAX, default=100)
 
 
@@ -42,11 +54,13 @@ class GeoZoneQuerySet(UDataQuerySet):
         the result will be the resolved GeoID
         instead of the resolved zone.
         """
-        level, code = geoids.parse(geoid)
-        qs = self(level=level, code=code)
-        if id_only:
-            qs = qs.only("id")
-        result = qs.first()
+        # The id first: parsing lowers the GeoID, whose code keeps its case in some ids
+        # (`fr:commune:2A004`).
+        qs = self.only("id") if id_only else self
+        result = qs(id=geoid).first()
+        if result is None:
+            level, code = geoids.parse(geoid)
+            result = qs(level=level, code=code).first()
         return result.id if id_only and result else result
 
 
@@ -165,17 +179,82 @@ def get_zone_bboxes():
     }
 
 
+class GeoZonesField(ListField):
+    """Zones written by their GeoID: current (`fr:commune:75056`) or legacy
+    (`FR/Commune/75056@1942-01-01`) ones, in a list, a comma-separated string, or as
+    `{"id": …}` objects."""
+
+    def __init__(self, **kwargs):
+        super().__init__(ReferenceField(GeoZone), **kwargs)
+
+    def from_input(self, value):
+        if value is None:
+            return []
+        if isinstance(value, str):
+            value = value.split(",")
+        elif isinstance(value, dict):
+            value = [value]
+        if not isinstance(value, list):
+            raise FieldValidationError(_("Expected a list"), field=self.name)
+        zones = []
+        unknown = []
+        for item in value:
+            geoid = item.get("id") if isinstance(item, dict) else item
+            if geoid == "":
+                continue
+            if not isinstance(geoid, str):
+                raise FieldValidationError(
+                    f"Unsupported identifier: {json.dumps(item)}", field=self.name
+                )
+            try:
+                zone = GeoZone.objects.resolve(geoid)
+            except geoids.GeoIDError as e:
+                raise FieldValidationError(str(e), field=self.name)
+            if zone is None:
+                unknown.append(geoid)
+            else:
+                zones.append(zone)
+        if unknown:
+            raise FieldValidationError(
+                _("Unknown geoid(s): {identifiers}").format(identifiers=", ".join(unknown)),
+                field=self.name,
+            )
+        return zones
+
+
+def check_granularity(coverage, field, **_kwargs):
+    if coverage and coverage.granularity not in dict(spatial_granularities):
+        raise FieldValidationError(
+            _("Unknown granularity: %(value)s", value=coverage.granularity), field=field
+        )
+
+
+def validate_geom(value):
+    try:
+        geometry = geojson.loads(geojson.dumps(value))
+    except (ValueError, TypeError) as err:
+        raise ValidationError(f"Invalid GeoJSON data: {err}.")
+    # `geojson` returns the raw object for an unknown or missing `type`.
+    if not isinstance(geometry, geojson.geometry.Geometry):
+        raise ValidationError("Invalid geometry: no GeoJSON geometry type.")
+    # The GeoJSON rules (RFC 7946), e.g. a closed ring of at least four positions.
+    if not geometry.is_valid:
+        raise ValidationError(f"Invalid geometry: {', '.join(geometry.errors())}.")
+
+
 @generate_fields()
 class SpatialCoverage(EmbeddedDocument):
     """Represent a spatial coverage as a list of territories and/or a geometry."""
 
     geom = field(
-        MultiPolygonField(),
+        # Validated on the field rather than in `clean()`, so that its errors are reported
+        # under `geom` instead of `__all__`.
+        MultiPolygonField(validation=validate_geom),
         allow_null=True,
         description="A multipolygon for the whole coverage",
     )
     zones = field(
-        ListField(ReferenceField(GeoZone)),
+        GeoZonesField(),
         full_object=True,
         description="The covered zones identifiers (full GeoZone objects if `X-Get-Datasets-Full-Objects` is set, IDs of the zones otherwise)",
     )
@@ -208,10 +287,42 @@ class SpatialCoverage(EmbeddedDocument):
         if self.zones and self.geom:
             raise ValidationError("The spatial coverage cannot contains a Geozone and a Geometry")
 
-        if self.geom:
-            try:
-                geojson.loads(geojson.dumps(self.geom))
-            except (ValueError, TypeError) as err:
-                raise ValidationError(
-                    f"Invalid GeoJSON data `{self.geom}`: {err}.", field_name="geom"
+    @classmethod
+    def from_geojsons(cls, geojsons: list) -> "SpatialCoverage | None":
+        """The coverage of the polygons in `geojsons`, merged into one `MultiPolygon`.
+
+        Used by the harvesters: an unusable geometry is logged and left out, the dataset
+        is harvested without it.
+        """
+        # Only `Polygon` and `MultiPolygon` can be merged into the single `MultiPolygon` we
+        # store, and the merge loses the GeoJSON properties. Several `Polygon` is not the
+        # DCAT way (it requires a `MultiPolygon`), but some portals do it, and some send the
+        # same polygon several times in different formats, hence the deduplication.
+        # See https://github.com/datagouv/data.gouv.fr/issues/1362#issuecomment-2112774115
+        polygons = []
+        for geometry in geojsons:
+            geometry_type = geometry.get("type") if isinstance(geometry, dict) else None
+            if geometry_type == "Polygon":
+                candidates = [geometry.get("coordinates")]
+            elif geometry_type == "MultiPolygon":
+                candidates = geometry.get("coordinates") or []
+            else:
+                log.warning(
+                    f"Unsupported spatial geometry type {geometry_type} "
+                    "(supported types are `Polygon` and `MultiPolygon`)"
                 )
+                continue
+            for coordinates in candidates:
+                if coordinates not in polygons:
+                    polygons.append(coordinates)
+
+        if not polygons:
+            return None
+
+        coverage = cls(geom={"type": "MultiPolygon", "coordinates": polygons})
+        try:
+            coverage.validate()
+        except ValidationError as e:
+            log.warning(f"Unusable spatial geometry: {e}")
+            return None
+        return coverage

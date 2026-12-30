@@ -5,14 +5,13 @@ Build it with :func:`get_agent` inside an application context: the chat
 endpoint streams it through pydantic-ai's Vercel AI adapter.
 """
 
-from dataclasses import dataclass
-
 from flask import current_app
 from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS
+from udata.core.assistant.ai_models import AIModel
+from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS, model_instructions
 from udata.core.assistant.tools import AssistantDeps, register_tools
 from udata.http import user_agent
 
@@ -20,42 +19,6 @@ from udata.http import user_agent
 # retried by the OpenAI client itself (twice, on rate limits, 5xx and connection errors),
 # within the turn timeout; a call still failing then ends the turn.
 MODEL_RETRIES = 2
-
-
-class UnknownModel(ValueError):
-    """The requested model is not one of the configured `AI_MODELS`."""
-
-
-@dataclass(frozen=True)
-class AIModel:
-    """An `AI_MODELS` entry, its missing settings defaulted (see docs/adapting-settings.md)."""
-
-    name: str
-    label: str
-    max_output_tokens: int | None
-    reasoning_effort: str | None
-
-    @classmethod
-    def from_config(cls, entry: dict) -> "AIModel":
-        return cls(
-            name=entry["name"],
-            label=entry.get("label") or entry["name"],
-            max_output_tokens=entry.get("max_output_tokens"),
-            reasoning_effort=entry.get("reasoning_effort"),
-        )
-
-
-def find_model(name: str) -> AIModel:
-    """Return the `AI_MODELS` entry named `name`."""
-    for entry in current_app.config["AI_MODELS"]:
-        if entry["name"] == name:
-            return AIModel.from_config(entry)
-    raise UnknownModel(name)
-
-
-def default_model() -> AIModel:
-    """The first `AI_MODELS` entry."""
-    return AIModel.from_config(current_app.config["AI_MODELS"][0])
 
 
 def get_agent(ai_model: AIModel) -> Agent[AssistantDeps, str]:
@@ -78,7 +41,12 @@ def get_agent(ai_model: AIModel) -> Agent[AssistantDeps, str]:
     agent: Agent[AssistantDeps, str] = Agent(
         model,
         output_type=str,
-        instructions=SYSTEM_INSTRUCTIONS,
+        instructions="\n\n".join(
+            [
+                SYSTEM_INSTRUCTIONS,
+                model_instructions(ai_model.label, current_app.config["AI_BASE_URL"]),
+            ]
+        ),
         deps_type=AssistantDeps,
         retries=MODEL_RETRIES,
         model_settings=model_settings,

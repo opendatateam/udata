@@ -122,16 +122,9 @@ class OrganizationModelTest(DBTestCase):
 
 
 class OrganizationBadgeTest(DBTestCase):
-    # Model badges can be extended in plugins, for example in our previous plugin udata-front
-    # for french only badges.
-    Organization.__badges__["new"] = "new"
-
     def test_validation(self):
-        """It should validate default badges as well as extended ones"""
+        """It should only validate the badges of the organizations"""
         badge = OrganizationBadge(kind="public-service")
-        badge.validate()
-
-        badge = OrganizationBadge(kind="new")
         badge.validate()
 
         with self.assertRaises(ValidationError):

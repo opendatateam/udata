@@ -29,7 +29,7 @@ from authlib.oauth2.rfc6750 import BearerTokenValidator
 from authlib.oauth2.rfc7009 import RevocationEndpoint
 from authlib.oauth2.rfc7636 import CodeChallenge
 from bson import ObjectId
-from flask import abort, current_app, g, jsonify, render_template, request
+from flask import current_app, g, jsonify, render_template, request
 from flask_storage.mongo import ImageField
 from mongoengine import NULLIFY, Q
 from mongoengine.fields import (
@@ -338,11 +338,10 @@ def oauth_error_response(error: OAuth2Error):
 
 @blueprint.route("/client_info", methods=["GET"])
 def client_info(*args, **kwargs):
-    if not current_user or not current_user.is_authenticated:
-        abort(401)
+    user = current_user()
 
     try:
-        grant = oauth.get_consent_grant(end_user=current_user)
+        grant = oauth.get_consent_grant(end_user=user)
     except OAuth2Error as error:
         return oauth_error_response(error)
 
@@ -352,11 +351,12 @@ def client_info(*args, **kwargs):
 @blueprint.route("/authorize", methods=["GET", "POST"])
 @login_required
 def authorize(*args, **kwargs):
+    user = current_user()
     if request.method == "POST":
         accept = "accept" in request.form
         decline = "decline" in request.form
         if accept and not decline:
-            grant_user = current_user
+            grant_user = user
         else:
             grant_user = None
         return oauth.create_authorization_response(grant_user=grant_user)
@@ -365,13 +365,13 @@ def authorize(*args, **kwargs):
     # alongside GET. RFC 9110 §9.3.2 requires HEAD to behave like GET, minus
     # the response body, which Werkzeug strips for us.
     try:
-        grant = oauth.get_consent_grant(end_user=current_user)
+        grant = oauth.get_consent_grant(end_user=user)
     except OAuth2Error as error:
         return oauth_error_response(error)
     # Bypass authorization screen for internal clients
     # It's not used right now…
     if grant.client.internal:
-        return oauth.create_authorization_response(grant_user=current_user)
+        return oauth.create_authorization_response(grant_user=user)
 
     if wants_json():
         return jsonify({"client": {"name": grant.client.name}, "scopes": ["default"]})

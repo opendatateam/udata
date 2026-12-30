@@ -308,9 +308,7 @@ class DiscussionsTest(APITestCase):
         assert discussion.closed_by_organization == org
 
     def test_close_discussion_on_a_post(self):
-        """A `Post` has no owner in the permission sense, only sysadmins manage it:
-        closing stays open to the discussion author, and to nobody else.
-        """
+        """The owner of a site post has no moderation rights by virtue of ownership."""
         author = UserFactory()
         post = PostFactory(owner=UserFactory())
         discussion = DiscussionFactory(
@@ -327,6 +325,24 @@ class DiscussionsTest(APITestCase):
 
         discussion.reload()
         assert discussion.closed is not None
+
+    def test_close_discussion_on_an_organization_page(self):
+        editor = UserFactory()
+        organization = OrganizationFactory(editors=[editor])
+        page = PostFactory(organization_page=True, organization=organization)
+        author = UserFactory()
+        discussion = DiscussionFactory(
+            subject=page,
+            user=author,
+            discussion=[Message(content="bla bla", posted_by=author)],
+        )
+
+        self.login(UserFactory())
+        self.assert403(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
+
+        self.login(editor)
+        self.assert200(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
+        assert discussion.reload().closed is not None
 
     def test_write_endpoints_reject_a_non_object_payload(self):
         """A JSON body decoding to anything but an object must be a 400, not a 500."""
@@ -350,11 +366,7 @@ class DiscussionsTest(APITestCase):
             )
 
     def test_write_endpoints_reject_a_non_json_content_type(self):
-        """These handlers read their body through `json_payload()`, not `api.validate()`.
-
-        `request.json` answers a non-JSON content type with a 415, where the form endpoints
-        going through `api.validate()` answer a 400 (see `JSONFormRequestTest`).
-        """
+        """`request.json` answers a non-JSON content type with a 415."""
         user = self.login()
         dataset = DatasetFactory()
         discussion = DiscussionFactory(
@@ -448,10 +460,7 @@ class DiscussionsTest(APITestCase):
 
         # Non-admin cannot dismiss the report
         with assert_not_emit(on_new_discussion):
-            response = self.patch(
-                url_for("api.report", report=report),
-                {"dismissed_at": datetime.now(UTC).isoformat()},
-            )
+            response = self.post(url_for("api.dismiss_report", report=report))
             self.assertStatus(response, 403)
             self.assertTrue(self.has_spam_report(discussion.reload()))
 
@@ -464,10 +473,7 @@ class DiscussionsTest(APITestCase):
 
         # Admin can dismiss the report (mark as not spam) which executes callbacks
         with assert_emit(on_new_discussion):
-            response = self.patch(
-                url_for("api.report", report=report),
-                {"dismissed_at": datetime.now(UTC).isoformat()},
-            )
+            response = self.post(url_for("api.dismiss_report", report=report))
             self.assertStatus(response, 200)
             self.assertFalse(self.has_spam_report(discussion.reload()))
 
@@ -477,6 +483,20 @@ class DiscussionsTest(APITestCase):
         )
         self.assertStatus(response, 200)
         self.assertFalse(self.has_spam_report(discussion.reload()))
+
+    @pytest.mark.options(SPAM_WORDS=["spam"], CDATA_BASE_URL="https://data.gouv.fr")
+    def test_site_post_author_is_not_whitelisted(self):
+        post = PostFactory(owner=self.login())
+        with assert_emit(on_new_potential_spam):
+            response = self.post(
+                url_for("api.discussions"),
+                {
+                    "title": "spam and blah",
+                    "comment": "bla bla",
+                    "subject": {"class": "Post", "id": post.id},
+                },
+            )
+            self.assertStatus(response, 201)
 
     @pytest.mark.options(SPAM_WORDS=["spam"])
     def test_spam_by_owner(self):
@@ -698,9 +718,7 @@ class DiscussionsTest(APITestCase):
         self.assertEqual(len(response.json["data"]), len(open_discussions + closed_discussions))
 
     def test_list_discussions_on_every_subject_class(self):
-        """Marshalling `permissions.close` reads the subject's ownership, which a `Post`
-        has no notion of: a single discussion on one used to 500 the whole listing.
-        """
+        """A missing edit permission breaks the whole listing when marshalling permissions.close."""
         factories = {
             "Dataset": DatasetFactory,
             "Dataservice": DataserviceFactory,
@@ -711,9 +729,11 @@ class DiscussionsTest(APITestCase):
         assert set(factories) == set(DISCUSSION_SUBJECTS)
 
         user = UserFactory()
-        for subject_factory in factories.values():
+        for class_name, subject_factory in factories.items():
+            subject = subject_factory()
+            assert "edit" in subject.permissions, class_name
             DiscussionFactory(
-                subject=subject_factory(),
+                subject=subject,
                 user=user,
                 discussion=[Message(content=faker.sentence(), posted_by=user)],
             )
@@ -919,16 +939,19 @@ class DiscussionsTest(APITestCase):
         dataset = DatasetFactory(organization=organization)
         dataservice = DataserviceFactory(organization=organization)
         reuse = ReuseFactory(organization=organization)
+        page = PostFactory(organization_page=True, organization=organization)
         discussion_for_dataset: Discussion = DiscussionFactory(subject=dataset, user=user)
         discussion_for_dataservice: Discussion = DiscussionFactory(subject=dataservice, user=user)
         discussion_for_reuse: Discussion = DiscussionFactory(subject=reuse, user=user)
+        discussion_for_page: Discussion = DiscussionFactory(subject=page, user=user)
 
         response: TestResponse = self.get(url_for("api.discussions", org=organization.id))
         self.assert200(response)
-        self.assertEqual(len(response.json["data"]), 3)
+        self.assertEqual(len(response.json["data"]), 4)
         self.assertIdIn(response.json["data"], str(discussion_for_dataset.id))
         self.assertIdIn(response.json["data"], str(discussion_for_dataservice.id))
         self.assertIdIn(response.json["data"], str(discussion_for_reuse.id))
+        self.assertIdIn(response.json["data"], str(discussion_for_page.id))
 
     def test_list_discussions_sort(self) -> None:
         user: User = UserFactory()
@@ -1214,10 +1237,7 @@ class DiscussionsTest(APITestCase):
 
         # Admin can dismiss the report (mark as not spam) which executes callbacks
         with assert_emit(on_new_discussion_comment):
-            response = self.patch(
-                url_for("api.report", report=report),
-                {"dismissed_at": datetime.now(UTC).isoformat()},
-            )
+            response = self.post(url_for("api.dismiss_report", report=report))
             self.assertStatus(response, 200)
             discussion.reload()
             self.assertFalse(self.has_spam_report(discussion, spam_message.id))
@@ -2457,7 +2477,7 @@ class DiscussionExternalNotificationTest(APITestCase):
 
     def test_create_discussion_with_malformed_external_url_returns_400(self):
         # `urlparse("http://[invalid")` raises `ValueError: Invalid IPv6 URL`.
-        # The form must catch it and return 400, not bubble up as a 500.
+        # It must be a 400, not bubble up as a 500.
         self.login()
         topic = TopicFactory()
 
@@ -2534,11 +2554,8 @@ class DiscussionExternalNotificationTest(APITestCase):
         assert Discussion.objects(subject=topic).count() == 0
 
     def test_create_discussion_with_non_dict_notification_returns_400(self):
-        # `ExtrasField._parse_value` returns the raw value untouched for the
-        # `notification` key (NotificationExtra is not in KNOWN_TYPES). A
-        # non-dict value (string, list, int) used to crash the form validator
-        # with `AttributeError: 'str' object has no attribute 'get'` and
-        # surface as a 500. The form must reject it cleanly.
+        # `notification` is an embedded document: a string, a list or a number must be
+        # a 400, not crash the validation as a 500.
         self.login()
         topic = TopicFactory()
 

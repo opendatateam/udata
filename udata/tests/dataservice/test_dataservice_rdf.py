@@ -6,16 +6,19 @@ from rdflib import BNode, Literal, URIRef
 from rdflib.namespace import RDF
 from rdflib.resource import Resource as RdfResource
 
+from udata.core.access_type.constants import AccessType, InspireLimitationCategory
 from udata.core.constants import HVD
 from udata.core.dataservices.factories import DataserviceFactory, HarvestMetadataFactory
 from udata.core.dataservices.rdf import dataservice_to_rdf
-from udata.core.dataset.factories import DatasetFactory
+from udata.core.dataset.factories import DatasetFactory, LicenseFactory
 from udata.core.dataset.models import HarvestDatasetMetadata
 from udata.rdf import (
     DCAT,
     DCATAP,
     DCT,
+    FOAF,
     HVD_LEGISLATION,
+    SKOS,
     TAG_TO_EU_HVD_CATEGORIES,
 )
 from udata.tests.api import PytestOnlyAPITestCase
@@ -48,6 +51,11 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
         assert d.value(DCT.issued) == Literal(dataservice.harvest.issued_at)
         assert d.value(DCT.modified) == Literal(dataservice.metadata_modified_at)
 
+    def test_harvest_without_remote_id_falls_back_to_internal_id(self):
+        dataservice = DataserviceFactory(harvest=HarvestMetadataFactory(remote_id=None))
+        d = dataservice_to_rdf(dataservice)
+        assert d.value(DCT.identifier) == Literal(dataservice.id)
+
     def test_served_datasets(self):
         dataset = DatasetFactory()
         harvested_dataset = DatasetFactory(
@@ -61,6 +69,99 @@ class DataserviceToRdfTest(PytestOnlyAPITestCase):
             URIRef(dataset.url_for(_useId=True)),
             URIRef("https://remote.example.org/datasets/1"),
         }
+
+    def test_license(self):
+        dataservice = DataserviceFactory(
+            license=LicenseFactory(
+                title="the license title",
+                url="https://example.com/license",
+                skos_exact_match="http://publications.europa.eu/resource/authority/licence/CC_BY_4_0",
+            )
+        )
+        d = dataservice_to_rdf(dataservice)
+        g = d.graph
+
+        license = URIRef("https://example.com/license")
+        assert d.value(DCT.license).identifier == license
+        # the license node is typed and mapped to the EU NAL through skos:exactMatch
+        assert (license, RDF.type, DCT.LicenseDocument) in g
+        assert (
+            license,
+            SKOS.exactMatch,
+            URIRef("http://publications.europa.eu/resource/authority/licence/CC_BY_4_0"),
+        ) in g
+
+    def test_no_license(self):
+        dataservice = DataserviceFactory()
+        d = dataservice_to_rdf(dataservice)
+        assert d.value(DCT.license) is None
+
+    def test_license_without_url_emitted_as_rights(self):
+        """A license without a url is exposed as dct:rights, like for resources"""
+        dataservice = DataserviceFactory(
+            license=LicenseFactory(title="custom terms", url=None),
+        )
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCT.license) is None
+        assert d.value(DCT.rights) == Literal("custom terms")
+
+    def test_access_rights(self):
+        """Access rights are exposed on the dataservice node"""
+        dataservice = DataserviceFactory(access_type=AccessType.OPEN)
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCT.accessRights).identifier == URIRef(AccessType.OPEN.url)
+
+    def test_access_rights_restricted(self):
+        """A restricted dataservice exposes its access rights and INSPIRE limitation"""
+        dataservice = DataserviceFactory(
+            access_type=AccessType.RESTRICTED,
+            access_type_reason_category=InspireLimitationCategory.PUBLIC_AUTHORITIES,
+        )
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCT.accessRights).identifier == URIRef(AccessType.RESTRICTED.url)
+        rights = list(d.objects(DCT.rights))
+        assert len(rights) == 1
+        assert rights[0].identifier == URIRef(InspireLimitationCategory.PUBLIC_AUTHORITIES.url)
+
+    def test_documentation_urls(self):
+        dataservice = DataserviceFactory.build(
+            technical_documentation_url="https://api.example.com/docs",
+            business_documentation_url="https://example.com/about",
+        )
+
+        d = dataservice_to_rdf(dataservice)
+
+        assert {page.identifier for page in d.objects(FOAF.page)} == {
+            URIRef("https://api.example.com/docs"),
+            URIRef("https://example.com/about"),
+        }
+
+    def test_documented_urls_deduped(self):
+        dataservice = DataserviceFactory.build(
+            technical_documentation_url="https://api.example.com/docs",
+            business_documentation_url="https://api.example.com/docs",
+        )
+
+        d = dataservice_to_rdf(dataservice)
+
+        assert [page.identifier for page in d.objects(FOAF.page)] == [
+            URIRef("https://api.example.com/docs")
+        ]
+
+    def test_machine_documentation_is_endpoint_description(self):
+        dataservice = DataserviceFactory.build(
+            machine_documentation_url="https://api.example.com/openapi.json"
+        )
+
+        d = dataservice_to_rdf(dataservice)
+
+        assert d.value(DCAT.endpointDescription).identifier == URIRef(
+            "https://api.example.com/openapi.json"
+        )
+        assert list(d.objects(FOAF.page)) == []
 
     def test_hvd_dataservice(self):
         """Test that a dataservice tagged hvd has appropriate DCAT-AP HVD properties"""

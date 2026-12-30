@@ -1,7 +1,6 @@
+from bson import ObjectId
 from mongoengine.connection import get_db
 
-from udata.core.visualizations.factories import ChartFactory, FilterFactory
-from udata.core.visualizations.models import AndFilters, Chart
 from udata.db import migrations
 from udata.tests.api import PytestOnlyDBTestCase
 
@@ -12,39 +11,45 @@ def migrate():
     migrations.get(MIGRATION).migrate(get_db())
 
 
-def strip_cls(chart, *indexes):
-    """Rewrite a chart's stored filter group elements without their `_cls`,
-    as they were before nested filter groups existed."""
-    group = {"_cls": "AndFilters", "filters": []}
-    for i in indexes:
-        group["filters"].append({"column": f"col{i}", "condition": "exact", "value": str(i)})
-    Chart._get_collection().update_one({"_id": chart.id}, {"$set": {"series.0.filters": group}})
+def insert_chart(*elements):
+    """A chart as stored at that date (before `spec`), its filter group holding `elements`."""
+    group = {"_cls": "AndFilters", "filters": list(elements)}
+    return (
+        get_db()
+        .chart.insert_one(
+            {"_id": ObjectId(), "title": "t", "series": [{"resource_id": "r", "filters": group}]}
+        )
+        .inserted_id
+    )
+
+
+def stored_group(chart_id):
+    return get_db().chart.find_one({"_id": chart_id})["series"][0]["filters"]
 
 
 class BackfillFilterClsMigrationTest(PytestOnlyDBTestCase):
     def test_elements_without_cls_get_filter_cls(self):
-        chart = ChartFactory()
+        chart_id = insert_chart(
+            {"column": "col1", "condition": "exact", "value": "1"},
+            {"column": "col2", "condition": "exact", "value": "2"},
+        )
 
-        strip_cls(chart, 1, 2)
         migrate()
 
-        group = Chart._get_collection().find_one({"_id": chart.id})["series"][0]["filters"]
-        assert [f["_cls"] for f in group["filters"]] == ["Filter", "Filter"]
+        assert [f["_cls"] for f in stored_group(chart_id)["filters"]] == ["Filter", "Filter"]
 
     def test_elements_already_having_cls_are_left_alone(self):
-        chart = ChartFactory(series__0__filters=AndFilters(filters=[FilterFactory()]))
+        chart_id = insert_chart({"_cls": "Filter", "column": "a", "condition": "is_null"})
 
         migrate()
 
-        stored = Chart._get_collection().find_one({"_id": chart.id})["series"][0]["filters"]
-        assert stored["filters"][0]["_cls"] == "Filter"
+        assert stored_group(chart_id)["filters"][0]["_cls"] == "Filter"
 
     def test_other_chart_fields_are_untouched(self):
-        chart = ChartFactory()
+        chart_id = insert_chart({"column": "col1", "condition": "exact", "value": "1"})
 
-        strip_cls(chart, 1)
         migrate()
 
-        reloaded = Chart.objects.get(id=chart.id)
-        assert reloaded.title == chart.title
-        assert reloaded.series[0].filters.filters[0].column == "col1"
+        stored = get_db().chart.find_one({"_id": chart_id})
+        assert stored["title"] == "t"
+        assert stored["series"][0]["filters"]["filters"][0]["column"] == "col1"

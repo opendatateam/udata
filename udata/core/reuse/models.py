@@ -20,7 +20,7 @@ from udata.api_fields import field, generate_fields
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.models import Dataset
 from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
@@ -141,7 +141,7 @@ class Reuse(
         ListField(
             field(
                 ReferenceField("Dataset", reverse_delete_rule=PULL),
-                nested_fields=dataset_fields,
+                nested_fields=Dataset.__read_fields__,
             ),
         ),
         filterable={

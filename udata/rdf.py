@@ -268,6 +268,8 @@ CONTEXT = {
     "modified": {"@id": "dct:modified", "@type": "http://www.w3.org/2001/XMLSchema#dateTime"},
     "language": "dct:language",
     "license": "dct:license",
+    "exactMatch": {"@id": "skos:exactMatch", "@type": "@id"},
+    "narrowMatch": {"@id": "skos:narrowMatch", "@type": "@id"},
     "rights": "dct:rights",
     "spatial": "dct:spatial",
     "identifier": "dct:identifier",

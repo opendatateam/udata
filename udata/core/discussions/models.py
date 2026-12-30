@@ -5,7 +5,6 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from bson import ObjectId
 from flask import current_app, g, url_for
-from flask_login import current_user
 from flask_restx.inputs import boolean
 from mongoengine import EmbeddedDocument
 from mongoengine.errors import ValidationError
@@ -22,7 +21,7 @@ from mongoengine.signals import post_save
 from udata import uris
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth import Permission
+from udata.auth import Permission, current_user_or_none
 from udata.core.checks import only_creation
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
@@ -187,6 +186,7 @@ def filter_by_organization(base_query, filter_value):
     # `Dataservice` itself is registered.
     from udata.core.dataservices.models import Dataservice
     from udata.core.dataset.models import Dataset
+    from udata.core.post.models import Post
     from udata.core.reuse.models import Reuse
 
     org = Organization.objects.get_or_404(id=filter_value)
@@ -194,6 +194,7 @@ def filter_by_organization(base_query, filter_value):
         list(Reuse.objects(organization=org).only("id"))
         + list(Dataset.objects(organization=org).only("id"))
         + list(Dataservice.objects(organization=org).only("id"))
+        + list(Post.objects(organization=org).only("id"))
     )
     return base_query(subject__in=subjects)
 
@@ -345,16 +346,13 @@ class Discussion(SpamMixin, Linkable, Document):
     @property
     @field(nested_fields=discussion_permissions_fields)
     def permissions(self):
-        from udata.core.discussions.permissions import (
-            DiscussionAuthorOrSubjectOwnerPermission,
-            DiscussionAuthorPermission,
-        )
+        from udata.core.discussions.permissions import DiscussionAuthorPermission
 
+        author = DiscussionAuthorPermission(self)
         return {
-            "delete": DiscussionAuthorPermission(self),
-            # To edit the title of a discussion we need to be the owner of the first message
-            "edit": DiscussionAuthorPermission(self),
-            "close": DiscussionAuthorOrSubjectOwnerPermission(self),
+            "delete": author,
+            "edit": author,
+            "close": self.subject.permissions["edit"].union(author),
         }
 
     @property
@@ -389,22 +387,12 @@ class Discussion(SpamMixin, Linkable, Document):
         return self.discussion[1:]
 
     def spam_is_whitelisted(self) -> bool:
-        from udata.core.dataset.permissions import OwnablePermission
-        from udata.core.owned import Owned
-
-        if not current_user or not current_user.is_authenticated or not hasattr(g, "identity"):
+        if current_user_or_none() is None or not hasattr(g, "identity"):
             return False
 
-        if not isinstance(self.subject, Owned):
-            return False
-
-        # When creating a new Discussion the `subject` is an empty model
-        # with only `id`. We need to fetch it from the database to have
-        # all the required information
-        if not self.subject.owner or not self.subject.organization:
-            self.subject.reload()
-
-        return OwnablePermission(self.subject).can()
+        # On creation the subject may only carry its id.
+        self.subject.reload()
+        return self.subject.permissions["edit"].can()
 
     def __str__(self):
         return self.title or ""

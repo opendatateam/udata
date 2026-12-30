@@ -1,42 +1,7 @@
 from udata.api import api, fields
-from udata.core.user.models import user_with_email_ref_fields
 
-from .constants import BIGGEST_LOGO_SIZE, DEFAULT_ROLE, MEMBERSHIP_STATUS, ORG_ROLES, REQUEST_TYPES
-from .models import Organization
-
-generic_reference_fields = api.model(
-    "GenericReference",
-    {
-        "class": fields.String(attribute=lambda o: o.__class__.__name__),
-        "id": fields.String(attribute=lambda o: str(o.id)),
-    },
-)
-
-request_fields = api.model(
-    "MembershipRequest",
-    {
-        "id": fields.String(readonly=True),
-        "user": fields.Nested(user_with_email_ref_fields, allow_null=True),
-        "email": fields.String(description="Email for non-registered user invitations"),
-        "kind": fields.String(
-            description="The request kind (request or invitation)",
-            enum=list(REQUEST_TYPES),
-            default="request",
-        ),
-        "created": fields.ISODateTime(description="The request creation date", readonly=True),
-        "status": fields.String(
-            description="The current request status", required=True, enum=list(MEMBERSHIP_STATUS)
-        ),
-        "role": fields.String(
-            description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
-        ),
-        "comment": fields.String(description="A request comment from the user"),
-        "assignments": fields.List(
-            fields.Nested(generic_reference_fields),
-            description="Objects to assign on acceptance (for partial_editor invitations)",
-        ),
-    },
-)
+from .constants import BIGGEST_LOGO_SIZE, DEFAULT_ROLE, ORG_ROLES
+from .models import MembershipRequest, Organization
 
 invite_fields = api.model(
     "MembershipInvite",
@@ -48,26 +13,22 @@ invite_fields = api.model(
         ),
         "comment": fields.String(description="Invitation message"),
         "assignments": fields.List(
-            fields.Nested(generic_reference_fields),
+            fields.Nested(api.model_reference),
             description="Objects to assign on acceptance (for partial_editor invitations)",
         ),
     },
 )
 
+# A request is embedded in its organization and has no reference to it, so `organization` is
+# added here. `user` is left out: it is always the user reading their own invitations.
 pending_invitation_fields = api.model(
     "PendingInvitation",
     {
-        "id": fields.String(readonly=True),
         "organization": fields.Nested(Organization.__ref_fields__),
-        "role": fields.String(
-            description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
-        ),
-        "comment": fields.String(description="Invitation message"),
-        "created": fields.ISODateTime(description="The invitation creation date", readonly=True),
-        "assignments": fields.List(
-            fields.Nested(generic_reference_fields),
-            description="Objects to assign on acceptance (for partial_editor invitations)",
-        ),
+        **{
+            key: MembershipRequest.__read_fields__[key]
+            for key in ("id", "role", "comment", "created", "assignments")
+        },
     },
 )
 

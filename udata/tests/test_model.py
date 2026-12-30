@@ -121,35 +121,42 @@ class AutoUUIDFieldTest(PytestOnlyDBTestCase):
 class SlugFieldTest(PytestOnlyDBTestCase):
     def test_populate_on_pre_save_signal_is_registered(self):
         """populate_on_pre_save signal should be registered"""
+
+        # A class of its own: the signal of the shared ones is registered by the first test
+        # that uses them.
+        class SlugSignalTester(Document):
+            title = StringField()
+            slug = SlugField(populate_from="title", update=True)
+
         # It isn't registered on startup
         startup_receivers = copy(pre_save.receivers)
         assert not any(
             getattr(receiver, "__func__", None) == SlugField.populate_on_pre_save
-            for receiver in pre_save.receivers_for(SlugUpdateTester)
+            for receiver in pre_save.receivers_for(SlugSignalTester)
         )
 
-        tester = SlugUpdateTester.objects.create(title="A Title")
+        tester = SlugSignalTester.objects.create(title="A Title")
 
-        # It is registered when initializing a new SlugUpdateTester with a SlugField
+        # It is registered when initializing a new SlugSignalTester with a SlugField
         assert any(
             getattr(receiver, "__func__", None) == SlugField.populate_on_pre_save
-            for receiver in pre_save.receivers_for(SlugUpdateTester)
+            for receiver in pre_save.receivers_for(SlugSignalTester)
         )
-        assert hasattr(SlugUpdateTester.slug, "owner")
+        assert hasattr(SlugSignalTester.slug, "owner")
         assert tester.slug == "a-title"
 
         # Clear pre_save receivers
         pre_save.receivers = startup_receivers
-        del SlugUpdateTester.slug.owner
+        del SlugSignalTester.slug.owner
 
-        tester = SlugUpdateTester.objects(title="A Title").first()
+        tester = SlugSignalTester.objects(title="A Title").first()
         tester.title = "Other title"
         tester.save()
 
-        # It is also registered when updating an existing SlugUpdateTester with a SlugField
+        # It is also registered when updating an existing SlugSignalTester with a SlugField
         assert any(
             getattr(receiver, "__func__", None) == SlugField.populate_on_pre_save
-            for receiver in pre_save.receivers_for(SlugUpdateTester)
+            for receiver in pre_save.receivers_for(SlugSignalTester)
         )
         assert tester.slug == "other-title"
 
@@ -288,6 +295,22 @@ class SlugFieldTest(PytestOnlyDBTestCase):
         last_obj.save()
         assert len(last_obj.slug) == SlugTester.slug.max_length
         assert last_obj.slug.endswith("-10")
+
+    def test_crop_with_index_after_a_separator(self):
+        """SlugField should stay normalized when the slug is cropped after a separator"""
+        title = "x" * (SlugTester.slug.max_length - 3) + " yz"
+        SlugTester.objects.create(title=title)
+
+        obj = SlugTester.objects.create(title=title)
+
+        assert obj.slug == "x" * (SlugTester.slug.max_length - 3) + "-1"
+        assert SlugTester.slug.slugify(obj.slug) == obj.slug
+
+    def test_index_without_base(self):
+        """SlugField should stay normalized when there is only an index in the slug"""
+        slugs = [SlugTester.objects.create(title="???").slug for _ in range(3)]
+
+        assert slugs == ["", "1", "2"]
 
     def test_multiple_spaces(self):
         field = SlugField()
@@ -645,6 +668,31 @@ class ExtrasFieldTest(PytestOnlyDBTestCase):
                 "float": 5.5,
             },
         )
+
+    @pytest.mark.parametrize(
+        "key, reserved",
+        (
+            ("analysis:parsing:parquet_url", True),
+            ("analysis:", True),
+            ("analysis", False),
+            ("recommendations", True),
+            ("recommendations:sources", True),
+            ("recommendations_note", True),
+            ("dcat", True),
+            ("dcatIdentifier", False),
+            ("custom:key", False),
+        ),
+    )
+    def test_reserved_patterns_are_globs(self, key, reserved):
+        """`dcat` is an exact key while `analysis:*` and `recommendations*` are namespaces.
+
+        The three shapes coexist in the dataset and resource registries, and a
+        stray `*` is the kind of typo that silently freezes user keys: `dcat*`
+        would swallow `dcatIdentifier`, which the DCAT harvester does not own.
+        """
+        field = ExtrasField(reserved=("analysis:*", "recommendations*", "dcat"))
+
+        assert field.is_reserved(key) is reserved
 
 
 class ModelResolutionTest(PytestOnlyDBTestCase):

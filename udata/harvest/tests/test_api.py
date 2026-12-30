@@ -487,7 +487,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
             "name": faker.word(),
             "url": faker.url(),
             "backend": "factory",
-            "config": {"custom": "value"},
+            "config": {"custom": "value", "apikey": "secret-key"},
         }
         response = self.post(url_for("api.harvest_sources"), data)
 
@@ -495,6 +495,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
 
         source = response.json
         assert source["config"] == {"custom": "value"}
+        assert HarvestSource.objects.get(id=source["id"]).config == data["config"]
 
     def test_update_source(self):
         """It should update a source if owner or orga admin"""
@@ -521,6 +522,37 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         api_url = url_for("api.harvest_source", source=source)
         response = self.put(api_url, data)
         assert200(response)
+
+    @pytest.mark.parametrize(
+        "payload, expected_config",
+        [
+            ({"name": "Renamed"}, {"custom": "value", "apikey": "secret"}),
+            ({"config": {"new": 1}}, {"new": 1, "apikey": "secret"}),
+            ({"config": None}, {"apikey": "secret"}),
+            ({"config": {"apikey": "replacement"}}, {"apikey": "replacement"}),
+            ({"config": {"apikey": None}}, {}),
+            ({"url": "https://other.example.org/"}, {"custom": "value"}),
+            ({"backend": "factory"}, {"custom": "value"}),
+            ({"url": "https://other.example.org/", "config": {}}, {}),
+            (
+                {"url": "https://other.example.org/", "config": {"apikey": "new"}},
+                {"apikey": "new"},
+            ),
+        ],
+    )
+    def test_update_source_api_key(self, payload, expected_config):
+        source = HarvestSourceFactory(
+            owner=self.login(),
+            backend="ckan" if "backend" in payload else "factory",
+            url="https://source.example.org/",
+            config={"custom": "value", "apikey": "secret"},
+        )
+
+        response = self.put(url_for("api.harvest_source", source=source), payload)
+
+        assert200(response)
+        assert "apikey" not in response.json["config"]
+        assert source.reload().config == expected_config
 
     def test_update_source_config_without_resending_backend(self):
         """A config sent alone is still validated against the backend already stored"""
@@ -687,11 +719,19 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert403(response)
 
     def test_get_source(self):
-        source = HarvestSourceFactory()
+        source = HarvestSourceFactory(config={"apikey": "secret-key", "custom": "value"})
 
         url = url_for("api.harvest_source", source=source)
         response = self.get(url)
         assert200(response)
+        assert response.json["config"] == {"custom": "value"}
+
+    def test_list_sources_hides_api_key(self):
+        HarvestSourceFactory(config={"apikey": "secret-key"})
+
+        response = self.get(url_for("api.harvest_sources"))
+        assert200(response)
+        assert response.json["data"][0]["config"] == {}
 
     def test_get_missing_source(self):
         url = url_for("api.harvest_source", source="685bb38b9cb9284b93fd9e72")

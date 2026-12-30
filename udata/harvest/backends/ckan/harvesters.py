@@ -189,7 +189,7 @@ class CkanBackend(BaseBackend):
         dataset.harvest.ckan_name = data["name"]
 
         temporal_start, temporal_end = None, None
-        spatial_geom, spatial_zone = None, None
+        spatial_geom_coverage, spatial_zone = None, None
 
         for extra in data["extras"]:
             key = extra["key"]
@@ -198,11 +198,14 @@ class CkanBackend(BaseBackend):
                 # Skip empty extras
                 continue
             elif key == "spatial":
-                # GeoJSON representation (Polygon or Point)
-                if isinstance(value, dict):
-                    spatial_geom = value
-                else:
-                    spatial_geom = json.loads(value)
+                # GeoJSON representation (Polygon or MultiPolygon), as a string or, on some
+                # portals (e.g. datasud.fr), as an object.
+                try:
+                    geometry = json.loads(value) if isinstance(value, str) else value
+                except ValueError as e:
+                    log.warning(f"Invalid JSON in spatial GeoJSON: {e}")
+                    continue
+                spatial_geom_coverage = SpatialCoverage.from_geojsons([geometry])
             elif key == "spatial-text":
                 # Textual representation of the extent / location
                 qs = GeoZone.objects(Q(name=value) | Q(slug=value))
@@ -241,25 +244,11 @@ class CkanBackend(BaseBackend):
             else:
                 dataset.extras[extra["key"]] = value
 
-        if spatial_geom or spatial_zone:
-            dataset.spatial = SpatialCoverage()
+        if spatial_geom_coverage or spatial_zone:
+            dataset.spatial = spatial_geom_coverage or SpatialCoverage()
 
         if spatial_zone:
             dataset.spatial.zones = [spatial_zone]
-
-        if spatial_geom:
-            if "type" not in spatial_geom:
-                raise HarvestException(f"Spatial geometry {spatial_geom} without `type`")
-
-            if spatial_geom["type"] == "Polygon":
-                coordinates = [spatial_geom["coordinates"]]
-            elif spatial_geom["type"] == "MultiPolygon":
-                coordinates = spatial_geom["coordinates"]
-            else:
-                raise HarvestException(
-                    f"Unsupported spatial geometry {spatial_geom['type']} in {spatial_geom}. (Supported types are `Polygon` and `MultiPolygon`)"
-                )
-            dataset.spatial.geom = {"type": "MultiPolygon", "coordinates": coordinates}
 
         if temporal_start and temporal_end:
             dataset.temporal_coverage = DateRange(

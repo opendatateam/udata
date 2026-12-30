@@ -1,19 +1,19 @@
 from flask import current_app
 from flask_babel import LazyString
-from flask_login import current_user
 from flask_restx.inputs import boolean
 
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.models import Discussion, Message
 from udata.core.organization.models import Organization
+from udata.core.post.models import Post
 from udata.core.reuse.models import Reuse
 from udata.core.user.models import User
 from udata.i18n import lazy_gettext as _
 from udata.mail import Link, MailMessage, ParagraphWithLinks
 
-DeletableObject = Dataset | Reuse | Dataservice | Organization | User | Discussion | Message
+DeletableObject = Dataset | Reuse | Dataservice | Post | Organization | User | Discussion | Message
 
 
 def add_send_legal_notice_argument(parser):
@@ -37,7 +37,7 @@ def _get_recipients_for_organization(org: Organization) -> list[User]:
     return [m.user for m in org.by_role("admin")]
 
 
-def _get_recipients_for_owned_object(obj: Dataset | Reuse | Dataservice) -> list[User]:
+def _get_recipients_for_owned_object(obj: Dataset | Reuse | Dataservice | Post) -> list[User]:
     if obj.owner:
         return [obj.owner]
     elif obj.organization:
@@ -71,7 +71,7 @@ def send_legal_notice_on_deletion(obj: DeletableObject, args: dict):
 
 
 def _content_deleted(content_type_label: LazyString) -> MailMessage:
-    admin = current_user._get_current_object()
+    admin = current_user()
     terms_of_use_url = current_app.config.get("TERMS_OF_USE_URL")
     terms_of_use_deletion_article = current_app.config.get("TERMS_OF_USE_DELETION_ARTICLE")
     telerecours_url = current_app.config.get("TELERECOURS_URL")

@@ -4,14 +4,12 @@ from flask_restx import inputs
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.i18n import _
 from udata.models import Dataset
 
 from .api_fields import (
     feature_collection_fields,
     granularity_fields,
-    level_fields,
     zone_suggestion_fields,
 )
 from .models import GeoLevel, GeoZone, spatial_granularities
@@ -34,7 +32,17 @@ suggest_parser.add_argument(
     type=str,
     action="append",
     location="args",
-    help="Only suggest zones of this level, repeat it to accept several levels",
+    help="Suggest zones of this level, repeat it to accept several levels",
+)
+suggest_parser.add_argument(
+    "zone",
+    type=str,
+    action="append",
+    location="args",
+    help=(
+        "Also suggest this zone (by id), whatever its level, repeat it to accept "
+        "several zones. Zones must still match q"
+    ),
 )
 
 
@@ -70,8 +78,16 @@ class SuggestZonesAPI(API):
         unknown_levels = [level for level in levels if level not in level_id_to_int_level]
         if unknown_levels:
             api.abort(400, "Unknown levels: {}".format(", ".join(unknown_levels)))
-        if levels:
-            geozones = geozones.filter(level__in=levels)
+        zones = [zone for zone in args["zone"] or [] if zone]
+        if zones:
+            known_zones = set(GeoZone.objects(id__in=zones).distinct("id"))
+            unknown_zones = [zone for zone in zones if zone not in known_zones]
+            if unknown_zones:
+                api.abort(400, "Unknown zones: {}".format(", ".join(unknown_zones)))
+
+        # A zone matches if it's at one of the levels or is one of the listed zones.
+        if levels or zones:
+            geozones = geozones.filter(Q(level__in=levels) | Q(id__in=zones))
 
         geozones = sorted(geozones, key=lambda zone: level_id_to_int_level[zone.level])
 
@@ -117,7 +133,7 @@ class ZonesAPI(API):
 class ZoneDatasetsAPI(API):
     @api.doc("spatial_zone_datasets", params={"id": "A zone identifier"})
     @api.expect(dataset_parser)
-    @api.marshal_with(dataset_ref_fields)
+    @api.marshal_with(Dataset.__ref_fields__)
     def get(self, id):
         """Fetch datasets for a given zone"""
         id = legacy_geoid(id)
@@ -141,10 +157,10 @@ class ZoneAPI(API):
 @ns.route("/levels/", endpoint="spatial_levels")
 class SpatialLevelsAPI(API):
     @api.doc("spatial_levels")
-    @api.marshal_list_with(level_fields)
+    @api.marshal_list_with(GeoLevel.__read_fields__)
     def get(self):
         """List all known levels"""
-        return [{"id": level.id, "name": _(level.name)} for level in GeoLevel.objects]
+        return list(GeoLevel.objects)
 
 
 @ns.route("/granularities/", endpoint="spatial_granularities")

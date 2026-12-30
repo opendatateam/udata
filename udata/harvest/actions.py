@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from bson import ObjectId
 from flask import current_app
 
-from udata.auth import current_user
+from udata.auth import current_user_or_none
 from udata.core.dataservices.models import Dataservice
 from udata.models import Dataset, PeriodicTask
 from udata.storage.s3 import delete_file
@@ -46,8 +46,8 @@ def validate_source(source: HarvestSource, comment=None):
     source.validation.on = datetime.now(UTC)
     source.validation.comment = comment
     source.validation.state = VALIDATION_ACCEPTED
-    if current_user and current_user.is_authenticated:
-        source.validation.by = current_user._get_current_object()
+    if user := current_user_or_none():
+        source.validation.by = user
     source.save()
     schedule(source, cron=current_app.config["HARVEST_DEFAULT_SCHEDULE"])
     launch(source)
@@ -60,8 +60,8 @@ def reject_source(source: HarvestSource, comment):
     source.validation.on = datetime.now(UTC)
     source.validation.comment = comment
     source.validation.state = VALIDATION_REFUSED
-    if current_user and current_user.is_authenticated:
-        source.validation.by = current_user._get_current_object()
+    if user := current_user_or_none():
+        source.validation.by = user
     source.save()
     signals.harvest_source_refused.send(source)
     return source

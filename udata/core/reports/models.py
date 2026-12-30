@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 
 from bson import DBRef
 from flask import url_for
-from flask_login import current_user
 from flask_restx import inputs
 from mongoengine import NULLIFY, Q, signals
 from mongoengine.fields import (
@@ -15,11 +14,14 @@ from mongoengine.fields import (
 )
 
 from udata.api_fields import field, generate_fields
+from udata.auth import current_user_or_none
 from udata.core.user.models import User
+from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
+from udata.mongo.errors import FieldValidationError
 from udata.mongo.queryset import UDataQuerySet
 
-from .constants import REPORT_REASONS_CHOICES, REPORTABLE_MODELS
+from .constants import REASON_AUTO_SPAM, REPORT_REASONS_CHOICES, REPORTABLE_MODELS
 
 
 class ReportQuerySet(UDataQuerySet):
@@ -44,6 +46,13 @@ def filter_by_handled(base_query, filter_value):
 
 def filter_by_subject_type(base_query, filter_value):
     return base_query.filter(__raw__={"subject._cls": filter_value})
+
+
+def check_reason_is_not_auto_spam(value, field, **_kwargs):
+    # Only the spam detection creates `auto_spam` reports, and it skips any subject that
+    # already has one: accepting it from the API would let anyone blind the detection.
+    if value == REASON_AUTO_SPAM:
+        raise FieldValidationError(_("This reason is reserved to the spam detection"), field=field)
 
 
 @generate_fields(
@@ -95,6 +104,7 @@ class Report(Document[ReportQuerySet]):
 
     reason = field(
         StringField(choices=REPORT_REASONS_CHOICES, required=True),
+        checks=[check_reason_is_not_auto_spam],
     )
     message = field(
         StringField(),
@@ -106,12 +116,16 @@ class Report(Document[ReportQuerySet]):
         sortable=True,
     )
 
+    # Dismissing is a moderation action with side effects (callbacks), set by the dismiss
+    # endpoint only: a writable field would let the public POST create a dismissed report.
     dismissed_at = field(
         DateTimeField(),
+        readonly=True,
     )
     dismissed_by = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),
         allow_null=True,
+        readonly=True,
     )
 
     subject_embed_id = field(
@@ -147,18 +161,9 @@ class Report(Document[ReportQuerySet]):
         return url_for("api.report", report=self, _external=True)
 
     @classmethod
-    def _deleted_by_user(cls):
-        try:
-            if current_user and current_user.is_authenticated:
-                return current_user._get_current_object()
-        except RuntimeError:
-            pass
-        return None
-
-    @classmethod
     def _build_deletion_update(cls):
         update = {"subject_deleted_at": datetime.now(UTC)}
-        user = cls._deleted_by_user()
+        user = current_user_or_none()
         if user:
             update["subject_deleted_by"] = user.id
         return update

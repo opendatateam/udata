@@ -12,13 +12,12 @@ class GeoIDError(ValueError):
 
 
 def parse(text):
-    """Parse a geoid from text and return a tuple (level, code, validity)"""
+    """Parse a geoid from text and return a tuple (level, code)"""
     # Kept validity parsing for legacy parsing and migration.
     # Validity is parsed but ignored.
-    if "@" in text:
-        spatial, _validity = text.split("@")
-    else:
-        spatial = text
+    spatial, *validity = text.split("@")
+    if len(validity) > 1:
+        raise GeoIDError(f"Bad GeoID format: {text}")
     spatial = spatial.lower().replace("/", ":")  # Backward compatibility
     if ":" not in spatial:
         raise GeoIDError(f"Bad GeoID format: {text}")

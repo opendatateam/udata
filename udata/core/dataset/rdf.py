@@ -10,11 +10,11 @@ from collections.abc import Collection
 from datetime import UTC, date, datetime
 from fractions import Fraction
 from itertools import chain
+from typing import TYPE_CHECKING
 
 from dateutil.parser import parse as parse_dt
 from flask import current_app
 from geomet import wkt
-from mongoengine.errors import ValidationError
 from rdflib import BNode, Graph, Literal, Node, URIRef
 from rdflib.namespace import OWL, RDF
 from rdflib.resource import Resource as RdfResource
@@ -35,6 +35,7 @@ from udata.rdf import (
     DQV,
     EUFORMAT,
     EUFREQ,
+    FOAF,
     FREQ,
     GEODCAT,
     GEOSPARQL,
@@ -69,6 +70,9 @@ from udata.utils import get_by, safe_harvest_datetime, safe_unicode, uniquify
 
 from .constants import DCAT_EXTRAS_KEY, OGC_SERVICE_FORMATS, DistanceUom, UpdateFrequency
 from .models import Checksum, Dataset, License, Resource
+
+if TYPE_CHECKING:
+    from udata.core.dataservices.models import Dataservice
 
 log = logging.getLogger(__name__)
 
@@ -173,39 +177,53 @@ def frequency_to_rdf(frequency: UpdateFrequency | None, graph: Graph | None = No
     return UDATA_FREQ_ID_TO_TERM.get(frequency)
 
 
-def access_right_to_rdf(dataset: Dataset, graph: Graph | None = None):
+def access_right_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None):
     """
-    Build the access rights from a dataset.
+    Build the access rights from a dataset or dataservice.
     Cardinality is 0..1 for accessRights.
     """
-    if dataset.access_type:
+    if obj.access_type:
         graph = graph or Graph(namespace_manager=namespace_manager)
-        node = graph.resource(URIRef(AccessType(dataset.access_type).url))
+        node = graph.resource(URIRef(AccessType(obj.access_type).url))
         node.set(RDF.type, DCT.RightsStatement)
         return node
 
 
-def license_to_rdf(dataset: Dataset):
+def license_to_rdf(obj: "Dataset | Dataservice", graph: Graph) -> URIRef | None:
     """
-    Build the license from a dataset.
+    Build the license from a dataset or dataservice.
     Cardinality is 0..1 for license.
+
+    The license node is typed as ``dct:LicenseDocument``.
+
+    When the license carries a mapping to EU Vocabularies Licence NAL concepts,
+    the matching triples (skos:exactMatch / skos:narrowMatch) are added to the graph
+    as well.
+
     See also `rights_to_rdf` for license without a url.
     """
-    if dataset.license and dataset.license.url:
-        return URIRef(dataset.license.url)
+    if obj.license and obj.license.url:
+        license = URIRef(obj.license.url)
+        rdf_license = graph.resource(license)
+        rdf_license.add(RDF.type, DCT.LicenseDocument)
+        if obj.license.skos_exact_match:
+            rdf_license.add(SKOS.exactMatch, URIRef(obj.license.skos_exact_match))
+        if obj.license.skos_narrow_match:
+            rdf_license.add(SKOS.narrowMatch, URIRef(obj.license.skos_narrow_match))
+        return license
 
 
-def rights_to_rdf(dataset: Dataset, graph: Graph | None = None):
+def rights_to_rdf(obj: "Dataset | Dataservice", graph: Graph | None = None):
     """
-    Build the rights from a dataset to a RdfResource.
+    Build the rights from a dataset or dataservice to a RdfResource.
     Cardinality is 0..* for rights.
     See also `license_to_rdf` for license with a url.
     """
     graph = graph or Graph(namespace_manager=namespace_manager)
-    if dataset.license and not dataset.license.url:
-        yield Literal(dataset.license.title)
-    if dataset.access_type_reason_category:
-        category = InspireLimitationCategory(dataset.access_type_reason_category)
+    if obj.license and not obj.license.url:
+        yield Literal(obj.license.title)
+    if obj.access_type_reason_category:
+        category = InspireLimitationCategory(obj.access_type_reason_category)
         node = graph.resource(URIRef(category.url))
         node.set(RDF.type, DCT.RightsStatement)
         node.set(
@@ -213,6 +231,31 @@ def rights_to_rdf(dataset: Dataset, graph: Graph | None = None):
             Literal(category.definition),
         )
         yield node
+
+
+def add_legal_info_to_rdf(
+    node: RdfResource,
+    obj: "Dataset | Dataservice",
+    graph: Graph,
+    with_access_rights: bool = False,
+) -> None:
+    """
+    Add the legal information (dct:accessRights, dct:rights, dct:license) of a
+    dataset or dataservice to an RDF node.
+
+    `dct:accessRights` is only added when explicitly requested, to preserve the
+    existing behavior of distribution-like nodes (resources, OGC services,
+    accessService distributions).
+
+    `dct:license` is 0..1 cardinality: `set` (not `add`) is used so that a
+    pre-existing license on the node is replaced rather than duplicated.
+    """
+    if with_access_rights and (access_right := access_right_to_rdf(obj, graph)):
+        node.set(DCT.accessRights, access_right)
+    for right in rights_to_rdf(obj, graph):
+        node.add(DCT.rights, right)
+    if license := license_to_rdf(obj, graph):
+        node.set(DCT.license, license)
 
 
 def owner_to_rdf(dataset: Dataset, graph: Graph | None = None) -> RdfResource | None:
@@ -260,6 +303,13 @@ def ogc_service_to_rdf(
     service.set(DCAT.endpointURL, URIRef(resource.url.split("?")[0]))
     if "request=getcapabilities" in resource.url.lower():
         service.set(DCAT.endpointDescription, URIRef(resource.url))
+        # DCAT-AP-HVD makes the documentation property (`foaf:page`) mandatory
+        # for (HVD) data services, and a Resource has no dedicated
+        # documentation field, so the capabilities document is the closest
+        # thing we can point to. Reusing it as the documentation page is the
+        # practice of Czech INSPIRE geoportals on data.europa.eu. It is only
+        # emitted for capabilities URLs, not for generic OGC endpoints.
+        service.set(FOAF.page, URIRef(resource.url))
     if ogc_service_type:
         service.set(
             DCT.conformsTo,
@@ -267,11 +317,10 @@ def ogc_service_to_rdf(
         )
 
     if dataset:
-        for right in rights_to_rdf(dataset, graph):
-            service.add(DCT.rights, right)
-
-        if license := license_to_rdf(dataset):
-            service.add(DCT.license, license)
+        # The OGC service is an access route to the dataset: it carries the dataset
+        # legal info (license + rights) but deliberately no `dct:accessRights` of its
+        # own, unlike first-class dataservices (see `add_legal_info_to_rdf`).
+        add_legal_info_to_rdf(service, dataset, graph)
 
         if dataset.contact_points:
             for contact_point, predicate in contact_points_to_rdf(dataset.contact_points, graph):
@@ -315,10 +364,7 @@ def resource_to_rdf(
     set_harvested_date(resource, r, DCT.modified, "modified_at", fallback=resource.last_modified)
     # add appropriate rights and license
     if dataset:
-        for right in rights_to_rdf(dataset, graph):
-            r.add(DCT.rights, right)
-        if license := license_to_rdf(dataset):
-            r.add(DCT.license, license)
+        add_legal_info_to_rdf(r, dataset, graph)
     if resource.filesize is not None:
         r.add(DCAT.byteSize, Literal(resource.filesize))
     if resource.mime:
@@ -426,7 +472,7 @@ def dataset_to_rdf(dataset: Dataset, graph: Graph | None = None) -> RdfResource:
         for service in Dataservice.objects.filter(datasets=dataset, tags="hvd"):
             d.add(
                 DCAT.distribution,
-                dataservice_as_distribution_to_rdf(service, graph),
+                dataservice_as_distribution_to_rdf(service, graph, dataset=dataset),
             )
 
     if dataset.temporal_coverage:
@@ -567,48 +613,7 @@ def spatial_from_rdf(resource: RdfResource) -> SpatialCoverage | None:
                 f"Exception during `spatial_from_rdf` for term {term}: {e}", stack_info=True
             )
 
-    if not geojsons:
-        return None
-
-    # We first try to build a big MultiPolygon with all the spatial coverages found in RDF.
-    # We deduplicate the coordinates because some backend provides the same coordinates multiple
-    # times in different format. We only support in this first pass Polygons and MultiPolygons. Not sure
-    # if there are other types of spatial coverage worth integrating (points? line strings?). But these other
-    # formats are not compatible to be merged in the unique stored representation in MongoDB, we'll deal with them in a second pass.
-    # The merging lose the properties and other information inside the GeoJSON…
-    # Note that having multiple `Polygon` is not really the DCAT way of doing things, the standard require that you use
-    # a `MultiPolygon` in this case. We support this right now, and wait and see if it raises problems in the future for
-    # people following the standard. (see https://github.com/datagouv/data.gouv.fr/issues/1362#issuecomment-2112774115)
-    polygons = []
-    for geojson in geojsons:
-        if geojson["type"] == "Polygon":
-            if geojson["coordinates"] not in polygons:
-                polygons.append(geojson["coordinates"])
-        elif geojson["type"] == "MultiPolygon":
-            for coordinates in geojson["coordinates"]:
-                if coordinates not in polygons:
-                    polygons.append(coordinates)
-        else:
-            log.warning(f"Unsupported GeoJSON type '{geojson['type']}'")
-            continue
-
-    if not polygons:
-        log.warning("No supported types found in the GeoJSON data.")
-        return None
-
-    spatial_coverage = SpatialCoverage(
-        geom={
-            "type": "MultiPolygon",
-            "coordinates": polygons,
-        }
-    )
-
-    try:
-        spatial_coverage.clean()
-        return spatial_coverage
-    except ValidationError as e:
-        log.warning(f"Cannot save the spatial coverage {polygons} (error was {e})")
-        return None
+    return SpatialCoverage.from_geojsons(geojsons)
 
 
 def spatial_resolution_from_rdf(resource: RdfResource) -> str | None:
@@ -822,16 +827,6 @@ def get_dcat_extra(obj: Dataset | Resource, property: URIRef | str) -> str | lis
     key = localname(property) if isinstance(property, URIRef) else property
     if dcat := obj.extras.get(DCAT_EXTRAS_KEY):
         return dcat.get(key)
-
-
-def unset_dcat_extra(obj: Dataset | Resource, property: URIRef | str) -> None:
-    key = localname(property) if isinstance(property, URIRef) else property
-    if dcat := obj.extras.get(DCAT_EXTRAS_KEY):
-        remaining = {k: v for k, v in dcat.items() if k != key}
-        if remaining:
-            obj.extras[DCAT_EXTRAS_KEY] = remaining
-        else:
-            del obj.extras[DCAT_EXTRAS_KEY]
 
 
 def get_unanimous_dcat_extra(

@@ -1,7 +1,7 @@
 from flask import request
 
 from udata import search
-from udata.api import API, apiv2, fields
+from udata.api import API, apiv2
 from udata.core.contact_point.models import ContactPoint
 from udata.core.user.models import user_with_email_ref_fields
 
@@ -15,10 +15,7 @@ apiv2.inherit("Team (read)", Team.__read_fields__)
 apiv2.inherit("Member (read)", Member.__read_fields__)
 apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("OrganizationPermissions", org_permissions_fields)
-
-org_search_page_fields = apiv2.model(
-    "OrganizationSearchPage", fields.search_pager(Organization.__read_fields__)
-)
+apiv2.inherit("OrganizationSearchPage", Organization.__search_page_fields__)
 
 
 ns = apiv2.namespace("organizations", "Organization related operations")
@@ -33,7 +30,7 @@ class OrganizationSearchAPI(API):
 
     @apiv2.doc("search_organizations")
     @apiv2.expect(search_parser)
-    @apiv2.marshal_with(org_search_page_fields)
+    @apiv2.marshal_with(Organization.__search_page_fields__)
     def get(self):
         """Search all organizations"""
         args = search_parser.parse_args()

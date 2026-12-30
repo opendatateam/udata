@@ -11,16 +11,18 @@ from mongoengine.fields import (
 from udata.api import api
 from udata.api_fields import field, generate_fields
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_fields
-from udata.core.dataset.models import get_dataset_by_resource_id
+from udata.core.dataset.models import Dataset, get_dataset_by_resource_id
 from udata.core.edito_blocs.base import Bloc, SizedMixin
 from udata.core.reuse.models import Reuse
+from udata.core.visualizations.models import Visualization
 from udata.mongo.errors import FieldValidationError
 from udata.mongo.uuid_fields import AutoUUIDField
 
 # Each card mask carries the fields its front card computes its status badge from
 DATASET_CARD_MASK = "{id,title,acronym,slug,description,description_short,page,uri,private,archived,deleted,access_type,organization,owner,last_update,quality,metrics,badges,tags}"
-dataset_card_fields = api.model("Dataset (card)", dict(dataset_fields), mask=DATASET_CARD_MASK)
+dataset_card_fields = api.model(
+    "Dataset (card)", dict(Dataset.__read_fields__), mask=DATASET_CARD_MASK
+)
 
 REUSE_CARD_MASK = "{id,title,slug,description,type,url,image,image_thumbnail,page,uri,organization,owner,metrics,badges,tags,topic,private,archived,deleted,created_at,last_modified}"
 reuse_card_fields = api.model("Reuse (card)", dict(Reuse.__read_fields__), mask=REUSE_CARD_MASK)
@@ -28,6 +30,12 @@ reuse_card_fields = api.model("Reuse (card)", dict(Reuse.__read_fields__), mask=
 DATASERVICE_CARD_MASK = "{id,title,acronym,slug,description,base_api_url,format,self_api_url,self_web_url,organization,owner,quality,metrics,badges,tags,private,archived_at,deleted_at,access_type,created_at,metadata_modified_at}"
 dataservice_card_fields = api.model(
     "Dataservice (card)", dict(Dataservice.__read_fields__), mask=DATASERVICE_CARD_MASK
+)
+
+# Not a card: what draws the visualization in the page, and its status for the badge
+VISUALIZATION_BLOC_MASK = "{id,title,description,content,private,deleted_at}"
+visualization_bloc_fields = api.model(
+    "Visualization (bloc)", dict(Visualization.__read_fields__), mask=VISUALIZATION_BLOC_MASK
 )
 
 
@@ -52,6 +60,17 @@ class DataserviceBloc(SizedMixin, Bloc):
     dataservice = field(
         ReferenceField("Dataservice", required=True),
         nested_fields=dataservice_card_fields,
+    )
+
+
+@generate_fields()
+class VisualizationBloc(SizedMixin, Bloc):
+    """A chart or a key figure, drawn in the page from its content. The page loads the dataset
+    its data comes from only when the reader opens its sources."""
+
+    visualization = field(
+        ReferenceField("Visualization", required=True),
+        nested_fields=visualization_bloc_fields,
     )
 
 
@@ -117,6 +136,9 @@ class MarkdownBloc(SizedMixin, Bloc):
 
 
 def check_resource_exists(resource_id, field, **_kwargs):
+    if resource_id is None:
+        # A missing id is what `required` on the field reports.
+        return
     try:
         resource_id = uuid.UUID(str(resource_id))
     except ValueError:

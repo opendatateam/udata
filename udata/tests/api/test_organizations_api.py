@@ -4,6 +4,7 @@ from io import BytesIO, StringIO
 import pytest
 from flask import url_for
 from mongoengine.context_managers import query_counter
+from PIL import Image
 
 import udata.core.organization.constants as org_constants
 from udata.core import csv, storages
@@ -240,6 +241,118 @@ class OrganizationAPITest(PytestOnlyAPITestCase):
         assert org.logo
         assert org.logo.filename in storages.avatars
         assert org.logo.original in storages.avatars
+        assert response.json["image"] == storages.avatars.url(org.logo.filename, external=True)
+
+    def test_organization_logo_upload_with_crop(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        response = self.post(
+            url_for("api.organization_logo", org=org),
+            {"file": (create_test_image(), "test.png"), "bbox": "10,10,40,40"},
+            json=False,
+        )
+        assert200(response)
+        assert org.reload().logo.bbox == [10, 10, 40, 40]
+
+    def test_organization_logo_replacement_removes_previous_files(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        for _attempt in range(2):
+            response = self.post(
+                url_for("api.organization_logo", org=org),
+                {"file": (create_test_image(), "test.png")},
+                json=False,
+            )
+            assert200(response)
+
+        current = storages.stored_image_files(org.reload().logo)
+        assert set(storages.avatars.list_files()) == current
+
+    def test_organization_logo_of_an_invalid_organization_leaves_the_files_unchanged(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        previous = storages.stored_image_files(org.reload().logo)
+        # Written directly: the model refuses this color, hence any save of the organization.
+        Organization._get_collection().update_one(
+            {"_id": org.id}, {"$set": {"banner_color": "white"}}
+        )
+
+        assert400(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        assert storages.stored_image_files(org.reload().logo) == previous
+        assert set(storages.avatars.list_files()) == previous
+
+    def test_organization_logo_too_thin_for_a_thumbnail_leaves_the_files_unchanged(self):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        previous = storages.stored_image_files(org.reload().logo)
+
+        # Scaled down to 25 pixels wide, its height rounds to 0: refused after the first files.
+        thin = BytesIO()
+        Image.new("RGB", (600, 10)).save(thin, "png")
+        thin.seek(0)
+        assert400(self.post(url, {"file": (thin, "test.png")}, json=False))
+        assert storages.stored_image_files(org.reload().logo) == previous
+        assert set(storages.avatars.list_files()) == previous
+
+    def test_organization_logo_replacement_survives_a_failing_cleanup(self, monkeypatch, caplog):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        previous = org.reload().logo.filename
+        previous_files = storages.stored_image_files(org.logo)
+
+        delete = storages.avatars.delete
+        attempts = []
+
+        def fail_first(filename):
+            attempts.append(filename)
+            if len(attempts) == 1:
+                raise ConnectionError("storage unavailable")
+            delete(filename)
+
+        monkeypatch.setattr(storages.avatars, "delete", fail_first)
+        response = self.post(url, {"file": (create_test_image(), "test.png")}, json=False)
+        assert200(response)
+        current = org.reload().logo.filename
+        assert current != previous
+        assert response.json["image"] == storages.avatars.url(current, external=True)
+        # Only the file that could not be deleted is left, and the log names it.
+        assert previous_files & set(storages.avatars.list_files()) == {attempts[0]}
+        errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+        assert errors == [
+            f"Could not delete the unreferenced image {attempts[0]} from the avatars storage"
+        ]
+
+    def test_organization_logo_replacement_deletes_files_the_storage_says_missing(
+        self, monkeypatch
+    ):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+
+        # The S3 backend answers this for any error of the check, an unavailable service included.
+        monkeypatch.setattr(storages.avatars.backend, "exists", lambda filename: False)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        current = storages.stored_image_files(org.reload().logo)
+        assert set(storages.avatars.list_files()) == current
+
+    def test_organization_logo_replacement_ignores_files_already_missing(self, caplog):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        url = url_for("api.organization_logo", org=org)
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        storages.avatars.delete(org.reload().logo.original)
+
+        assert200(self.post(url, {"file": (create_test_image(), "test.png")}, json=False))
+        current = storages.stored_image_files(org.reload().logo)
+        assert set(storages.avatars.list_files()) == current
+        assert not [record for record in caplog.records if record.levelname == "ERROR"]
 
     def test_organization_logo_upload_forbidden_for_non_member(self):
         """It should forbid a non-member from uploading a logo"""
@@ -562,6 +675,9 @@ class OrganizationBannerAPITest(PytestOnlyAPITestCase):
         assert org.banner_image
         assert org.banner_image.filename in storages.images
         assert org.banner_image.original in storages.images
+        assert response.json["image"] == storages.images.url(
+            org.banner_image.filename, external=True
+        )
         # The vertical crop belonged to the previous image
         assert org.banner_image_position == 50
 
@@ -641,6 +757,19 @@ class OrganizationBannerAPITest(PytestOnlyAPITestCase):
         assert not any(filename in storages.images for filename in filenames), (
             "the files should be removed from storage"
         )
+
+    def test_organization_banner_delete_survives_a_failing_cleanup(self, monkeypatch):
+        user = self.login()
+        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        self.upload_banner(org)
+
+        def unavailable(filename):
+            raise ConnectionError("storage unavailable")
+
+        monkeypatch.setattr(storages.images, "delete", unavailable)
+        response = self.delete(url_for("api.organization_banner", org=org))
+        assert_status(response, 204)
+        assert not org.reload().banner_image
 
     def test_organization_banner_delete_without_banner(self):
         """Deleting when no banner is set is a no-op, not an error"""
@@ -1032,6 +1161,23 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert request.handled_by is None
         assert request.refusal_comment is None
 
+    def test_applicant_cannot_choose_their_assignments(self):
+        organization = OrganizationFactory()
+        dataset = DatasetFactory(organization=organization)
+        self.login()
+
+        response = self.post(
+            url_for("api.request_membership", org=organization),
+            {
+                "comment": "a comment",
+                "assignments": [{"class": "Dataset", "id": str(dataset.id)}],
+            },
+        )
+        assert201(response)
+
+        organization.reload()
+        assert organization.requests[0].assignments == []
+
     def test_request_membership_without_comment(self):
         organization = OrganizationFactory()
         self.login()
@@ -1164,6 +1310,44 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert (
             response.json[0]["user"]["email"] == "th*****@example.org"
         )  # Can see partially obfuscated email of applicant
+
+    def test_membership_request_json(self):
+        """Who handled a request and why it was refused stay out of the API."""
+        admin = self.login()
+        dataset = DatasetFactory()
+        invitation = MembershipRequest(
+            kind="invitation",
+            email="invited@example.org",
+            role="partial_editor",
+            comment="Welcome!",
+            status="refused",
+            created_by=admin,
+            handled_by=admin,
+            handled_on=datetime.now(UTC),
+            refusal_comment="secret comment",
+            assignments=[dataset],
+        )
+        organization = OrganizationFactory(
+            members=[Member(user=admin, role="admin")], requests=[invitation]
+        )
+
+        response = self.get(url_for("api.request_membership", org=organization))
+
+        assert200(response)
+        organization.reload()
+        assert response.json == [
+            {
+                "id": str(invitation.id),
+                "user": None,
+                "email": "invited@example.org",
+                "kind": "invitation",
+                "created": f"{organization.requests[0].created.isoformat()}+00:00",
+                "status": "refused",
+                "role": "partial_editor",
+                "comment": "Welcome!",
+                "assignments": [{"class": "Dataset", "id": str(dataset.id)}],
+            }
+        ]
 
     def test_only_org_member_can_get_membership_requests(self):
         self.login()

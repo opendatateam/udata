@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 from flask import current_app
@@ -134,13 +135,11 @@ class ReuseModelTest(DBTestCase):
             ReuseFactory(url="not-an-url")
 
 
+# Reuses have no badge of their own to validate
+@patch.dict(Reuse.__badges__, {"new": "new"})
 class ReuseBadgeTest(DBTestCase):
-    # Model badges can be extended in plugins, for example in our previous plugin udata-front
-    # for french only badges.
-    Reuse.__badges__["new"] = "new"
-
     def test_validation(self):
-        """It should validate default badges as well as extended ones"""
+        """It should only validate the badges of the reuses"""
         badge = ReuseBadge(kind="new")
         badge.validate()
 

@@ -2,25 +2,30 @@ from uuid import uuid4
 
 import pytest
 from bson import ObjectId
-from flask import url_for
+from flask import request, url_for
 from mongoengine.fields import StringField
 
 from udata import routing
+from udata.core.dataset.factories import DatasetFactory
 from udata.core.spatial.factories import GeoZoneFactory
 from udata.core.spatial.models import GeoZone
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.slug_fields import SlugField, SlugFollow
 from udata.tests import PytestOnlyTestCase
-from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.api import PytestOnlyAPITestCase, PytestOnlyDBTestCase
 from udata.tests.helpers import assert200, assert404, assert_redirects
 
 
 class UUIDConverterTest(PytestOnlyTestCase):
-    @pytest.fixture(autouse=True)
-    def setup(self, app):
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
+
         @app.route("/uuid/<uuid:uuid>")
         def uuid_tester(uuid):
             return "ok"
+
+        return app
 
     def test_serialize_uuid_to_url(self):
         uuid = uuid4()
@@ -71,14 +76,17 @@ class RedirectTesterConverter(routing.ModelConverter):
 
 
 class ModelConverterMixin(PytestOnlyDBTestCase):
-    @pytest.fixture(autouse=True)
-    def setup(self, app):
-        app.url_map.converters["tester"] = self.converter
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
+        app.url_map.converters["tester"] = cls.converter
 
         @app.route("/model/<tester:model>")
         def model_tester(model):
-            assert isinstance(model, self.model)
+            assert isinstance(model, cls.model)
             return str(model.id)
+
+        return app
 
     def test_serialize_model_id_to_url(self):
         tester = self.model.objects.create()
@@ -208,6 +216,25 @@ class SlugAsSLugFieldWithFollowTest(AsSlugMixin):
         assert200(client.get(new_url))
         assert_redirects(client.get(old_url), new_url)
 
+    def test_renaming_redirect_keeps_the_query_string(self, client):
+        tester = self.model.objects.create(slug="old")
+        tester.slug = "new"
+        tester.save()
+
+        response = client.get("/model/old?q=R%26D&tag=a&tag=b&page=2")
+
+        assert_redirects(response, "/model/new?q=R%26D&tag=a&tag=b&page=2")
+
+    def test_renaming_redirect_with_a_query_string_that_is_not_utf8(self, client):
+        tester = self.model.objects.create(slug="old")
+        tester.slug = "new"
+        tester.save()
+
+        # The test client would percent-encode the byte, unlike some real clients.
+        response = client.get("/model/old", environ_overrides={"QUERY_STRING": "q=\xe9&page=2"})
+
+        assert_redirects(response, "/model/new?q=%EF%BF%BD&page=2")
+
     def test_old_slug_being_reused(self, client):
         dataset_a = self.model.objects.create(slug="old")
         dataset_a_old_url = url_for("model_tester", model=dataset_a)
@@ -297,14 +324,32 @@ class SlugAsSLugFieldWithFollowTest(AsSlugMixin):
         assert SlugFollow.objects.count() == 0
 
 
+class DatasetWithoutResourcesConverterTest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize("endpoint", ["apiv2.dataset", "apiv2.resources"])
+    @pytest.mark.parametrize("identifier", ["id", "slug"])
+    def test_resources_are_not_loaded(self, endpoint, identifier):
+        dataset = DatasetFactory(nb_resources=2)
+
+        with self.client:
+            assert200(self.get(url_for(endpoint, dataset=getattr(dataset, identifier))))
+            loaded = request.view_args["dataset"]
+
+        assert loaded.id == dataset.id
+        assert loaded.resources == []
+
+
 @pytest.mark.options(TERRITORY_DEFAULT_PREFIX="fr")  # Not implemented
 class TerritoryConverterTest(PytestOnlyDBTestCase):
-    @pytest.fixture(autouse=True)
-    def setup(self, app):
+    @classmethod
+    def build_app(cls):
+        app = super().build_app()
+
         @app.route("/territory/<territory:territory>")
         def territory_tester(territory):
             assert isinstance(territory, GeoZone)
             return territory.id
+
+        return app
 
     def test_serialize_zone_with_validity(self):
         zone = GeoZoneFactory()

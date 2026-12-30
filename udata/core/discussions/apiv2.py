@@ -1,7 +1,7 @@
 from flask import abort
 
 from udata import search
-from udata.api import API, apiv2, fields
+from udata.api import API, apiv2
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
 
@@ -24,9 +24,7 @@ apiv2.inherit("DiscussionMessagePermissions", message_permissions_fields)
 apiv2.inherit("Message (read)", Message.__read_fields__)
 apiv2.inherit("DiscussionPermissions", discussion_permissions_fields)
 apiv2.inherit("Discussion (read)", Discussion.__read_fields__)
-discussion_page_fields = apiv2.model(
-    "DiscussionPage", fields.search_pager(Discussion.__read_fields__)
-)
+apiv2.inherit("DiscussionSearchPage", Discussion.__search_page_fields__)
 
 
 @ns.route("/search/", endpoint="discussion_search")
@@ -35,7 +33,7 @@ class DiscussionSearchAPI(API):
 
     @apiv2.doc("search_discussions")
     @apiv2.expect(search_parser)
-    @apiv2.marshal_with(discussion_page_fields)
+    @apiv2.marshal_with(Discussion.__search_page_fields__)
     def get(self):
         """List or search all discussions"""
         args = search_parser.parse_args()

@@ -23,7 +23,6 @@ from udata.api import fields
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth import admin_permission
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_ref_fields
 from udata.core.dataset.models import Dataset
 from udata.core.jobs.models import PeriodicTask
 from udata.core.owned import Owned, OwnedQuerySet
@@ -108,7 +107,6 @@ class HarvestItem(EmbeddedDocument):
     remote_url = field(StringField(), description="The item remote url (if available)")
     dataset = field(
         ReferenceField(Dataset),
-        nested_fields=dataset_ref_fields,
         description="The processed dataset",
         allow_null=True,
     )
@@ -285,8 +283,9 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
     )
     config = field(
         DictField(),
+        attribute="public_config",
         checks=[check_config_matches_backend],
-        description="The configuration as key-value pairs",
+        description="The configuration as key-value pairs. The apikey is write-only.",
     )
     periodic_task = ReferenceField(PeriodicTask, reverse_delete_rule=NULLIFY)
     created_at = field(
@@ -310,6 +309,10 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
         description="Has the source been validated",
     )
     deleted = field(DateTimeField(), readonly=True, description="The source deletion date")
+
+    @property
+    def public_config(self):
+        return {key: value for key, value in self.config.items() if key != "apikey"}
 
     @property
     def domain(self):

@@ -45,8 +45,11 @@ def init_app(app: UDataApp):
     if app.config["SENTRY_DSN"]:
         try:
             import sentry_sdk
+            from sentry_sdk.integrations.boto3 import Boto3Integration
             from sentry_sdk.integrations.celery import CeleryIntegration
             from sentry_sdk.integrations.flask import FlaskIntegration
+            from sentry_sdk.integrations.pymongo import PyMongoIntegration
+            from sentry_sdk.integrations.redis import RedisIntegration
         except ImportError:
             log.error("sentry-sdk is required to use Sentry")
             return
@@ -60,7 +63,17 @@ def init_app(app: UDataApp):
 
         sentry_sdk.init(
             dsn=app.config["SENTRY_PUBLIC_DSN"],
-            integrations=[FlaskIntegration(), CeleryIntegration()],
+            # Listed by hand: to find the ones to enable, sentry-sdk imports every library it
+            # supports, pydantic-ai and openai included, in every command and worker. To complete
+            # when udata starts using another library that sentry-sdk supports.
+            auto_enabling_integrations=False,
+            integrations=[
+                Boto3Integration(),
+                CeleryIntegration(),
+                FlaskIntegration(),
+                PyMongoIntegration(),
+                RedisIntegration(),
+            ],
             ignore_errors=list(exceptions),
             release=f"udata@{get_udata_version()}",
             environment=app.config.get("SITE_ID", None),
@@ -83,3 +96,23 @@ def init_app(app: UDataApp):
             sentry_sdk.set_tag(tag_key, tags[tag_key])
 
         sentry_sdk.set_tag("udata", get_udata_version())
+
+
+def enable_assistant_integrations():
+    """Watch pydantic-ai and its HTTP client, httpx2, in the processes that load the assistant.
+
+    `init_app` runs in every process, where enabling them would import both libraries.
+    """
+    import sentry_sdk
+
+    client = sentry_sdk.get_client()
+    if not client.is_active():
+        return
+
+    from sentry_sdk.integrations import setup_integrations
+    from sentry_sdk.integrations.httpx2 import Httpx2Integration
+    from sentry_sdk.integrations.pydantic_ai import PydanticAIIntegration
+
+    client.integrations.update(
+        setup_integrations([Httpx2Integration(), PydanticAIIntegration()], with_defaults=False)
+    )

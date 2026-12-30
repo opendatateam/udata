@@ -36,7 +36,11 @@ _SITEMAP_CONFIGS = [
     ),
     SitemapConfig("reuses", Reuse, "visible", ["slug", "last_modified"], "last_modified"),
     SitemapConfig(
-        "posts", Post, "visible", ["slug", "kind", "parent", "last_modified"], "last_modified"
+        "posts",
+        Post,
+        "visible",
+        ["slug", "kind", "parent", "is_site", "organization", "last_modified"],
+        "last_modified",
     ),
     SitemapConfig(
         "dataservices",
@@ -62,9 +66,12 @@ def render_xml(root_tag, items, child_tag):
 
 def _iter_urls(qs, only_fields, lastmod_attr):
     for obj in qs.only(*only_fields).batch_size(BATCH_SIZE).no_cache().timeout(False):
+        loc = obj.self_web_url()
+        if not loc:
+            continue
         lastmod = getattr(obj, lastmod_attr)
         yield {
-            "loc": obj.self_web_url(),
+            "loc": loc,
             "lastmod": lastmod.strftime("%Y-%m-%dT%H:%M:%SZ") if lastmod else None,
         }
 

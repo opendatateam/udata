@@ -1,5 +1,6 @@
 from udata.core import storages
 from udata.core.badges.tasks import notify_new_badge
+from udata.core.post.models import Post
 from udata.features.notifications.models import Notification
 from udata.models import Activity, ContactPoint, Dataset, Discussion, Follow, Transfer
 from udata.search import reindex
@@ -69,6 +70,7 @@ def purge_organizations(self):
                 if filename in storages.images:
                     storages.images.delete(filename)
         # Remove
+        Post.objects(organization=organization).update(unset__published=1)
         organization.delete()
         # Reindex the datasets that were linked to the organization
         for id in d_ids:

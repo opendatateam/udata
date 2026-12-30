@@ -63,6 +63,8 @@ class CommunityResourceFactory(BaseResourceFactory):
     class Meta:
         model = CommunityResource
 
+    dataset = factory.SubFactory(DatasetFactory)
+
 
 class ResourceFactory(BaseResourceFactory):
     class Meta:

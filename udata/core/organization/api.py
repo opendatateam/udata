@@ -14,7 +14,6 @@ from udata.core.dataservices.csv import DataserviceCsvAdapter
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataservices.search import parse_dataservice_filters
 from udata.core.dataset.api import DatasetApiParser, catalog_parser
-from udata.core.dataset.api_fields import dataset_page_fields
 from udata.core.dataset.csv import DatasetCsvAdapter, ResourcesCsvAdapter
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.csv import DiscussionCsvAdapter
@@ -22,12 +21,12 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.reuse.models import Reuse
-from udata.core.storages import images
+from udata.core.storages import delete_image_files
 from udata.core.storages.api import (
     get_file_size,
     image_parser,
-    parse_uploaded_image,
-    uploaded_image_fields,
+    image_upload,
+    replace_uploaded_image,
 )
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
@@ -38,7 +37,6 @@ from .api_fields import (
     org_role_fields,
     org_suggestion_fields,
     refuse_membership_fields,
-    request_fields,
 )
 from .assignment import Assignment
 from .constants import (
@@ -115,7 +113,7 @@ class OrganizationListAPI(API):
     def post(self):
         """Create a new organization"""
         organization = patch(Organization(), request)
-        user = current_user._get_current_object()
+        user = current_user()
         member = Member(user=user, role="admin")
         organization.members.append(member)
         organization.count_members()
@@ -340,14 +338,12 @@ class MembershipRequestAPI(API):
     @api.doc("list_membership_requests")
     @api.expect(requests_parser)
     @api.response(403, "Not Authorized")
-    @api.marshal_list_with(request_fields)
+    @api.marshal_list_with(MembershipRequest.__read_fields__)
     def get(self, org):
         """List membership requests for a given organization"""
         args = requests_parser.parse_args()
         if args["user"]:
-            if not current_user.is_authenticated or (
-                str(current_user.id) != args["user"] and not org.permissions["members"].can()
-            ):
+            if str(current_user().id) != args["user"] and not org.permissions["members"].can():
                 api.abort(
                     403,
                     "You can only access your own membership requests or the one of your organizations.",
@@ -368,10 +364,10 @@ class MembershipRequestAPI(API):
     @api.secure
     @api.response(400, "Already a member of or invited to this organization")
     @api.expect(MembershipRequest.__write_fields__)
-    @api.marshal_with(request_fields)
+    @api.marshal_with(MembershipRequest.__read_fields__)
     def post(self, org):
         """Apply for membership to a given organization."""
-        user = current_user._get_current_object()
+        user = current_user()
         if org.is_member(user):
             api.abort(400, "You are already a member of this organization")
         membership_request = org.pending_request(user)
@@ -419,9 +415,7 @@ class MembershipAcceptAPI(MembershipAPI):
         if org.is_member(membership_request.user):
             return org.member(membership_request.user), 409
 
-        member = org.accept_membership_request(
-            membership_request, handled_by=current_user._get_current_object()
-        )
+        member = org.accept_membership_request(membership_request, handled_by=current_user())
 
         notify_membership_response.delay(str(org.id), str(membership_request.id))
 
@@ -447,7 +441,7 @@ class MembershipRefuseAPI(MembershipAPI):
         comment = api.json_payload().get("comment")
 
         membership_request.status = "refused"
-        membership_request.handled_by = current_user._get_current_object()
+        membership_request.handled_by = current_user()
         membership_request.handled_on = datetime.now(UTC)
         membership_request.refusal_comment = comment or None
 
@@ -476,7 +470,7 @@ class MembershipCancelAPI(MembershipAPI):
             api.abort(400, "Only pending invitations can be canceled")
 
         membership_request.status = "canceled"
-        membership_request.handled_by = current_user._get_current_object()
+        membership_request.handled_by = current_user()
         membership_request.handled_on = datetime.now(UTC)
 
         org.save()
@@ -491,7 +485,7 @@ class MembershipCancelAPI(MembershipAPI):
 class MemberInviteAPI(API):
     @api.secure
     @api.expect(invite_fields)
-    @api.marshal_with(request_fields, code=201)
+    @api.marshal_with(MembershipRequest.__read_fields__, code=201)
     @api.doc("invite_organization_member")
     @api.response(403, "Not Authorized")
     @api.response(400, "Bad Request")
@@ -514,7 +508,7 @@ class MemberInviteAPI(API):
         assignment_subjects = resolve_assignment_subjects(raw_assignments, org)
 
         invitation = org.create_invitation(
-            invited_by=current_user._get_current_object(),
+            invited_by=current_user(),
             user=user,
             email=data.get("email"),
             role=data.get("role") or DEFAULT_ROLE,
@@ -652,23 +646,11 @@ class OrganizationSuggestAPI(API):
 class AvatarAPI(API):
     @api.secure
     @api.doc("organization_logo")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, org):
         """Upload a new logo"""
         org.permissions["edit"].test()
-        parse_uploaded_image(org.logo)
-        org.save()
-        return {"image": org.logo}
-
-    @api.secure
-    @api.doc("resize_organization_logo")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
-    def put(self, org):
-        """Set the logo BBox"""
-        org.permissions["edit"].test()
-        parse_uploaded_image(org.logo)
+        replace_uploaded_image(org, "logo")
         return {"image": org.logo}
 
 
@@ -677,24 +659,14 @@ class AvatarAPI(API):
 class OrganizationBannerAPI(API):
     @api.secure
     @api.doc("organization_banner_upload")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, org):
         """Upload a new banner image"""
         org.permissions["edit"].test()
         if get_file_size(image_parser.parse_args()["file"]) > BANNER_MAX_SIZE:
             api.abort(413, "Image exceeds the maximum allowed size")
-        # Capture the stored files to delete the superseded ones
-        previous = (
-            {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
-        )
-        parse_uploaded_image(org.banner_image)
         org.banner_image_position = 50
-        org.save()
-        current = {org.banner_image.filename, org.banner_image.original}
-        for filename in previous - current:
-            if filename in images:
-                images.delete(filename)
+        replace_uploaded_image(org, "banner_image")
         return {"image": org.banner_image}
 
     @api.secure
@@ -703,16 +675,11 @@ class OrganizationBannerAPI(API):
     def delete(self, org):
         """Delete the custom banner image"""
         org.permissions["edit"].test()
-        # `original` may equal `filename` (unresized upload): dedupe and skip missing files
-        filenames = (
-            {org.banner_image.filename, org.banner_image.original} if org.banner_image else set()
-        )
+        dropped = org.banner_image
         org.banner_image = None
         org.banner_image_position = 50
         org.save()
-        for filename in filenames:
-            if filename in images:
-                images.delete(filename)
+        delete_image_files(dropped)
         return "", 204
 
 
@@ -723,7 +690,7 @@ dataset_parser = DatasetApiParser()
 class OrgDatasetsAPI(API):
     @api.doc("list_organization_datasets")
     @api.expect(dataset_parser.parser)
-    @api.marshal_with(dataset_page_fields)
+    @api.marshal_with(Dataset.__page_fields__)
     def get(self, org):
         """List organization datasets (including private ones when member)"""
         args = dataset_parser.parse()

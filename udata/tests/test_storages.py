@@ -107,7 +107,6 @@ class ConfigurableAllowedExtensionsTest(PytestOnlyTestCase):
         assert "bat" not in storages.CONFIGURABLE_AUTHORIZED_TYPES
 
 
-@pytest.mark.usefixtures("instance_path")
 class ChunksRetentionTest(PytestOnlyTestCase):
     def create_chunks(self, uuid, nb=3, last=None):
         for i in range(nb):
@@ -148,7 +147,6 @@ class ChunksRetentionTest(PytestOnlyTestCase):
         assert not storages.chunks.exists(expired_uuid)  # Directory should be removed too
 
 
-@pytest.mark.usefixtures("instance_path")
 class ContentImagesPurgeTest(PytestOnlyDBTestCase):
     def content_image(self) -> str:
         filename = f"content/{uuid4().hex}.svg"
@@ -221,7 +219,6 @@ class MeasuredStreamTest(PytestOnlyTestCase):
         assert stream.checksum == hashlib.sha1(b"").hexdigest()
 
 
-@pytest.mark.usefixtures("instance_path")
 class ChunksReaderTest(PytestOnlyTestCase):
     """The stream a chunked upload is handed to its destination storage as."""
 

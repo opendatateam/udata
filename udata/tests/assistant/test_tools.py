@@ -16,19 +16,25 @@ import pytest
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
-from udata.core.assistant.charts import CreateChartInput, UpdateChartInput
-from udata.core.assistant.data_query import MAX_QUERIES_PER_QUESTION, PAGE_SIZE, Filter
+from udata.core.assistant.charts import UpdateChartInput
+from udata.core.assistant.data_query import (
+    MAX_QUERIES_PER_QUESTION,
+    PAGE_SIZE,
+    Filter,
+)
 from udata.core.assistant.tabular import TabularClient, TabularPage, TabularProfile
 from udata.core.assistant.tools import (
     MAX_CELL_CHARS,
     MAX_RESULT_CHARS,
     MAX_STEPS,
     NO_ACTIVE_RESOURCE,
+    NO_CHART_TO_UPDATE,
+    NO_VISUALIZATION_TO_UPDATE,
     TABULAR_UNREADABLE,
     AssistantDeps,
+    CurrentVisualization,
     QueryOutput,
     ToolError,
-    UpdateToolOutput,
     _render_result,
     load_active_resource,
     register_tools,
@@ -37,7 +43,9 @@ from udata.core.assistant.tools import (
 )
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory, ResourceFactory
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.visualizations.models import CIRCULAR_SINGLE_SERIES, INDICATOR_COLUMN_REQUIRED
 from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.assistant import make_chart_input, make_indicator_input
 
 
 class SlowCountersDeps(AssistantDeps):
@@ -67,6 +75,8 @@ class SlowCountersDeps(AssistantDeps):
 COLUMNS = {"dep": "string", "n_cum_dose1": "int", "label": "string"}
 # More departments than a page holds, each with its doses and a label.
 MANY_DEPS = [{"dep": f"{i:02}", "n_cum_dose1": i, "label": "x"} for i in range(PAGE_SIZE + 1)]
+
+CHART = CurrentVisualization("Chart")
 
 
 class AssistantToolsTest(PytestOnlyDBTestCase):
@@ -113,15 +123,7 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         return deps
 
     def chart_config(self, **kwargs):
-        config = {
-            "title": "Doses",
-            "description": "Doses par département",
-            "type": "line",
-            "x_axis": {"column_x": "dep", "type": "discrete"},
-            "series": [{"column_y": "n_cum_dose1", "aggregate_y": "max"}],
-        }
-        config.update(kwargs)
-        return CreateChartInput(**config)
+        return make_chart_input(**kwargs)
 
     # Dataset metadata and profile given to the model with the active resource.
 
@@ -221,6 +223,8 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         deps, _ = self.active()
         calls = [
             ("query_data", {}),
+            ("create_indicator", {"config": make_indicator_input()}),
+            ("create_chart", {"config": self.chart_config()}),
             ("update_chart", {"patch": UpdateChartInput(title="Neuf")}),
         ]
         for index in range(MAX_STEPS):
@@ -244,7 +248,7 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
             return list(pool.map(lambda _: call(), range(calls)))
 
     def test_tool_budget_holds_under_parallel_calls(self):
-        deps = SlowCountersDeps(tabular=TabularClient())
+        deps = SlowCountersDeps(tabular=TabularClient(), visualization=CHART)
         results = self._race(
             "update_chart", deps, 2 * MAX_STEPS, patch=UpdateChartInput(title="Neuf")
         )
@@ -450,9 +454,10 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         result = self.call("create_chart", deps, config=self.chart_config())
         assert self.tabular.queries == [f"{self.AGGREGATED}&page=1&page_size=50"]
         assert result.status == "ok"
-        chart = result.chart.model_dump()
-        assert chart["title"] == "Doses"
-        assert chart["series"] == [
+        visualization = result.model_dump()["visualization"]
+        assert visualization["title"] == "Doses"
+        assert visualization["content"]["class"] == "Chart"
+        assert visualization["content"]["series"] == [
             {
                 "type": "line",
                 "column_y": "n_cum_dose1",
@@ -511,7 +516,7 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         ]
 
     def test_create_chart_reads_one_page_per_distinct_series(self):
-        # Raw series share their filters, hence their total: one page covers them all.
+        # Raw series share the chart filters, hence their total: one page covers them all.
         deps, _ = self.active(columns={**COLUMNS, "n2": "int"})
         series = [
             {"column_y": "label", "aggregate_y": "count"},
@@ -536,7 +541,8 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         ]
         result = self.call("create_chart", deps, config=self.chart_config(series=series))
         assert result.more_groups is False
-        assert [s["column_y"] for s in result.chart.model_dump()["series"]] == ["dep"]
+        series = result.model_dump()["visualization"]["content"]["series"]
+        assert [s["column_y"] for s in series] == ["dep"]
         assert self.tabular.queries == ["dep__groupby&dep__count&dep__sort=asc&page=1&page_size=50"]
 
     def test_create_chart_checks_every_series_after_an_overflow(self):
@@ -576,15 +582,178 @@ class AssistantToolsTest(PytestOnlyDBTestCase):
         assert len(self.tabular.queries) == 1
         assert "Could not check the group count" in caplog.text
 
+    def test_create_chart_makes_a_pie(self):
+        deps, _ = self.active()
+        series = [{"column_y": "n_cum_dose1", "aggregate_y": "sum"}]
+        result = self.call(
+            "create_chart", deps, config=self.chart_config(type="pie", series=series)
+        )
+        series = result.model_dump()["visualization"]["content"]["series"]
+        assert [s["type"] for s in series] == ["pie"]
+        assert deps.visualization == CurrentVisualization("Chart", 1, "sum")
+
     # update_chart.
 
-    def test_update_chart_returns_the_patch(self):
-        result = self.call("update_chart", self.make_deps(), patch=UpdateChartInput(title="Neuf"))
-        assert result == UpdateToolOutput(patch={"title": "Neuf"})
+    def test_update_chart_returns_the_changes_as_a_patch(self):
+        patch = UpdateChartInput(title="Neuf", content={"type": "histogram"})
+        deps = self.make_deps(visualization=CHART)
+        result = self.call("update_chart", deps, patch=patch)
+        assert result.model_dump() == {
+            "status": "ok",
+            "patch": {
+                "title": "Neuf",
+                "content": {"class": "Chart", "type": "histogram"},
+            },
+        }
 
     def test_update_chart_rejects_an_empty_patch(self):
-        result = self.call("update_chart", self.make_deps(), patch=UpdateChartInput())
+        deps = self.make_deps(visualization=CHART)
+        result = self.call("update_chart", deps, patch=UpdateChartInput())
         assert result == ToolError(errors=["At least one change is required."])
+
+    def test_update_chart_changes_a_saved_chart(self):
+        deps = self.make_deps(visualization=CHART)
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result.status == "ok"
+
+    def test_update_chart_without_any_visualization_says_to_create_one(self):
+        deps = self.make_deps()
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result == ToolError(errors=[NO_VISUALIZATION_TO_UPDATE])
+
+    @pytest.mark.parametrize("cls", ["Indicator", "Map"])
+    def test_update_chart_refuses_anything_but_a_chart(self, cls):
+        deps = self.make_deps(visualization=CurrentVisualization(cls))
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result == ToolError(errors=[NO_CHART_TO_UPDATE])
+
+    def test_update_chart_refuses_a_chart_replaced_by_an_indicator_in_the_same_turn(self):
+        deps, _ = self.active()
+        deps.visualization = CHART
+        assert self.call("create_indicator", deps, config=make_indicator_input()).status == "ok"
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result == ToolError(errors=[NO_CHART_TO_UPDATE])
+
+    def test_update_chart_changes_a_chart_created_in_the_same_turn(self):
+        deps, _ = self.active()
+        deps.visualization = CurrentVisualization("Indicator")
+        assert self.call("create_chart", deps, config=self.chart_config()).status == "ok"
+        result = self.call("update_chart", deps, patch=UpdateChartInput(title="Neuf"))
+        assert result.status == "ok"
+
+    def test_update_chart_turns_a_single_series_chart_into_a_donut(self):
+        deps = self.make_deps(visualization=CurrentVisualization("Chart", 1))
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "donut"}))
+        assert result.model_dump()["patch"] == {"content": {"class": "Chart", "type": "donut"}}
+
+    def test_update_chart_leaves_a_pie_of_an_unknown_series_count_to_the_save(self):
+        deps = self.make_deps(visualization=CHART)
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "pie"}))
+        assert result.status == "ok"
+
+    def test_update_chart_turns_a_chart_of_several_series_into_areas(self):
+        deps = self.make_deps(visualization=CurrentVisualization("Chart", 2))
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "area"}))
+        assert result.status == "ok"
+
+    def test_update_chart_refuses_a_pie_of_a_chart_of_two_series_created_in_the_turn(self):
+        deps, _ = self.active()
+        series = [{"column_y": "n_cum_dose1"}, {"column_y": "label", "aggregate_y": "count"}]
+        assert (
+            self.call("create_chart", deps, config=self.chart_config(series=series)).status == "ok"
+        )
+        result = self.call("update_chart", deps, patch=UpdateChartInput(content={"type": "pie"}))
+        assert result == ToolError(
+            errors=[f"{CIRCULAR_SINGLE_SERIES} Change the series with create_chart."]
+        )
+
+    def test_a_refused_create_keeps_the_current_visualization_type(self):
+        deps = self.make_deps(visualization=CHART)
+        assert self.call("create_indicator", deps, config=make_indicator_input()).status == "error"
+        assert deps.visualization == CHART
+
+    # create_indicator.
+
+    def test_create_indicator_returns_the_indicator_and_its_value(self):
+        deps, rid = self.active(
+            rows=[{"dep": "01", "n_cum_dose1": 3}, {"dep": "75", "n_cum_dose1": 4}]
+        )
+        result = self.call("create_indicator", deps, config=make_indicator_input())
+        assert result.model_dump() == {
+            "status": "ok",
+            "visualization": {
+                "title": "Doses",
+                "description": "Total des doses",
+                "content": {
+                    "class": "Indicator",
+                    "resource_id": str(rid),
+                    "column": "n_cum_dose1",
+                    "aggregate": "sum",
+                    "filters": None,
+                    "unit": None,
+                    "unit_position": "suffix",
+                },
+            },
+            "value": 7,
+        }
+
+    def test_create_indicator_reads_the_value_once_like_the_viewer(self):
+        deps, _ = self.active(
+            rows=[{"dep": "01", "n_cum_dose1": 3}, {"dep": "75", "n_cum_dose1": 4}]
+        )
+        config = make_indicator_input(
+            filters={"column": "dep", "condition": "differs", "value": "75"}
+        )
+        assert self.call("create_indicator", deps, config=config).value == 3
+        assert self.tabular.queries == ["n_cum_dose1__sum&dep__differs=75&page=1&page_size=1"]
+
+    @pytest.mark.parametrize("column", [None, "n_cum_dose1"])
+    def test_create_indicator_counts_the_rows_without_aggregate(self, column):
+        deps, _ = self.active(rows=MANY_DEPS)
+        config = make_indicator_input(aggregate="count", column=column)
+        result = self.call("create_indicator", deps, config=config)
+        assert result.value == len(MANY_DEPS)
+        assert result.visualization.content.column is None
+        assert self.tabular.queries == ["page=1&page_size=1"]
+
+    def test_create_indicator_replaces_a_saved_chart(self):
+        deps, _ = self.active()
+        deps.visualization = CurrentVisualization("Chart", 2, "avg")
+        result = self.call("create_indicator", deps, config=make_indicator_input())
+        assert result.visualization.content.cls == "Indicator"
+        assert deps.visualization == CurrentVisualization("Indicator")
+
+    def test_create_indicator_refuses_a_sum_without_column(self):
+        deps, _ = self.active()
+        result = self.call("create_indicator", deps, config=make_indicator_input(column=None))
+        assert result == ToolError(errors=[INDICATOR_COLUMN_REQUIRED])
+        assert self.tabular.queries == []
+
+    def test_create_indicator_requires_an_active_resource(self):
+        result = self.call("create_indicator", self.make_deps(), config=make_indicator_input())
+        assert result == ToolError(errors=[NO_ACTIVE_RESOURCE])
+
+    def test_create_indicator_returns_a_refused_query_as_an_error(self):
+        deps, _ = self.active()
+        self.tabular.fails_with(400, 'invalid input syntax for type bigint: "abc"')
+        result = self.call("create_indicator", deps, config=make_indicator_input())
+        assert result == ToolError(
+            errors=['The tabular service answered 400: invalid input syntax for type bigint: "abc"']
+        )
+
+    @pytest.mark.parametrize("failure", ["server", "network"])
+    def test_create_indicator_stays_valid_without_its_value_on_an_outage(self, failure, caplog):
+        deps, _ = self.active()
+        if failure == "server":
+            self.tabular.fails_with(502, "Bad Gateway")
+        else:
+            self.tabular.unreachable()
+        with caplog.at_level("WARNING", logger="udata.core.assistant.tools"):
+            result = self.call("create_indicator", deps, config=make_indicator_input())
+        assert result.status == "ok"
+        assert result.value is None
+        assert len(self.tabular.queries) == 1
+        assert "Could not read the value of an indicator" in caplog.text
 
 
 def page(rows, total=None) -> TabularPage:

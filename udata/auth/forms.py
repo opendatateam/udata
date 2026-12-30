@@ -3,30 +3,46 @@ from datetime import UTC, datetime
 
 import requests
 from flask import current_app, session
-from flask_login import current_user
 from flask_security.forms import (
     ChangePasswordForm,
     ForgotPasswordForm,
     Form,
+    IsString,
     LoginForm,
     RegisterFormV2,
     ResetPasswordForm,
     TwoFactorSetupForm,
     VerifyForm,
 )
+from wtforms import BooleanField, StringField, SubmitField
+from wtforms.validators import DataRequired, Email, EqualTo, ValidationError
 
+from udata.auth import current_user
 from udata.auth.proconnect import LOGIN_KEY, PENDING_LOGIN_KEY, session_login
 from udata.core.captchetat import bearer_token
-from udata.forms import fields, validators
+from udata.core.checks import check_no_urls
 from udata.http import http_session
 from udata.i18n import lazy_gettext as _
+from udata.mongo.errors import FieldValidationError
 
 log = logging.getLogger(__name__)
 
 
+# WTForms alone reads a JSON `null` as a checked box.
+FALSE_VALUES = (*BooleanField.false_values, None)
+
+
+def no_urls(form, field):
+    """`check_no_urls` as a WTForms validator, for the forms flask-security imposes."""
+    try:
+        check_no_urls(field.data, field=field.name)
+    except FieldValidationError as e:
+        raise ValidationError(e.raw_message)
+
+
 class WithCaptcha:
-    captcha_code = fields.StringField(_("Captcha code"))
-    captcha_uuid = fields.StringField(_("Captcha ID"))
+    captcha_code = StringField(_("Captcha code"))
+    captcha_uuid = StringField(_("Captcha ID"))
 
     def validate_captcha(self):
         if check_captchetat(self.captcha_uuid.data, self.captcha_code.data):
@@ -36,26 +52,24 @@ class WithCaptcha:
         return False
 
 
-class ExtendedRegisterForm(WithCaptcha, RegisterFormV2):
-    first_name = fields.StringField(
-        _("First name"),
-        [
-            validators.DataRequired(_("First name is required")),
-            validators.NoURLs(_("URLs not allowed in this field")),
-        ],
+class WithStringNext:
+    def validate_next(self, field):
+        # flask-security leaves this field without a type check, and crashes on a JSON number.
+        IsString()(self, field)
+        super().validate_next(field)
+
+
+class ExtendedRegisterForm(WithCaptcha, WithStringNext, RegisterFormV2):
+    first_name = StringField(
+        _("First name"), [DataRequired(_("First name is required")), IsString(), no_urls]
     )
-    last_name = fields.StringField(
-        _("Last name"),
-        [
-            validators.DataRequired(_("Last name is required")),
-            validators.NoURLs(_("URLs not allowed in this field")),
-        ],
+    last_name = StringField(
+        _("Last name"), [DataRequired(_("Last name is required")), IsString(), no_urls]
     )
-    accept_conditions = fields.BooleanField(
+    accept_conditions = BooleanField(
         _("J'accepte les conditions générales d'utilisation"),
-        validators=[
-            validators.DataRequired(message=_("You must accept the terms of use to continue."))
-        ],
+        [DataRequired(_("You must accept the terms of use to continue."))],
+        false_values=FALSE_VALUES,
     )
 
     def validate(self, **kwargs):
@@ -73,7 +87,11 @@ class ExtendedRegisterForm(WithCaptcha, RegisterFormV2):
 PROCONNECT_ONLY = _("This account signs in with ProConnect only.")
 
 
-class ExtendedLoginForm(LoginForm):
+class ExtendedLoginForm(WithStringNext, LoginForm):
+    remember = BooleanField(
+        *LoginForm.remember.args, **LoginForm.remember.kwargs, false_values=FALSE_VALUES
+    )
+
     def validate(self, **kwargs):
         # A password login: a ProConnect login left in this browser, waiting for its udata
         # 2FA or not, says nothing of this one.
@@ -107,9 +125,14 @@ class ExtendedResetPasswordForm(ResetPasswordForm):
 
 
 class ExtendedChangePasswordForm(ChangePasswordForm):
+    def validate_password(self, field):
+        # The only password field flask-security leaves without a type check: it would crash
+        # on a JSON number.
+        IsString()(self, field)
+
     def validate(self, **kwargs):
         # flask-security lets an account without a password set one with a fresh session.
-        if current_user.signs_in_with_proconnect_only:
+        if current_user().signs_in_with_proconnect_only:
             self.new_password.errors = [PROCONNECT_ONLY]
             return False
 
@@ -144,7 +167,7 @@ class ExtendedTwoFactorSetupForm(TwoFactorSetupForm):
         return False
 
 
-class ExtendedVerifyForm(VerifyForm):
+class ExtendedVerifyForm(WithStringNext, VerifyForm):
     def validate(self, **kwargs):
         if not self.user.password:
             # passlib raises on a null hash: answer before flask-security compares to it.
@@ -155,22 +178,22 @@ class ExtendedVerifyForm(VerifyForm):
 
 
 class ChangeEmailForm(Form):
-    new_email = fields.StringField(_("New email"), [validators.DataRequired(), validators.Email()])
-    new_email_confirm = fields.StringField(
+    new_email = StringField(_("New email"), [DataRequired(), IsString(), Email()])
+    new_email_confirm = StringField(
         _("Retype email"),
-        [validators.EqualTo("new_email", message=_("Email does not match")), validators.Email()],
+        [IsString(), EqualTo("new_email", message=_("Email does not match")), Email()],
     )
-    submit = fields.SubmitField(_("Change email"))
+    submit = SubmitField(_("Change email"))
 
     def validate(self, **kwargs):
         if not super().validate(**kwargs):
             return False
 
-        self.user = current_user
+        self.user = current_user()
 
         if self.user.email.strip() == self.new_email.data.strip():
             self.new_email.errors.append(
-                "Your new email must be different than your previous email"
+                _("Your new email must be different than your previous email")
             )
             return False
         return True
@@ -181,7 +204,8 @@ def check_captchetat(id: str, code: str) -> bool:
     if not captchetat_url:
         return True
 
-    if not id or not code:
+    # They come from a JSON body: only strings are sent to CaptchEtat.
+    if not all(value and isinstance(value, str) for value in (id, code)):
         return False
 
     headers = {"Authorization": "Bearer " + bearer_token()}

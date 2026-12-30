@@ -2,11 +2,14 @@ from datetime import UTC, datetime
 
 from bson import ObjectId
 from flask import url_for
+from flask_restx import marshal
 
 from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory, LicenseFactory
+from udata.core.dataset.models import Dataset
 from udata.core.dataset.tasks import purge_datasets
 from udata.core.organization.factories import OrganizationFactory
+from udata.core.organization.models import Organization
 from udata.core.organization.tasks import purge_organizations
 from udata.core.owned import Owned
 from udata.core.reuse.factories import ReuseFactory
@@ -22,6 +25,54 @@ from . import APITestCase
 
 
 class TransferAPITest(APITestCase):
+    def test_answered_transfer_json(self):
+        recipient = self.login()
+        organization = OrganizationFactory()
+        dataset = DatasetFactory(organization=organization)
+        requester = UserFactory()
+        transfer = TransferFactory(
+            user=requester,
+            owner=organization,
+            recipient=recipient,
+            subject=dataset,
+            comment="Yours",
+        )
+
+        response = self.post(
+            url_for("api.transfer", id=transfer.id), {"response": "refuse", "comment": "No thanks"}
+        )
+
+        self.assert200(response)
+
+        response = self.get(url_for("api.transfer", id=transfer.id))
+        self.assert200(response)
+        transfer.reload()
+        assert response.json == {
+            "id": str(transfer.id),
+            "user": marshal(requester, User.__ref_fields__),
+            "owner": marshal(organization, Organization.__ref_fields__),
+            "recipient": marshal(recipient, User.__ref_fields__),
+            "subject": marshal(dataset, Dataset.__ref_fields__),
+            "comment": "Yours",
+            "created": f"{transfer.created.isoformat()}+00:00",
+            "status": "refused",
+            "responded": f"{transfer.responded.isoformat()}+00:00",
+            "response_comment": "No thanks",
+        }
+
+    def test_transfer_without_requester(self):
+        """Old transfers did not record who requested them."""
+        recipient = self.login()
+        owner = UserFactory()
+        transfer = TransferFactory(
+            owner=owner, recipient=recipient, subject=DatasetFactory(owner=owner)
+        )
+
+        response = self.get(url_for("api.transfer", id=transfer.id))
+
+        self.assert200(response)
+        assert response.json["user"] is None
+
     def test_request_dataset_transfer(self):
         user = self.login()
         recipient_user = UserFactory()
@@ -313,8 +364,8 @@ class TransferAPITest(APITestCase):
         self.assertEqual(response.json["subject"]["class"], "Topic")
         self.assertEqual(response.json["subject"]["id"], str(topic.id))
 
-        # The listing marshals the subject with a `Polymorph`, which raises on a class it
-        # does not know about — so reading the transfer back is a distinct guarantee.
+        # The listing marshals the subject with a `GenericField`, which raises on a class
+        # missing from its `choices`, so reading the transfer back is a distinct guarantee.
         response = self.get(url_for("api.transfers", subject=str(topic.id)))
         self.assert200(response)
         self.assertEqual(len(response.json), 1)
@@ -342,15 +393,7 @@ class TransferAPITest(APITestCase):
     def request_transfer_to_an_organization(self, subject):
         recipient_admin = UserFactory()
         recipient_org = OrganizationFactory(admins=[recipient_admin])
-        response = self.post(
-            url_for("api.transfers"),
-            {
-                "subject": {"class": subject.__class__.__name__, "id": str(subject.id)},
-                "recipient": {"class": "Organization", "id": str(recipient_org.id)},
-                "comment": faker.sentence(),
-            },
-        )
-        self.assert201(response)
+        self.assert201(self._create_transfer(subject, recipient_org))
         return recipient_org, recipient_admin
 
     def test_purging_a_dataset_drops_the_notifications_of_its_transfers(self):
@@ -503,9 +546,9 @@ class TransferAPITest(APITestCase):
         self.assertEqual(Notification.objects(user=recipient_admin).count(), 1)
 
         self.login(AdminFactory())
-        data = dataset.to_dict()
-        data["organization"] = {"id": OrganizationFactory().id}
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
+        response = self.put(
+            url_for("api.dataset", dataset=dataset), {"organization": str(OrganizationFactory().id)}
+        )
 
         self.assert200(response)
         self.assertEqual(Transfer.objects(id=transfer.id).count(), 0)
@@ -547,7 +590,85 @@ class TransferAPITest(APITestCase):
         response = self.get(url_for("api.transfer", id=transfer["id"]))
         self.assertEqual(response.json["status"], "pending")
 
-    def _create_transfer(self, source: Owned, destination: User):
+    def test_only_the_parties_read_a_transfer(self):
+        admin, editor = UserFactory(), UserFactory()
+        recipient_admin, recipient_editor = UserFactory(), UserFactory()
+        organization = OrganizationFactory(admins=[admin], editors=[editor])
+        recipient = OrganizationFactory(admins=[recipient_admin], editors=[recipient_editor])
+        dataset = DatasetFactory(organization=organization)
+
+        self.login(admin)
+        response = self._create_transfer(dataset, recipient)
+        self.assert201(response)
+        transfer_id = response.json["id"]
+
+        def assert_only_the_parties_read_it():
+            self.logout()
+            self.assert401(self.get(url_for("api.transfer", id=transfer_id)))
+            response = self.get(url_for("api.transfers", subject=str(dataset.id)))
+            self.assertEqual(response.json, [])
+            for stranger in (UserFactory(), editor, recipient_editor):
+                self.login(stranger)
+                self._assert_cannot_read(transfer_id, dataset)
+            for reader in (admin, recipient_admin, AdminFactory()):
+                self.login(reader)
+                self._assert_can_read(transfer_id, dataset)
+
+        assert_only_the_parties_read_it()
+
+        # The dataset now belongs to the recipient, but the answer is addressed to the
+        # organization which gave it.
+        self.login(recipient_admin)
+        self.assert200(self.post(url_for("api.transfer", id=transfer_id), {"response": "accept"}))
+
+        assert_only_the_parties_read_it()
+
+    def test_a_later_owner_does_not_read_the_previous_transfers(self):
+        owner, first_recipient, later_owner = UserFactory(), UserFactory(), UserFactory()
+        dataset = DatasetFactory(owner=owner)
+
+        self.login(owner)
+        response = self._create_transfer(dataset, first_recipient)
+        self.assert201(response)
+        transfer_id = response.json["id"]
+        self.login(first_recipient)
+        self.assert200(self.post(url_for("api.transfer", id=transfer_id), {"response": "refuse"}))
+
+        dataset.reload()
+        dataset.owner = later_owner
+        dataset.save()
+
+        self.login(later_owner)
+        self._assert_cannot_read(transfer_id, dataset)
+
+    def test_only_the_recipient_answers_a_transfer(self):
+        owner = UserFactory()
+        dataset = DatasetFactory(owner=owner)
+        transfer = TransferFactory(owner=owner, recipient=UserFactory(), subject=dataset)
+
+        for user in (owner, UserFactory()):
+            self.login(user)
+            for answer in ("accept", "refuse"):
+                self.assert403(
+                    self.post(url_for("api.transfer", id=transfer.id), {"response": answer})
+                )
+
+        transfer.reload()
+        self.assertEqual(transfer.status, "pending")
+        dataset.reload()
+        self.assertEqual(dataset.owner, owner)
+
+    def _assert_can_read(self, transfer_id: str, subject: Owned):
+        self.assert200(self.get(url_for("api.transfer", id=transfer_id)))
+        response = self.get(url_for("api.transfers", subject=str(subject.id)))
+        self.assertEqual([transfer["id"] for transfer in response.json], [transfer_id])
+
+    def _assert_cannot_read(self, transfer_id: str, subject: Owned):
+        self.assert403(self.get(url_for("api.transfer", id=transfer_id)))
+        response = self.get(url_for("api.transfers", subject=str(subject.id)))
+        self.assertEqual(response.json, [])
+
+    def _create_transfer(self, source: Owned, destination: User | Organization):
         return self.post(
             url_for("api.transfers"),
             {
@@ -556,7 +677,7 @@ class TransferAPITest(APITestCase):
                     "id": str(source.id),
                 },
                 "recipient": {
-                    "class": "User",
+                    "class": destination.__class__.__name__,
                     "id": str(destination.id),
                 },
                 "comment": "Some comment",

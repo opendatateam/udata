@@ -1,6 +1,5 @@
-from flask_security import current_user
-
 from udata.api import API, apiv2
+from udata.auth import current_user
 from udata.core.topic.apiv2 import topic_page_fields
 from udata.core.topic.parsers import TopicApiParser
 from udata.models import Topic
@@ -19,7 +18,8 @@ class MyOrgTopicsAPI(API):
     def get(self):
         """List all topics related to me and my organizations."""
         args = topic_parser.parse()
-        owners = list(current_user.organizations) + [current_user.id]
+        user = current_user()
+        owners = list(user.organizations) + [user.id]
         topics = Topic.objects.owned_by(*owners)
         topics = topic_parser.parse_filters(topics, args)
         sort = args["sort"] or ("$text_score" if args["q"] else None) or "-last-modified"

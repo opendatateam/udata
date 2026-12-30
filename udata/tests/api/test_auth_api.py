@@ -15,13 +15,12 @@ from udata.api.factories import CLIENT_SECRET, OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client, OAuth2Token
 from udata.auth import PermissionDenied
 from udata.core.api_token.hashing import hash_token
-from udata.core.api_token.models import MAX_ERRORS, ApiToken
+from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.dataset.models import Dataset
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
-from udata.forms import Form, fields, validators
 from udata.tests.api import PytestOnlyAPITestCase, basic_header
 from udata.tests.helpers import (
     assert200,
@@ -38,12 +37,6 @@ REFRESH_WINDOW = 30 * 24 * 60 * 60
 ns = api.namespace("fake", "A Fake namespace")
 
 
-class FakeForm(Form):
-    required = fields.StringField(validators=[validators.DataRequired()])
-    choices = fields.SelectField(choices=["first", "second"])
-    email = fields.StringField(validators=[validators.Email()])
-
-
 @ns.route("/", endpoint="fake")
 class FakeAPI(API):
     @api.secure
@@ -53,9 +46,17 @@ class FakeAPI(API):
     def get(self):
         return {"success": True}
 
-    def put(self):
-        api.validate(FakeForm)
-        return {"success": True}
+
+@ns.route("/value-error", endpoint="fake_value_error")
+class ValueErrorAPI(API):
+    def get(self):
+        raise ValueError("Not working")
+
+
+@ns.route("/permission-denied", endpoint="fake_permission_denied")
+class PermissionDeniedAPI(API):
+    def get(self):
+        raise PermissionDenied("Permission denied")
 
 
 @pytest.fixture
@@ -174,6 +175,8 @@ class APIAuthTest(PytestOnlyAPITestCase):
 
     def test_deleted_user(self):
         """Should raise a HTTP 401 if the user is deleted"""
+        from udata.core.api_token.models import ApiToken
+
         user = UserFactory()
         _token, plaintext = ApiToken.generate(user)
         user.mark_as_deleted()
@@ -182,79 +185,6 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert401(response)
         assert response.content_type == "application/json"
         assert "message" in response.json
-
-    def test_validation_errors(self):
-        """Should raise a HTTP 400 and returns errors on validation error"""
-        response = self.put(url_for("api.fake"), {"email": "wrong"})
-
-        assert400(response)
-        assert response.content_type == "application/json"
-
-        for field in "required", "email", "choices":
-            assert field in response.json["errors"]
-            assert isinstance(response.json["errors"][field], list)
-
-    def test_error_recorded_on_api_token(self):
-        """Should keep the error response on the token that made the request"""
-        token, plaintext = ApiToken.generate(UserFactory())
-
-        response = self.put(
-            url_for("api.fake"), {"email": "wrong"}, headers={"X-API-KEY": plaintext}
-        )
-
-        assert400(response)
-        token.reload()
-        assert len(token.errors) == 1
-        error = token.errors[0]
-        assert error.status == 400
-        assert error.method == "PUT"
-        assert error.path == url_for("api.fake") + "?"
-        assert "email" in error.body
-
-    def test_success_not_recorded_on_api_token(self):
-        """Should only keep errors on the token"""
-        token, plaintext = ApiToken.generate(UserFactory())
-
-        response = self.put(
-            url_for("api.fake"),
-            {"required": "value", "email": "coucou@cmoi.fr", "choices": "first"},
-            headers={"X-API-KEY": plaintext},
-        )
-
-        assert200(response)
-        token.reload()
-        assert token.errors == []
-
-    def test_recorded_errors_are_capped(self):
-        """Should only keep the last errors on the token"""
-        token, plaintext = ApiToken.generate(UserFactory())
-
-        for index in range(MAX_ERRORS + 2):
-            response = self.put(
-                url_for("api.fake", index=index),
-                {"email": "wrong"},
-                headers={"X-API-KEY": plaintext},
-            )
-            assert400(response)
-
-        token.reload()
-        assert len(token.errors) == MAX_ERRORS
-        assert token.errors[0].path.endswith("?index=2")
-        assert token.errors[-1].path.endswith(f"?index={MAX_ERRORS + 1}")
-
-    def test_no_validation_error(self):
-        """Should pass if no validation error"""
-        response = self.put(
-            url_for("api.fake"),
-            {
-                "required": "value",
-                "email": "coucou@cmoi.fr",
-                "choices": "first",
-            },
-        )
-
-        assert200(response)
-        assert response.json == {"success": True}
 
     def test_authorization_head(self, oauth):
         """Should answer HEAD requests, which Flask routes alongside GET"""
@@ -1096,23 +1026,13 @@ class APIAuthTest(PytestOnlyAPITestCase):
         assert tok.revoked is False
 
     def test_value_error(self):
-        @ns.route("/exception", endpoint="exception")
-        class ExceptionAPI(API):
-            def get(self):
-                raise ValueError("Not working")
-
-        response = self.get(url_for("api.exception"))
+        response = self.get(url_for("api.fake_value_error"))
 
         assert400(response)
         assert response.json["message"] == "Not working"
 
     def test_permission_denied(self):
-        @ns.route("/exception", endpoint="exception")
-        class ExceptionAPI(API):
-            def get(self):
-                raise PermissionDenied("Permission denied")
-
-        response = self.get(url_for("api.exception"))
+        response = self.get(url_for("api.fake_permission_denied"))
 
         assert403(response)
         assert "message" in response.json

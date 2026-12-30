@@ -12,7 +12,7 @@ from udata import models
 from udata.core.api_token.models import ApiToken
 from udata.core.dataservices.models import Dataservice
 from udata.core.spatial.models import GeoZone
-from udata.core.visualizations.models import Chart
+from udata.core.visualizations.models import Visualization
 from udata.features.notifications.models import Notification
 from udata.harvest.models import HarvestJob, HarvestSource
 from udata.mongo.slug_fields import SlugField
@@ -103,7 +103,10 @@ class ModelConverter(BaseConverter):
             return NotFound()
         else:
             if obj.slug != value:
-                return LazyRedirect(quoted)
+                # The value can be the old slug of another object: `budget--ods` renamed to
+                # `budget-ods-1` because `budget-ods` was taken.
+                latest = self.model.slug.latest(value) if self.has_redirected_slug else None
+                return LazyRedirect(latest or quoted)
         return obj
 
     def to_url(self, obj):
@@ -196,7 +199,7 @@ class ApiTokenConverter(ModelConverter):
 
 
 class VisualizationConverter(ModelConverter):
-    model = Chart
+    model = Visualization
 
 
 class TerritoryConverter(PathConverter):
@@ -258,6 +261,9 @@ def lazy_raise_or_redirect():
             new_args = request.view_args
             new_args[name] = value.arg
             new_url = url_for(request.endpoint, **new_args)
+            if request.query_string:
+                # `replace`: the client may send bytes that are not valid UTF-8.
+                new_url += f"?{request.query_string.decode(errors='replace')}"
             return redirect(new_url, 308)
 
 

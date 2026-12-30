@@ -6,7 +6,8 @@ from mongoengine import EmbeddedDocument
 from mongoengine.fields import BaseField, DateTimeField
 from mongoengine.signals import pre_save
 
-from udata.api_fields import field
+from udata.api import fields
+from udata.api_fields import field, generate_fields
 from udata.i18n import lazy_gettext as _
 
 log = logging.getLogger(__name__)
@@ -43,16 +44,29 @@ class DateField(BaseField):
         if not isinstance(value, date):
             self.error("DateField only accepts date values")
 
+    def from_input(self, value):
+        # An empty string is no date, not an invalid one.
+        return self.to_python(value) if value else None
 
+
+@generate_fields()
 class DateRange(EmbeddedDocument):
-    start = DateField()
-    end = DateField()
+    start = field(
+        DateField(),
+        convert_to=fields.ISODateTime(description="The temporal coverage start date"),
+    )
+    end = field(
+        DateField(),
+        convert_to=fields.ISODateTime(description="The temporal coverage end date"),
+    )
 
     def to_dict(self):
         return {"start": self.start, "end": self.end}
 
     def clean(self):
-        if self.start and self.end and self.start > self.end:
+        # `clean()` runs before the fields are validated: an unparsable date is still the
+        # value sent, which validation reports.
+        if isinstance(self.start, date) and isinstance(self.end, date) and self.start > self.end:
             self.start, self.end = self.end, self.start
 
 

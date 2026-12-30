@@ -10,7 +10,7 @@ from werkzeug.datastructures import FileStorage
 
 from udata.api import API, api, fields
 
-from . import chunks, images, utils
+from . import chunks, delete_image_files, images, utils
 
 META = "meta.json"
 
@@ -289,6 +289,35 @@ def parse_uploaded_image(field):
         bbox = None
 
     field.save(image, bbox=bbox)
+
+
+def image_upload(func):
+    """Document the form of `image_parser`, and answer `uploaded_image_fields`.
+
+    The endpoint reads and stores the image itself, with `replace_uploaded_image`, and returns an
+    object or a dict holding the stored `image`.
+    """
+    # On each method: Swagger 2.0 does not support formData at path level.
+    return api.expect(image_parser)(api.marshal_with(uploaded_image_fields)(func))
+
+
+def replace_uploaded_image(document, field_name: str = "image"):
+    """Store the uploaded image in `field_name`, save the document, then delete the files it
+    replaces, kept until the save succeeds."""
+    previous = getattr(document, field_name)
+    # Start with a fresh reference so the new image cannot inherit an old original or thumbnail.
+    setattr(document, field_name, None)
+    # Before storing the files: an invalid document, refused by `save()`, would leave them behind.
+    document.validate()
+    image = getattr(document, field_name)
+    try:
+        parse_uploaded_image(image)
+    except Exception:
+        # The files are stored one by one: an error on a thumbnail comes after the first ones.
+        delete_image_files(image)
+        raise
+    document.save()
+    delete_image_files(previous)
 
 
 content_image_parser = api.parser()

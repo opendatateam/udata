@@ -1,5 +1,4 @@
 from udata.auth import Permission, UserNeed
-from udata.core.dataset.permissions import OwnablePermission
 from udata.core.organization.permissions import (
     AssignmentNeed,
     OrganizationAdminNeed,
@@ -21,20 +20,6 @@ def organization_voice_needs(organization, subject) -> list:
     if isinstance(subject, Owned) and subject.organization == organization:
         needs.append(AssignmentNeed(subject.__class__.__name__, subject.id))
     return needs
-
-
-# This is a hack to because double inheritance doesn't work really well with permissions.
-# I simulate a class constructor with a function to keep the same API than other permissions
-# but use the `.union()` of two permission under the hood.
-def DiscussionAuthorOrSubjectOwnerPermission(discussion: Discussion):
-    author_permission = DiscussionAuthorPermission(discussion)
-
-    # A `Post` is a valid discussion subject but is not `Owned`: it has no `organization`,
-    # and only sysadmins may edit it — which `Permission` already grants on every permission.
-    if not isinstance(discussion.subject, Owned):
-        return author_permission
-
-    return OwnablePermission(discussion.subject).union(author_permission)
 
 
 class DiscussionAuthorPermission(Permission):

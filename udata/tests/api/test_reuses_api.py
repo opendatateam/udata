@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from unittest.mock import patch
 
 import feedparser
 import pytest
@@ -76,6 +77,21 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert reuse.image
         assert reuse.image.filename in storages.images
         assert reuse.image.original in storages.images
+        assert response.json["image"] == storages.images.url(reuse.image.filename, external=True)
+
+    def test_reuse_image_replacement_removes_previous_files(self):
+        user = self.login()
+        reuse = ReuseFactory(owner=user)
+        for _ in range(2):
+            response = self.post(
+                url_for("api.reuse_image", reuse=reuse),
+                {"file": (create_test_image(), "test.png")},
+                json=False,
+            )
+            assert200(response)
+
+        current = storages.stored_image_files(reuse.reload().image)
+        assert set(storages.images.list_files()) == current
 
     def test_reuse_image_upload_forbidden_for_non_owner(self):
         """It should forbid a non-owner from uploading a reuse image"""
@@ -385,6 +401,23 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert200(response)
         assert Reuse.objects.count() == 1
         assert Reuse.objects.first().description == "new description"
+
+    def test_reuse_api_update_with_null_datasets_empties_them(self):
+        user = self.login()
+        reuse = ReuseFactory(owner=user)
+        response = self.put(url_for("api.reuse", reuse=reuse), {"datasets": None})
+        assert200(response)
+        reuse.reload()
+        assert reuse.datasets == []
+
+    def test_reuse_api_update_with_a_non_string_tag_is_refused(self):
+        user = self.login()
+        reuse = ReuseFactory(owner=user, tags=["a-tag"])
+        for tags in ([1], 1):
+            response = self.put(url_for("api.reuse", reuse=reuse), {"tags": tags})
+            assert400(response)
+        reuse.reload()
+        assert reuse.tags == ["a-tag"]
 
     def test_reuse_api_remove_org(self):
         user = self.login()
@@ -820,13 +853,11 @@ class ReusesFeedAPItest(APITestCase):
         self.assertEqual(author.href, org.url_for())
 
 
+# Register at least two badges
+@patch.dict(Reuse.__badges__, {"test-1": "Test 1", "test-2": "Test 2"})
 class ReuseBadgeAPITest(PytestOnlyAPITestCase):
     @pytest.fixture(autouse=True)
     def setup_func(self):
-        # Register at least two badges
-        Reuse.__badges__["test-1"] = "Test 1"
-        Reuse.__badges__["test-2"] = "Test 2"
-
         self.factory = badge_factory(Reuse)
         self.user = self.login(AdminFactory())
         self.reuse = ReuseFactory()

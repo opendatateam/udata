@@ -96,6 +96,7 @@ class DatasetCSVAdapterTest(PytestOnlyDBTestCase):
             spatial=SpatialCoverageFactory(zones=[paca.id], granularity=country.id)
         )
         spatial_geom_dataset = DatasetFactory(spatial={"geom": SAMPLE_GEOM})
+        extras_dataset = DatasetFactory(extras={"foo": "bar", "nested": {"a": 1}})
         adapter = DatasetCsvAdapter(Dataset.objects.all())
 
         # Build a dict (Dataset ID to dict of header name to value) from the CSV values and headers to simplify testing below.
@@ -129,3 +130,6 @@ class DatasetCSVAdapterTest(PytestOnlyDBTestCase):
 
         spatial_geom_dataset_values = csv[str(spatial_geom_dataset.id)]
         assert json.loads(spatial_geom_dataset_values["spatial.geom"])["type"] == "MultiPolygon"
+
+        extras_dataset_values = csv[str(extras_dataset.id)]
+        assert json.loads(extras_dataset_values["extras"]) == {"foo": "bar", "nested": {"a": 1}}

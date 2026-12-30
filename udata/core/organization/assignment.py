@@ -41,14 +41,15 @@ def _auto_assign_on_create(sender, document, **kwargs):
     if document.__class__.__name__ not in ASSIGNABLE_OBJECT_TYPES:
         return
 
-    from udata.auth import current_user
+    from udata.auth import current_user_or_none
 
-    if not document.organization or not current_user or not current_user.is_authenticated:
+    user = current_user_or_none()
+    if not document.organization or user is None:
         return
-    member = document.organization.member(current_user._get_current_object())
+    member = document.organization.member(user)
     if member and member.role == "partial_editor":
         Assignment(
-            user=current_user._get_current_object(),
+            user=user,
             organization=document.organization,
             subject=document,
         ).save()

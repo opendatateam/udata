@@ -3,7 +3,15 @@ import factory.fuzzy
 
 from udata.factories import ModelFactory
 
-from .models import Chart, DataSeries, Filter, XAxis, YAxis
+from .models import (
+    Chart,
+    DataSeries,
+    Filter,
+    Indicator,
+    Visualization,
+    XAxis,
+    YAxis,
+)
 
 
 class XAxisFactory(ModelFactory):
@@ -54,8 +62,25 @@ class ChartFactory(ModelFactory):
     class Meta:
         model = Chart
 
-    title = factory.Faker("sentence")
-    description = factory.Faker("text")
     x_axis = factory.SubFactory(XAxisFactory)
     y_axis = factory.SubFactory(YAxisFactory)
     series = factory.List([factory.SubFactory(DataSeriesFactory)])
+
+
+class IndicatorFactory(ModelFactory):
+    class Meta:
+        model = Indicator
+
+    resource_id = factory.Faker("uuid4")
+    aggregate = "count"
+
+
+class VisualizationFactory(ModelFactory):
+    """A chart unless `content` says otherwise."""
+
+    class Meta:
+        model = Visualization
+
+    title = factory.Faker("sentence")
+    description = factory.Faker("text")
+    content = factory.SubFactory(ChartFactory)

@@ -243,6 +243,7 @@ class TabularFake:
         self.profile_requests: list[str] = []
         self._failure: tuple[int, str] | None = None
         self._unreachable = False
+        self._delay = 0.0
 
     def mount(self, rmock) -> None:
         resource = f"^{re.escape(self.BASE_URL)}/api/resources/[^/]+"
@@ -267,6 +268,10 @@ class TabularFake:
 
     def recovers(self) -> None:
         self._unreachable = False
+
+    def answers_slowly(self, seconds: float) -> None:
+        """Make every subsequent data call wait `seconds`, as a loaded api-tabular would."""
+        self._delay = seconds
 
     @staticmethod
     def _error(title: str, detail) -> str:
@@ -310,6 +315,7 @@ class TabularFake:
         )
 
     def _data(self, request, context) -> str:
+        time.sleep(self._delay)
         query = urlparse(request.url).query
         self.queries.append(query)
         resource = self._answer(request.path.split("/")[3], context)

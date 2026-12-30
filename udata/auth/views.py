@@ -1,6 +1,7 @@
 from flask import current_app, jsonify, redirect, request, url_for
-from flask_login import current_user, login_required
+from flask_login import login_required
 from flask_security.utils import (
+    base_render_json,
     check_and_get_token_status,
     hash_data,
     login_user,
@@ -26,7 +27,7 @@ from flask_security.views import (
 from flask_wtf.csrf import generate_csrf
 from werkzeug.local import LocalProxy
 
-from udata.auth import fresh_session_required
+from udata.auth import current_user, current_user_or_none, fresh_session_required
 from udata.auth.proconnect import get_logout_url
 from udata.core.user.tasks import notify_email_changed
 from udata.uris import homepage_url
@@ -94,7 +95,7 @@ def confirm_change_email(token):
     if existing_user and existing_user.id != user.id:
         return redirect(homepage_url(flash="change_email_already_taken"))
 
-    if user != current_user:
+    if user != current_user_or_none():
         logout_user()
         login_user(user)
 
@@ -129,7 +130,7 @@ def change_email():
 
     if form.validate_on_submit():
         new_email = form.new_email.data
-        send_change_email_confirmation_instructions(current_user, new_email)
+        send_change_email_confirmation_instructions(current_user(), new_email)
 
         if wants_json():
             return jsonify({})
@@ -144,7 +145,9 @@ def change_email():
         )
 
     if wants_json():
-        return jsonify({"response": {"csrf_token": generate_csrf()}})
+        # Like the flask-security views: a 400 with the errors of a refused form, or the CSRF
+        # token on a GET.
+        return base_render_json(form, include_user=False)
 
     return _security.render_template("security/change_email.html", change_email_form=form)
 

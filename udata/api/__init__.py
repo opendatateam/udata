@@ -1,5 +1,6 @@
 import logging
 from functools import wraps
+from typing import NamedTuple
 
 import mongoengine
 from babel import Locale, UnknownLocaleError
@@ -14,7 +15,7 @@ from flask import (
     request,
     url_for,
 )
-from flask_restx import Api, Resource
+from flask_restx import Api, Model, Resource
 from flask_restx.inputs import int_range, positive
 from flask_restx.reqparse import RequestParser
 from flask_storage import UnauthorizedFileType
@@ -26,14 +27,16 @@ from udata.auth import (
     RoleNeed,
     admin_permission,
     authenticate_request,
-    current_user,
+    current_user_or_none,
 )
 from udata.i18n import get_locale
 from udata.mongo import db
 
-from . import fields
+from . import doc_merge, fields
 
 log = logging.getLogger(__name__)
+
+doc_merge.install()
 
 apiv1_blueprint = Blueprint("api", __name__, url_prefix="/api/1")
 apiv2_blueprint = Blueprint("apiv2", __name__, url_prefix="/api/2")
@@ -62,6 +65,11 @@ def add_pagination_arguments(
         help="The page size to fetch",
     )
     return parser
+
+
+class PageModels(NamedTuple):
+    page: Model
+    search_page: Model
 
 
 class UDataApi(Api):
@@ -94,8 +102,9 @@ class UDataApi(Api):
 
         @wraps(func)
         def wrapper(*args, **kwargs):
+            user = current_user_or_none()
             if (
-                not current_user.is_anonymous
+                user is not None
                 and not admin_permission.can()
                 and current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
@@ -105,10 +114,7 @@ class UDataApi(Api):
                     "Due to security reasons, the creation of new content is currently disabled.",
                 )
 
-            if not current_user.is_authenticated:
-                self.abort(401)
-
-            if current_user.deleted:
+            if user is None or user.deleted:
                 self.abort(401)
 
             if permission is not None:
@@ -126,7 +132,7 @@ class UDataApi(Api):
         def wrapper(*args, **kwargs):
             from udata.api.oauth2 import check_credentials
 
-            if current_user.is_authenticated:
+            if current_user_or_none() is not None:
                 return func(*args, **kwargs)
 
             apikey = request.headers.get(HEADER_API_KEY)
@@ -201,18 +207,6 @@ class UDataApi(Api):
         except model.DoesNotExist:
             self.abort(400, errors={field_name: f'Unknown {field_name} id "{object_id}"'})
 
-    def validate(self, form_cls, obj=None):
-        """Validate a form from the request and handle errors"""
-        if "application/json" not in request.headers.get("Content-Type", ""):
-            errors = {"Content-Type": "expecting application/json"}
-            self.abort(400, errors=errors)
-        if not isinstance(request.json, dict):
-            self.abort(400, errors={"request": "expecting a JSON object"})
-        form = form_cls.from_json(request.json, obj=obj, instance=obj, meta={"csrf": False})
-        if not form.validate():
-            self.abort(400, errors=form.errors)
-        return form
-
     def render_ui(self):
         return redirect(current_app.config["API_DOC_EXTERNAL_LINK"])
 
@@ -226,6 +220,13 @@ class UDataApi(Api):
 
     def page_parser(self) -> RequestParser:
         return add_pagination_arguments(self.parser())
+
+    def page_models(self, name: str, item_fields: Model, **kwargs) -> PageModels:
+        """The models of a listing and of a search returning `item_fields`."""
+        return PageModels(
+            page=self.model(f"{name}Page", fields.pager(item_fields), **kwargs),
+            search_page=self.model(f"{name}SearchPage", fields.search_pager(item_fields), **kwargs),
+        )
 
     @property
     def __schema__(self) -> dict:
@@ -419,14 +420,6 @@ geojson = api.model(
         ),
     },
 )
-
-
-def marshal_page(page, page_fields):
-    return api.marshal(page, fields.pager(page_fields))
-
-
-def marshal_page_with(func):
-    pass
 
 
 def init_app(app):

@@ -1,7 +1,7 @@
 from collections import namedtuple
 from functools import partial
 
-from udata.auth import Permission, current_user, identity_loaded
+from udata.auth import Permission, current_user_or_none, identity_loaded
 from udata.core.organization.models import Organization
 from udata.utils import get_by
 
@@ -49,5 +49,5 @@ def organization_needs(user) -> set:
 
 @identity_loaded.connect
 def inject_organization_needs(sender, identity, **kwargs):
-    if current_user.is_authenticated:
-        identity.provides.update(organization_needs(current_user._get_current_object()))
+    if user := current_user_or_none():
+        identity.provides.update(organization_needs(user))

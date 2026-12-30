@@ -28,7 +28,7 @@ class NotificationsAPI(API):
     @api.marshal_with(Notification.__page_fields__)
     def get(self):
         """List all current user pending notifications"""
-        user = current_user._get_current_object()
+        user = current_user()
         notifications = Notification.objects(user=user)
         return Notification.apply_pagination(Notification.apply_sort_filters(notifications))
 
@@ -47,7 +47,7 @@ class NotificationSettingsAPI(API):
 
         Paginated: editing or answering follows a subject, so the rules of a busy account
         keep growing, and each one reads its subject back."""
-        settings = NotificationSetting.objects(user=current_user.id).order_by("-id")
+        settings = NotificationSetting.objects(user=current_user().id).order_by("-id")
         return NotificationSetting.apply_pagination(
             NotificationSetting.apply_sort_filters(settings)
         )
@@ -73,7 +73,7 @@ class NotificationSettingsAPI(API):
         event = payload.get("event")
         if event is not None and (not isinstance(event, str) or not is_event_name(event)):
             api.abort(400, errors={"event": "Unknown event"})
-        rule = patch(NotificationSetting(user=current_user._get_current_object()), request)
+        rule = patch(NotificationSetting(user=current_user()), request)
         set_rule(rule.user, rule.scope, rule.event, rule.enabled)
         return "", 204
 
@@ -151,7 +151,7 @@ class NotificationResolvedAPI(API):
         if len(scopes) > MAX_RESOLVED_SUBJECTS:
             api.abort(400, f"At most {MAX_RESOLVED_SUBJECTS} subjects")
         return resolved_for(
-            current_user._get_current_object(),
+            current_user(),
             [parse_subject(scope) for scope in scopes],
             args["event"],
         )
@@ -191,7 +191,7 @@ class NotificationFollowAPI(API):
         if event is not None and (not isinstance(event, str) or not is_event_name(event)):
             api.abort(400, errors={"event": "Unknown event"})
         return set_follow(
-            current_user._get_current_object(),
+            current_user(),
             api.resolve_reference(payload.get("scope"), "scope", NOTIFICATION_SCOPES),
             event,
             payload["followed"],

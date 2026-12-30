@@ -1,12 +1,11 @@
 from flask import current_app, request
-from flask_login import current_user
 from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission
+from udata.auth import admin_permission, current_user
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataset.api_fields import dataset_fields
+from udata.core.dataset.models import Dataset
 from udata.flask_mongoengine.pagination import Pagination
 from udata.harvest.backends import get_enabled_backends
 from udata.mongo.queryset import DBPaginator
@@ -41,7 +40,7 @@ preview_dataservice_fields = api.clone(
 
 preview_dataset_fields = api.clone(
     "DatasetPreview",
-    dataset_fields,
+    Dataset.__read_fields__,
     {
         "uri": fields.Raw(attribute=lambda _d: None, description="The dataset API URL (fake)"),
         "page": fields.Raw(attribute=lambda _d: None, description="The dataset page URL (fake)"),
@@ -145,7 +144,7 @@ def source_from_payload(request) -> HarvestSource:
     if source.organization:
         source.organization.permissions["harvest"].test()
     if not source.owner and not source.organization:
-        source.owner = current_user._get_current_object()
+        source.owner = current_user()
     return source
 
 
@@ -186,9 +185,27 @@ class SourceAPI(API):
     @api.expect(HarvestSource.__write_fields__)
     @api.marshal_with(HarvestSource.__read_fields__)
     def put(self, source: HarvestSource):
-        """Update a harvest source"""
+        """Update a harvest source.
+
+        Omit config.apikey to keep the key, or send null to remove it.
+        Changing the URL or backend clears the key unless explicitly supplied.
+        """
         source.permissions["edit"].test()
-        return patch_and_save(source, request)
+        data = api.json_payload()
+        same_target = (
+            data.get("url", source.url) == source.url
+            and data.get("backend", source.backend) == source.backend
+        )
+        if "config" not in data:
+            if not same_target:
+                data = {**data, "config": source.public_config}
+        elif isinstance(data["config"], dict) or data["config"] is None:
+            config = (data["config"] or {}).copy()
+            api_key = config.pop("apikey", source.config.get("apikey") if same_target else None)
+            if api_key is not None:
+                config["apikey"] = api_key
+            data = {**data, "config": config}
+        return patch_and_save(source, data)
 
     @api.secure
     @api.doc("delete_harvest_source")

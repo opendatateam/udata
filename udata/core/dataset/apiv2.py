@@ -3,87 +3,41 @@ import re
 
 import mongoengine
 from flask import abort, request, url_for
-from flask_restx import marshal
 
 from udata import search
 from udata.api import API, add_pagination_arguments, apiv2, fields, geojson
 from udata.auth import admin_permission
-from udata.core.access_type.models import AccessAudience
 from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
-from udata.core.dataset.api_fields import license_fields
 from udata.core.organization.models import Member, Organization
 from udata.core.spatial.api_fields import granularity_fields
 from udata.core.spatial.models import GeoZone, SpatialCoverage
 from udata.core.user.models import User
+from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
+from udata.mongo.datetime_fields import DateRange
 from udata.mongo.queryset import paginate_embedded_list
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
-from .api_fields import (
-    catalog_schema_fields,
-    checksum_fields,
-    dataset_geopf_fields,
-    dataset_harvest_fields,
+from .api_fields import catalog_schema_fields
+from .models import (
+    Checksum,
+    CommunityResource,
+    Dataset,
+    HarvestDatasetMetadata,
+    HarvestResourceMetadata,
+    License,
+    Resource,
+    Schema,
+    community_resource_permissions_fields,
     dataset_internal_fields,
     dataset_permissions_fields,
-    resource_fields,
-    resource_geopf_fields,
-    resource_harvest_fields,
+    frequency_fields,
+    get_dataset_and_resource_by_id,
     resource_internal_fields,
-    schema_fields,
-    temporal_coverage_fields,
 )
-from .constants import DEFAULT_LICENSE, FULL_OBJECTS_HEADER, UpdateFrequency
-from .models import CommunityResource, Dataset, Resource, get_dataset_and_resource_by_id
 from .search import DatasetSearch
 
 DEFAULT_PAGE_SIZE = 50
-
-#: Default mask to make it lightweight by default
-DEFAULT_MASK_APIV2 = ",".join(
-    (
-        "id",
-        "title",
-        "acronym",
-        "slug",
-        "description",
-        "description_short",
-        "created_at",
-        "last_modified",
-        "deleted",
-        "private",
-        "tags",
-        "badges",
-        "resources",
-        "community_resources",
-        "frequency",
-        "frequency_date",
-        "extras",
-        "metrics",
-        "organization",
-        "owner",
-        "temporal_coverage",
-        "spatial",
-        "license",
-        "access_type",
-        "access_audiences",
-        "access_type_reason_category",
-        "access_type_reason",
-        "authorization_request_url",
-        "uri",
-        "page",
-        "last_update",
-        "archived",
-        "doi",
-        "quality",
-        "harvest",
-        "geopf",
-        "internal",
-        "contact_points",
-        "featured",
-        "permissions",
-    )
-)
 
 log = logging.getLogger(__name__)
 
@@ -101,36 +55,19 @@ resources_parser.add_argument(
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
 
 
+def get_parent_reference(dataset: Dataset) -> Dataset | None:
+    """Fetch only the reference fields as a parent can have thousands of resources."""
+    if not dataset.parent:
+        return None
+    return Dataset.objects(id=dataset.parent.id).only("title", "acronym", "slug").first()
+
+
+# The API v1 renders the whole list of resources, and the community resources on request
+# (`X-Fields`): the API v2 links to their paginated endpoints. It has no dataset `schema`.
 dataset_fields = apiv2.model(
     "Dataset",
     {
-        "id": fields.String(description="The dataset identifier", readonly=True),
-        "title": fields.String(description="The dataset title", required=True),
-        "acronym": fields.String(description="An optional dataset acronym"),
-        "slug": fields.String(description="The dataset permalink string", readonly=True),
-        "description": fields.Markdown(
-            description="The dataset description in markdown", required=True
-        ),
-        "description_short": fields.String(
-            description="The dataset short description", required=False
-        ),
-        "created_at": fields.ISODateTime(
-            description="The dataset creation date", required=True, readonly=True
-        ),
-        "last_modified": fields.ISODateTime(
-            description="The dataset last modification date", required=True, readonly=True
-        ),
-        "deleted": fields.ISODateTime(description="The deletion date if deleted", readonly=True),
-        "archived": fields.ISODateTime(description="The archival date if archived"),
-        "doi": fields.String(description="The DOI minted for this dataset", readonly=True),
-        "featured": fields.Boolean(description="Is the dataset featured"),
-        "private": fields.Boolean(
-            description="Is the dataset private to the owner or the organization"
-        ),
-        "tags": fields.List(fields.String),
-        "badges": fields.List(
-            fields.Nested(Badge.__read_fields__), description="The dataset badges", readonly=True
-        ),
+        **{key: value for key, value in Dataset.__read_fields__.items() if key != "schema"},
         "resources": fields.Raw(
             attribute=lambda o: {
                 "rel": "subsection",
@@ -161,124 +98,41 @@ dataset_fields = apiv2.model(
             },
             description="Link to the dataset community resources",
         ),
-        "frequency": fields.Raw(
-            attribute=lambda d: (
-                {
-                    "id": (d.frequency or UpdateFrequency.UNKNOWN).id,
-                    "label": (d.frequency or UpdateFrequency.UNKNOWN).label,
-                }
-                if request.headers.get(FULL_OBJECTS_HEADER, False, bool)
-                else (d.frequency or UpdateFrequency.UNKNOWN)
-            ),
-            enum=list(UpdateFrequency),
-            default=UpdateFrequency.UNKNOWN,
-            required=True,
-            description="The update frequency (full Frequency object if `X-Get-Datasets-Full-Objects` is set, ID of the frequency otherwise)",
-        ),
-        "frequency_date": fields.ISODateTime(
-            description=(
-                "Next expected update date, you will be notified once that date is reached."
-            )
-        ),
-        "harvest": fields.Nested(
-            dataset_harvest_fields,
+        "parent": fields.Nested(
+            Dataset.__ref_fields__,
+            attribute=get_parent_reference,
             readonly=True,
             allow_null=True,
-            description="Dataset harvest metadata attributes",
-            skip_none=True,
+            description="The parent dataset, if any",
         ),
-        "geopf": fields.Nested(
-            dataset_geopf_fields,
+        "children": fields.Raw(
+            attribute=lambda d: {
+                "rel": "subsection",
+                "href": url_for(
+                    "apiv2.datasets",
+                    parent=d.id,
+                    page=1,
+                    page_size=DEFAULT_PAGE_SIZE,
+                    _external=True,
+                ),
+                "type": "GET",
+                "total": d.children.count(),
+            },
             readonly=True,
-            allow_null=True,
-            description="Géoplateforme sync status metadata",
-            skip_none=True,
+            description="Link to the children datasets. "
+            "`total` counts every child, including the private, archived and deleted ones "
+            "that the linked list may leave out.",
         ),
-        "extras": fields.Raw(description="Extras attributes as key-value pairs"),
-        "metrics": fields.Raw(
-            attribute=lambda o: o.get_metrics(), description="The dataset metrics"
-        ),
-        "organization": fields.Nested(
-            Organization.__ref_fields__, allow_null=True, description="The producer organization"
-        ),
-        "owner": fields.Nested(
-            User.__ref_fields__, allow_null=True, description="The user information"
-        ),
-        "temporal_coverage": fields.Nested(
-            temporal_coverage_fields, allow_null=True, description="The temporal coverage"
-        ),
-        "spatial": fields.Nested(
-            SpatialCoverage.__read_fields__, allow_null=True, description="The spatial coverage"
-        ),
-        "license": fields.Raw(
-            attribute=lambda d: (
-                marshal(d.license or DEFAULT_LICENSE, license_fields)
-                if request.headers.get(FULL_OBJECTS_HEADER, False, bool)
-                else (d.license.id if d.license is not None else None)
-            ),
-            default=DEFAULT_LICENSE["id"],
-            description="The dataset license (full License object if `X-Get-Datasets-Full-Objects` is set, ID of the license otherwise)",
-        ),
-        "access_type": fields.String(allow_null=True),
-        "access_audiences": fields.Nested(AccessAudience.__read_fields__),
-        "authorization_request_url": fields.String(allow_null=True),
-        "access_type_reason_category": fields.String(allow_null=True),
-        "access_type_reason": fields.String(allow_null=True),
-        "uri": fields.String(
-            attribute=lambda d: d.self_api_url(),
-            description="The API URI for this dataset",
-            readonly=True,
-        ),
-        "page": fields.String(
-            attribute=lambda d: d.self_web_url(),
-            description="The dataset web page URL",
-            readonly=True,
-        ),
-        "quality": fields.Raw(description="The dataset quality", readonly=True),
-        "last_update": fields.ISODateTime(
-            description="The resources last modification date", required=True
-        ),
-        "internal": fields.Nested(
-            dataset_internal_fields,
-            readonly=True,
-            description="Site internal and specific object's data",
-        ),
-        "contact_points": fields.List(
-            fields.Nested(ContactPoint.__read_fields__),
-            required=False,
-            description="The dataset contact points",
-        ),
-        "permissions": fields.Nested(dataset_permissions_fields),
-    },
-    mask=DEFAULT_MASK_APIV2,
-)
-
-
-resource_page_fields = apiv2.model(
-    "ResourcePage",
-    {
-        "data": fields.List(fields.Nested(resource_fields, description="The dataset resources")),
-        "next_page": fields.String(),
-        "previous_page": fields.String(),
-        "page": fields.Integer(),
-        "page_size": fields.Integer(),
-        "total": fields.Integer(),
     },
 )
 
-dataset_page_fields = apiv2.model(
-    "DatasetPage", fields.pager(dataset_fields), mask=f"data{{{DEFAULT_MASK_APIV2}}},*"
-)
-dataset_search_page_fields = apiv2.model(
-    "DatasetSearchPage",
-    fields.search_pager(dataset_fields),
-    mask=f"data{{{DEFAULT_MASK_APIV2}}},*",
-)
+
+dataset_page_fields, dataset_search_page_fields = apiv2.page_models("Dataset", dataset_fields)
 
 specific_resource_fields = apiv2.model(
     "SpecificResource",
     {
-        "resource": fields.Nested(resource_fields, description="The dataset resources"),
+        "resource": fields.Nested(Resource.__read_fields__, description="The dataset resources"),
         "dataset_id": fields.String(),
     },
 )
@@ -287,24 +141,30 @@ apiv2.inherit("Badge (read)", Badge.__read_fields__)
 apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
 apiv2.inherit("UserReference", User.__ref_fields__)
 apiv2.inherit("MemberUserWithEmail", Member.__read_fields__)
-apiv2.inherit("Resource", resource_fields)
+apiv2.inherit("Resource (read)", Resource.__read_fields__)
+apiv2.inherit("ResourcePage", Resource.__page_fields__)
 apiv2.inherit("SpatialCoverage (read)", SpatialCoverage.__read_fields__)
 apiv2.inherit("SpatialCoverage (write)", SpatialCoverage.__write_fields__)
 apiv2.inherit("GeoZoneReference", GeoZone.__ref_fields__)
 apiv2.inherit("GeoGranularity", granularity_fields)
-apiv2.inherit("TemporalCoverage", temporal_coverage_fields)
+apiv2.inherit("DateRange (read)", DateRange.__read_fields__)
 apiv2.inherit("GeoJSON", geojson)
-apiv2.inherit("Checksum", checksum_fields)
-apiv2.inherit("HarvestDatasetMetadata", dataset_harvest_fields)
-apiv2.inherit("HarvestResourceMetadata", resource_harvest_fields)
-apiv2.inherit("GeopfDatasetMetadata", dataset_geopf_fields)
-apiv2.inherit("GeopfResourceMetadata", resource_geopf_fields)
+apiv2.inherit("Checksum (read)", Checksum.__read_fields__)
+apiv2.inherit("HarvestDatasetMetadata (read)", HarvestDatasetMetadata.__read_fields__)
+apiv2.inherit("HarvestResourceMetadata (read)", HarvestResourceMetadata.__read_fields__)
+apiv2.inherit("GeopfDatasetMetadata (read)", GeopfDatasetMetadata.__read_fields__)
+apiv2.inherit("GeopfResourceMetadata (read)", GeopfResourceMetadata.__read_fields__)
+apiv2.inherit("License (read)", License.__read_fields__)
+apiv2.inherit("Frequency", frequency_fields)
 apiv2.inherit("DatasetInternals", dataset_internal_fields)
 apiv2.inherit("ResourceInternals", resource_internal_fields)
 apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
-apiv2.inherit("Schema", schema_fields)
+apiv2.inherit("Schema (read)", Schema.__read_fields__)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
 apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
+apiv2.inherit("DatasetReference", Dataset.__ref_fields__)
+apiv2.inherit("CommunityResource (read)", CommunityResource.__read_fields__)
+apiv2.inherit("CommunityResourcePermissions", community_resource_permissions_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")
@@ -367,7 +227,7 @@ def check_extras_are_writable(extras_field, keys) -> None:
     These endpoints write exactly the keys they are given — a partial merge for the
     PUTs, a list of keys to drop for the DELETEs — so every key is an explicit write
     intent. Silently dropping one would answer 200/204 to a caller whose write was
-    discarded, unlike the form path where a full-object update echoes what it read.
+    discarded, unlike a full-object update, which echoes what it read.
     """
     if admin_permission.can():
         return
@@ -444,7 +304,7 @@ class DatasetExtrasAPI(API):
 class ResourcesAPI(API):
     @apiv2.doc("list_resources")
     @apiv2.expect(resources_parser)
-    @apiv2.marshal_with(resource_page_fields)
+    @apiv2.marshal_with(Resource.__page_fields__)
     def get(self, dataset):
         """Get the given dataset resources, paginated."""
         if not dataset.permissions["read"].can():
@@ -452,11 +312,6 @@ class ResourcesAPI(API):
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
         args = resources_parser.parse_args()
-        page = args["page"]
-        page_size = args["page_size"]
-        list_resources_url = url_for("apiv2.resources", dataset=dataset.id, _external=True)
-        next_page = f"{list_resources_url}?page={page + 1}&page_size={page_size}"
-        previous_page = f"{list_resources_url}?page={page - 1}&page_size={page_size}"
 
         # Filter the resources server-side so a dataset with many or heavy
         # resources isn't fully loaded just to serve a single page (the route
@@ -464,8 +319,6 @@ class ResourcesAPI(API):
         conditions = []
         if args["type"]:
             conditions.append({"$eq": ["$$item.type", args["type"]]})
-            next_page += f"&type={args['type']}"
-            previous_page += f"&type={args['type']}"
         if args["q"]:
             # re.escape to match the previous substring (not regex) behaviour
             conditions.append(
@@ -477,26 +330,16 @@ class ResourcesAPI(API):
                     }
                 }
             )
-            next_page += f"&q={args['q']}"
-            previous_page += f"&q={args['q']}"
 
-        paginated_result, total = paginate_embedded_list(
+        return paginate_embedded_list(
             Dataset,
             dataset.id,
             "resources",
             Resource,
-            page=page,
-            page_size=page_size,
+            page=args["page"],
+            page_size=args["page_size"],
             condition={"$and": conditions} if conditions else None,
         )
-        return {
-            "data": paginated_result,
-            "next_page": next_page if page * page_size < total else None,
-            "page": page,
-            "page_size": page_size,
-            "previous_page": previous_page if page > 1 else None,
-            "total": total,
-        }
 
 
 @ns.route("/<dataset:dataset>/schemas/", endpoint="dataset_schemas", doc=common_doc)
@@ -504,7 +347,7 @@ class ResourcesAPI(API):
 @apiv2.response(410, "Dataset has been deleted")
 class DatasetSchemasAPI(API):
     @apiv2.doc("get_dataset_schemas")
-    @apiv2.marshal_with(schema_fields)
+    @apiv2.marshal_with(Schema.__read_fields__)
     def get(self, dataset):
         """Get a dataset schemas given its identifier"""
         if not dataset.permissions["read"].can():

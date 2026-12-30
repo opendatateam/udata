@@ -7,7 +7,7 @@ from mongoengine.fields import DateTimeField, EmbeddedDocumentListField, Referen
 from mongoengine.signals import post_save
 
 from udata.api_fields import field, generate_fields
-from udata.auth import current_user
+from udata.auth import current_user_or_none
 
 from .signals import on_badge_added, on_badge_removed
 
@@ -63,8 +63,8 @@ class BadgeMixin:
             msg = "Unknown badge type for {model}: {kind}"
             raise ValidationError(msg.format(model=self.__class__.__name__, kind=kind))
         badge = self._fields["badges"].field.document_type(kind=kind)
-        if current_user and current_user.is_authenticated:
-            badge.created_by = current_user.id
+        if user := current_user_or_none():
+            badge.created_by = user.id
 
         self.update(__raw__={"$push": {"badges": {"$each": [badge.to_mongo()], "$position": 0}}})
         self.reload()

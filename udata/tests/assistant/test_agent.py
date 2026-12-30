@@ -2,7 +2,8 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from udata.core.assistant.agent import AIModel, UnknownModel, default_model, find_model, get_agent
+from udata.core.assistant.agent import get_agent
+from udata.core.assistant.ai_models import AIModel, UnknownModel, default_model, find_model
 from udata.core.assistant.prompts import SYSTEM_INSTRUCTIONS
 from udata.core.assistant.tabular import TabularClient
 from udata.core.assistant.tools import AssistantDeps
@@ -15,8 +16,8 @@ TWO_MODELS = [
 ]
 
 
-def what_the_model_receives() -> AgentInfo:
-    """The instructions and tools the assistant agent gives the model on a first message."""
+def what_the_model_receives(ai_model: AIModel | None = None) -> AgentInfo:
+    """The instructions and tools the agent of `ai_model` (the default one) gives the model on a first message."""
     received = []
 
     def record(messages, info: AgentInfo):
@@ -24,7 +25,8 @@ def what_the_model_receives() -> AgentInfo:
         return ModelResponse(parts=[TextPart("ok")])
 
     deps = AssistantDeps(tabular=TabularClient())
-    get_agent(default_model()).run_sync("Bonjour", model=FunctionModel(record), deps=deps)
+    agent = get_agent(ai_model or default_model())
+    agent.run_sync("Bonjour", model=FunctionModel(record), deps=deps)
     return received[0]
 
 
@@ -76,6 +78,24 @@ class AssistantAgentTest(PytestOnlyDBTestCase):
         assert SYSTEM_INSTRUCTIONS in info.instructions
         assert descriptions["query_data"]
         assert descriptions["create_chart"]
+        assert descriptions["create_indicator"]
+
+    def test_the_instructions_describe_the_visualization_context_and_its_types(self):
+        assert "`exists`" in SYSTEM_INSTRUCTIONS
+        assert "`content.class`" in SYSTEM_INSTRUCTIONS
+        assert '"Chart"' in SYSTEM_INSTRUCTIONS
+        assert '"Indicator"' in SYSTEM_INSTRUCTIONS
+        assert "create_indicator" in SYSTEM_INSTRUCTIONS
+
+    @pytest.mark.options(AI_BASE_URL="https://albert.test/v1")
+    @pytest.mark.parametrize("name,label", [("first", "First"), ("second", "second")])
+    def test_the_model_knows_its_label_and_provider(self, name, label):
+        self.app.config["AI_MODELS"] = TWO_MODELS
+        info = what_the_model_receives(find_model(name))
+        assert (
+            f"The active model is {label}, provided through albert.test: "
+            "that host is the access provider, not the name of the model."
+        ) in info.instructions
 
     def test_query_data_requires_a_purpose(self):
         info = what_the_model_receives()

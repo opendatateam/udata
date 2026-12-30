@@ -47,7 +47,6 @@ class SiteCsvExportsTest(APITestCase):
             self.assertIn(str(dataset.id), ids)
         self.assertNotIn(str(hidden_dataset.id), ids)
 
-    @pytest.mark.usefixtures("instance_path")
     @pytest.mark.options(EXPORT_CSV_MODELS=["dataset"])
     def test_datasets_csv_w_export_csv_feature(self):
         # no export generated yet, 404
@@ -175,7 +174,6 @@ class SiteCsvExportsTest(APITestCase):
             for resource in dataset.resources:
                 self.assertIn((str(dataset.id), str(resource.id)), ids)
 
-    @pytest.mark.usefixtures("instance_path")
     @pytest.mark.options(EXPORT_CSV_MODELS=["resource"])
     def test_resources_csv_w_export_csv_feature(self):
         # no export generated yet, 404
@@ -284,7 +282,6 @@ class SiteCsvExportsTest(APITestCase):
 
         self.assert200(response)
 
-    @pytest.mark.usefixtures("instance_path")
     @pytest.mark.options(EXPORT_CSV_MODELS=["organization"])
     def test_organizations_csv_w_export_csv_feature(self):
         # no export generated yet, 404
@@ -330,7 +327,6 @@ class SiteCsvExportsTest(APITestCase):
             self.assertIn(str(reuse.id), ids)
         self.assertNotIn(str(hidden_reuse.id), ids)
 
-    @pytest.mark.usefixtures("instance_path")
     @pytest.mark.options(EXPORT_CSV_MODELS=["reuse"])
     def test_reuses_csv_w_export_csv_feature(self):
         # no export generated yet, 404
@@ -492,7 +488,6 @@ class SiteCsvExportsTest(APITestCase):
             self.assertIn(str(dataservice.id), ids)
         self.assertNotIn(str(hidden_dataservice.id), ids)
 
-    @pytest.mark.usefixtures("instance_path")
     @pytest.mark.options(EXPORT_CSV_MODELS=["dataservice"])
     def test_dataservices_csv_w_export_csv_feature(self):
         # no export generated yet, 404
@@ -609,7 +604,6 @@ class SiteCsvExportsTest(APITestCase):
             self.assertIn(str(harvest.id), ids)
         self.assertNotIn(str(hidden_harvest.id), ids)
 
-    @pytest.mark.usefixtures("instance_path")
     @pytest.mark.options(EXPORT_CSV_MODELS=["harvest"])
     def test_harvest_csv_w_export_csv_feature(self):
         # no export generated yet, 404
