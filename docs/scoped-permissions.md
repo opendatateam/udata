@@ -240,7 +240,7 @@ without a session cookie.
 
 | `owner` | Manager |
 | --- | --- |
-| `me` | Account holder |
+| `user:<id>` | Account holder (your own user ID) |
 | `organization:<id>` | `api_token:manage` on this organization or the platform |
 | `platform` | `api_token:manage` on the platform |
 
@@ -290,16 +290,16 @@ profile through `GET /me/`. It grants no access to another user's private profil
 | `notification:read`, `notification:manage` | Read notifications and settings, or change settings and mark notifications as read |
 | `image:upload`, `assistant:use`, `geopf:use` | Upload content images, use the assistant or use the holder's Géoplateforme connection |
 
-Omitting `grants` with `"owner": "me"` creates an unrestricted personal key
+Omitting `grants` with `"owner": "user:<id>"` creates an unrestricted personal key
 (`inherit_permissions: true`). All other keys keep `inherit_permissions: false`
 even if their last grant is removed when its target is purged. An empty
 list or an unknown field such as `permissions` returns 400. Service keys require
 explicit grants. Organization keys cannot write reserved extras.
 
 Each grant specifies a scope and either a permission or a role. For example, use
-`{"owner": "me", "grants": [{"scope": "organization:<id>", "role": "editor"}]}`
+`{"owner": "user:<id>", "grants": [{"scope": "organization:<id>", "role": "editor"}]}`
 for a personal editor key or
-`{"owner": "me", "grants": [{"scope": "platform", "role": "sysadmin"}]}`
+`{"owner": "user:<id>", "grants": [{"scope": "platform", "role": "sysadmin"}]}`
 for a personal sysadmin key.
 Issuers must hold all the actions granted by a role on the requested scope.
 With only `{"scope": "user:<id>", "role": "contributor"}`, a personal key can

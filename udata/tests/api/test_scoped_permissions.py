@@ -658,15 +658,17 @@ class KeyManagementTest(APITestCase):
         self.login(grantee(Role.MODERATOR))
         url = url_for("api.api_tokens")
         for invalid in ([], None, [{"scope": "organization", "permission": "dataset:update"}]):
-            self.assert400(self.post(url, {"owner": "me", "grants": invalid}))
+            self.assert400(self.post(url, {"owner": f"user:{self.user.id}", "grants": invalid}))
         dataset = DatasetFactory(organization=OrganizationFactory(), private=True)
         grant = {"scope": f"dataset:{dataset.id}", "permission": "dataset:delete"}
-        self.assert403(self.post(url, {"owner": "me", "grants": [grant]}))
+        self.assert403(self.post(url, {"owner": f"user:{self.user.id}", "grants": [grant]}))
         grant["permission"] = "dataset:update"
-        result = self.post(url, {"owner": "me", "grants": [grant]})
+        result = self.post(url, {"owner": f"user:{self.user.id}", "grants": [grant]})
         self.assert201(result)
         assert result.json["inherit_permissions"] is False
-        assert self.get(url_for("api.api_tokens", owner="me")).json[0]["grants"] == [grant]
+        assert self.get(url_for("api.api_tokens", owner=f"user:{self.user.id}")).json[0][
+            "grants"
+        ] == [grant]
 
     def test_organization_key_management_is_local(self):
         user = self.login()
@@ -694,7 +696,7 @@ class KeyManagementTest(APITestCase):
         assert len(listed) == 1 and "token" not in listed[0]
         assert listed[0]["name"] == "Publisher"
         assert listed[0]["created_by"]["id"] == str(user.id)
-        assert self.get(url_for("api.api_tokens", owner="me")).json == []
+        assert self.get(url_for("api.api_tokens", owner=f"user:{user.id}")).json == []
         token = ApiToken.objects.get(id=result.json["id"])
         assert token.created_by == user and token.user is None
         self.assert204(self.delete(url_for("api.api_token", api_token=token.id)))

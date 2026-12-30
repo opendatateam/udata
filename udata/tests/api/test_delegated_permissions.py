@@ -61,7 +61,10 @@ class HarvestDelegationTest(MockBackendsMixin, PytestOnlyAPITestCase):
         source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
         response = self.post(
             url_for("api.api_tokens"),
-            {"owner": "me", "grants": [{"scope": "platform", "permission": Action.VALIDATE}]},
+            {
+                "owner": f"user:{user.id}",
+                "grants": [{"scope": "platform", "permission": Action.VALIDATE}],
+            },
         )
         self.assert201(response)
         self.logout()

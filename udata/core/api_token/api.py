@@ -17,7 +17,7 @@ from udata.core.user.tasks import notify_api_token_created
 
 from .models import ApiToken, parse_future_datetime
 
-OWNER_DESCRIPTION = "me, organization:<id> or platform"
+OWNER_DESCRIPTION = "user:<id> (your own account), organization:<id> or platform"
 
 token_input = api.model(
     "ApiTokenInput",
@@ -72,13 +72,14 @@ def check_manager(owner):
 
 
 def resolve_token_owner(value):
-    if value == "me":
-        if not (user := current_user_or_none()):
-            api.abort(403, "A personal key requires a user")
-        return user
     if not isinstance(value, str) or not value:
         api.abort(400, f"Expected owner to be {OWNER_DESCRIPTION}")
     scope, target = parse_scope(value)
+    if scope == Scope.USER:
+        user = current_user_or_none()
+        if not user or user.id != target:
+            api.abort(403, "You can only manage your own personal API keys")
+        return user
     if scope not in (Scope.ORGANIZATION, Scope.PLATFORM):
         api.abort(400, f"Invalid API key owner {value[:80]}")
     owner = load_target(scope, target)

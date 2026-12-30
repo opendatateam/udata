@@ -22,12 +22,14 @@ from .permission_helpers import REMOTE, grantee, key_headers, token_key
 
 
 class KeysTest(PytestOnlyAPITestCase):
-    def issue_key(self, user, *permissions, owner="me", scope="platform", role=None):
+    def issue_key(self, user, *permissions, owner=None, scope="platform", role=None):
         self.login(user)
         grants = [{"scope": scope, "permission": p} for p in permissions]
         if role:
             grants.append({"scope": scope, "role": role})
-        response = self.post(url_for("api.api_tokens"), {"owner": owner, "grants": grants})
+        response = self.post(
+            url_for("api.api_tokens"), {"owner": owner or f"user:{user.id}", "grants": grants}
+        )
         self.assert201(response)
         self.logout()
         return {"X-API-KEY": response.json["token"]}
@@ -46,7 +48,9 @@ class KeysTest(PytestOnlyAPITestCase):
             self.post(url_for("api.user_followers", id=UserFactory().id), headers=headers)
         )
         self.assert403(self.get(url_for("api.notifications"), headers=headers))
-        self.assert403(self.get(url_for("api.api_tokens", owner="me"), headers=headers))
+        self.assert403(
+            self.get(url_for("api.api_tokens", owner=f"user:{user.id}"), headers=headers)
+        )
         self.assert401(self.get(me))
 
     def test_personal_key_can_edit_profile_follow_and_create_an_organization(self):
@@ -105,19 +109,27 @@ class KeysTest(PytestOnlyAPITestCase):
         assert discussion.reload().closed_by == user
 
     def test_personal_key_cannot_create_another_key(self):
-        headers = self.issue_key(UserFactory(), "me:read_tokens")
-        self.assert200(self.get(url_for("api.api_tokens", owner="me"), headers=headers))
-        self.assert401(self.post(url_for("api.api_tokens"), {"owner": "me"}, headers=headers))
+        user = UserFactory()
+        headers = self.issue_key(user, "me:read_tokens")
+        self.assert200(
+            self.get(url_for("api.api_tokens", owner=f"user:{user.id}"), headers=headers)
+        )
+        self.assert401(
+            self.post(url_for("api.api_tokens"), {"owner": f"user:{user.id}"}, headers=headers)
+        )
 
     def test_owner_is_required_and_cannot_name_another_user(self):
         self.login(AdminFactory())
         url = url_for("api.api_tokens")
-        for owner in (None, "organization:invalid", f"user:{UserFactory().id}", "site"):
+        for owner in (None, "organization:invalid", "me", "site"):
             self.assert400(self.get(url_for("api.api_tokens", owner=owner)))
             payload = {"grants": [{"scope": "platform", "permission": "dataset:update"}]}
             if owner is not None:
                 payload["owner"] = owner
             self.assert400(self.post(url, payload))
+        other = f"user:{UserFactory().id}"
+        self.assert403(self.get(url_for("api.api_tokens", owner=other)))
+        self.assert403(self.post(url, {"owner": other}))
         assert not ApiToken.objects.count()
 
     @pytest.mark.parametrize("data", [{}, {"grants": []}], ids=["omitted", "empty"])
@@ -132,11 +144,11 @@ class KeysTest(PytestOnlyAPITestCase):
     def test_personal_key_without_grants_inherits_permissions_until_revoked(self):
         user = self.login(AdminFactory())
         url = url_for("api.api_tokens")
-        created = self.post(url, {"owner": "me"})
+        created = self.post(url, {"owner": f"user:{user.id}"})
         self.assert201(created)
         assert created.json["inherit_permissions"] is True
         assert created.json["owner"]["id"] == str(user.id)
-        listed = self.get(url_for("api.api_tokens", owner="me")).json
+        listed = self.get(url_for("api.api_tokens", owner=f"user:{user.id}")).json
         assert [item["id"] for item in listed] == [created.json["id"]]
         assert "token" not in listed[0]
         revoke = url_for("api.api_token", api_token=created.json["id"])
@@ -258,7 +270,11 @@ class KeysTest(PytestOnlyAPITestCase):
         self.assert200(self.get(users, headers=headers))
         self.assert403(self.post(users, {}, headers=headers))
         self.assert403(self.get(url_for("api.me"), headers=headers))
-        self.assert403(self.post(url_for("api.api_tokens"), {"owner": "me"}, headers=headers))
+        self.assert403(
+            self.post(
+                url_for("api.api_tokens"), {"owner": f"user:{UserFactory().id}"}, headers=headers
+            )
+        )
 
     def test_personal_key_loses_delegated_platform_permission(self):
         user = grantee(Action.LIST_USERS)
@@ -333,7 +349,7 @@ class KeysTest(PytestOnlyAPITestCase):
         url = url_for("api.api_tokens")
         for target in (ObjectId(), draft.id):
             grant = {"scope": f"dataset:{target}", "permission": "dataset:update"}
-            response = self.post(url, {"owner": "me", "grants": [grant]})
+            response = self.post(url, {"owner": f"user:{self.user.id}", "grants": [grant]})
             self.assert400(response)
             assert response.json["message"] == f"Invalid target dataset:{target}"
 
@@ -396,7 +412,9 @@ class KeysTest(PytestOnlyAPITestCase):
         dataset = DatasetFactory()
         self.login(grantee(Action.UPDATE_DATASET, target=dataset))
         grant = {"scope": f"dataset:{dataset.id}", "role": "editor"}
-        response = self.post(url_for("api.api_tokens"), {"owner": "me", "grants": [grant]})
+        response = self.post(
+            url_for("api.api_tokens"), {"owner": f"user:{self.user.id}", "grants": [grant]}
+        )
         self.assert403(response)
         message = response.json["message"]
         assert grant["scope"] in message
@@ -408,9 +426,9 @@ class KeysTest(PytestOnlyAPITestCase):
         bob = UserFactory()
         url = url_for("api.api_tokens")
         grant = {"scope": f"user:{bob.id}", "permission": "dataset:update"}
-        self.assert403(self.post(url, {"owner": "me", "grants": [grant]}))
+        self.assert403(self.post(url, {"owner": f"user:{alice.id}", "grants": [grant]}))
         grant["scope"] = f"user:{alice.id}"
-        self.assert201(self.post(url, {"owner": "me", "grants": [grant]}))
+        self.assert201(self.post(url, {"owner": f"user:{alice.id}", "grants": [grant]}))
 
     def test_user_scope_key_loses_delegated_access_on_revocation(self):
         alice = UserFactory()
