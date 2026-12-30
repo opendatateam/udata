@@ -502,8 +502,7 @@ class PatchTest(PytestOnlyDBTestCase):
 
     def test_patch_and_save(self) -> None:
         fake: Fake = FakeFactory.create()
-        fake_request = self.fake_json
-        fake_request["url"] = "ok url"
+        fake_request = {**self.fake_json, "url": "ok url"}
         with pytest.raises(mongoengine.errors.ValidationError):
             patch_and_save(fake, fake_request)
 
@@ -522,8 +521,7 @@ class PatchEmbeddedTest(PytestOnlyDBTestCase):
 
     def test_patch_and_save(self) -> None:
         fake: Fake = FakeFactory.create()
-        fake_request = self.fake_json
-        fake_request["url"] = "ok url"
+        fake_request = {**self.fake_json, "url": "ok url"}
         patch_and_save(fake, fake_request)
 
 

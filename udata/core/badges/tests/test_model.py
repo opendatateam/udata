@@ -159,15 +159,8 @@ class BadgeMixinTest(DBTestCase):
             fake.add_badge("unknown")
 
     def test_validation(self):
-        """It should validate default badges as well as extended ones"""
-        # Model badges can be extended in plugins, for example in our previous plugin udata-front
-        # for french only badges.
-        Fake.__badges__["new"] = "new"
-
-        fake = FakeBadge(kind="test")
-        fake.validate()
-
-        fake = FakeBadge(kind="new")
+        """It should only validate the badges of the model"""
+        fake = FakeBadge(kind=TEST)
         fake.validate()
 
         with self.assertRaises(ValidationError):
