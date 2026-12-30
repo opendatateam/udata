@@ -6,8 +6,7 @@ from udata.auth import admin_permission
 from udata.core import csv
 from udata.core.dataservices.csv import DataserviceCsvAdapter
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataservices.search import parse_dataservice_filters
-from udata.core.dataset.api import DatasetApiParser, catalog_parser
+from udata.core.dataset.api import catalog_parser, filter_catalog_dataservices
 from udata.core.dataset.csv import ResourcesCsvAdapter
 from udata.core.dataset.search import DatasetSearch
 from udata.core.dataset.tasks import get_queryset as get_csv_queryset
@@ -25,7 +24,7 @@ from .models import Site, current_site
 from .rdf import build_catalog
 
 # Left undeclared (no `@api.expect`): this parser describes the Elasticsearch filters while the
-# CSV endpoints below filter through `DatasetApiParser.parse_filters`, so publishing it would
+# CSV endpoints below filter through the ones of the `Dataset` model, so publishing it would
 # document filters that do nothing and omit filters that work.
 dataset_search_parser = DatasetSearch.as_request_parser(store_missing=False)
 
@@ -79,9 +78,9 @@ class SiteRdfCatalogFormat(API):
         Filtering, sorting and paginating abilities apply to the datasets elements.
         """
         params = catalog_parser.parse_args()
-        datasets = DatasetApiParser.parse_filters(Dataset.objects.visible(), params)
+        datasets = Dataset.apply_filters(Dataset.objects.visible(), params)
         datasets = datasets.paginate(params["page"], params["page_size"])
-        dataservices = parse_dataservice_filters(Dataservice.objects.visible(), params)
+        dataservices = filter_catalog_dataservices(Dataservice.objects.visible(), params)
         dataservices = dataservices.filter_by_dataset_pagination(datasets, params["page"])
 
         catalog = build_catalog(
@@ -101,7 +100,7 @@ class SiteDatasetsCsv(API):
             return redirect(get_export_url("dataset"))
         params = dataset_search_parser.parse_args()
         params["facets"] = False
-        datasets = DatasetApiParser.parse_filters(get_csv_queryset(Dataset), params)
+        datasets = Dataset.apply_filters(get_csv_queryset(Dataset), params)
         adapter = csv.get_adapter(Dataset)
         return csv.stream(adapter(datasets), "datasets")
 
@@ -115,7 +114,7 @@ class SiteResourcesCsv(API):
             return redirect(get_export_url("resource"))
         params = dataset_search_parser.parse_args()
         params["facets"] = False
-        datasets = DatasetApiParser.parse_filters(get_csv_queryset(Dataset), params)
+        datasets = Dataset.apply_filters(get_csv_queryset(Dataset), params)
         return csv.stream(ResourcesCsvAdapter(datasets), "resources")
 
 

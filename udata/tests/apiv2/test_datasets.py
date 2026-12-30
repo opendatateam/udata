@@ -8,7 +8,6 @@ from mongoengine.fields import DateTimeField
 
 import udata.core.organization.constants as org_constants
 from udata.core.dataservices.factories import DataserviceFactory
-from udata.core.dataset.api import DatasetApiParser
 from udata.core.dataset.apiv2 import DEFAULT_PAGE_SIZE
 from udata.core.dataset.constants import UpdateFrequency
 from udata.core.dataset.factories import (
@@ -103,7 +102,7 @@ class DatasetAPIV2Test(APITestCase):
         reuse = ReuseFactory(datasets=[dataset.id])
 
         with query_counter() as counter:
-            DatasetApiParser.parse_filters(Dataset.objects, {"reuse": str(reuse.id)})
+            Dataset.apply_filters(Dataset.objects, {"reuse": str(reuse.id)})
             assert counter == 1
 
     def test_filter_by_dataservice_does_not_dereference_datasets(self):
@@ -111,7 +110,7 @@ class DatasetAPIV2Test(APITestCase):
         dataservice = DataserviceFactory(datasets=[dataset.id])
 
         with query_counter() as counter:
-            DatasetApiParser.parse_filters(Dataset.objects, {"dataservice": str(dataservice.id)})
+            Dataset.apply_filters(Dataset.objects, {"dataservice": str(dataservice.id)})
             assert counter == 1
 
     def test_filter_by_reuse_does_not_copy_the_image_storage(self):

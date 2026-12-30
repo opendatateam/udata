@@ -1,5 +1,7 @@
 import datetime
 
+from mongoengine import Q
+
 from udata.core.organization.constants import PRODUCER_TYPES
 from udata.core.organization.helpers import get_producer_type
 from udata.core.topic.models import Topic
@@ -47,13 +49,8 @@ class TopicSearch(ModelSearchAdapter):
         Fallback Mongo search when ELASTICSEARCH_URL is not configured.
         We mimic the existing TopicsAPI behaviour as much as possible.
         """
-        from mongoengine import Q
-
-        from udata.core.topic.parsers import TopicApiParser
-
         topics = Topic.objects.visible_by_current_user(Q(private__ne=True))
-        parser = TopicApiParser()
-        topics = parser.parse_filters(topics, args)
+        topics = Topic.apply_filters(topics, args)
 
         sort = (
             cls.parse_sort(args["sort"]) or ("$text_score" if args["q"] else None) or "-created_at"

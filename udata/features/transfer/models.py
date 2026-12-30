@@ -29,9 +29,24 @@ TRANSFERABLE_SUBJECTS = ["Dataset", "Reuse", "Dataservice", "Topic"]
 TRANSFER_PERSONS = ["User", "Organization"]
 
 
+def filter_by_subject_type(transfers, class_name):
+    return transfers.filter(__raw__={"subject._cls": class_name})
+
+
 # Every field is readonly: a transfer is only written by `request_transfer`, `accept_transfer`
 # and `refuse_transfer`.
-@generate_fields()
+@generate_fields(
+    paginable=False,
+    standalone_filters=[
+        {
+            "key": "subject_type",
+            "query": filter_by_subject_type,
+            "type": str,
+            "choices": TRANSFERABLE_SUBJECTS,
+            "help": "Type of the transferred object",
+        },
+    ],
+)
 class Transfer(Document):
     user = field(
         ReferenceField("User"),
@@ -47,11 +62,13 @@ class Transfer(Document):
     recipient = field(
         GenericReferenceField(required=True, choices=TRANSFER_PERSONS),
         readonly=True,
+        filterable={"help": "ID of user or organization"},
         description="The user or organization receiving the transferred object",
     )
     subject = field(
         GenericReferenceField(required=True, choices=TRANSFERABLE_SUBJECTS),
         readonly=True,
+        filterable={"help": "ID of dataset, dataservice, reuse…"},
         description="The transferred object",
     )
     comment = field(
@@ -60,6 +77,7 @@ class Transfer(Document):
     status = field(
         StringField(choices=list(TRANSFER_STATUS), default="pending"),
         readonly=True,
+        filterable={"help": "Status of the transfer request"},
         description="The current transfer request status",
     )
 

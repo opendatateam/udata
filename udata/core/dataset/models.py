@@ -10,6 +10,7 @@ import requests
 from blinker import signal
 from flask import current_app, url_for
 from flask_babel import LazyString
+from flask_restx.inputs import boolean
 from mongoengine import CASCADE, NULLIFY, PULL, EmbeddedDocument, Q
 from mongoengine import ValidationError as MongoEngineValidationError
 from mongoengine.fields import (
@@ -96,6 +97,7 @@ from .exceptions import (
     SchemasCacheUnavailableException,
     SchemasCatalogNotFoundException,
 )
+from .filters import STANDALONE_FILTERS, filter_by_presence, filter_by_private
 
 __all__ = (
     "Checksum",
@@ -861,6 +863,20 @@ class DatasetBadgeMixin(BadgeMixin):
 # read model after `CommunityResource`, and this mask, computed from the fields known at
 # decoration time, leaves them out.
 @generate_fields(
+    searchable=True,
+    nested_filters={"organization_badge": "organization.badges"},
+    standalone_filters=[
+        *STANDALONE_FILTERS,
+        # Uses BADGES (not available_badges) so that users can still filter by any existing
+        # badge, even hidden ones.
+        {"key": "badge", "column": "badges__kind", "type": str, "choices": list(BADGES)},
+    ],
+    additional_sorts=[
+        {"key": "created", "value": "created_at_internal"},
+        {"key": "reuses", "value": "metrics.reuses"},
+        {"key": "followers", "value": "metrics.followers"},
+        {"key": "views", "value": "metrics.views"},
+    ],
     read_mask_exclude=["community_resources"],
     page_mask_exclude=["community_resources"],
 )
@@ -876,6 +892,7 @@ class Dataset(
 ):
     title = field(
         StringField(required=True, max_length=TITLE_SIZE_LIMIT),
+        sortable=True,
         description="The dataset title",
         show_as_ref=True,
     )
@@ -909,7 +926,7 @@ class Dataset(
         description="The dataset license (full License object if `X-Get-Datasets-Full-Objects` is set, ID of the license otherwise)",
     )
 
-    tags = field(TagListField())
+    tags = field(TagListField(), filterable={"key": "tag"})
     resources = field(
         ListField(EmbeddedDocumentField(Resource)),
         auditable=False,
@@ -918,6 +935,10 @@ class Dataset(
 
     private = field(
         BooleanField(default=False),
+        filterable={
+            "query": filter_by_private,
+            "help": "If set to true, it will filter on private datasets only. If set to false, it will exclude private datasets. User must be authenticated and results are limited to user visibility",
+        },
         description="Is the dataset private to the owner or the organization",
     )
 
@@ -1006,6 +1027,9 @@ class Dataset(
 
     featured = field(
         BooleanField(required=True, default=False),
+        filterable={
+            "help": "If set to true, it will filter on featured datasets only. If set to false, it will exclude featured datasets.",
+        },
         readonly=True,
         auditable=False,
         description="Is the dataset featured",
@@ -1035,12 +1059,30 @@ class Dataset(
             default=lambda: datetime.now(UTC),
             required=True,
         ),
+        sortable=True,
         readonly=True,
         auditable=False,
         description="The resources last modification date",
     )
-    deleted = field(DateTimeField(), auditable=False, description="The deletion date if deleted")
-    archived = field(DateTimeField(), description="The archival date if archived")
+    deleted = field(
+        DateTimeField(),
+        filterable={
+            "type": boolean,
+            "query": filter_by_presence("deleted"),
+            "help": "If set to true, it will filter on deleted datasets only. If set to false, it will exclude deleted datasets. User must be authenticated and results are limited to user visibility",
+        },
+        auditable=False,
+        description="The deletion date if deleted",
+    )
+    archived = field(
+        DateTimeField(),
+        filterable={
+            "type": boolean,
+            "query": filter_by_presence("archived"),
+            "help": "If set to true, it will filter on archived datasets only. If set to false, it will exclude archived datasets. User must be authenticated and results are limited to user visibility",
+        },
+        description="The archival date if archived",
+    )
     doi = field(
         StringField(),
         readonly=True,
@@ -1719,6 +1761,7 @@ class CommunityResource(
         # `purge_datasets` deletes the community resources of a dataset first, with their
         # files: the cascade only covers a dataset deleted by another path.
         ReferenceField(Dataset, reverse_delete_rule=CASCADE, required=True),
+        filterable={},
         description="The associated dataset",
     )
 

@@ -2,10 +2,7 @@ import datetime
 import warnings
 
 import requests
-from bson.objectid import ObjectId
-from flask_restx.inputs import boolean
 
-from udata.api import api
 from udata.core.access_type.constants import AccessType
 from udata.core.organization.constants import PRODUCER_TYPES
 from udata.core.organization.helpers import get_producer_type
@@ -31,42 +28,6 @@ MAX_DOCUMENTATION_SIZE = 3 * 1024 * 1024
 __all__ = ("DataserviceSearch",)
 
 DEFAULT_SORTING = "-created_at"
-
-
-# Duplicates by hand the filters declared with `filterable=` on the Dataservice
-# model: both lists must be kept in sync, or a filter silently works on one path
-# only. Meant to disappear once `mongo_search` and the RDF catalogs use
-# `Dataservice.apply_sort_filters()`, which derives its filters from the model.
-def parse_dataservice_filters(dataservices, args):
-    if args.get("q"):
-        # Following code splits the 'q' argument by spaces to surround
-        # every word in it with quotes before rebuild it.
-        # This allows the search_text method to tokenise with an AND
-        # between tokens whereas an OR is used without it.
-        phrase_query = " ".join([f'"{elem}"' for elem in args["q"].split(" ")])
-        dataservices = dataservices.search_text(phrase_query)
-    if args.get("tag"):
-        dataservices = dataservices.filter(tags__all=args["tag"])
-    if args.get("organization"):
-        if not ObjectId.is_valid(args["organization"]):
-            api.abort(400, "Organization arg must be an identifier")
-        dataservices = dataservices.filter(organization=args["organization"])
-    if "is_restricted" in args:
-        warnings.warn(
-            "`is_restricted` parameter is deprecated. Use `access_type` instead.",
-            category=DeprecationWarning,
-            stacklevel=2,
-        )
-        dataservices = dataservices.filter(
-            access_type__in=[AccessType.RESTRICTED]
-            if boolean(args["is_restricted"])
-            else [AccessType.OPEN, AccessType.OPEN_WITH_ACCOUNT]
-        )
-    if args.get("access_type"):
-        dataservices = dataservices.filter(access_type=args["access_type"])
-    if args.get("featured"):
-        dataservices = dataservices.filter(featured=args["featured"])
-    return dataservices
 
 
 @register
@@ -136,7 +97,19 @@ class DataserviceSearch(ModelSearchAdapter):
     @classmethod
     def mongo_search(cls, args):
         dataservices = Dataservice.objects.visible()
-        dataservices = parse_dataservice_filters(dataservices, args)
+        dataservices = Dataservice.apply_filters(dataservices, args)
+        # Only the search still takes this parameter, replaced by `access_type`.
+        if "is_restricted" in args:
+            warnings.warn(
+                "`is_restricted` parameter is deprecated. Use `access_type` instead.",
+                category=DeprecationWarning,
+                stacklevel=2,
+            )
+            dataservices = dataservices.filter(
+                access_type__in=[AccessType.RESTRICTED]
+                if args["is_restricted"]
+                else [AccessType.OPEN, AccessType.OPEN_WITH_ACCOUNT]
+            )
 
         sort = (
             cls.parse_sort(args["sort"])

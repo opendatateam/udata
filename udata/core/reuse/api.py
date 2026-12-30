@@ -1,7 +1,6 @@
 from datetime import UTC, datetime
 
 import mongoengine
-from bson.objectid import ObjectId
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
 
@@ -13,7 +12,6 @@ from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
-from udata.core.organization.models import Organization
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
 from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.frontend.markdown import md
@@ -30,45 +28,6 @@ from .models import Reuse
 
 DEFAULT_SORTING = "-created_at"
 SUGGEST_SORTING = "-metrics.followers"
-
-
-# Duplicates by hand the filters declared with `filterable=` on the Reuse model:
-# both lists must be kept in sync, or a filter silently works on one path only.
-# Meant to disappear once `mongo_search` uses `Reuse.apply_sort_filters()`, which
-# derives its filters from the model itself.
-def parse_reuse_filters(reuses, args):
-    if args.get("q"):
-        # Following code splits the 'q' argument by spaces to surround
-        # every word in it with quotes before rebuild it.
-        # This allows the search_text method to tokenise with an AND
-        # between tokens whereas an OR is used without it.
-        phrase_query = " ".join([f'"{elem}"' for elem in args["q"].split(" ")])
-        reuses = reuses.search_text(phrase_query)
-    if args.get("dataset"):
-        if not ObjectId.is_valid(args["dataset"]):
-            api.abort(400, "Dataset arg must be an identifier")
-        reuses = reuses.filter(datasets=args["dataset"])
-    if args.get("featured"):
-        reuses = reuses.filter(featured=args["featured"])
-    if args.get("topic"):
-        reuses = reuses.filter(topic=args["topic"])
-    if args.get("type"):
-        reuses = reuses.filter(type=args["type"])
-    if args.get("tag"):
-        reuses = reuses.filter(tags__all=args["tag"])
-    if args.get("organization"):
-        if not ObjectId.is_valid(args["organization"]):
-            api.abort(400, "Organization arg must be an identifier")
-        reuses = reuses.filter(organization=args["organization"])
-    if args.get("organization_badge"):
-        orgs = Organization.objects.with_badge(args["organization_badge"])
-        reuses = reuses.filter(organization__in=orgs)
-    if args.get("owner"):
-        if not ObjectId.is_valid(args["owner"]):
-            api.abort(400, "Owner arg must be an identifier")
-        reuses = reuses.filter(owner=args["owner"])
-    return reuses
-
 
 ns = api.namespace("reuses", "Reuse related operations")
 
