@@ -536,9 +536,10 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         self.extras = None
         self.deleted = datetime.now(UTC)
         self.save()
-        from udata.core.api_token.models import ApiToken
+        from udata.core.api_token.models import ApiToken, ApiTokenCall
 
         ApiToken.objects(user=self, revoked_at=None).update(set__revoked_at=datetime.now(UTC))
+        ApiTokenCall.objects(token__in=ApiToken.objects(user=self)).delete()
         from udata.geopf.auth import revoke_token
         from udata.geopf.models import GeopfToken
 

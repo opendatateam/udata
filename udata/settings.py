@@ -221,6 +221,8 @@ class Defaults:
     # API Token settings
     API_TOKEN_PREFIX = "udata_"
     API_TOKEN_SECRET = ""
+    # Applied by the `purge-api-token-calls` job, to schedule every day
+    API_TOKEN_CALLS_RETENTION_DAYS = 14
 
     # OAuth 2 settings
     OAUTH2_REFRESH_TOKEN_GENERATOR = True
