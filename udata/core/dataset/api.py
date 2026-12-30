@@ -191,7 +191,7 @@ class DatasetApiParser(ModelApiParser):
             datasets = datasets.filter(spatial__granularity=args["granularity"])
         if args.get("temporal_coverage"):
             datasets = datasets.filter(
-                temporal_coverage__start__gte=args["temporal_coverage"][:9],
+                temporal_coverage__start__gte=args["temporal_coverage"][:10],
                 temporal_coverage__start__lte=args["temporal_coverage"][11:],
             )
         if args.get("access_type"):
