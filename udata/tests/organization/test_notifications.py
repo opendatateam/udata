@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 
+from udata.auth.grants import Action
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.notifications import (
     MembershipAcceptedNotificationDetails,
@@ -9,28 +10,33 @@ from udata.core.organization.tasks import notify_membership_response
 from udata.core.user.factories import UserFactory
 from udata.features.notifications.models import Notification
 from udata.models import Member, MembershipRequest
-from udata.tests.api import DBTestCase, PytestOnlyAPITestCase
-from udata.tests.helpers import assert_equal_dates
+from udata.tests.api import APITestCase, PytestOnlyAPITestCase
+from udata.tests.api.permission_helpers import grant, grantee
+from udata.tests.helpers import assert_equal_dates, capture_mails
 
 
-class MembershipRequestNotificationTest(DBTestCase):
-    def test_notification_created_for_admins_only(self):
-        """Notifications are created for all admin users, not editors"""
+class MembershipRequestNotificationTest(APITestCase):
+    def test_membership_request_notifies_members_who_can_manage_members(self):
         admin1 = UserFactory()
         admin2 = UserFactory()
-        editor = UserFactory()
+        delegate = UserFactory()
+        editor = grantee(Action.RESPOND)
         applicant = UserFactory()
-        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2])
+        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2], readers=[delegate])
+        org.add_member_grant(delegate, grant(Action.MEMBERS, org))
+        org.reload()
 
         request = MembershipRequest(user=applicant, comment="test")
-        org.add_membership_request(request)
+        with capture_mails() as mails:
+            org.add_membership_request(request)
 
+        self.assertCountEqual(
+            [mail.recipients for mail in mails], [[admin1.email], [admin2.email], [delegate.email]]
+        )
         notifications = Notification.objects.all()
-        assert len(notifications) == 2
-
-        admin_users = [notif.user for notif in notifications]
-        self.assertIn(admin1, admin_users)
-        self.assertIn(admin2, admin_users)
+        self.assertCountEqual(
+            [notif.user.id for notif in notifications], [admin1.id, admin2.id, delegate.id]
+        )
 
         for notification in notifications:
             assert notification.details.request_organization == org

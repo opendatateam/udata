@@ -7,7 +7,9 @@ from bson import ObjectId
 from flask_babel import LazyString
 from mongoengine import Document, EmbeddedDocument
 
-from udata.auth.grants import Scope
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
+from udata.auth.grants import resolve as resolve_grants
 from udata.core.discussions.models import Discussion
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -90,6 +92,17 @@ def merge_recipients(recipients: Iterable[Recipient]) -> list[Recipient]:
             else recipient
         )
     return list(merged.values())
+
+
+def members_with_permission(organization: Organization, action: Action) -> list[Recipient]:
+    # Other memberships cannot grant rights here, so no need to query them for each member.
+    access = Access(organization, action)
+    return [
+        Recipient.from_member(member)
+        for member in organization.members
+        if access.allows(resolve_grants(member.grants, organization.id))
+        or access.allows(resolve_grants(member.user.grants))
+    ]
 
 
 def responsible_recipients(subject) -> list[Recipient]:

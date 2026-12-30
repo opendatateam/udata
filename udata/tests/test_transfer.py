@@ -2,6 +2,7 @@ import pytest
 from mongoengine.errors import ValidationError
 
 from udata.auth import PermissionDenied, login_user
+from udata.auth.grants import Action
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.contact_point.models import ContactPoint
 from udata.core.dataservices.factories import DataserviceFactory
@@ -21,6 +22,7 @@ from udata.features.transfer.actions import accept_transfer, refuse_transfer, re
 from udata.features.transfer.factories import TransferFactory
 from udata.features.transfer.models import TRANSFERABLE_SUBJECTS, Transfer
 from udata.tests.api import DBTestCase, PytestOnlyDBTestCase
+from udata.tests.api.permission_helpers import grantee
 from udata.tests.helpers import assert_equal_dates
 from udata.utils import faker
 
@@ -362,24 +364,22 @@ class TransferRequestNotificationTest(DBTestCase):
             assert len(notifications) == 1, f"no notification for a {class_name} transfer"
             assert notifications[0].details.transfer_subject == subject
 
-    def test_notification_created_for_org_admins_only(self):
-        """Notifications are created for all admin users of recipient org, not editors"""
-        owner = UserFactory()
-        admin1 = UserFactory()
+    def test_transfer_notifies_recipient_members_who_can_respond(self):
+        owner = grantee(Action.RESPOND)
+        admin1 = grantee(Action.RESPOND)
         admin2 = UserFactory()
-        editor = UserFactory()
-        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2])
+        editor = grantee(Action.RESPOND, target=OrganizationFactory())
+        delegate = grantee(Action.RESPOND)
+        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2], readers=[delegate])
         dataset = DatasetFactory(owner=owner)
 
         login_user(owner)
         transfer = request_transfer(dataset, org, faker.sentence())
 
         notifications = Notification.objects.all()
-        assert len(notifications) == 2
-
-        admin_users = [notif.user for notif in notifications]
-        self.assertIn(admin1, admin_users)
-        self.assertIn(admin2, admin_users)
+        self.assertCountEqual(
+            [notif.user.id for notif in notifications], [admin1.id, admin2.id, delegate.id]
+        )
 
         for notification in notifications:
             assert notification.details.transfer_owner == owner

@@ -26,6 +26,10 @@ alone allows reviewing membership requests, but invitations, approvals and remov
 also require all rights being added or removed. With `organization:manage_roles`,
 managers can add or revoke grants they hold while preserving unrelated grants.
 
+Membership requests notify members with `organization:manage_members`. Transfers
+to an organization notify its members with `transfer:respond`. Both checks include
+direct user grants and grants held through membership.
+
 Drafts are unpublished work. Most actions on a dataset include access to its
 draft, including for keys. Topic drafts can be shared by link and discussed.
 Public organization lists exclude deleted content.
