@@ -22,8 +22,8 @@ def celery_schedule(task: PeriodicTask) -> schedule:
 class Scheduler(BaseScheduler):
     """A Celery beat scheduler running the enabled `PeriodicTask`s.
 
-    The schedule is reloaded on every tick, so that jobs created, edited or disabled
-    through the API are picked up without restarting the beat.
+    The schedule is reloaded on every tick, so that a job scheduled, rescheduled or
+    unscheduled meanwhile is picked up without restarting the beat.
     """
 
     def setup_schedule(self):
