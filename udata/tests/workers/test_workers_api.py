@@ -76,6 +76,39 @@ class JobsAPITest(APITestCase):
         response = self.post(url_for("api.jobs"), data)
         self.assert403(response)
 
+    def test_reject_unschedulable_task(self):
+        @celery.task(name="internal-task")
+        def internal_task():
+            pass
+
+        self.login(AdminFactory())
+        data = {"name": "unlisted", "task": internal_task.name, "crontab": {"minute": "0"}}
+        self.assert400(self.post(url_for("api.jobs"), data))
+        self.assertEqual(PeriodicTask.objects.count(), 0)
+
+    def test_disable_obsolete_job(self):
+        task = PeriodicTask.objects.create(
+            name="old", task="removed", enabled=True, crontab=PeriodicTask.Crontab()
+        )
+        self.login(AdminFactory())
+        url = url_for("api.job", id=task.id)
+        self.assert200(self.put(url, {"enabled": False}))
+        self.assertFalse(task.reload().enabled)
+        self.assert400(self.put(url, {"enabled": True}))
+        self.assertFalse(task.reload().enabled)
+
+    def test_reject_unschedulable_task_on_disabled_job(self):
+        @job("disabled-job")
+        def test_job():
+            pass
+
+        task = PeriodicTask.objects.create(
+            name="disabled", task="disabled-job", crontab=PeriodicTask.Crontab()
+        )
+        self.login(AdminFactory())
+        self.assert400(self.put(url_for("api.job", id=task.id), {"task": "unlisted"}))
+        self.assertEqual(task.reload().task, "disabled-job")
+
     def test_create_crontab_job(self):
         @job("a-job")
         def test_job():
