@@ -94,7 +94,9 @@ class APIAuthTest(PytestOnlyAPITestCase):
         params = spec["paths"]["/api_tokens/"]["post"]["parameters"]
         body = next(p for p in params if p["in"] == "body")
         model = resolve(body["schema"])
-        assert model["required"] == ["owner"]
+        selectors = {"owner", "organization", "platform"}
+        assert selectors <= model["properties"].keys()
+        assert selectors.isdisjoint(model.get("required", []))
         grant_schema = resolve(model["properties"]["grants"]["items"])
         assert grant_schema["required"] == ["scope"]
         assert set(grant_schema["properties"]) == {"scope", "permission", "role"}
