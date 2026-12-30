@@ -253,7 +253,10 @@ without a session cookie.
 | `platform=true` | `"platform": true` | `api_token:manage` on the platform |
 
 Key managers can revoke any service key in their scope, even when they cannot
-issue it. To create a platform key or change a user's direct grants, you must
+issue it. While an organization is deleted, managers can still list and revoke
+its keys. Creating or using keys for that organization requires restoring it first.
+
+To create a platform key or change a user's direct grants, you must
 hold all the affected actions through direct grants covering the same scope.
 Ownership and membership rights cannot be delegated this way because the
 result would outlive the membership or follow a transferred object.

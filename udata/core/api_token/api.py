@@ -69,12 +69,6 @@ apitoken_created_fields = api.inherit(
 ns = api.namespace("api_tokens", "Personal, organization and platform API keys")
 
 
-def check_manager(owner):
-    Access(owner, Action.MANAGE_KEYS).test()
-    if owner is not Scope.PLATFORM and owner.deleted:
-        api.abort(410)
-
-
 def resolve_token_owner(data):
     selectors = owner_fields.keys() & data.keys()
     if len(selectors) != 1:
@@ -86,7 +80,7 @@ def resolve_token_owner(data):
             value = value.lower() == "true"
         if value is not True:
             api.abort(400, "Expected platform to be true")
-        check_manager(Scope.PLATFORM)
+        Access(Scope.PLATFORM, Action.MANAGE_KEYS).test()
         return Scope.PLATFORM
     if not ObjectId.is_valid(value):
         api.abort(400, f"Invalid {field} ID")
@@ -96,7 +90,7 @@ def resolve_token_owner(data):
             api.abort(403, "You can only manage your own personal API keys")
         return user
     owner = load_target(Scope.ORGANIZATION, ObjectId(value))
-    check_manager(owner)
+    Access(owner, Action.MANAGE_KEYS).test()
     return owner
 
 
@@ -125,12 +119,15 @@ class Tokens(API):
     @api.marshal_with(apitoken_created_fields, code=201)
     @api.response(401, "The session must be reauthenticated")
     @api.response(403, "The requested grants exceed the holder's permissions")
+    @api.response(410, "Organization has been deleted")
     def post(self):
         """Create a key using exactly one of owner, organization or platform."""
         data = api.json_payload()
         if unknown := data.keys() - token_input.keys():
             api.abort(400, f"Unknown API key field {min(unknown)[:80]}")
         owner = resolve_token_owner(data)
+        if "organization" in data and owner.deleted:
+            api.abort(410, "Organization has been deleted")
         personal = isinstance(owner, User)
         token, secret = ApiToken.generate(
             owner,
@@ -168,9 +165,7 @@ class Token(API):
             if api_token.user != current_user():
                 api.abort(404, "Token not found")
         else:
-            check_manager(
-                Scope.PLATFORM if api_token.owner_type == "platform" else api_token.organization
-            )
+            Access(api_token.organization or Scope.PLATFORM, Action.MANAGE_KEYS).test()
         if api_token.revoked_at:
             api.abort(410, "Token already revoked")
         api_token.revoke()

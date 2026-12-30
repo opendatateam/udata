@@ -545,7 +545,26 @@ class KeysTest(PytestOnlyAPITestCase):
             self.issue_key(admin, "resource:write_checks", owner={"platform": True})
         assert [mail.recipients for mail in mails] == [[admin.email]]
 
-    def test_no_key_on_a_deleted_organization(self):
+    def test_deleted_organization_keys_can_be_revoked_before_restoration(self):
+        admin = UserFactory()
+        org = OrganizationFactory(admins=[admin])
+        token, headers = token_key(org, Action.UPDATE_DATASET)
+        url = url_for("api.dataset", dataset=DatasetFactory(organization=org).id)
+        self.assert200(self.put(url, {"title": "Before deletion"}, headers=headers))
+        org.update(set__deleted=datetime.now(UTC))
+        self.assert401(self.put(url, {"title": "While deleted"}, headers=headers))
+
+        self.login(admin)
+        listed = self.get(url_for("api.api_tokens", organization=str(org.id)))
+        self.assert200(listed)
+        assert [key["id"] for key in listed.json] == [str(token.id)]
+        self.assert204(self.delete(url_for("api.api_token", api_token=token.id)))
+        self.logout()
+
+        org.update(unset__deleted=1)
+        self.assert401(self.put(url, {"title": "After restoration"}, headers=headers))
+
+    def test_cannot_create_a_key_on_a_deleted_organization(self):
         org = OrganizationFactory(admins=[self.login()], deleted=datetime.now(UTC))
         scope = f"organization:{org.id}"
         grant = {"scope": scope, "permission": "dataset:update"}
