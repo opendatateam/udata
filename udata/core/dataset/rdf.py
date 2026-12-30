@@ -35,6 +35,7 @@ from udata.rdf import (
     DQV,
     EUFORMAT,
     EUFREQ,
+    EUSTATUS,
     FOAF,
     FREQ,
     GEODCAT,
@@ -793,6 +794,21 @@ def provenances_from_rdf(resource: RdfResource) -> list[str]:
     return rdf_unique_values(resource, DCT.provenance, unwrap=[RDFS.label, DCT.description])
 
 
+def status_from_rdf(dataset: RdfResource) -> str | None:
+    """
+    Extract the dataset status from a RDF dataset.
+    Only support https://publications.europa.eu/resource/authority/dataset-status/.
+    Cardinality is 0..1.
+    Return the lowercased term identifier when valid, None otherwise.
+    """
+    status = rdf_value(dataset, ADMS.status)
+    if not status:
+        return None
+    if key := vocabulary_key(str(status), EUSTATUS):
+        return key.lower()
+    return None
+
+
 def inspire_category_from_rights(rights: Collection[str]) -> InspireLimitationCategory | None:
     """
     Identify INSPIRE access limitation category from a list of rights.
@@ -1033,6 +1049,10 @@ def dataset_from_rdf(
     provenances = provenances_from_rdf(d)
     if provenances:
         set_dcat_extra(dataset, "provenance", provenances)
+
+    status = status_from_rdf(d)
+    if status:
+        set_dcat_extra(dataset, ADMS.status, status)
 
     # list of harvested distributions, possibly only a subset of dataset.resources
     distributions = []
