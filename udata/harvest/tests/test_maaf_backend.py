@@ -139,7 +139,7 @@ class MaafResourcesTest(PytestOnlyDBTestCase):
         assert [resource.id for resource in resources] == ids
         assert all(resource.harvest for resource in resources)
 
-    def test_reharvest_drops_the_resources_the_source_no_longer_publishes(self, rmock):
+    def test_reharvest_drops_what_the_source_no_longer_publishes_and_keeps_the_rest(self, rmock):
         source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
         mock_source(rmock, [CSV_URL])
         actions.run(source)
