@@ -224,8 +224,7 @@ class MaafBackend(BaseBackend):
                 if resource.format == "csv" and cle
                 else None
             )
-            if row.get("last_modified"):
-                resource.last_modified_internal = row["last_modified"]
+            resource.harvest.modified_at = row.get("last_modified")
             resource.harvest.last_update = datetime.now(UTC)
             published.add(resource.id)
         # A harvested resource the source no longer publishes is removed, as is one whose url

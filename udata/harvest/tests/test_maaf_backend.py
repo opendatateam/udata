@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 from lxml import etree
 
@@ -47,6 +49,7 @@ MAAF_XML = """<?xml version="1.0" encoding="UTF-8"?>
 RESOURCE_XML = """<resources>
             <description>Données brutes</description>
             <format>{format}</format>
+            <last_modified>2018-10-22</last_modified>
             <name>{name}</name>
             <url>{url}</url>
         </resources>"""
@@ -138,6 +141,20 @@ class MaafResourcesTest(PytestOnlyDBTestCase):
         resources = Dataset.objects.get().resources
         assert [resource.id for resource in resources] == ids
         assert all(resource.harvest for resource in resources)
+
+    def test_the_date_of_the_descriptor_wins_over_the_analysis(self, rmock):
+        source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
+        mock_source(rmock, [CSV_URL])
+        actions.run(source)
+        dataset = Dataset.objects.get()
+        dataset.resources[0].extras["analysis:last-modified-at"] = "2026-12-30T03:25:23+00:00"
+        dataset.save()
+
+        actions.run(source)
+
+        resource = Dataset.objects.get().resources[0]
+        assert resource.harvest.modified_at == datetime(2018, 10, 22)
+        assert resource.last_modified == datetime(2018, 10, 22)
 
     def test_reharvest_updates_a_resource_without_harvest_metadata(self, rmock):
         """The resources harvested before the backend set `harvest` are found by their url too."""
