@@ -26,7 +26,6 @@ from udata.core.edito_blocs.models import (
     TitleBloc,
 )
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member
 from udata.core.post.factories import PostFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.site.factories import SiteFactory
@@ -42,9 +41,7 @@ class FixturesTest(PytestOnlyAPITestCase):
         assert models.Dataset.objects.count() == 0  # Start with a clean slate.
         user = UserFactory()
         admin = UserFactory()
-        org = OrganizationFactory(
-            members=[Member(user=user, role="editor"), Member(user=admin, role="admin")]
-        )
+        org = OrganizationFactory(editors=[user], admins=[admin])
         contact_point = ContactPointFactory(role="contact", organization=org)
         # Set the same slug we're 'exporting' from the FIXTURE_DATASET_SLUG config, see the
         # @pytest.mark.options above.
@@ -152,10 +149,10 @@ class FixturesTest(PytestOnlyAPITestCase):
             result = self.cli("import-fixtures", fixtures_fd.name)
         assert models.Organization.objects(slug=org.slug).count() > 0
         result_org = models.Organization.objects.get(slug=org.slug)
-        assert result_org.members[0].user.id == user.id
-        assert result_org.members[0].role == "editor"
-        assert result_org.members[1].user.id == admin.id
-        assert result_org.members[1].role == "admin"
+        assert {m.user.id: m.roles for m in result_org.members} == {
+            user.id: ["editor"],
+            admin.id: ["admin"],
+        }
         assert models.Dataset.objects.count() > 0
         result_dataset = models.Dataset.objects.first()
         assert result_dataset.contact_points == [contact_point]

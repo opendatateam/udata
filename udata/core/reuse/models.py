@@ -25,7 +25,7 @@ from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
 from udata.core.owned import Owned, OwnedQuerySet
-from udata.core.reuse.api_fields import BIGGEST_IMAGE_SIZE, reuse_permissions_fields
+from udata.core.reuse.api_fields import BIGGEST_IMAGE_SIZE
 from udata.core.spam.models import SpamMixin
 from udata.core.storages import default_image_basename, images
 from udata.frontend.markdown import mdstrip
@@ -250,21 +250,6 @@ class Reuse(
     @field(description="Link to the udata web page for this reuse", show_as_ref=True)
     def page(self, *args, **kwargs):
         return self.self_web_url(*args, **kwargs)
-
-    @property
-    @field(
-        nested_fields=reuse_permissions_fields,
-    )
-    def permissions(self):
-        from udata.core.dataset.permissions import OwnableReadPermission
-
-        from .permissions import ReuseEditPermission
-
-        return {
-            "delete": ReuseEditPermission(self),
-            "edit": ReuseEditPermission(self),
-            "read": OwnableReadPermission(self),
-        }
 
     @property
     def is_visible(self):

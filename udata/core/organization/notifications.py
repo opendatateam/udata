@@ -2,6 +2,7 @@ from mongoengine import EmbeddedDocument
 from mongoengine.fields import ReferenceField, StringField
 
 from udata.api_fields import field, generate_fields
+from udata.auth.grants import Action
 from udata.core.organization import mails
 from udata.core.organization.constants import (
     ASSOCIATION,
@@ -20,6 +21,7 @@ from udata.features.notifications.constants import (
 from udata.features.notifications.events import (
     NotificationEvent,
     Recipient,
+    members_with_permission,
     responsible_recipients,
 )
 from udata.i18n import lazy_gettext as _
@@ -135,8 +137,6 @@ class BadgeAdded(NotificationEvent):
 
 
 class MembershipRequested(NotificationEvent):
-    """Only admins can answer a membership request, so only they are asked to."""
-
     type = NotificationType.ORGANIZATION_MEMBERSHIP_REQUESTED
 
     def __init__(self, organization: Organization, request: MembershipRequest):
@@ -148,7 +148,7 @@ class MembershipRequested(NotificationEvent):
         return self.request.created
 
     def recipients(self):
-        return [Recipient.from_member(member) for member in self.organization.by_role("admin")]
+        return members_with_permission(self.organization, Action.MEMBERS)
 
     def via_app(self, recipient):
         if self.already_pending(
@@ -167,7 +167,7 @@ class MembershipRequested(NotificationEvent):
 
 
 class MembershipInvited(MembershipRequested):
-    """An invitation is answered by the invited user, not by the admins."""
+    """An invitation is answered by the invited user."""
 
     type = NotificationType.ORGANIZATION_MEMBERSHIP_INVITED
 

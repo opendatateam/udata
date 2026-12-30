@@ -33,10 +33,13 @@ class ExtrasField(DictField):
         endpoints), not by `validate`, which sees neither the identity nor the
         previous value.
         """
-        return any(fnmatchcase(key, pattern) for pattern in self.reserved)
+        return self.reserved_pattern(key) is not None
+
+    def reserved_pattern(self, key: str) -> str | None:
+        return next((pattern for pattern in self.reserved if fnmatchcase(key, pattern)), None)
 
     def merge_input(
-        self, stored: dict, payload: dict, can_write_reserved: Callable[[], bool]
+        self, stored: dict, payload: dict, can_write_reserved: Callable[[str], bool]
     ) -> dict:
         """The extras a full-object update writes, given the ones already stored.
 
@@ -46,12 +49,12 @@ class ExtrasField(DictField):
         `can_write_reserved` is only called when a reserved key is involved, so that
         writing plain extras does not depend on an authenticated request.
         """
-        if not any(self.is_reserved(key) for key in (*stored, *payload)):
+        patterns = {key: self.reserved_pattern(key) for key in stored.keys() | payload.keys()}
+        denied = {p for p in set(patterns.values()) if p and not can_write_reserved(p)}
+        if not denied:
             return payload
-        if can_write_reserved():
-            return payload
-        writable = {key: value for key, value in payload.items() if not self.is_reserved(key)}
-        return writable | {key: value for key, value in stored.items() if self.is_reserved(key)}
+        writable = {key: value for key, value in payload.items() if patterns[key] not in denied}
+        return writable | {key: value for key, value in stored.items() if patterns[key] in denied}
 
     def validate(self, values):
         super().validate(values)

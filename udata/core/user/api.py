@@ -7,7 +7,9 @@ from slugify import slugify
 from udata.api import API, api
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user, fresh_session_required
+from udata.auth import current_user, fresh_session_required
+from udata.auth.access import Access, legal_notice_permission
+from udata.auth.grants import Action, Scope
 from udata.core.api_token.api import apitoken_created_fields
 from udata.core.api_token.models import ApiToken, parse_future_datetime
 from udata.core.discussions.actions import discussions_for
@@ -15,7 +17,6 @@ from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.api_fields import pending_invitation_fields
-from udata.core.organization.assignment import Assignment
 from udata.core.organization.tasks import notify_membership_invitation_response
 from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.core.user.models import Role, datastore
@@ -47,6 +48,7 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
     make it a regular write field, no primary key change involved.
     """
     if "roles" in data:
+        Access(Scope.PLATFORM, Action.MANAGE_PERMISSIONS).test()
         roles = []
         for name in data["roles"] or []:
             role = datastore.find_role(name)
@@ -55,6 +57,7 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
             roles.append(role)
         user.roles = roles
     if "active" in data:
+        Access(Scope.PLATFORM, Action.CHANGE_STATUS).test()
         # No `bool()` coercion: it would turn the string "false" into True and silently
         # keep the account enabled. Let mongoengine reject non-booleans with a 400.
         user.active = data["active"]
@@ -85,14 +88,14 @@ filter_parser.add_argument(
 
 @me.route("/", endpoint="me")
 class MeAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("get_me")
     @api.marshal_with(User.__read_fields__)
     def get(self):
         """Fetch the current user (me) identity"""
         return current_user()
 
-    @api.secure
+    @api.require(current_user, Action.UPDATE_PROFILE)
     @api.doc("update_me")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)
@@ -102,7 +105,7 @@ class MeAPI(API):
         user = current_user()
         return patch_and_save(user, request)
 
-    @api.secure
+    @api.require(current_user, Action.DELETE_PROFILE)
     @api.doc("delete_me")
     @api.response(204, "Object deleted")
     def delete(self, **kwargs):
@@ -115,7 +118,7 @@ class MeAPI(API):
 
 @me.route("/avatar/", endpoint="my_avatar")
 class AvatarAPI(API):
-    @api.secure
+    @api.require(current_user, Action.UPDATE_PROFILE)
     @api.doc("my_avatar")
     @image_upload
     def post(self):
@@ -127,7 +130,7 @@ class AvatarAPI(API):
 
 @me.route("/reuses/", endpoint="my_reuses")
 class MyReusesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_reuses")
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self):
@@ -137,7 +140,7 @@ class MyReusesAPI(API):
 
 @me.route("/datasets/", endpoint="my_datasets")
 class MyDatasetsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_datasets")
     @api.marshal_list_with(Dataset.__read_fields__)
     def get(self):
@@ -147,7 +150,7 @@ class MyDatasetsAPI(API):
 
 @me.route("/metrics/", endpoint="my_metrics")
 class MyMetricsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_metrics")
     @api.marshal_list_with(me_metrics_fields)
     def get(self):
@@ -157,7 +160,7 @@ class MyMetricsAPI(API):
 
 @me.route("/org_datasets/", endpoint="my_org_datasets")
 class MyOrgDatasetsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_datasets")
     @api.expect(filter_parser)
     @api.marshal_list_with(Dataset.__read_fields__)
@@ -174,7 +177,7 @@ class MyOrgDatasetsAPI(API):
 
 @me.route("/org_community_resources/", endpoint="my_org_community_resources")
 class MyOrgCommunityResourcesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_community_resources")
     @api.expect(filter_parser)
     @api.marshal_list_with(CommunityResource.__read_fields__)
@@ -191,7 +194,7 @@ class MyOrgCommunityResourcesAPI(API):
 
 @me.route("/org_reuses/", endpoint="my_org_reuses")
 class MyOrgReusesAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_reuses")
     @api.expect(filter_parser)
     @api.marshal_list_with(Reuse.__read_fields__)
@@ -208,7 +211,7 @@ class MyOrgReusesAPI(API):
 
 @me.route("/org_discussions/", endpoint="my_org_discussions")
 class MyOrgDiscussionsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("my_org_discussions")
     @api.expect(filter_parser)
     @api.marshal_list_with(Discussion.__read_fields__)
@@ -262,7 +265,7 @@ class ApiTokenListAPI(API):
         ApiToken.scopes.validate(scopes)
         # The scope would hand the token the sysadmin rights on a later promotion of its
         # owner, rights nobody granted it then.
-        if "sysadmin" in scopes and not admin_permission.can():
+        if "sysadmin" in scopes and not Access(Scope.PLATFORM, Action.MANAGE_PERMISSIONS).can():
             api.abort(403, "Only a sysadmin can create a token with the sysadmin scope")
         user = current_user()
         expires_at = parse_future_datetime(data["expires_at"]) if data.get("expires_at") else None
@@ -297,7 +300,7 @@ class ApiTokenAPI(API):
 
 @me.route("/org_invitations/", endpoint="my_org_invitations")
 class MyOrgInvitationsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_PROFILE)
     @api.doc("list_org_invitations")
     @api.marshal_list_with(pending_invitation_fields)
     def get(self):
@@ -314,10 +317,9 @@ class MyOrgInvitationsAPI(API):
                         {
                             "id": str(req.id),
                             "organization": org,
-                            "role": req.role,
                             "comment": req.comment,
                             "created": req.created,
-                            "assignments": req.assignments or [],
+                            "grants": req.described_grants,
                         }
                     )
 
@@ -327,6 +329,7 @@ class MyOrgInvitationsAPI(API):
 @me.route("/org_invitations/<uuid:id>/accept/", endpoint="accept_org_invitation")
 class AcceptOrgInvitationAPI(API):
     @api.secure
+    @fresh_session_required
     @api.doc("accept_org_invitation")
     @api.response(200, "Invitation accepted")
     @api.response(400, "Invitation is not pending")
@@ -342,18 +345,6 @@ class AcceptOrgInvitationAPI(API):
                         api.abort(400, "Invitation is not pending")
                     org.accept_membership_request(req, handled_by=user)
 
-                    if req.assignments:
-                        for subject in req.assignments:
-                            if not subject:
-                                continue
-                            if not hasattr(subject, "organization") or subject.organization != org:
-                                continue
-                            Assignment(
-                                user=user,
-                                organization=org,
-                                subject=subject,
-                            ).save()
-
                     notify_membership_invitation_response.delay(str(org.id), str(req.id))
 
                     return {"message": "Invitation accepted"}, 200
@@ -363,7 +354,7 @@ class AcceptOrgInvitationAPI(API):
 
 @me.route("/org_invitations/<uuid:id>/refuse/", endpoint="refuse_org_invitation")
 class RefuseOrgInvitationAPI(API):
-    @api.secure
+    @api.require(current_user, Action.MANAGE_MEMBERSHIPS)
     @api.doc("refuse_org_invitation")
     @api.response(200, "Invitation refused")
     @api.response(400, "Invitation is not pending")
@@ -394,7 +385,7 @@ class RefuseOrgInvitationAPI(API):
 class UserListAPI(API):
     model = User
 
-    @api.secure(admin_permission)
+    @api.require(Scope.PLATFORM, Action.LIST_USERS)
     @api.doc("list_users")
     @api.expect(user_parser.parser)
     @api.marshal_with(User.__page_fields__)
@@ -414,7 +405,7 @@ class UserListAPI(API):
             return users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
         return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
 
-    @api.secure(admin_permission)
+    @api.require(Scope.PLATFORM, Action.CREATE_USER)
     @api.doc("create_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__, code=201)
@@ -430,7 +421,7 @@ class UserListAPI(API):
 
 @ns.route("/<user:user>/avatar/", endpoint="user_avatar")
 class UserAvatarAPI(API):
-    @api.secure(admin_permission)
+    @api.require(Scope.PLATFORM, Action.UPDATE_USER)
     @api.doc("user_avatar")
     @image_upload
     def post(self, user):
@@ -467,14 +458,11 @@ class UserAPI(API):
     @api.marshal_with(User.__read_fields__)
     def get(self, user):
         """Get a user given its identifier"""
-        if not admin_permission.can():
-            if not user.active:
-                api.abort(410, "User is not active")
-            if user.deleted:
-                api.abort(410, "User has been deleted")
+        if not Access(user).can():
+            api.abort(410, "User is not active" if not user.active else "User has been deleted")
         return user
 
-    @api.secure(admin_permission)
+    @api.require(Scope.PLATFORM, Action.UPDATE_USER)
     @api.doc("update_user")
     @api.expect(User.__write_fields__)
     @api.marshal_with(User.__read_fields__)
@@ -487,7 +475,7 @@ class UserAPI(API):
         user.save()
         return user
 
-    @api.secure(admin_permission)
+    @api.require(Scope.PLATFORM, Action.DELETE_USER)
     @api.doc("delete_user")
     @api.expect(delete_parser)
     @api.response(204, "Object deleted")
@@ -495,6 +483,12 @@ class UserAPI(API):
     def delete(self, user):
         """Delete a user given its identifier"""
         args = delete_parser.parse_args()
+        if args["delete_comments"]:
+            # Threads with no other participant are deleted in full.
+            Access(Scope.PLATFORM, Action.DELETE_MESSAGE).test()
+            Access(Scope.PLATFORM, Action.DELETE_DISCUSSION).test()
+        if args["send_legal_notice"]:
+            legal_notice_permission.test()
         if user.deleted:
             api.abort(410, "User has already been deleted")
         if user == current_user():
@@ -512,7 +506,7 @@ class UserAPI(API):
 @ns.route("/<user:user>/rotate_password/", endpoint="rotate_user_password")
 @api.response(404, "User not found")
 class UserRotatePasswordAPI(API):
-    @api.secure(admin_permission)
+    @api.require(Scope.PLATFORM, Action.ROTATE_PASSWORD)
     @api.doc("rotate_user_password")
     @api.response(204, "Password rotation requested")
     def post(self, user):
@@ -546,7 +540,7 @@ class OrgContactAPI(API):
 class FollowUserAPI(FollowAPI):
     model = User
 
-    @api.secure
+    @api.require(current_user, Action.MANAGE_FOLLOWS)
     @api.doc(notes="You can't follow yourself.")
     @api.response(403, "When trying to follow yourself")
     def post(self, id):

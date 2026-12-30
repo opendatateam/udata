@@ -1,5 +1,7 @@
+from bson import ObjectId
 from mongoengine.connection import get_db
 
+from udata.auth.grants import Grant, Role
 from udata.core.organization.factories import (
     MembershipRequestNotificationFactory,
     OrganizationFactory,
@@ -8,7 +10,7 @@ from udata.core.user.factories import UserFactory
 from udata.db import migrations
 from udata.features.notifications.constants import NotificationType
 from udata.features.notifications.models import Notification
-from udata.models import Member, MembershipRequest
+from udata.models import MembershipRequest
 from udata.tests.api import PytestOnlyDBTestCase
 
 MIGRATION = "2026-10-01-clean-pending-membership-requests.py"
@@ -22,9 +24,9 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
     def test_pending_invitation_and_request_of_a_member_are_deleted(self):
         user = UserFactory()
         organization = OrganizationFactory(
-            members=[Member(user=user, role="editor")],
+            editors=[user],
             requests=[
-                MembershipRequest(kind="invitation", user=user, role="admin"),
+                MembershipRequest(kind="invitation", user=user),
                 MembershipRequest(user=user, comment="Please add me"),
             ],
         )
@@ -39,7 +41,8 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         admin = UserFactory()
         user = UserFactory()
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin"), Member(user=user, role="editor")],
+            admins=[admin],
+            editors=[user],
             requests=[MembershipRequest(user=user, comment="Please add me")],
         )
         notification = MembershipRequestNotificationFactory(
@@ -59,7 +62,7 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
     def test_pending_email_invitation_to_a_member_address_is_deleted(self):
         user = UserFactory(email="John.Doe@example.com")
         organization = OrganizationFactory(
-            members=[Member(user=user, role="editor")],
+            editors=[user],
             requests=[MembershipRequest(kind="invitation", email="john.doe@example.com")],
         )
 
@@ -71,9 +74,7 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
     def test_handled_requests_of_a_member_are_kept(self):
         user = UserFactory()
         handled = MembershipRequest(user=user, comment="Please add me", status="accepted")
-        organization = OrganizationFactory(
-            members=[Member(user=user, role="editor")], requests=[handled]
-        )
+        organization = OrganizationFactory(editors=[user], requests=[handled])
 
         migrate()
 
@@ -87,9 +88,7 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
             MembershipRequest(kind="invitation", email="someone@example.com"),
             MembershipRequest(user=UserFactory(), comment="Please add me"),
         ]
-        organization = OrganizationFactory(
-            members=[Member(user=member, role="admin")], requests=requests
-        )
+        organization = OrganizationFactory(admins=[member], requests=requests)
 
         migrate()
 
@@ -119,11 +118,15 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         """Same rule as `match_email_invitations`: the invitation carries the role an admin chose."""
         admin = UserFactory()
         user = UserFactory(email="John.Doe@example.com")
+        org_id = ObjectId()
         invitation = MembershipRequest(
-            kind="invitation", email="john.doe@example.com", role="partial_editor"
+            kind="invitation",
+            email="john.doe@example.com",
+            grants=[Grant.organization_role(org_id, Role.CONTRIBUTOR)],
         )
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            id=org_id,
+            admins=[admin],
             requests=[MembershipRequest(user=user, comment="Please add me"), invitation],
         )
         request_notification = MembershipRequestNotificationFactory(
@@ -135,7 +138,7 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         organization.reload()
         assert [r.id for r in organization.requests] == [invitation.id]
         assert organization.requests[0].user == user
-        assert organization.requests[0].role == "partial_editor"
+        assert organization.requests[0].grants[0].role == Role.CONTRIBUTOR
         request_notification.reload()
         assert request_notification.handled_at is not None
         assert (
@@ -148,9 +151,9 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
     def test_invitation_kept_over_an_earlier_request_of_the_same_user(self):
         admin = UserFactory()
         user = UserFactory()
-        invitation = MembershipRequest(kind="invitation", user=user, role="admin")
+        invitation = MembershipRequest(kind="invitation", user=user)
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            admins=[admin],
             requests=[MembershipRequest(user=user, comment="Please add me"), invitation],
         )
         request_notification = MembershipRequestNotificationFactory(
@@ -193,20 +196,14 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
     def test_member_listed_twice_is_kept_once_with_its_first_role(self):
         admin = UserFactory()
         user = UserFactory()
-        organization = OrganizationFactory(
-            members=[
-                Member(user=admin, role="admin"),
-                Member(user=user, role="editor"),
-                Member(user=user, role="admin"),
-            ]
-        )
+        organization = OrganizationFactory(admins=[admin], editors=[user], readers=[user])
 
         migrate()
 
         organization.reload()
-        assert [(m.user, m.role) for m in organization.members] == [
-            (admin, "admin"),
-            (user, "editor"),
+        assert [(m.user, m.roles) for m in organization.members] == [
+            (admin, ["admin"]),
+            (user, ["editor"]),
         ]
         assert organization.metrics["members"] == 2
 
@@ -216,7 +213,8 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         other = UserFactory()
         other_request = MembershipRequest(user=other, comment="Please add me too")
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin"), Member(user=user, role="editor")],
+            admins=[admin],
+            editors=[user],
             requests=[MembershipRequest(user=user, comment="Please add me"), other_request],
         )
         notification = MembershipRequestNotificationFactory(
@@ -240,7 +238,8 @@ class CleanPendingMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         admin = UserFactory()
         user = UserFactory()
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin"), Member(user=user, role="editor")],
+            admins=[admin],
+            editors=[user],
             requests=[MembershipRequest(user=user, comment="Please add me")],
         )
         notification = MembershipRequestNotificationFactory(

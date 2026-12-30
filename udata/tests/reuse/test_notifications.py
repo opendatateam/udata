@@ -72,12 +72,7 @@ class ReuseNotificationsTest(PytestOnlyDBTestCase):
     def test_reuse_creation_notifies_dataset_org_admins(self):
         admin1 = UserFactory()
         admin2 = UserFactory()
-        org = OrganizationFactory(
-            members=[
-                {"user": admin1, "role": "admin"},
-                {"user": admin2, "role": "admin"},
-            ]
-        )
+        org = OrganizationFactory(admins=[admin1, admin2])
         dataset = DatasetFactory(organization=org)
         reuse = ReuseFactory(datasets=[dataset])
         assert reuse.id is not None

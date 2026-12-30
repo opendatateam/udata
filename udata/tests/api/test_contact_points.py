@@ -1,5 +1,6 @@
 from flask import url_for
 
+from udata.auth.grants import Grant, Role
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.contact_point.models import CONTACT_ROLES
 from udata.core.organization.factories import OrganizationFactory
@@ -86,8 +87,7 @@ class ContactPointAPITest(APITestCase):
 
     def test_contact_point_for_different_org(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        org_a = OrganizationFactory(members=[member])
+        org_a = OrganizationFactory(editors=[user])
 
         data = {
             "name": faker.word(),
@@ -113,7 +113,7 @@ class ContactPointAPITest(APITestCase):
         assert400(response)
         assert ContactPoint.objects.count() == 1
 
-        org_b.members = [Member(user=user, role="editor")]
+        org_b.members = [Member(user=user, grants=[Grant.organization_role(org_b.id, Role.EDITOR)])]
         org_b.save()
 
         response = self.post(url_for("api.contact_points"), data=data)
@@ -177,8 +177,7 @@ class ContactPointAPITest(APITestCase):
 
     def test_contact_point_api_update(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         contact_point = ContactPointFactory(organization=org)
         data = contact_point.to_dict()
         data["email"] = "new.email@newdomain.com"
@@ -227,8 +226,7 @@ class ContactPointAPITest(APITestCase):
 
     def test_contact_point_api_delete(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         contact_point = ContactPointFactory(organization=org)
         response = self.delete(url_for("api.contact_point", contact_point=contact_point))
         assert204(response)

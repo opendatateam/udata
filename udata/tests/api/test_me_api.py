@@ -36,9 +36,8 @@ class MeAPITest(APITestCase):
     def test_get_profile_with_deleted_org(self):
         """It should not display my membership to deleted organizations"""
         user = self.login()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
-        deleted_org = OrganizationFactory(members=[member], deleted=datetime.now(UTC))
+        org = OrganizationFactory(editors=[user])
+        deleted_org = OrganizationFactory(editors=[user], deleted=datetime.now(UTC))
         response = self.get(url_for("api.me"))
         self.assert200(response)
         orgs = [o["id"] for o in response.json["organizations"]]
@@ -278,6 +277,12 @@ class MeAPITest(APITestCase):
         self.user.reload()
         self.assertEqual(self.user.email, previous_email)
 
+    def test_sysadmin_profile_cannot_bypass_email_confirmation(self):
+        admin = self.login(AdminFactory())
+        previous_email = admin.email
+        self.assert400(self.put(url_for("api.me"), {"email": "new@example.org"}))
+        assert admin.reload().email == previous_email
+
     def test_update_profile_ignores_roles_and_active(self):
         """A non-admin must not grant themselves roles or toggle active via /me"""
         self.login()
@@ -314,8 +319,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_datasets(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         community_resources = [DatasetFactory(owner=user) for _ in range(2)]
         org_datasets = [DatasetFactory(organization=organization) for _ in range(2)]
 
@@ -325,8 +329,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_datasets_with_search(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         datasets = [
             DatasetFactory(owner=user, title="foô"),
         ]
@@ -344,8 +347,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_community_resources(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         community_resources = [CommunityResourceFactory(owner=user) for _ in range(2)]
         org_community_resources = [
             CommunityResourceFactory(organization=organization) for _ in range(2)
@@ -359,8 +361,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_community_resources_with_search(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         community_resources = [
             CommunityResourceFactory(owner=user, title="foô"),
         ]
@@ -380,8 +381,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_reuses(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         reuses = [ReuseFactory(owner=user) for _ in range(2)]
         org_reuses = [ReuseFactory(organization=organization) for _ in range(2)]
 
@@ -391,8 +391,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_reuses_with_search(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         reuses = [
             ReuseFactory(owner=user, title="foô"),
         ]
@@ -410,8 +409,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_discussions(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         reuse = ReuseFactory(owner=user)
         org_reuse = ReuseFactory(organization=organization)
         dataset = DatasetFactory(owner=user)
@@ -434,8 +432,7 @@ class MeAPITest(APITestCase):
 
     def test_my_org_discussions_with_search(self):
         user = self.login()
-        member = Member(user=user, role="editor")
-        organization = OrganizationFactory(members=[member])
+        organization = OrganizationFactory(editors=[user])
         reuse = ReuseFactory(owner=user)
         org_reuse = ReuseFactory(organization=organization)
         dataset = DatasetFactory(owner=user)

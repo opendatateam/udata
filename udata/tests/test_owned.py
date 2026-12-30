@@ -4,17 +4,17 @@ from flask_principal import AnonymousIdentity
 from mongoengine import ValidationError, post_save
 from mongoengine.fields import BooleanField, ReferenceField, StringField
 
+from udata.auth.access import Access
 from udata.core import owned
-from udata.core.dataset.permissions import OwnableReadPermission
+from udata.core.dataset.factories import DatasetFactory
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.user.models import User
 from udata.i18n import gettext as _
-from udata.models import Member
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.errors import FieldValidationError
-from udata.tests.api import APITestCase, DBTestCase
+from udata.tests.api import APITestCase, DBTestCase, PytestOnlyAPITestCase
 
 
 class CustomQuerySet(owned.OwnedQuerySet):
@@ -304,9 +304,8 @@ class VisibleByCurrentUserTest(APITestCase):
     def test_visible_by_current_user(self) -> None:
         admin: User = AdminFactory()
         user: User = UserFactory()
-        member = Member(user=user, role="editor")
         other_user: User = UserFactory()
-        org: Organization = OrganizationFactory(members=[member])
+        org: Organization = OrganizationFactory(editors=[user])
         other_org: Organization = OrganizationFactory()
         owned_by_user: Owned = Owned.objects.create(owner=user, name="owned_by_user")
         owned_by_org: Owned = Owned.objects.create(organization=org, name="owned_by_org")
@@ -344,12 +343,13 @@ class VisibleByCurrentUserTest(APITestCase):
 
         visible = Owned.objects.visible()._query_obj
 
-        # Admin can view everything.
+        # This test model has no catalogue actions, even for a sysadmin.
         self.login(admin)
         result: owned.OwnedQuerySet = Owned.objects.visible_by_current_user(visible)
-        self.assertEqual(len(result), 8)
-        for owned_ in visible_by_user + visible_by_other_user:
-            self.assertIn(owned_, result)
+        assert len(result) == 4
+        assert set(result) == {
+            obj for obj in visible_by_user + visible_by_other_user if Access(obj).can()
+        }
 
         self.login(user)
         result = Owned.objects.visible_by_current_user(visible)
@@ -405,74 +405,42 @@ class OwnershipChecksTest(APITestCase):
         assert str(error.value) == _("Permission denied for this organization")
 
 
-class OwnableReadPermissionTest(APITestCase):
-    def setUp(self):
-        super().setUp()
-        from flask import g
-        from flask_principal import AnonymousIdentity
-
+class ReadAccessTest(PytestOnlyAPITestCase):
+    @pytest.mark.parametrize("authenticated", [False, True], ids=["anonymous", "other-user"])
+    def test_outsider_reads_only_public_objects(self, authenticated):
         g.identity = AnonymousIdentity()
+        if authenticated:
+            self.login()
+        owner = UserFactory()
+        assert Access(Owned.objects.create(owner=owner, private=False)).can() is True
+        assert Access(Owned.objects.create(owner=owner, private=True)).can() is False
 
-    def test_public_object_visible_by_anonymous(self):
-        """Public objects should be visible by anonymous users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=False)
-        assert OwnableReadPermission(obj).can() is True
-
-    def test_public_object_visible_by_authenticated(self):
-        """Public objects should be visible by authenticated users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=False)
-        self.login()
-        assert OwnableReadPermission(obj).can() is True
-
-    def test_private_object_not_visible_by_anonymous(self):
-        """Private objects should not be visible by anonymous users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=True)
-        assert OwnableReadPermission(obj).can() is False
-
-    def test_private_object_not_visible_by_other_user(self):
-        """Private objects should not be visible by other users."""
-        obj = Owned.objects.create(owner=UserFactory(), private=True)
-        self.login()
-        assert OwnableReadPermission(obj).can() is False
+    def test_logout_immediately_removes_draft_access(self):
+        owner = self.login()
+        draft = DatasetFactory(owner=owner, private=True)
+        assert Access(draft).can()
+        self.logout()
+        assert not Access(draft).can()
 
     def test_private_object_visible_by_owner(self):
-        """Private objects should be visible by their owner."""
-        owner = UserFactory()
-        obj = Owned.objects.create(owner=owner, private=True)
-        self.login(owner)
-        assert OwnableReadPermission(obj).can() is True
+        owner = self.login()
+        assert Access(Owned.objects.create(owner=owner, private=True)).can() is True
 
-    def test_private_object_visible_by_org_admin(self):
-        """Private objects should be visible by organization admins."""
-        admin = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
-        obj = Owned.objects.create(organization=org, private=True)
-        self.login(admin)
-        assert OwnableReadPermission(obj).can() is True
-
-    def test_private_object_visible_by_org_editor(self):
-        """Private objects should be visible by organization editors."""
-        editor = UserFactory()
-        org = OrganizationFactory(members=[Member(user=editor, role="editor")])
-        obj = Owned.objects.create(organization=org, private=True)
-        self.login(editor)
-        assert OwnableReadPermission(obj).can() is True
-
-    def test_private_object_not_visible_by_other_org_member(self):
-        """Private objects should not be visible by members of other organizations."""
+    @pytest.mark.parametrize("role", ["admins", "editors"])
+    def test_member_reads_only_their_organizations_drafts(self, role):
         member = UserFactory()
-        OrganizationFactory(members=[Member(user=member, role="admin")])
-        org = OrganizationFactory()
-        obj = Owned.objects.create(organization=org, private=True)
+        org = OrganizationFactory(**{role: [member]})
+        draft = Owned.objects.create(organization=org, private=True)
+        other = Owned.objects.create(organization=OrganizationFactory(), private=True)
         self.login(member)
-        assert OwnableReadPermission(obj).can() is False
+        assert Access(draft).can() is True
+        assert Access(other).can() is False
 
-    def test_private_object_visible_by_admin(self):
-        """Private objects should be visible by sysadmins."""
-        admin = AdminFactory()
-        obj = Owned.objects.create(owner=UserFactory(), private=True)
-        self.login(admin)
-        assert OwnableReadPermission(obj).can() is True
+    def test_sysadmin_reads_drafts_through_catalogue_permissions(self):
+        self.login(AdminFactory())
+        owner = UserFactory()
+        assert Access(DatasetFactory(owner=owner, private=True)).can()
+        assert not Access(Owned.objects.create(owner=owner, private=True)).can()
 
     def test_object_without_private_attribute(self):
         """Objects without private attribute should be visible by everyone."""
@@ -480,5 +448,6 @@ class OwnableReadPermissionTest(APITestCase):
         class OwnedWithoutPrivate(owned.Owned, Document):
             name = StringField()
 
+        g.identity = AnonymousIdentity()
         obj = OwnedWithoutPrivate.objects.create(owner=UserFactory())
-        assert OwnableReadPermission(obj).can() is True
+        assert Access(obj).can() is True

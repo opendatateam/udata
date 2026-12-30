@@ -4,8 +4,18 @@ from blinker import signal
 from mongoengine import NULLIFY, Q, post_save
 from mongoengine.fields import ReferenceField
 
-from udata.api_fields import field
-from udata.auth import admin_permission, current_user_or_none
+from udata.api import api
+from udata.api_fields import field, patch
+from udata.auth import current_user, current_user_or_none
+from udata.auth.access import (
+    Access,
+    changed_fields,
+    check_content_changes,
+    effective_permissions,
+    reassign_permission,
+    visible_query_for,
+)
+from udata.auth.grants import Action, Scope
 from udata.core.checks import only_creation
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
@@ -26,20 +36,7 @@ class OwnedQuerySet(UDataQuerySet):
     def visible_by_current_user(self, visible_query: Q):
         """Return EVERYTHING visible to the user of the request. What a sysadmin sees depends
         on the credential they came with, not on the user alone."""
-        user = current_user_or_none()
-        if user is None:
-            return self(visible_query)
-
-        if admin_permission.can():
-            return self()
-
-        owners = list(user.organizations) + [user.id]
-        # We create a new queryset because we want a pristine self._query_obj.
-        owned_qs: OwnedQuerySet = self.__class__(self._document, self._collection_obj).owned_by(
-            *owners
-        )
-
-        return self(visible_query | owned_qs._query_obj)
+        return self(visible_query_for(self._document, visible_query))
 
 
 def ownership_filter(owner: Organization | User) -> dict:
@@ -57,15 +54,44 @@ def ownership_filter(owner: Organization | User) -> dict:
     }
 
 
+def check_producer_change(value, is_update, field, obj, **kwargs):
+    # Both modules import Owned.
+    from udata.core.dataset.models import CommunityResource
+    from udata.features.transfer.models import TRANSFERABLE_SUBJECTS
+
+    if is_update and not reassign_permission.can():
+        # Older clients upload a personal file before setting its publisher by PUT.
+        if (
+            isinstance(obj, CommunityResource)
+            and obj.organization
+            and (field != "owner" or value is None)
+        ):
+            stored = CommunityResource.objects.only("organization", "owner").get(pk=obj.pk)
+            if (
+                stored.organization is None
+                and stored.owner
+                and stored.owner == current_user_or_none()
+            ):
+                Access(obj.organization, Action.CREATE_COMMUNITY).test()
+                return
+        if type(obj).__name__ in TRANSFERABLE_SUBJECTS:
+            raise FieldValidationError(
+                _("Cannot change owner after creation. Please use transfer feature."), field=field
+            )
+        only_creation(value, is_update=True, field=field, **kwargs)
+
+
 def check_owner_is_current_user(owner, **_kwargs):
-    if not owner or admin_permission:
+    if not owner or reassign_permission.can():
         return
     user = current_user_or_none()
     if user is None or user.id != owner.id:
         raise FieldValidationError(_("You can only set yourself as owner"), field="owner")
 
 
-def check_organization_is_valid_for_current_user(organization, **_kwargs):
+def check_organization_is_valid_for_current_user(
+    organization, obj=None, is_creation=False, **_kwargs
+):
     from udata.models import Organization
 
     # An explicit null clears the producer, like `check_owner_is_current_user` above:
@@ -77,10 +103,39 @@ def check_organization_is_valid_for_current_user(organization, **_kwargs):
     if org is None:
         raise FieldValidationError(_("Unknown organization"), field="organization")
 
-    if not org.permissions["private"].can():
+    if not is_creation and isinstance(obj, Owned) and reassign_permission.can():
+        return
+    if isinstance(obj, Owned) and (is_creation or Scope.for_model(type(obj)) == Scope.COMMUNITY):
+        create = Action.for_scope(Scope.for_model(type(obj)), "create")
+        if create and Access(org, create).can():
+            return
+    if not org.current_user_is_member:
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )
+
+
+def new_content(obj, data):
+    """Populate a new object and authorize creation for its resolved producer."""
+    patch(obj, data)
+    if not obj.owner and not obj.organization:
+        obj.owner = current_user()
+    Access(obj, Action(f"{Scope.of(obj)}:create")).test()
+    return obj
+
+
+def patch_content(obj, data):
+    """Apply a patch and authorize each effective change before the caller saves it."""
+    scope = Scope.of(obj)
+    verbs = ("update", "change_visibility", "archive", "restore", "delete")
+    actions = [action for verb in verbs if (action := Action.for_scope(scope, verb))]
+    if not any(Access(obj, action).can() for action in actions):
+        api.abort(403, f"Requires one of {', '.join(actions)}")
+    # Compare persisted values: patch() may replace a document with its DBRef
+    # or rebuild an identical embedded document from the submitted JSON.
+    before = obj.to_mongo()
+    patch(obj, data)
+    check_content_changes(obj, changed_fields(before, obj.to_mongo()))
 
 
 class Owned:
@@ -88,17 +143,22 @@ class Owned:
     A mixin to factorize owning behavior between users and organizations.
     """
 
+    @property
+    @field(description="Actions the current credential may perform on this object")
+    def permissions(self) -> list[str]:
+        return effective_permissions(self)
+
     owner = field(
         ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation],
+        description="Individual producer when no organization is set. Changing producer requires transfer or reassignment rights.",
+        checks=[check_owner_is_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )
     organization = field(
         ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation],
+        description="Organization publishing this object. Creation requires permission to publish for it.",
+        checks=[check_organization_is_valid_for_current_user, check_producer_change],
         allow_null=True,
         filterable={},
     )

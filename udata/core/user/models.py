@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
-from flask import current_app, request, url_for
+from flask import current_app, has_request_context, request, url_for
 from flask_security import MongoEngineUserDatastore, RoleMixin, UserMixin
 from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument
@@ -25,7 +25,9 @@ from werkzeug.utils import cached_property
 
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
-from udata.auth.helpers import current_user_is_admin_or_self
+from udata.auth import current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core import storages
 from udata.core.checks import check_is_email, check_no_urls, only_creation
 from udata.core.linkable import Linkable
@@ -58,17 +60,32 @@ def _is_org_private_context():
     if request.endpoint != "api.organization":
         return False
     org = request.view_args.get("org")
-    return org is not None and org.permissions["private"].can()
+    return org is not None and org.current_user_is_member
+
+
+def check_email_change(value, is_update, field, **kwargs):
+    if is_update and has_request_context() and request.endpoint == "api.user":
+        Access(Scope.PLATFORM, Action.CHANGE_EMAIL_WITHOUT_VERIFICATION).test()
+    else:
+        only_creation(value, is_update, field, **kwargs)
+
+
+def _can_read_user_field(action):
+    if not has_request_context():
+        return False
+    if request.endpoint == "api.me" and Access(current_user_or_none(), Action.READ_PROFILE).can():
+        return True
+    return Access(Scope.PLATFORM, action).can()
 
 
 def _visible_email(user):
     """Return user email with appropriate visibility level.
 
-    - sysadmin or /me endpoint → full email
+    - explicit email access or /me endpoint → full email
     - org member context with private access → partially obfuscated
     - otherwise → domain only
     """
-    if current_user_is_admin_or_self():
+    if _can_read_user_field(Action.READ_EMAIL):
         return user.email
     if not user.email:
         return None
@@ -79,12 +96,10 @@ def _visible_email(user):
     return f"***@{domain}"
 
 
-def _admin_or_self(_user) -> bool:
-    """A `visible_if` for the fields only a sysadmin or the user themselves may read."""
-    return current_user_is_admin_or_self()
+def _can_read_private(_user) -> bool:
+    return _can_read_user_field(Action.READ_PRIVATE_USER)
 
 
-# TODO: use simple text for role
 class Role(Document, RoleMixin):
     ADMIN = "admin"
     name = StringField(max_length=80, unique=True)
@@ -130,19 +145,14 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     )
     email = field(
         StringField(max_length=255, required=True, unique=True),
-        # Stricter than `_visible_email`, which always yields at least a domain: the user
-        # API (`/me`, `/users/`, `/users/<id>`) never hands a third party anything at all,
-        # whereas `_visible_email` serves the org contexts where members may reach out.
-        visible_if=_admin_or_self,
-        # The address is an identity: `Organization.create_invitation` resolves one into
-        # an existing account, and registration proves it (`SECURITY_CONFIRMABLE`). Only
-        # the `/change-email` flow carries that proof over, by mailing a token to the new
-        # address. A plain `PUT` would let anyone claim an address they cannot read, while
-        # `confirmed_at` keeps saying it was verified.
-        checks=[check_is_email, only_creation],
+        # Only organization contexts expose a masked fallback.
+        visible_if=lambda _user: _can_read_user_field(Action.READ_EMAIL),
+        # Support can bypass /change-email when a mailbox is lost. A profile edit
+        # must not let a user claim an address while retaining confirmed_at.
+        checks=[check_is_email, check_email_change],
     )
     password = StringField()
-    # Admin-only writable, handled manually in the admin endpoints.
+    # Changing account status requires a separate permission from editing a profile.
     active = field(BooleanField(), readonly=True)
     fs_uniquifier = StringField(max_length=64, unique=True, sparse=True)
     # Admin-only writable, handled manually in the admin endpoints.
@@ -193,13 +203,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         DateTimeField(),
         auditable=False,
         readonly=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     password_rotation_performed = field(
         DateTimeField(),
         auditable=False,
         readonly=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
 
     # The 5 fields below are required for Flask-security when SECURITY_TRACKABLE is True.
@@ -212,7 +222,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         auditable=False,
         readonly=True,
         attribute="current_login_at",
-        visible_if=lambda _user: current_user_is_admin_or_self() or _is_org_private_context(),
+        visible_if=lambda user: _can_read_private(user) or _is_org_private_context(),
     )
     current_login_at = DateTimeField()
     last_login_ip = StringField()
@@ -230,7 +240,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         allow_null=True,
         auditable=False,
         readonly=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
 
     deleted = field(
@@ -251,13 +261,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     # them is decided by their `NotificationSetting` rules; this is only the rhythm.
     mail_cadence = field(
         EnumField(MailCadence, default=MailCadence.IMMEDIATE, required=True),
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     # "Turn everything off": nothing reaches the user but what asks for an action. A
     # field rather than a rule, so that no rule, however precise, can bring anything back.
     notifications_paused = field(
         BooleanField(default=False),
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
 
     before_save = Signal()
@@ -311,9 +321,12 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         return Organization.objects(members__user=self, deleted__exists=False)
 
     @property
+    def is_current_user(self) -> bool:
+        return self == current_user_or_none()
+
+    @property
     def sysadmin(self):
-        """Whether the user holds the role. What the current request may do as one is
-        `admin_permission`: an API key can withhold the role."""
+        """Whether the account holds the role, regardless of the current credential."""
         return self.has_role("admin")
 
     @property
@@ -350,7 +363,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether this session may drop the password and the udata 2FA of the account",
         allow_null=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     def can_switch_to_proconnect_only(self) -> bool:
         # Circular import: the ProConnect login imports this model.
@@ -361,7 +374,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether the account can sign in with a password",
         allow_null=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     def has_password(self) -> bool:
         return bool(self.password)
@@ -369,7 +382,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     @field(
         description="Whether the account has set up the udata 2FA",
         allow_null=True,
-        visible_if=_admin_or_self,
+        visible_if=_can_read_private,
     )
     def has_two_factor(self) -> bool:
         return bool(self.tf_primary_method)
@@ -386,7 +399,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         :return: Whether TFA is required for this user and a possibly augmented
             list of allowable methods
 
-        Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
+        Apply the second-factor policy of `two_factor_required_by_policy`.
         This is called AFTER the user has successfully authenticated.
         """
         if (self.two_factor_required_by_policy or len(tf_setup_methods) > 0) and (
@@ -402,7 +415,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
         N.B. this is only called from tf-setup - not from webauthn and
         is only used to improve UX - the above method check_tf_required is the
         definitive answer in the authentication path.
-        Overrides default implementation in Flask-Security to add configurable 2FA requirement for sysadmins.
+        Apply the second-factor policy of `two_factor_required_by_policy`.
         """
         return self.two_factor_required_by_policy
 
@@ -547,10 +560,8 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             revoke_token(geopf_token)
             geopf_token.delete()
         for organization in self.organizations:
-            organization.members = [
-                member for member in organization.members if member.user != self
-            ]
-            organization.save()
+            organization.update(pull__members__user=self)
+            organization.reload().count_members()
         # A deleted account must not leave pending requests or invitations behind in organizations.
         from udata.core.organization.models import Organization
 
@@ -663,7 +674,7 @@ def match_email_invitations(sender, **kwargs):
     Runs on registration and on email change, keeping a single pending entry per organization.
     An organization the user already belongs to, or is already invited to, keeps that state: the
     email invitation is dropped. A pending request gives way to the invitation instead, since the
-    invitation carries the role and assignments an admin chose.
+    invitation carries the grants an admin chose.
     """
     from udata.core.organization.models import Organization
     from udata.core.organization.notifications import MembershipInvitationMatched

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from itertools import chain
 
 from blinker import Signal
-from flask import current_app, url_for
+from flask import current_app, request, url_for
 from flask_babel import LazyString
 from flask_storage.mongo import ImageField
 from mongoengine import EmbeddedDocument
@@ -12,7 +12,6 @@ from mongoengine.fields import (
     EmbeddedDocumentField,
     EmbeddedDocumentListField,
     GenericEmbeddedDocumentField,
-    GenericReferenceField,
     IntField,
     ListField,
     MapField,
@@ -20,11 +19,14 @@ from mongoengine.fields import (
     StringField,
 )
 from mongoengine.signals import post_save, pre_save
+from werkzeug.exceptions import Conflict
 from werkzeug.utils import cached_property
 
-from udata.api import api
-from udata.api import fields as api_fields
 from udata.api_fields import field, generate_fields, required_if
+from udata.auth import current_user_or_none
+from udata.auth.access import Access, current_rights, effective_permissions
+from udata.auth.grant_api import describe_grants, grant_targets, new_grant_fields
+from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.auditable import Auditable
 from udata.core.badges.models import Badge, BadgeMixin, BadgesList
 from udata.core.checks import check_is_email
@@ -48,18 +50,15 @@ from udata.mongo.uuid_fields import AutoUUIDField
 from udata.uris import cdata_url
 
 from .constants import (
-    ASSIGNABLE_OBJECT_TYPES,
     ASSOCIATION,
     BIGGEST_LOGO_SIZE,
     CERTIFIED,
     COMPANY,
-    DEFAULT_ROLE,
     LOCAL_AUTHORITY,
     LOGO_MAX_SIZE,
     LOGO_SIZES,
     MEMBERSHIP_STATUS,
     ORG_BID_SIZE_LIMIT,
-    ORG_ROLES,
     PUBLIC_SERVICE,
     REQUEST_TYPES,
 )
@@ -109,18 +108,32 @@ class Team(EmbeddedDocument):
 
 @generate_fields()
 class Member(EmbeddedDocument):
+    grants = EmbeddedDocumentListField(Grant)
     user = field(
         ReferenceField(User),
         nested_fields=user_with_email_ref_fields,
         readonly=True,
     )
-    role = field(StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE))
     since = field(DateTimeField(default=lambda: datetime.now(UTC), required=True), readonly=True)
 
     @property
     @field(readonly=True)
-    def label(self):
-        return ORG_ROLES[self.role].label
+    def roles(self) -> list[str]:
+        return [g.role for g in self.grants if g.scope == Scope.ORGANIZATION and g.role]
+
+    @property
+    def edits_all(self):
+        return any(role in (Role.ADMIN, Role.EDITOR) for role in self.roles)
+
+
+def _can_read_invitation_email(invitation):
+    org = (request.view_args or {}).get("org")
+    user = current_user_or_none()
+    return user is not None and (
+        invitation.created_by == user
+        or (org and org.is_admin(user))
+        or Access(Scope.PLATFORM, Action.READ_EMAIL).can()
+    )
 
 
 @generate_fields()
@@ -178,20 +191,22 @@ class MembershipRequest(EmbeddedDocument):
         description="The request kind (request or invitation)",
     )
     email = field(
-        StringField(), readonly=True, description="Email for non-registered user invitations"
+        StringField(),
+        readonly=True,
+        visible_if=_can_read_invitation_email,
+        description="Email for non-registered user invitations",
     )
     created_by = ReferenceField(User)
-    role = field(
-        StringField(choices=list(ORG_ROLES), default=DEFAULT_ROLE),
+    grants = field(
+        EmbeddedDocumentListField(Grant),
         readonly=True,
-        description="The role to assign",
+        attribute="described_grants",
+        inner_field_info={"nested_fields": new_grant_fields, "skip_none": True},
     )
-    assignments = field(
-        ListField(GenericReferenceField(choices=ASSIGNABLE_OBJECT_TYPES)),
-        inner_field_info={"nested_fields": api.model_reference},
-        readonly=True,
-        description="Objects to assign on acceptance (for partial_editor invitations)",
-    )
+
+    @property
+    def described_grants(self):
+        return describe_grants(self.grants)
 
     after_create = Signal()
     after_handle = Signal()
@@ -236,18 +251,6 @@ class OrganizationBadgeMixin(BadgeMixin):
         **BadgeMixin.default_badges_list_params,
     )
     __badges__ = BADGES
-
-
-org_permissions_fields = api.model(
-    "OrganizationPermissions",
-    {
-        "edit": api_fields.Permission(),
-        "delete": api_fields.Permission(),
-        "members": api_fields.Permission(),
-        "harvest": api_fields.Permission(),
-        "private": api_fields.Permission(),
-    },
-)
 
 
 def filter_by_name(base_query, value):
@@ -370,6 +373,7 @@ class Organization(
     meta = {
         "indexes": [
             "$name",
+            {"fields": ["members.grants.target"], "sparse": True},
             "created_at",
             "slug",
             "metrics.reuses",
@@ -393,25 +397,29 @@ class Organization(
         """Presentation blocs as exposed through the API.
 
         Hidden from the public until they are published (`presentation_blocs_published_at` is
-        set); organization administrators always see them so they can prepare the edito
+        set); anyone who can edit the organization sees them to prepare the edito
         before it goes live.
         """
-        if self.presentation_blocs_published_at is not None or self.permissions["edit"].can():
+        if (
+            self.presentation_blocs_published_at is not None
+            or Access(self, Action.UPDATE_ORGANIZATION).can()
+        ):
             return self.presentation_blocs
         return []
 
     @property
-    @field(nested_fields=org_permissions_fields, show_as_ref=True)
-    def permissions(self):
-        from .permissions import EditOrganizationPermission, OrganizationPrivatePermission
+    @field(description="Actions allowed for the current credential", show_as_ref=True)
+    def permissions(self) -> list[str]:
+        return effective_permissions(self)
 
-        return {
-            "edit": EditOrganizationPermission(self),
-            "delete": EditOrganizationPermission(self),
-            "members": EditOrganizationPermission(self),
-            "harvest": EditOrganizationPermission(self),
-            "private": OrganizationPrivatePermission(self),
-        }
+    @property
+    @field(
+        rename="is_member",
+        description="Whether the current credential acts as a member of this organization",
+        show_as_ref=True,
+    )
+    def current_user_is_member(self) -> bool:
+        return any(r.producer and r.organization == self.id for r in current_rights())
 
     __metrics_keys__ = [
         "dataservices",
@@ -443,6 +451,12 @@ class Organization(
 
     def fields_to_check_for_spam(self):
         return {"name": self.name, "description": self.description}
+
+    def clean(self):
+        super().clean()
+        for member in self.members:
+            for grant in member.grants:
+                grant.clean(self.id)
 
     def spam_is_whitelisted(self) -> bool:
         return self.certified
@@ -501,14 +515,24 @@ class Organization(
     def is_member(self, user):
         return self.member(user) is not None
 
+    def add_member_grant(self, user, grant: Grant, *, automatic=False) -> bool:
+        conflict = grant.identity
+        if automatic:
+            # The creator may have become an editor since the object was created.
+            editors = {"scope": Scope.ORGANIZATION, "role": {"$in": [Role.ADMIN, Role.EDITOR]}}
+            conflict = {"$or": [editors, conflict]}
+        recipient = {"user": user.id, "grants": {"$not": {"$elemMatch": conflict}}}
+        matched = Organization.objects(id=self.id, __raw__={"members": {"$elemMatch": recipient}})
+        return bool(matched.update_one(push__members__S__grants=grant))
+
     def is_admin(self, user):
         member = self.member(user)
-        return member is not None and member.role == "admin"
+        return member is not None and Role.ADMIN in member.roles
 
     def pending_request(self, user):
-        for request in self.requests:
-            if request.user == user and request.status == "pending":
-                return request
+        for req in self.requests:
+            if req.user == user and req.status == "pending":
+                return req
         return None
 
     @field(description="Link to the API endpoint for this organization", show_as_ref=True)
@@ -525,7 +549,7 @@ class Organization(
         return obj or cls.objects.get_or_404(id=id_or_slug)
 
     def by_role(self, role):
-        return filter(lambda m: m.role == role, self.members)
+        return filter(lambda m: role in m.roles, self.members)
 
     def check_availability(self):
         from udata.models import Dataset  # Circular imports.
@@ -570,12 +594,32 @@ class Organization(
         membership_request.status = "accepted"
         membership_request.handled_by = handled_by
         membership_request.handled_on = datetime.now(UTC)
-        member = Member(user=membership_request.user, role=membership_request.role)
-        self.members.append(member)
-        self.count_members()
-        self.save()
+        member = Member(user=membership_request.user)
+        if membership_request.grants:
+            # Objects may have moved or been purged since the invitation was sent.
+            targets = grant_targets(membership_request.grants, self)
+            member.grants = [
+                Grant(scope=g.scope, target=g.target, role=g.role, permission=g.permission)
+                for g in membership_request.grants
+                if (g.scope, g.target) in targets
+            ]
+        accepted = Organization.objects(
+            id=self.id,
+            members__user__ne=member.user,
+            requests__match={"id": membership_request.id, "status": "pending"},
+        ).update_one(
+            push__members=member,
+            set__requests__S__grants=member.grants,
+            set__requests__S__status="accepted",
+            set__requests__S__handled_by=handled_by,
+            set__requests__S__handled_on=membership_request.handled_on,
+        )
+        if not accepted:
+            raise Conflict("Membership changed. Reload the organization and try again.")
+        self.reload().count_members()
         MembershipRequest.after_handle.send(membership_request, org=self)
-        return member
+        # Grant visibility depends on the parent organization of the embedded member.
+        return self.member(member.user)
 
     def add_membership_request(self, membership_request):
         self.requests.append(membership_request)
@@ -587,9 +631,8 @@ class Organization(
         invited_by,
         user=None,
         email=None,
-        role=DEFAULT_ROLE,
         comment=None,
-        assignment_subjects=None,
+        grants=None,
     ):
         """Create a membership invitation after validating constraints.
 
@@ -603,9 +646,6 @@ class Organization(
 
         if email:
             check_is_email(email, field="email")
-
-        if role not in ORG_ROLES:
-            raise FieldValidationError(field="role", message=f"Invalid role '{role}'")
 
         # Resolve email to existing user
         if email and not user:
@@ -631,21 +671,13 @@ class Organization(
                     field="email", message="An invitation is already pending for this email"
                 )
 
-        # Validate assignments
-        if assignment_subjects and role != "partial_editor":
-            raise FieldValidationError(
-                field="assignments",
-                message="Assignments can only be set for partial_editor role",
-            )
-
         invitation = MembershipRequest(
             kind="invitation",
             user=user,
             email=email_lower,
             created_by=invited_by,
-            role=role,
             comment=comment,
-            assignments=assignment_subjects or [],
+            grants=grants or [],
         )
         self.requests.append(invitation)
         self.save()

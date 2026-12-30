@@ -22,13 +22,13 @@ from flask_storage import UnauthorizedFileType
 
 from udata.app import csrf
 from udata.auth import (
-    Permission,
     PermissionDenied,
-    RoleNeed,
-    admin_permission,
     authenticate_request,
+    current_user,
     current_user_or_none,
 )
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.i18n import get_locale
 from udata.mongo import db
 
@@ -79,49 +79,52 @@ class UDataApi(Api):
         super().__init__(app, **kwargs)
         self.authorizations = {"apikey": {"type": "apiKey", "in": "header", "name": HEADER_API_KEY}}
 
+    def require(self, target, action, *alternatives):
+        """Require any listed action on the current user, a route parameter or Scope.PLATFORM."""
+        actions = (action, *alternatives)
+
+        def decorate(func):
+            @wraps(func)
+            def check(*args, **kwargs):
+                if target is current_user:
+                    obj = current_user_or_none()
+                elif target is Scope.PLATFORM:
+                    obj = Scope.PLATFORM
+                else:
+                    obj = kwargs[target]
+                checks = [Access(obj, candidate) for candidate in actions]
+                if not any(check.can() for check in checks):
+                    missing = ", ".join(check.action for check in checks)
+                    self.abort(
+                        403,
+                        f"Requires {missing}" if len(checks) == 1 else f"Requires one of {missing}",
+                    )
+                return func(*args, **kwargs)
+
+            return self.secure(check)
+
+        return decorate
+
     def secure(self, func):
-        """Enforce authentication on a given method/verb
-        and optionally check a given permission
-        """
-        if isinstance(func, str):
-            return self._apply_permission(Permission(RoleNeed(func)))
-        elif isinstance(func, Permission):
-            return self._apply_permission(func)
-        else:
-            return self._apply_secure(func)
-
-    def _apply_permission(self, permission):
-        def wrapper(func):
-            return self._apply_secure(func, permission)
-
-        return wrapper
-
-    def _apply_secure(self, func, permission=None):
-        """Enforce authentication on a given method/verb"""
+        """Require authentication. The endpoint checks permissions on the resolved target."""
         self._build_doc(func, {"security": "apikey"})
 
         @wraps(func)
         def wrapper(*args, **kwargs):
             user = current_user_or_none()
+            if user is None or user.deleted:
+                self.abort(401)
             if (
-                user is not None
-                and not admin_permission.can()
-                and current_app.config["READ_ONLY_MODE"]
+                current_app.config["READ_ONLY_MODE"]
                 and any(ext in str(func) for ext in current_app.config["METHOD_BLOCKLIST"])
+                and not Access(Scope.PLATFORM, Action.BYPASS_READ_ONLY).can()
             ):
                 self.abort(
                     423,
                     "Due to security reasons, the creation of new content is currently disabled.",
                 )
 
-            if user is None or user.deleted:
-                self.abort(401)
-
-            if permission is not None:
-                with permission.require():
-                    return func(*args, **kwargs)
-            else:
-                return func(*args, **kwargs)
+            return func(*args, **kwargs)
 
         return wrapper
 
@@ -147,14 +150,8 @@ class UDataApi(Api):
                         self.abort(401, "Expired API token")
                     self.abort(401, "Invalid API token")
 
-                drop_sysadmin_permission = "sysadmin" not in api_token.scopes
-                if not authenticate_request(
-                    api_token.user, drop_sysadmin_permission=drop_sysadmin_permission
-                ):
+                if not authenticate_request(api_token):
                     self.abort(401, "Inactive user")
-                # Authenticating the owner is what grants the token their rights; the
-                # token itself is kept so that what it does is attributed to it.
-                g.api_credential = api_token
                 api_token.update_usage(request.headers.get("User-Agent"))
             else:
                 check_credentials()
@@ -303,6 +300,10 @@ default_error_v2 = apiv2.inherit("Error", default_error)
 def handle_permission_denied(error):
     """Error occuring when the user does not have the required permissions"""
     message = "You do not have the permission to modify that object."
+    permission = error.args[0] if error.args else None
+    if isinstance(permission, Access) and permission.action:
+        action = permission.action
+        message += f" Requires {action}"
     return {"message": message}, 403
 
 
@@ -413,6 +414,7 @@ def init_app(app):
     import udata.core.spatial.api  # noqa
     import udata.core.user.api  # noqa
     import udata.core.user.apiv2  # noqa
+    import udata.auth.permissions_api  # noqa
     import udata.core.dataset.api  # noqa
     import udata.core.dataset.apiv2  # noqa
     import udata.core.dataservices.api  # noqa

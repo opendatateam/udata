@@ -5,8 +5,9 @@ from flask import current_app
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.api_token.hashing import hash_token
-from udata.core.user.permissions import UserEditPermission
 from udata.models import db
 
 TOKEN_BYTE_LENGTH = 48
@@ -49,7 +50,9 @@ class ApiToken(db.Document):
         db.StringField(max_length=255),
         # The reference is public, as an activity actor, while the label is the owner's
         # own wording, e.g. which machine or script the token is for.
-        visible_if=lambda token: UserEditPermission(token.user).can(),
+        visible_if=lambda token: (
+            token.user.is_current_user or Access(Scope.PLATFORM, Action.READ_PRIVATE_USER).can()
+        ),
         show_as_ref=True,
         description="User-given label for this token, only visible to its owner and sysadmins",
     )

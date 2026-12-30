@@ -6,7 +6,8 @@ from flask import abort, request, url_for
 
 from udata import search
 from udata.api import API, add_pagination_arguments, apiv2, fields, geojson
-from udata.auth import admin_permission
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
 from udata.core.organization.models import Member, Organization
@@ -19,6 +20,7 @@ from udata.mongo.queryset import paginate_embedded_list
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
 from .api_fields import catalog_schema_fields
+from .constants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from .models import (
     Checksum,
     CommunityResource,
@@ -28,9 +30,7 @@ from .models import (
     License,
     Resource,
     Schema,
-    community_resource_permissions_fields,
     dataset_internal_fields,
-    dataset_permissions_fields,
     frequency_fields,
     get_dataset_and_resource_by_id,
     resource_internal_fields,
@@ -161,10 +161,8 @@ apiv2.inherit("ResourceInternals", resource_internal_fields)
 apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
 apiv2.inherit("Schema (read)", Schema.__read_fields__)
 apiv2.inherit("CatalogSchema", catalog_schema_fields)
-apiv2.inherit("DatasetPermissions", dataset_permissions_fields)
 apiv2.inherit("DatasetReference", Dataset.__ref_fields__)
 apiv2.inherit("CommunityResource (read)", CommunityResource.__read_fields__)
-apiv2.inherit("CommunityResourcePermissions", community_resource_permissions_fields)
 
 
 @ns.route("/search/", endpoint="dataset_search")
@@ -214,26 +212,38 @@ class DatasetAPI(API):
     @apiv2.marshal_with(dataset_fields)
     def get(self, dataset):
         """Get a dataset given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
         return dataset
 
 
-def check_extras_are_writable(extras_field, keys) -> None:
-    """Reject a payload carrying a platform-reserved extra, never ignore it.
+def check_extra_permissions(dataset, extras_field, keys) -> None:
+    """Require editing rights for ordinary keys and a specific grant for each reserved namespace.
 
     These endpoints write exactly the keys they are given — a partial merge for the
     PUTs, a list of keys to drop for the DELETEs — so every key is an explicit write
     intent. Silently dropping one would answer 200/204 to a caller whose write was
     discarded, unlike a full-object update, which echoes what it read.
     """
-    if admin_permission.can():
-        return
-    reserved = [key for key in keys if extras_field.is_reserved(key)]
-    if reserved:
-        apiv2.abort(400, f"Extras keys reserved to platform services: {', '.join(reserved)}")
+    resource = extras_field is Resource.extras
+    regular = Action.UPDATE_RESOURCE if resource else Action.UPDATE_DATASET
+    patterns = {key: extras_field.reserved_pattern(key) for key in keys}
+    if not keys or None in patterns.values():
+        Access(dataset, regular).test()
+    denied = {
+        p
+        for p in set(patterns.values())
+        if p and not Access(dataset, extras_field.reserved[p]).can()
+    }
+    if denied:
+        reserved = [key for key, pattern in patterns.items() if pattern in denied]
+        missing = sorted({extras_field.reserved[p] for p in denied})
+        apiv2.abort(
+            400,
+            f"Extras keys reserved to platform services: {', '.join(reserved)[:200]}. Requires {', '.join(missing)}",
+        )
 
 
 @ns.route("/<dataset:dataset>/extras/", endpoint="dataset_extras", doc=common_doc)
@@ -245,13 +255,13 @@ class DatasetExtrasAPI(API):
     @apiv2.doc("get_dataset_extras")
     def get(self, dataset):
         """Get a dataset extras given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
         return dataset.extras
 
-    @apiv2.secure
+    @apiv2.require("dataset", Action.UPDATE_DATASET, *DATASET_EXTRAS.values())
     @apiv2.doc("update_dataset_extras")
     def put(self, dataset):
         """Update a given dataset extras"""
@@ -260,8 +270,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(400, "Wrong payload format, dict expected")
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
-        dataset.permissions["edit"].test()
-        check_extras_are_writable(Dataset.extras, data)
+        check_extra_permissions(dataset, Dataset.extras, data)
         # first remove extras key associated to a None value in payload
         for key in [k for k in data if data[k] is None]:
             dataset.extras.pop(key, None)
@@ -278,7 +287,7 @@ class DatasetExtrasAPI(API):
         dataset.save(signal_kwargs={"ignores": ["post_save"]})
         return dataset.extras
 
-    @apiv2.secure
+    @apiv2.require("dataset", Action.UPDATE_DATASET, *DATASET_EXTRAS.values())
     @apiv2.doc("delete_dataset_extras")
     def delete(self, dataset):
         """Delete a given dataset extras key on a given dataset"""
@@ -289,8 +298,7 @@ class DatasetExtrasAPI(API):
             apiv2.abort(400, "Wrong payload format, extras keys must be strings")
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
-        dataset.permissions["delete"].test()
-        check_extras_are_writable(Dataset.extras, data)
+        check_extra_permissions(dataset, Dataset.extras, data)
         for key in data:
             try:
                 del dataset.extras[key]
@@ -307,7 +315,7 @@ class ResourcesAPI(API):
     @apiv2.marshal_with(Resource.__page_fields__)
     def get(self, dataset):
         """Get the given dataset resources, paginated."""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
@@ -350,7 +358,7 @@ class DatasetSchemasAPI(API):
     @apiv2.marshal_with(Schema.__read_fields__)
     def get(self, dataset):
         """Get a dataset schemas given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
@@ -393,7 +401,7 @@ class ResourceAPI(API):
     def get(self, rid):
         dataset, resource = get_dataset_and_resource_by_id(rid)
         if dataset:
-            if not dataset.permissions["read"].can():
+            if not Access(dataset).can():
                 if not dataset.private and dataset.deleted:
                     apiv2.abort(410, "Dataset has been deleted")
                 apiv2.abort(404)
@@ -421,14 +429,14 @@ class ResourceExtrasAPI(ResourceMixin, API):
     @apiv2.doc("get_resource_extras")
     def get(self, dataset, rid):
         """Get a resource extras given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 apiv2.abort(410, "Dataset has been deleted")
             apiv2.abort(404)
         resource = self.get_resource_or_404(dataset, rid)
         return resource.extras
 
-    @apiv2.secure
+    @apiv2.require("dataset", Action.UPDATE_RESOURCE, *RESOURCE_EXTRAS.values())
     @apiv2.doc("update_resource_extras")
     def put(self, dataset, rid):
         """Update a given resource extras on a given dataset"""
@@ -437,9 +445,8 @@ class ResourceExtrasAPI(ResourceMixin, API):
             apiv2.abort(400, "Wrong payload format, dict expected")
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
-        check_extras_are_writable(Resource.extras, data)
+        check_extra_permissions(dataset, Resource.extras, data)
         # first remove extras key associated to a None value in payload
         for key in [k for k in data if data[k] is None]:
             resource.extras.pop(key, None)
@@ -449,7 +456,7 @@ class ResourceExtrasAPI(ResourceMixin, API):
         dataset.update_resource_extras(resource)
         return resource.extras
 
-    @apiv2.secure
+    @apiv2.require("dataset", Action.UPDATE_RESOURCE, *RESOURCE_EXTRAS.values())
     @apiv2.doc("delete_resource_extras")
     def delete(self, dataset, rid):
         """Delete a given resource extras key on a given dataset"""
@@ -460,9 +467,8 @@ class ResourceExtrasAPI(ResourceMixin, API):
             apiv2.abort(400, "Wrong payload format, extras keys must be strings")
         if dataset.deleted:
             apiv2.abort(410, "Dataset has been deleted")
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
-        check_extras_are_writable(Resource.extras, data)
+        check_extra_permissions(dataset, Resource.extras, data)
         try:
             for key in data:
                 del resource.extras[key]

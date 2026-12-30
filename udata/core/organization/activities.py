@@ -32,4 +32,8 @@ def on_user_created_organization(organization, **kwargs):
 
 @Organization.on_update.connect
 def on_user_updated_organization(organization, **kwargs):
-    UserUpdatedOrganization.emit(organization, organization, kwargs.get("changed_fields", []))
+    changed = kwargs.get("changed_fields", [])
+    # Permission changes have their own restricted entries in the activity feed.
+    public = [name for name in changed if "grants" not in name.split(".")]
+    if not changed or public:
+        UserUpdatedOrganization.emit(organization, organization, public)

@@ -57,6 +57,7 @@ PYTHON_TYPE_TO_RESTX_FIELD = {
     bool: restx_fields.Boolean,
     datetime: custom_restx_fields.ISODateTime,
     dict: restx_fields.Raw,
+    list[str]: functools.partial(restx_fields.List, restx_fields.String),
 }
 
 

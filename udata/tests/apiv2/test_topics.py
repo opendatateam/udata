@@ -10,7 +10,7 @@ from udata.core.dataservices.factories import DataserviceFactory
 from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.models import Discussion
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member, Organization
+from udata.core.organization.models import Organization
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.spatial.factories import (
     SAMPLE_GEOM,
@@ -371,8 +371,7 @@ class TopicsListAPITest(APITestCase):
         """It should create a topic as organization from the API"""
         data = TopicWithElementsFactory.as_payload()
         user = self.login()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         data["organization"] = str(org.id)
         response = self.post(url_for("apiv2.topics_list"), data)
         self.assert201(response)
@@ -385,7 +384,7 @@ class TopicsListAPITest(APITestCase):
     def test_topic_api_create_with_both_an_owner_and_an_organization_is_refused(self):
         data = TopicWithElementsFactory.as_payload()
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         data["owner"] = str(user.id)
         data["organization"] = str(org.id)
 
@@ -1353,7 +1352,7 @@ class TopicElementsAPITest(APITestCase):
 
     def test_clear_elements_does_not_reload_topic_per_element(self):
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
 
         def reads_to_clear(elements_count):
             topic = TopicFactory(organization=org)
@@ -1369,7 +1368,7 @@ class TopicElementsAPITest(APITestCase):
 
     def test_clear_elements_creates_deleted_activities(self):
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         topic = TopicFactory(organization=org)
         elements = TopicElementDatasetFactory.create_batch(3, topic=topic)
 

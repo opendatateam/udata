@@ -8,7 +8,6 @@ from udata.core.dataset.factories import DatasetFactory, ResourceFactory
 from udata.core.dataset.models import Dataset
 from udata.core.edito_blocs.models import DatasetBloc, MarkdownBloc, SectionBloc, TitleBloc
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member
 from udata.core.post.factories import PostFactory
 from udata.core.post.models import Post
 from udata.core.site.factories import SiteFactory
@@ -440,7 +439,7 @@ class BlocsSectionsMigrationAPITest(PytestOnlyAPITestCase):
     def test_migrated_organization_blocs_can_be_saved_back(self):
         """Same on an organization, whose hero becomes a section of a neutral background."""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         store_blocs(org, "presentation_blocs", every_legacy_bloc())
 
         migrate()

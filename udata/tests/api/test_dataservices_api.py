@@ -42,6 +42,13 @@ class DataserviceAPITest(APITestCase):
         response = self.get(url_for("api.dataservice", dataservice=dataservice))
         assert410(response)
 
+    def test_dataservice_api_delete_deleted(self):
+        dataservice = DataserviceFactory(owner=self.login(), deleted_at=datetime.now(UTC))
+        url = url_for("api.dataservice", dataservice=dataservice)
+        assert410(self.delete(url))
+        self.login()
+        self.assert403(self.delete(url))
+
     def test_dataservice_api_get_deleted_but_authorized(self):
         """It should fetch a deleted dataservice from the API if authorized"""
         user = self.login()
@@ -385,11 +392,8 @@ class DataserviceAPITest(APITestCase):
         assert dataservice_in_response(response, private_user_dataservice)
 
         # Authenticated user is now also member of the organization
-        member = Member(user=owner, role="editor")
-        org.members = [member]
+        org.members = [Member(user=owner)]
         org.save()
-        del owner.organizations  # clear user.organizations cached property
-        owner.reload()
 
         # Public and 2 private dataservices for the owner + organization member
         response = self.get(url_for("api.dataservices"))
@@ -623,12 +627,10 @@ class DataserviceAPITest(APITestCase):
 
     def test_dataservice_api_create_with_custom_user_or_org(self):
         other = UserFactory()
-        other_member = Member(user=other, role="editor")
-        other_org = OrganizationFactory(members=[other_member])
+        other_org = OrganizationFactory(editors=[other])
 
         me = self.login()
-        me_member = Member(user=me, role="editor")
-        me_org = OrganizationFactory(members=[me_member])
+        me_org = OrganizationFactory(editors=[me])
 
         response = self.post(
             url_for("api.dataservices"),
@@ -711,8 +713,7 @@ class DataserviceAPITest(APITestCase):
     def test_dataservice_api_multiple_conditions_for_a_role(self):
         """It shouldn't update the dataservice with multiple conditions for the same role"""
         user = self.login()
-        original_member = Member(user=user, role="editor")
-        original_org = OrganizationFactory(members=[original_member])
+        original_org = OrganizationFactory(editors=[user])
         dataservice = DataserviceFactory(organization=original_org)
 
         data = dataservice.to_dict()
@@ -734,12 +735,10 @@ class DataserviceAPITest(APITestCase):
     def test_dataservice_api_update_org(self):
         """It shouldn't update the dataservice org"""
         user = self.login()
-        original_member = Member(user=user, role="editor")
-        original_org = OrganizationFactory(members=[original_member])
+        original_org = OrganizationFactory(editors=[user])
         dataservice = DataserviceFactory(organization=original_org)
 
-        new_member = Member(user=self.user, role="admin")
-        new_org = OrganizationFactory(members=[new_member])
+        new_org = OrganizationFactory(admins=[self.user])
 
         data = dataservice.to_dict()
         data["organization"] = {"id": new_org.id}
