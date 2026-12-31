@@ -218,16 +218,14 @@ class KeysTest(PytestOnlyAPITestCase):
         assert mails and not any("None." in mail.body for mail in mails)
 
     @pytest.mark.parametrize("personal", [True, False], ids=["personal", "platform"])
-    def test_site_post_creation_key_reads_the_drafts_of_its_holder(self, personal):
+    def test_site_post_creation_key_does_not_read_drafts(self, personal):
         holder = grantee(Action.CREATE_POST)
-        PostFactory(published=None)
         draft = PostFactory(published=None, owner=holder)
         headers = key_headers(holder if personal else Scope.PLATFORM, Action.CREATE_POST)
         listed = self.get(url_for("api.posts", with_drafts=True), headers=headers)
         self.assert200(listed)
-        assert [post["id"] for post in listed.json["data"]] == ([str(draft.id)] if personal else [])
-        read = self.get(url_for("api.post", post=draft.id), headers=headers)
-        self.assertStatus(read, 200 if personal else 404)
+        assert listed.json["data"] == []
+        self.assert404(self.get(url_for("api.post", post=draft.id), headers=headers))
 
     def test_organization_key_writes_the_extras_of_its_organization(self):
         org = OrganizationFactory()

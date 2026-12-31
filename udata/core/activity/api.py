@@ -5,7 +5,7 @@ from mongoengine.errors import DoesNotExist
 
 from udata.api import API, api
 from udata.auth.access import Access, current_rights
-from udata.auth.grants import ORGANIZATION_ACTIONS, Action, Scope
+from udata.auth.grants import Action, Scope
 from udata.core.owned import Owned
 from udata.core.user.activities import (
     MemberPermissionsChanged,
@@ -33,16 +33,15 @@ class SiteActivityAPI(API):
                 ServiceKeyRevoked._class_name,
             ]
             visible = Q(_cls__nin=[UserPermissionsChanged._class_name, *member_events])
-            memberships = {
-                r.organization for r in current_rights() if r.producer and r.organization
-            }
-            admin_orgs = [
+            audited = [
                 right.organization
                 for right in current_rights()
-                if right.organization in memberships and ORGANIZATION_ACTIONS <= right.actions
+                if right.organization
+                and not right.subject
+                and Action.READ_ORGANIZATION_AUDIT in right.actions
             ]
-            if admin_orgs:
-                visible |= Q(_cls__in=member_events, organization__in=admin_orgs)
+            if audited:
+                visible |= Q(_cls__in=member_events, organization__in=audited)
             activities = activities.filter(visible)
         qs = Activity.apply_sort_filters(activities)
         qs = Activity.apply_pagination(qs)

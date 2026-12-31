@@ -328,7 +328,7 @@ class GrantManagementTest(APITestCase):
         assert admin_member["grants"] is None
         assert own_member["grants"] == listed["grants"]
         effective = url_for("api.effective_permissions", user=user, scope=f"dataset:{other.id}")
-        assert self.get(effective).json["permissions"] == ["dataset:update"]
+        assert self.get(effective).json["permissions"] == ["dataset:read", "dataset:update"]
         assert self.get(url).json == listed
         self.assert403(self.delete(f"{url}{response.json['id']}/"))
         self.login(admin)

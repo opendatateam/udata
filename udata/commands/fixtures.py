@@ -69,7 +69,7 @@ UNWANTED_KEYS: dict[str, list[str]] = {
         "permissions",
     ],
     "resource": ["latest", "preview_url", "last_modified"],
-    "organization": ["class", "page", "uri", "logo_thumbnail", "permissions", "is_member"],
+    "organization": ["class", "page", "uri", "logo_thumbnail", "permissions"],
     "reuse": [
         "datasets",
         "image_thumbnail",

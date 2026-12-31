@@ -20,7 +20,10 @@ still apply.
 
 Invitations, membership approvals, role changes, assignments and organization
 keys require the issuer to hold the rights they delegate on the same targets.
-Membership includes access to organization drafts. Direct grants on a user's
+Membership gives the read permissions on the organization, whatever the roles held:
+`dataset:read`, `reuse:read`, `dataservice:read`, `topic:read`, `visualization:read`,
+`post:read`, `harvest_source:read`, `organization:read` and
+`organization:read_member_contacts`. Direct grants on a user's
 account do not make that user a member. For example, `organization:manage_members`
 alone allows reviewing membership requests, but invitations, approvals and removals
 also require all rights being added or removed. With `organization:manage_roles`,
@@ -30,17 +33,23 @@ Membership requests notify members with `organization:manage_members`. Transfers
 to an organization notify its members with `transfer:respond`. Both checks include
 direct user grants and grants held through membership.
 
-Drafts are unpublished work. Most actions on a dataset include access to its
-draft, including for keys. Topic drafts can be shared by link and discussed.
+Drafts are unpublished work. `<type>:read` shows everything hidden from the public,
+drafts and deleted objects alike, without allowing any change. Users hold it on their
+own content and members on their organization's. It can be granted alone, to a user or
+to a key. Without it, most actions on a dataset include access to its draft, including
+for keys, and only `<type>:restore` shows a deleted object.
+Topic drafts can be shared by link and discussed.
 Public organization lists exclude deleted content.
+`organization:read_member_contacts` shows members' partially masked email addresses
+and last sign-in dates on the organization.
 
 ## Permission management
 
 The activity feed records who changed a member's rights and which grants were added
 or removed, including assignments accepted by invitation. Changing a member's role
 preserves their explicit grants, including assignments. Removing the member clears them.
-Organization administrators see these events and service key creation and revocation
-for their organization. `site:read_audit` gives access across organizations, including
+`organization:read_audit`, part of the administrator role, shows these events and
+service key creation and revocation for the organization. `site:read_audit` gives access across organizations, including
 direct user grant changes and platform key events. Key events include the key ID, never its secret.
 Moderators cannot manage membership through the moderator role.
 
@@ -119,11 +128,12 @@ Organizations, datasets, community resources, reuses, dataservices, topics, visu
 posts, harvest sources and contact points expose `permissions` as a sorted list of actions allowed on
 that object for the current credential. For example, a dataset may return
 `["dataset:update", "resource:replace"]`. An empty list means no actions are
-granted. Reading the object itself does not require a separate named action.
+granted. Reading a public object requires no action. `dataset:read` in the list
+means the credential also reads that dataset as a draft or once deleted.
 
-Organizations also expose `is_member`, including in references. This describes the
-current credential. A member can have no permissions, and a restricted personal
-key can have `dataset:create` without inheriting its holder's membership.
+Organizations do not expose membership as such. A member without any role has the
+read permissions listed above in the organization's `permissions`. A restricted
+personal key only has the ones it requested.
 
 Example user grant for Alice, substituting the actual organization ID.
 
@@ -166,7 +176,8 @@ within their scope, including in lists with `with_drafts=true`.
 Authorship and `user:<id>` grants do not confer editing rights on site posts.
 A platform grant also covers organization pages. Use an organization or page
 scope to restrict edits.
-At platform scope, `post:create` includes reading the author's own drafts.
+Reading a site draft requires `post:read`, `post:update` or `post:delete`, at platform
+scope or on that post. `post:create` alone shows no draft, the author's own included.
 `post:update` includes publishing and unpublishing. The platform `editor` role includes all
 three post permissions.
 
@@ -281,6 +292,11 @@ to datasets owned personally by that user. This excludes every organization
 they belong to. A platform grant with the same permission also covers datasets
 the holder can edit through their organizations. The `user:<id>` scope can
 also delegate edits to another person. It never grants account management rights.
+
+A key can be read-only. `{"scope": "user:<id>", "permission": "dataset:read"}` lets a
+personal key list and read its holder's private and deleted datasets, for a backup
+for example, and nothing else. The same grant with an `organization:<id>` scope does
+it for an organization key.
 
 Users have the following permissions on their own account by default. A restricted
 personal key must request them explicitly with `"scope": "platform"`. For example,

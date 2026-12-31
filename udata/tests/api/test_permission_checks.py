@@ -80,13 +80,13 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         org = OrganizationFactory(readers=[user])
         dataset = DatasetFactory()
         data = {"organization": str(org.id), "dataset": str(dataset.id)}
-        self.assert403(self.post(url_for("api.community_resources"), {**REMOTE, **data}))
+        self.assert400(self.post(url_for("api.community_resources"), {**REMOTE, **data}))
         url = url_for("api.upload_new_community_resource", dataset=dataset)
         upload = {"file": (BytesIO(b"aaa"), "test.csv"), "metadata": json.dumps(data)}
-        self.assert403(self.post(url, upload, json=False))
+        self.assert400(self.post(url, upload, json=False))
         resource = CommunityResourceFactory(owner=user)
         url = url_for("api.community_resource", community=resource)
-        self.assert403(self.put(url, {"organization": str(org.id)}))
+        self.assert400(self.put(url, {"organization": str(org.id)}))
 
     def test_personal_key_can_publish_its_own_community_upload_for_an_organization(self):
         user = grantee(Action.UPDATE_COMMUNITY)
@@ -231,9 +231,9 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.post(url_for("api.posts"), data)
         self.assert201(response)
         url = url_for("api.post", post=response.json["id"])
-        self.assert200(self.get(url))
-        listed = self.get(url_for("api.posts", with_drafts=True)).json["data"]
-        assert [post["id"] for post in listed] == [response.json["id"]]
+        # Creating does not include reading the draft back.
+        self.assert404(self.get(url))
+        assert self.get(url_for("api.posts", with_drafts=True)).json["data"] == []
         denied = self.put(url, {"name": "Changed"})
         self.assert403(denied)
         assert "post:update" in denied.json["message"]
@@ -356,7 +356,6 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         url = url_for("api.dataset", dataset=dataset)
         reference = self.get(url, headers=headers).json["organization"]
         assert reference["permissions"] == ["dataset:create"]
-        assert reference["is_member"] is False
 
     def test_organization_update_and_restore_are_independent(self):
         org = OrganizationFactory(deleted=datetime.now(UTC))

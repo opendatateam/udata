@@ -105,11 +105,10 @@ def check_organization_is_valid_for_current_user(
 
     if not is_creation and isinstance(obj, Owned) and reassign_permission.can():
         return
-    if isinstance(obj, Owned) and (is_creation or Scope.for_model(type(obj)) == Scope.COMMUNITY):
-        create = Action.for_scope(Scope.for_model(type(obj)), "create")
-        if create and Access(org, create).can():
-            return
-    if not org.current_user_is_member:
+    # Publishing for an organization, on creation or later, takes the right to create there.
+    scope = Scope.for_model(type(obj))
+    create = Action.for_scope(scope, "create") if scope else None
+    if not create or not Access(org, create).can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )

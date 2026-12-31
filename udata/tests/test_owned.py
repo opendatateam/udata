@@ -1,12 +1,13 @@
 import pytest
 from flask import g
 from flask_principal import AnonymousIdentity
-from mongoengine import ValidationError, post_save
+from mongoengine import Q, ValidationError, post_save
 from mongoengine.fields import BooleanField, ReferenceField, StringField
 
 from udata.auth.access import Access
 from udata.core import owned
 from udata.core.dataset.factories import DatasetFactory
+from udata.core.dataset.models import Dataset
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -307,28 +308,24 @@ class VisibleByCurrentUserTest(APITestCase):
         other_user: User = UserFactory()
         org: Organization = OrganizationFactory(editors=[user])
         other_org: Organization = OrganizationFactory()
-        owned_by_user: Owned = Owned.objects.create(owner=user, name="owned_by_user")
-        owned_by_org: Owned = Owned.objects.create(organization=org, name="owned_by_org")
-        owned_by_other_user: Owned = Owned.objects.create(
-            owner=other_user, name="owned_by_other_user"
+        owned_by_user = DatasetFactory(owner=user, title="owned_by_user")
+        owned_by_org = DatasetFactory(organization=org, title="owned_by_org")
+        owned_by_other_user = DatasetFactory(owner=other_user, title="owned_by_other_user")
+        owned_by_other_org = DatasetFactory(organization=other_org, title="owned_by_other_org")
+        private_owned_by_user = DatasetFactory(
+            owner=user, private=True, title="private_owned_by_user"
         )
-        owned_by_other_org: Owned = Owned.objects.create(
-            organization=other_org, name="owned_by_other_org"
+        private_owned_by_org = DatasetFactory(
+            organization=org, private=True, title="private_owned_by_org"
         )
-        private_owned_by_user: Owned = Owned.objects.create(
-            owner=user, private=True, name="private_owned_by_user"
+        private_owned_by_other_user = DatasetFactory(
+            owner=other_user, private=True, title="private_owned_by_other_user"
         )
-        private_owned_by_org: Owned = Owned.objects.create(
-            organization=org, private=True, name="private_owned_by_org"
-        )
-        private_owned_by_other_user: Owned = Owned.objects.create(
-            owner=other_user, private=True, name="private_owned_by_other_user"
-        )
-        private_owned_by_other_org: Owned = Owned.objects.create(
-            organization=other_org, private=True, name="private_owned_by_other_org"
+        private_owned_by_other_org = DatasetFactory(
+            organization=other_org, private=True, title="private_owned_by_other_org"
         )
 
-        visible_by_user: list[Owned] = [
+        visible_by_user = [
             owned_by_user,
             owned_by_org,
             owned_by_other_user,
@@ -336,47 +333,51 @@ class VisibleByCurrentUserTest(APITestCase):
             private_owned_by_user,
             private_owned_by_org,
         ]
-        visible_by_other_user: list[Owned] = [
-            private_owned_by_other_user,
-            private_owned_by_other_org,
-        ]
+        visible_by_other_user = [private_owned_by_other_user, private_owned_by_other_org]
 
-        visible = Owned.objects.visible()._query_obj
+        visible = Q(private__ne=True)
 
-        # This test model has no catalogue actions, even for a sysadmin.
         self.login(admin)
-        result: owned.OwnedQuerySet = Owned.objects.visible_by_current_user(visible)
-        assert len(result) == 4
-        assert set(result) == {
-            obj for obj in visible_by_user + visible_by_other_user if Access(obj).can()
-        }
+        result: owned.OwnedQuerySet = Dataset.objects.visible_by_current_user(visible)
+        assert set(result) == set(visible_by_user + visible_by_other_user)
+
+        # A type without actions shows nothing hidden, even to its owner or to a sysadmin.
+        hidden = Owned.objects.create(owner=admin, private=True)
+        shown = Owned.objects.create(owner=admin)
+        untyped = Owned.objects.visible_by_current_user(Owned.objects.visible()._query_obj)
+        assert list(untyped) == [shown]
+        assert not Access(hidden).can()
 
         self.login(user)
-        result = Owned.objects.visible_by_current_user(visible)
+        result = Dataset.objects.visible_by_current_user(visible)
         # 4 public + 1 private owned by user + 1 private owned by the user's org.
         self.assertEqual(len(result), 6)
         for owned_ in visible_by_user:
             self.assertIn(owned_, result)
 
         # `.visible_by_current_user` does not reset other queries.
-        result = Owned.objects(name="owned_by_user").visible_by_current_user(visible)
+        result = Dataset.objects(title="owned_by_user").visible_by_current_user(visible)
         self.assertEqual(len(result), 1)
         self.assertIn(owned_by_user, result)
-        result = Owned.objects.visible_by_current_user(visible).filter(name="owned_by_user")
+        result = Dataset.objects.visible_by_current_user(visible).filter(title="owned_by_user")
         self.assertEqual(len(result), 1)
         self.assertIn(owned_by_user, result)
 
-        result = Owned.objects(name="private_owned_by_user").visible_by_current_user(visible)
+        result = Dataset.objects(title="private_owned_by_user").visible_by_current_user(visible)
         self.assertEqual(len(result), 1)
         self.assertIn(private_owned_by_user, result)
-        result = Owned.objects.visible_by_current_user(visible).filter(name="private_owned_by_user")
+        result = Dataset.objects.visible_by_current_user(visible).filter(
+            title="private_owned_by_user"
+        )
         self.assertEqual(len(result), 1)
         self.assertIn(private_owned_by_user, result)
 
-        result = Owned.objects(name="private_owned_by_other_user").visible_by_current_user(visible)
+        result = Dataset.objects(title="private_owned_by_other_user").visible_by_current_user(
+            visible
+        )
         self.assertEqual(len(result), 0)
-        result = Owned.objects.visible_by_current_user(visible).filter(
-            name="private_owned_by_other_user"
+        result = Dataset.objects.visible_by_current_user(visible).filter(
+            title="private_owned_by_other_user"
         )
         self.assertEqual(len(result), 0)
 
@@ -424,14 +425,14 @@ class ReadAccessTest(PytestOnlyAPITestCase):
 
     def test_private_object_visible_by_owner(self):
         owner = self.login()
-        assert Access(Owned.objects.create(owner=owner, private=True)).can() is True
+        assert Access(DatasetFactory(owner=owner, private=True)).can() is True
 
     @pytest.mark.parametrize("role", ["admins", "editors"])
     def test_member_reads_only_their_organizations_drafts(self, role):
         member = UserFactory()
         org = OrganizationFactory(**{role: [member]})
-        draft = Owned.objects.create(organization=org, private=True)
-        other = Owned.objects.create(organization=OrganizationFactory(), private=True)
+        draft = DatasetFactory(organization=org, private=True)
+        other = DatasetFactory(organization=OrganizationFactory(), private=True)
         self.login(member)
         assert Access(draft).can() is True
         assert Access(other).can() is False

@@ -126,6 +126,16 @@ class Action(StrEnum):
     DELETE_USER = "user:delete"
     ROTATE_PASSWORD = "user:rotate_password"
     CHANGE_STATUS = "user:change_status"
+    READ_DATASET = "dataset:read"
+    READ_REUSE = "reuse:read"
+    READ_DATASERVICE = "dataservice:read"
+    READ_TOPIC = "topic:read"
+    READ_VISUALIZATION = "visualization:read"
+    READ_POST = "post:read"
+    READ_SOURCE = "harvest_source:read"
+    READ_ORGANIZATION = "organization:read"
+    READ_MEMBER_CONTACTS = "organization:read_member_contacts"
+    READ_ORGANIZATION_AUDIT = "organization:read_audit"
 
     @classmethod
     @lru_cache
@@ -288,9 +298,24 @@ ADMIN = PRODUCER | {
     Action.DELETE_ORGANIZATION,
     Action.RESTORE_ORGANIZATION,
     Action.CREATE_SOURCE,
+    Action.READ_ORGANIZATION_AUDIT,
 }
 EDITOR = CONTENT_ACTIONS | CREATE | {Action.SPEAK}
-ORGANIZATION_ACTIONS = EDITOR | ADMIN
+# Reading shows what is hidden from the public: drafts, unpublished pages and deleted objects.
+READ = frozenset(
+    {
+        Action.READ_DATASET,
+        Action.READ_REUSE,
+        Action.READ_DATASERVICE,
+        Action.READ_TOPIC,
+        Action.READ_VISUALIZATION,
+        Action.READ_POST,
+        Action.READ_SOURCE,
+    }
+)
+# What belonging to an organization gives, whatever the roles held in it.
+MEMBER = READ | {Action.READ_ORGANIZATION, Action.READ_MEMBER_CONTACTS}
+ORGANIZATION_ACTIONS = EDITOR | ADMIN | MEMBER
 
 
 @dataclass(frozen=True)
@@ -311,7 +336,7 @@ ROLES = {
     Role.ADMIN: RoleDefinition(
         _("Administrator"),
         _("Can manage the organization, its members and all its content."),
-        ORGANIZATION_ACTIONS,
+        EDITOR | ADMIN,
         (Scope.ORGANIZATION,),
     ),
     Role.EDITOR: RoleDefinition(
@@ -428,13 +453,12 @@ class Grant(EmbeddedDocument):
 
 @dataclass(frozen=True)
 class Entitlement:
-    """Only ownership and membership include the producer's full draft history."""
+    """A set of actions and the objects they apply to."""
 
     actions: frozenset[Action]
     organization: ObjectId | None = None
     subject: tuple[Scope, ObjectId | UUID] | None = None
     owner: ObjectId | None = None
-    producer: bool = False
 
     def covers(self, organization, subject=None, owner=None):
         return (

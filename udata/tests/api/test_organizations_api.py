@@ -2477,10 +2477,9 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         response = self.get(url_for("api.organization", org=OrganizationFactory()))
         assert200(response)
         assert response.json["permissions"] == []
-        assert response.json["is_member"] is False
 
     @pytest.mark.parametrize("platform_admin", [False, True], ids=["organization", "platform"])
-    def test_admin_permissions_do_not_imply_membership(self, platform_admin):
+    def test_get_organization_permissions_as_admin(self, platform_admin):
         if platform_admin:
             self.login(AdminFactory())
             organization = OrganizationFactory()
@@ -2502,8 +2501,10 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
             "api_token:manage",
             "harvest_source:create",
             "dataset:create",
+            "dataset:read",
+            "organization:read_audit",
+            "organization:read_member_contacts",
         } <= set(permissions)
-        assert response.json["is_member"] is not platform_admin
 
     def test_get_organization_permissions_as_org_editor(self):
         user = self.login()
@@ -2516,6 +2517,9 @@ class OrganizationPermissionsAPITest(PytestOnlyAPITestCase):
         permissions = response.json["permissions"]
         assert "dataset:create" in permissions
         assert "dataset:update" in permissions
-        assert not any(action.startswith("organization:") for action in permissions)
+        # Managing the organization is for its administrators: a member only reads it.
+        assert {action for action in permissions if action.startswith("organization:")} == {
+            "organization:read",
+            "organization:read_member_contacts",
+        }
         assert "harvest_source:create" not in permissions
-        assert response.json["is_member"] is True

@@ -4,8 +4,10 @@ from udata.auth import current_api_key, current_user_or_none, identity_loaded
 from udata.auth.grants import (
     CONTENT_ACTIONS,
     CREATE,
+    MEMBER,
     PERSONAL_ACTIONS,
     PRODUCER,
+    READ,
     Action,
     Entitlement,
     Role,
@@ -18,9 +20,8 @@ def user_rights(user, *, grants=None) -> set[Entitlement]:
     rights = resolve(user.grants if grants is None else grants)
     rights.add(
         Entitlement(
-            PERSONAL_ACTIONS | CONTENT_ACTIONS | CREATE | PRODUCER | {Action.CREATE_SOURCE},
+            PERSONAL_ACTIONS | CONTENT_ACTIONS | CREATE | PRODUCER | READ | {Action.CREATE_SOURCE},
             owner=user.id,
-            producer=True,
         )
     )
     organizations = Organization.objects(members__user=user.id).fields(
@@ -29,7 +30,7 @@ def user_rights(user, *, grants=None) -> set[Entitlement]:
     for org in organizations:
         membership = org.members[0]
         rights.update(resolve(membership.grants, org.id))
-        rights.add(Entitlement(frozenset(), organization=org.id, producer=True))
+        rights.add(Entitlement(MEMBER, organization=org.id))
     return rights
 
 

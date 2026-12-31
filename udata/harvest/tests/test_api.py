@@ -273,7 +273,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         }
         response = self.post(url_for("api.harvest_sources"), data)
 
-        assert403(response)
+        assert400(response)
 
     def test_create_source_with_config(self):
         """It should create a new source with configuration"""
@@ -1318,6 +1318,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert [p for p in response.json["permissions"] if p.startswith("harvest_source:")] == [
             "harvest_source:delete",
             "harvest_source:preview",
+            "harvest_source:read",
             "harvest_source:run",
             "harvest_source:update",
         ]
@@ -1329,7 +1330,8 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.get(url_for("api.harvest_source", source=source))
         assert200(response)
         assert [p for p in response.json["permissions"] if p.startswith("harvest_source:")] == [
-            "harvest_source:preview"
+            "harvest_source:preview",
+            "harvest_source:read",
         ]
 
     def test_get_source_permissions_as_superadmin(self):
@@ -1342,6 +1344,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
             "harvest_source:delete",
             "harvest_source:force_run",
             "harvest_source:preview",
+            "harvest_source:read",
             "harvest_source:run",
             "harvest_source:schedule",
             "harvest_source:update",

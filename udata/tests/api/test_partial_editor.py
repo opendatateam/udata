@@ -103,7 +103,7 @@ class ContributorDatasetAPITest(PytestOnlyAPITestCase):
         self.assert403(self.put(url, {"title": "Changed"}))
         data = DatasetFactory.as_dict()
         data.update(organization=str(org.id), resources=[])
-        self.assert403(self.post(url_for("api.datasets"), data))
+        self.assert400(self.post(url_for("api.datasets"), data))
         self.login(self.admin)
         self.assert201(
             self.post(

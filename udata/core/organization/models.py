@@ -24,7 +24,7 @@ from werkzeug.utils import cached_property
 
 from udata.api_fields import field, generate_fields, required_if
 from udata.auth import current_user_or_none
-from udata.auth.access import Access, current_rights, effective_permissions
+from udata.auth.access import Access, effective_permissions
 from udata.auth.grant_api import describe_grants, grant_targets, new_grant_fields
 from udata.auth.grants import Action, Grant, Role, Scope
 from udata.core.auditable import Auditable
@@ -411,15 +411,6 @@ class Organization(
     @field(description="Actions allowed for the current credential", show_as_ref=True)
     def permissions(self) -> list[str]:
         return effective_permissions(self)
-
-    @property
-    @field(
-        rename="is_member",
-        description="Whether the current credential acts as a member of this organization",
-        show_as_ref=True,
-    )
-    def current_user_is_member(self) -> bool:
-        return any(r.producer and r.organization == self.id for r in current_rights())
 
     __metrics_keys__ = [
         "dataservices",

@@ -217,7 +217,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
     def test_contributor_cannot_create_pages(self):
         contributor = self.login()
         org = OrganizationFactory(contributors=[contributor])
-        assert403(self.post(url_for("api.posts"), page_data(org)))
+        assert400(self.post(url_for("api.posts"), page_data(org)))
 
     def test_member_with_post_create_manages_only_their_own_pages(self):
         creator = UserFactory()
@@ -239,9 +239,12 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
             "discussion:close",
             "discussion:speak_as_organization",
             "post:delete",
+            "post:read",
             "post:update",
         ]
-        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == []
+        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == [
+            "post:read"
+        ]
         assert200(self.put(url, {"name": "Results"}))
         assert200(self.post(url_for("api.publish_post", post=page)))
         assert403(self.put(url_for("api.post", post=colleague_page), {"name": "Changed"}))

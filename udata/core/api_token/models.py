@@ -60,7 +60,7 @@ class ApiToken(db.Document):
             (
                 token.user
                 and (
-                    token.user.is_current_user
+                    Access(token.user, Action.READ_TOKENS).can()
                     or Access(Scope.PLATFORM, Action.READ_PRIVATE_USER).can()
                 )
             )
