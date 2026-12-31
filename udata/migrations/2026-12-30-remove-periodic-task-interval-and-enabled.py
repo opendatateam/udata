@@ -1,6 +1,7 @@
 """
-Remove `interval` and `enabled` from the `schedules` documents: only the jobs API could write
-them. A scheduled job now always has a crontab, and unscheduling it is the way to stop it.
+Remove `interval` and `enabled` from the `schedules` documents: only the jobs API could set an
+interval or disable a job. A scheduled job now always has a crontab, and unscheduling it is the
+way to stop it.
 
 The only interval used on data.gouv.fr is "every hour". The migration stops on any other one, and
 on a disabled job, rather than dropping a schedule or starting a job someone had stopped.
@@ -24,6 +25,10 @@ def migrate(db):
         "name", {"$or": [{"interval": {"$ne": None}}, {"enabled": False}]}
     )
     if unsupported:
-        raise ValueError(f"Unschedule or reschedule these jobs with a cron first: {unsupported}")
+        # This version can not load these documents, so its job commands fail on them.
+        raise ValueError(
+            "With the previous version of udata, unschedule these jobs, then schedule again with "
+            f"a cron the ones to keep: {unsupported}"
+        )
 
     db.schedules.update_many({}, {"$unset": {"interval": "", "enabled": ""}})
