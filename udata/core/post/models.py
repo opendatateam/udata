@@ -291,7 +291,7 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
         # Raised here rather than in `clean()`, whose errors are not attached to a field, and
         # before `Owned` handles the owner: it would clear or blame the organization of a page.
         if self.owner:
-            raise FieldValidationError(_("A post has no owner"), field="owner")
+            raise FieldValidationError(_("This content cannot have an owner"), field="owner")
         super().validate(clean=clean)
 
     def clean(self):

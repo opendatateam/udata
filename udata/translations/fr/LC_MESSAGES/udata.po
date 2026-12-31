@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  udata\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-31 10:27+0100\n"
+"POT-Creation-Date: 2026-12-31 10:34+0100\n"
 "PO-Revision-Date: 2025-11-19 13:03+0000\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: fr\n"
@@ -1634,8 +1634,8 @@ msgid "post"
 msgstr "article"
 
 #: udata/core/post/models.py:294
-msgid "A post has no owner"
-msgstr "Un article n'a pas de propriétaire"
+msgid "This content cannot have an owner"
+msgstr "Ce contenu ne peut pas avoir de propriétaire"
 
 #: udata/core/reports/constants.py:25
 msgid "Auto-detected spam"

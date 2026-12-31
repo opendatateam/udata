@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-31 10:27+0100\n"
-"PO-Revision-Date: 2026-12-31 10:27+0100\n"
+"POT-Creation-Date: 2026-12-31 10:34+0100\n"
+"PO-Revision-Date: 2026-12-31 10:34+0100\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: en\n"
 "Language-Team: Open Data Team <i18n@opendata.team>\n"
@@ -1504,7 +1504,7 @@ msgid "post"
 msgstr ""
 
 #: udata/core/post/models.py:294
-msgid "A post has no owner"
+msgid "This content cannot have an owner"
 msgstr ""
 
 #: udata/core/reports/constants.py:25
