@@ -22,6 +22,7 @@ from udata.core.edito_blocs.models import (
     SectionBloc,
     TitleBloc,
 )
+from udata.core.organization.activities import UserUpdatedOrganization
 from udata.core.organization.factories import (
     MembershipRequestNotificationFactory,
     OrganizationFactory,
@@ -2046,6 +2047,9 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization = OrganizationFactory(
             members=[Member(user=user, role="admin"), Member(user=updated_user, role="editor")]
         )
+        Organization.objects(id=organization.id).update_one(
+            set__last_modified=datetime(2020, 1, 1, tzinfo=UTC)
+        )
 
         api_url = url_for("api.member", org=organization, user=updated_user)
         response = self.put(api_url, {"role": "admin"})
@@ -2057,6 +2061,22 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization.reload()
         assert organization.is_member(updated_user)
         assert organization.is_admin(updated_user)
+        assert organization.last_modified.year > 2020
+        activity = UserUpdatedOrganization.objects.get(related_to=organization)
+        assert activity.actor == user
+        assert activity.changes == ["members"]
+
+    def test_update_member_with_the_same_role(self):
+        user = self.login()
+        updated_user = UserFactory()
+        organization = OrganizationFactory(admins=[user], editors=[updated_user])
+
+        api_url = url_for("api.member", org=organization, user=updated_user)
+        with assert_not_emit(Organization.on_update):
+            response = self.put(api_url, {"role": "editor"})
+
+        assert200(response)
+        assert response.json["role"] == "editor"
 
     @pytest.mark.parametrize("target_leaves", [False, True])
     def test_update_member_while_another_request_removes_one(self, monkeypatch, target_leaves):
