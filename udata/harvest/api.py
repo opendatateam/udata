@@ -1,4 +1,5 @@
 from flask import current_app, request
+from flask_restx.inputs import boolean
 from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
@@ -127,7 +128,7 @@ backend_fields = api.model(
 source_parser = HarvestSource.__index_parser__.copy()
 source_parser.add_argument(
     "deleted",
-    type=bool,
+    type=boolean,
     location="args",
     default=False,
     help="Include sources flagged as deleted",
