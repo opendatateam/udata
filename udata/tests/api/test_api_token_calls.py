@@ -107,6 +107,22 @@ class ApiTokenCallsTest(PytestOnlyAPITestCase):
 
         assert ApiTokenCall.objects.count() == 0
 
+    def test_errors_of_a_session_are_not_recorded_on_the_token_sent_with_it(self):
+        token, plaintext = ApiToken.generate(UserFactory())
+        token.revoke()
+        self.login()
+
+        # 400 and not 401: the session made the call, the token was not even read.
+        assert400(
+            self.put(
+                url_for("api.fake_calls", dataset=DatasetFactory()),
+                {"url": "htp://wrong"},
+                headers={"X-API-KEY": plaintext},
+            )
+        )
+
+        assert ApiTokenCall.objects.count() == 0
+
     def test_statuses_of_a_route_are_counted_apart(self):
         _token, plaintext = ApiToken.generate(UserFactory())
         dataset = DatasetFactory(owner=UserFactory())
