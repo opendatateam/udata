@@ -76,6 +76,7 @@ class OrganizationModelTest(DBTestCase):
     def test_account_deletion_preserves_concurrent_role_change(self):
         departing, remaining = UserFactory.create_batch(2)
         org = OrganizationFactory(editors=[departing, remaining])
+        # Loads and caches the organization, so that the deletion works on an outdated copy.
         assert list(departing.organizations) == [org]
         org.member(remaining).role = "admin"
         org.save()
