@@ -704,6 +704,21 @@ class TopicAPITest(APITestCase):
         response = self.put(url_for("apiv2.topic", topic=topic), data)
         self.assert403(response)
 
+    def test_topic_api_update_elements_without_permission(self):
+        topic = TopicWithElementsFactory(owner=UserFactory())
+        elements_count = len(topic.elements)
+        self.login()
+
+        response = self.put(url_for("apiv2.topic", topic=topic), {"elements": []})
+
+        self.assert403(response)
+        # The whole body: flask-restx adds a `message` of its own when the documented model has none.
+        assert response.json == {
+            "message": "You do not have the permission to modify that object. Requires topic:update"
+        }
+        topic.reload()
+        assert len(topic.elements) == elements_count
+
     def test_topic_api_update_with_elements(self):
         """It should update a topic from the API with elements parameters"""
         user = self.login()

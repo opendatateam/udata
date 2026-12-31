@@ -562,7 +562,7 @@ class DatasetExtrasAPITest(APITestCase):
         )
 
         self.assert403(response)
-        assert "message" in response.json
+        assert response.json["message"].startswith("Requires one of dataset:update, ")
         someone_else_dataset.reload()
         assert "test::extra" not in someone_else_dataset.extras
 

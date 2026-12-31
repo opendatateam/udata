@@ -9,8 +9,6 @@ from .search import ReuseSearch
 
 DEFAULT_PAGE_SIZE = 50
 
-apiv2.inherit("Reuse (read)", Reuse.__read_fields__)
-
 #: Lightweight reuse model: the `datasets` reference list is replaced by a link
 #: to the datasets listing endpoint filtered on this reuse, so that listing
 #: reuses does not dereference every linked dataset.

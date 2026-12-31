@@ -5,35 +5,19 @@ import mongoengine
 from flask import abort, request, url_for
 
 from udata import search
-from udata.api import API, add_pagination_arguments, apiv2, fields, geojson
+from udata.api import API, add_pagination_arguments, apiv2, fields
 from udata.auth.access import Access
 from udata.auth.grants import Action
-from udata.core.badges.models import Badge
-from udata.core.contact_point.models import ContactPoint
-from udata.core.organization.models import Member, Organization
-from udata.core.spatial.api_fields import granularity_fields
-from udata.core.spatial.models import GeoZone, SpatialCoverage
-from udata.core.user.models import User
-from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
-from udata.mongo.datetime_fields import DateRange
 from udata.mongo.queryset import paginate_embedded_list
 
 from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
-from .api_fields import catalog_schema_fields
 from .constants import DATASET_EXTRAS, RESOURCE_EXTRAS
 from .models import (
-    Checksum,
     CommunityResource,
     Dataset,
-    HarvestDatasetMetadata,
-    HarvestResourceMetadata,
-    License,
     Resource,
     Schema,
-    dataset_internal_fields,
-    frequency_fields,
     get_dataset_and_resource_by_id,
-    resource_internal_fields,
 )
 from .search import DatasetSearch
 
@@ -136,33 +120,6 @@ specific_resource_fields = apiv2.model(
         "dataset_id": fields.String(),
     },
 )
-
-apiv2.inherit("Badge (read)", Badge.__read_fields__)
-apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
-apiv2.inherit("UserReference", User.__ref_fields__)
-apiv2.inherit("MemberUserWithEmail", Member.__read_fields__)
-apiv2.inherit("Resource (read)", Resource.__read_fields__)
-apiv2.inherit("ResourcePage", Resource.__page_fields__)
-apiv2.inherit("SpatialCoverage (read)", SpatialCoverage.__read_fields__)
-apiv2.inherit("SpatialCoverage (write)", SpatialCoverage.__write_fields__)
-apiv2.inherit("GeoZoneReference", GeoZone.__ref_fields__)
-apiv2.inherit("GeoGranularity", granularity_fields)
-apiv2.inherit("DateRange (read)", DateRange.__read_fields__)
-apiv2.inherit("GeoJSON", geojson)
-apiv2.inherit("Checksum (read)", Checksum.__read_fields__)
-apiv2.inherit("HarvestDatasetMetadata (read)", HarvestDatasetMetadata.__read_fields__)
-apiv2.inherit("HarvestResourceMetadata (read)", HarvestResourceMetadata.__read_fields__)
-apiv2.inherit("GeopfDatasetMetadata (read)", GeopfDatasetMetadata.__read_fields__)
-apiv2.inherit("GeopfResourceMetadata (read)", GeopfResourceMetadata.__read_fields__)
-apiv2.inherit("License (read)", License.__read_fields__)
-apiv2.inherit("Frequency", frequency_fields)
-apiv2.inherit("DatasetInternals", dataset_internal_fields)
-apiv2.inherit("ResourceInternals", resource_internal_fields)
-apiv2.inherit("ContactPoint (read)", ContactPoint.__read_fields__)
-apiv2.inherit("Schema (read)", Schema.__read_fields__)
-apiv2.inherit("CatalogSchema", catalog_schema_fields)
-apiv2.inherit("DatasetReference", Dataset.__ref_fields__)
-apiv2.inherit("CommunityResource (read)", CommunityResource.__read_fields__)
 
 
 @ns.route("/search/", endpoint="dataset_search")

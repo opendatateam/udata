@@ -61,7 +61,11 @@ chat_fields = api.model(
         "messages": fields.List(
             fields.Raw,
             required=True,
-            description="The Vercel AI UI messages; only the user's new turn is read",
+            description=(
+                "The Vercel AI UI messages; only the user's new turn is read. A turn whose last"
+                " message has the id of the conversation's last question replaces that question"
+                " and its answer"
+            ),
         ),
         "resource_id": fields.String(description="The UUID of the resource the user explores"),
         "visualization": fields.Raw(description="The current state of the user's visualization"),
@@ -80,7 +84,9 @@ class AssistantChatAPI(API):
     @api.require(current_user, Action.USE_ASSISTANT)
     @api.doc("assistant_chat")
     @api.expect(chat_fields)
-    @api.response(400, "Invalid body, context, model or conversation id")
+    @api.response(
+        400, "Invalid body, context, model or conversation id, or an edit of an older question"
+    )
     @api.response(
         409,
         "The conversation uses another model, its model is no longer offered,"

@@ -36,6 +36,7 @@ from udata.core.assistant.agent import get_agent
 from udata.core.assistant.ai_models import AIModel, default_model
 from udata.core.assistant.api import MAX_REQUEST_BYTES
 from udata.core.assistant.chat import MAX_USER_MESSAGE_CHARS, usage_metadata
+from udata.core.assistant.history import asks
 from udata.core.assistant.models import AssistantConversation
 from udata.core.assistant.tools import (
     MODEL_REQUEST_LIMIT,
@@ -1283,6 +1284,17 @@ class AssistantConversationTest(PytestOnlyAPITestCase):
         self._chat(mocker, "Bonjour", model=FunctionModel(stream_function=failing_model))
         assert AssistantConversation.objects.get(user=user).messages == []
 
+    def test_the_metadata_of_a_user_message_is_not_stored(self, mocker):
+        user = self.login()
+        mocker.patch("udata.core.assistant.chat.get_agent", return_value=agent_with_model())
+        message = {**user_message("Regarde"), "metadata": {"createdAt": "FORGED"}}
+        response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, "messages": [message]})
+        assert response.status_code == 200
+        response.get_data()
+        stored = [m.content for m in AssistantConversation.objects.get(user=user).messages]
+        assert "Regarde" in str(stored)
+        assert "FORGED" not in str(stored)
+
     def test_an_unreadable_stored_conversation_is_refused_and_kept(self, mocker):
         user = self.login()
         self._chat(mocker, "Combien de communes ?")
@@ -1298,6 +1310,77 @@ class AssistantConversationTest(PytestOnlyAPITestCase):
         )
         agent.assert_not_called()
         assert AssistantConversation.objects.get(user=user).messages[0].content == "{}"
+
+    def test_an_edited_last_question_replaces_its_exchange(self, mocker):
+        user = self.login()
+        self._chat(mocker, "Combien de communes ?")
+        self._chat(mocker, "Et par région ?", msg_id="msg-2")
+        model = self._chat(mocker, "Et par département ?", msg_id="msg-2")
+        assert "Et par région ?" not in str(model.seen)
+        assert "Combien de communes ?" in str(model.seen[0])
+        questions = [
+            message
+            for message in AssistantConversation.objects.get(user=user).model_messages()
+            if asks(message)
+        ]
+        assert [str(question.parts[-1].content) for question in questions] == [
+            "Combien de communes ?",
+            "Et par département ?",
+        ]
+
+    def test_a_failed_edit_keeps_the_replaced_exchange(self, mocker):
+        # The client shows the replaced exchange again when the edit fails.
+        user = self.login()
+        self._chat(mocker, "Combien de communes ?")
+        self._chat(mocker, "Et par région ?", msg_id="msg-2")
+        stored = AssistantConversation.objects.get(user=user).messages
+
+        async def failing_model(messages, info):
+            raise ModelServerError("albert", 500)
+            yield  # an async generator, as stream_function expects
+
+        model = FunctionModel(stream_function=failing_model)
+        self._chat(mocker, "Et par département ?", model=model, msg_id="msg-2")
+        assert AssistantConversation.objects.get(user=user).messages == stored
+
+    def test_an_edited_question_that_is_not_the_last_is_refused(self, mocker):
+        user = self.login()
+        for index, text in enumerate(["Un", "Deux", "Trois"], start=1):
+            self._chat(mocker, text, msg_id=f"msg-{index}")
+        stored = AssistantConversation.objects.get(user=user).messages
+        agent = mocker.patch("udata.core.assistant.chat.get_agent")
+        response = self.post(
+            url_for("api.assistant_chat"),
+            data={**PAYLOAD, "messages": [user_message("Autre", "msg-1")]},
+        )
+        assert response.status_code == 400
+        assert response.json["message"] == "Seule la dernière question peut être modifiée."
+        agent.assert_not_called()
+        assert AssistantConversation.objects.get(user=user).messages == stored
+
+    def test_an_older_question_is_refused_before_the_daily_limit(self, mocker):
+        user = self.login()
+        for index, text in enumerate(["Un", "Deux"], start=1):
+            self._chat(mocker, text, msg_id=f"msg-{index}")
+        self.app.config["AI_MAX_TOKENS_PER_USER_PER_DAY"] = 1
+        assert AssistantConversation.tokens_of_the_day(user, today()) > 1
+        response = self.post(
+            url_for("api.assistant_chat"),
+            data={**PAYLOAD, "messages": [user_message("Autre", "msg-1")]},
+        )
+        assert response.status_code == 400
+
+    def test_a_turn_ending_on_an_older_question_is_refused(self, mocker):
+        user = self.login()
+        for index, text in enumerate(["Un", "Deux", "Trois"], start=1):
+            self._chat(mocker, text, msg_id=f"msg-{index}")
+        stored = AssistantConversation.objects.get(user=user).messages
+        agent = mocker.patch("udata.core.assistant.chat.get_agent")
+        turn = [user_message("Nouveau", "msg-9"), user_message("Autre", "msg-1")]
+        response = self.post(url_for("api.assistant_chat"), data={**PAYLOAD, "messages": turn})
+        assert response.status_code == 400
+        agent.assert_not_called()
+        assert AssistantConversation.objects.get(user=user).messages == stored
 
     @pytest.mark.parametrize("chat_id", ["", "x" * 65])
     def test_invalid_chat_id_is_rejected(self, mocker, chat_id):
