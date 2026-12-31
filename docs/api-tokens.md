@@ -48,7 +48,25 @@ These responses can repeat personal data sent by the client (an invalid email ad
 - only the token's owner reads them, not the sysadmins
 - they are deleted after `API_TOKEN_CALLS_RETENTION_DAYS` by the `purge-api-token-calls` job. **It must be scheduled every day** (`udata job schedule "0 4 * * *" purge-api-token-calls`), otherwise they are kept forever
 
-An unknown route or method, and the errors returned to an OAuth2 token, are not recorded.
+The successful calls to a deprecated route are recorded there too, without their response.
+
+An unknown route or method, and the calls of an OAuth2 token, are not recorded.
+
+### Deprecated routes
+
+A route going away is declared on the method of its resource:
+
+```python
+@api.deprecated_route(
+    replacement="`/api/1/datasets/?organization=<id>`",
+    since=date(2026, 12, 30),
+    sunset=date(2027, 6, 30),  # once the removal is decided
+)
+```
+
+It keeps working as before. It is marked as deprecated in the API documentation, and its responses hold the `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) and `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)) headers.
+
+The `notify-deprecated-calls` job mails the owners of the tokens which called one in the last 7 days, with what to use instead. No mail is sent until it is scheduled, once a week: `udata job schedule "0 8 * * 1" notify-deprecated-calls`. Anonymous calls and OAuth2 tokens only get the headers.
 
 ## Configuration
 
@@ -56,7 +74,7 @@ An unknown route or method, and the errors returned to an OAuth2 token, are not 
 |---------|---------|-------------|
 | `API_TOKEN_PREFIX` | `udata_` | Prefix for secret scanning tool detection. |
 | `API_TOKEN_SECRET` | *(empty — must be set)* | HMAC key for token hashing. The app refuses to start without it. |
-| `API_TOKEN_CALLS_RETENTION_DAYS` | `14` | How long the errors returned to a token are kept. |
+| `API_TOKEN_CALLS_RETENTION_DAYS` | `14` | How long the errors and the calls to deprecated routes are kept. Under 8 days, the weekly mail misses some of them. |
 
 ## Future work
 

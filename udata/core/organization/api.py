@@ -4,6 +4,7 @@ from flask import make_response, redirect, request, url_for
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, api, errors
+from udata.api.deprecation import DUPLICATED_LISTINGS_DEPRECATED_SINCE
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user
 from udata.core import csv
@@ -689,6 +690,10 @@ dataset_parser = DatasetApiParser()
 @ns.route("/<org:org>/datasets/", endpoint="org_datasets")
 class OrgDatasetsAPI(API):
     @api.doc("list_organization_datasets")
+    @api.deprecated_route(
+        replacement="`/api/1/datasets/?organization=<id>`",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.expect(dataset_parser.parser)
     @api.marshal_with(Dataset.__page_fields__)
     def get(self, org):
@@ -703,6 +708,10 @@ class OrgDatasetsAPI(API):
 @ns.route("/<org:org>/reuses/", endpoint="org_reuses")
 class OrgReusesAPI(API):
     @api.doc("list_organization_reuses")
+    @api.deprecated_route(
+        replacement="`/api/1/reuses/?organization=<id>`",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self, org):
         """List organization reuses (including private ones when member)"""
@@ -715,6 +724,10 @@ class OrgReusesAPI(API):
 @ns.route("/<org:org>/discussions/", endpoint="org_discussions")
 class OrgDiscussionsAPI(API):
     @api.doc("list_organization_discussions")
+    @api.deprecated_route(
+        replacement="`/api/1/discussions/?org=<id>`",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.marshal_list_with(Discussion.__read_fields__)
     def get(self, org):
         """List organization discussions"""

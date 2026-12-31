@@ -530,6 +530,43 @@ msgstr ""
 msgid "You can only set one condition for a given access audience role"
 msgstr "Vous ne pouvez définir qu'une seule condition pour une audience donnée"
 
+#: udata/core/api_token/mails.py:34
+#, python-format
+msgid ""
+"The key %(key)s called %(route)s (calls: %(count)d). To replace it, use "
+"%(replacement)s."
+msgstr ""
+"La clé %(key)s a appelé %(route)s (appels : %(count)d). Pour la "
+"remplacer, utilisez %(replacement)s."
+
+#: udata/core/api_token/mails.py:39
+#, python-format
+msgid ""
+"The key %(key)s called %(route)s (calls: %(count)d), which will be "
+"removed on %(sunset)s. To replace it, use %(replacement)s."
+msgstr ""
+"La clé %(key)s a appelé %(route)s (appels : %(count)d), qui sera "
+"supprimée le %(sunset)s. Pour la remplacer, utilisez %(replacement)s."
+
+#: udata/core/api_token/mails.py:48
+msgid "Your API keys call routes which will be removed"
+msgstr "Vos clés d'API appellent des routes qui vont être supprimées"
+
+#: udata/core/api_token/mails.py:51
+#, python-format
+msgid ""
+"In the last 7 days, your API keys called routes of the %(site)s API which"
+" are deprecated. Your scripts still work, but they will stop once these "
+"routes are removed."
+msgstr ""
+"Ces 7 derniers jours, vos clés d'API ont appelé des routes dépréciées de "
+"l'API de %(site)s. Vos scripts fonctionnent toujours, mais ils "
+"s'arrêteront quand ces routes seront supprimées."
+
+#: udata/core/api_token/mails.py:57
+msgid "You will receive this mail every week as long as these routes are called."
+msgstr "Vous recevrez ce mail chaque semaine tant que ces routes seront appelées."
+
 #: udata/core/assistant/api.py:115
 msgid "The conversation has no user message."
 msgstr "La conversation ne contient aucun message utilisateur."

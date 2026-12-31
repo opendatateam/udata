@@ -1,4 +1,3 @@
-import re
 import secrets
 from datetime import UTC, datetime
 from typing import Self
@@ -6,6 +5,7 @@ from typing import Self
 from flask import Request, Response, current_app
 
 from udata.api import api
+from udata.api.deprecation import documented_route
 from udata.api_fields import field, generate_fields
 from udata.core.api_token.hashing import hash_token
 from udata.core.user.permissions import UserEditPermission
@@ -164,7 +164,8 @@ class ApiTokenCall(UDataDocument):
     """The calls a token made in a day to the same route, with the same status.
 
     Counted rather than stored one by one: a client retrying the same failing request in a
-    loop takes a single document. Only the errors are recorded for now.
+    loop takes a single document. Only the errors and the calls to the deprecated routes are
+    recorded.
 
     The responses repeat the values sent, personal data included: only the token's owner
     reads them, and `purge-api-token-calls` deletes them after API_TOKEN_CALLS_RETENTION_DAYS.
@@ -242,8 +243,7 @@ class ApiTokenCall(UDataDocument):
             token=token,
             day=now.replace(hour=0, minute=0, second=0, microsecond=0),
             method=request.method,
-            # `<dataset:dataset>` is how we resolve the parameter, not its name.
-            route=re.sub(r"<[^<>]+:([^<>:]+)>", r"<\1>", request.url_rule.rule),
+            route=documented_route(request.url_rule),
             status=response.status_code,
         ).update_one(
             upsert=True,

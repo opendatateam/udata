@@ -484,6 +484,36 @@ msgstr ""
 msgid "You can only set one condition for a given access audience role"
 msgstr ""
 
+#: udata/core/api_token/mails.py:34
+#, python-format
+msgid ""
+"The key %(key)s called %(route)s (calls: %(count)d). To replace it, use "
+"%(replacement)s."
+msgstr ""
+
+#: udata/core/api_token/mails.py:39
+#, python-format
+msgid ""
+"The key %(key)s called %(route)s (calls: %(count)d), which will be removed on"
+" %(sunset)s. To replace it, use %(replacement)s."
+msgstr ""
+
+#: udata/core/api_token/mails.py:48
+msgid "Your API keys call routes which will be removed"
+msgstr ""
+
+#: udata/core/api_token/mails.py:51
+#, python-format
+msgid ""
+"In the last 7 days, your API keys called routes of the %(site)s API which are"
+" deprecated. Your scripts still work, but they will stop once these routes "
+"are removed."
+msgstr ""
+
+#: udata/core/api_token/mails.py:57
+msgid "You will receive this mail every week as long as these routes are called."
+msgstr ""
+
 #: udata/core/assistant/api.py:115
 msgid "The conversation has no user message."
 msgstr ""

@@ -5,6 +5,7 @@ from flask_security import logout_user
 from slugify import slugify
 
 from udata.api import API, api
+from udata.api.deprecation import DUPLICATED_LISTINGS_DEPRECATED_SINCE
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
@@ -129,6 +130,10 @@ class AvatarAPI(API):
 class MyReusesAPI(API):
     @api.secure
     @api.doc("my_reuses")
+    @api.deprecated_route(
+        replacement="`/api/1/reuses/?owner=<your id>`",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self):
         """List all my reuses (including private ones)"""
@@ -139,6 +144,10 @@ class MyReusesAPI(API):
 class MyDatasetsAPI(API):
     @api.secure
     @api.doc("my_datasets")
+    @api.deprecated_route(
+        replacement="`/api/1/datasets/?owner=<your id>`",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.marshal_list_with(Dataset.__read_fields__)
     def get(self):
         """List all my datasets (including private ones)"""
@@ -159,6 +168,10 @@ class MyMetricsAPI(API):
 class MyOrgDatasetsAPI(API):
     @api.secure
     @api.doc("my_org_datasets")
+    @api.deprecated_route(
+        replacement="`/api/1/datasets/?owner=<your id>`, and `?organization=<id>` for each organization",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.expect(filter_parser)
     @api.marshal_list_with(Dataset.__read_fields__)
     def get(self):
@@ -176,6 +189,13 @@ class MyOrgDatasetsAPI(API):
 class MyOrgCommunityResourcesAPI(API):
     @api.secure
     @api.doc("my_org_community_resources")
+    @api.deprecated_route(
+        replacement=(
+            "`/api/1/datasets/community_resources/?owner=<your id>`, "
+            "and `?organization=<id>` for each organization"
+        ),
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.expect(filter_parser)
     @api.marshal_list_with(CommunityResource.__read_fields__)
     def get(self):
@@ -193,6 +213,10 @@ class MyOrgCommunityResourcesAPI(API):
 class MyOrgReusesAPI(API):
     @api.secure
     @api.doc("my_org_reuses")
+    @api.deprecated_route(
+        replacement="`/api/1/reuses/?owner=<your id>`, and `?organization=<id>` for each organization",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.expect(filter_parser)
     @api.marshal_list_with(Reuse.__read_fields__)
     def get(self):
@@ -210,6 +234,10 @@ class MyOrgReusesAPI(API):
 class MyOrgDiscussionsAPI(API):
     @api.secure
     @api.doc("my_org_discussions")
+    @api.deprecated_route(
+        replacement="`/api/1/discussions/?org=<id>` for each organization",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @api.expect(filter_parser)
     @api.marshal_list_with(Discussion.__read_fields__)
     def get(self):
@@ -303,9 +331,10 @@ class ApiTokenCallsAPI(API):
     @api.marshal_with(ApiTokenCall.__page_fields__)
     @api.response(404, "Token not found")
     def get(self, api_token):
-        """List the last errors returned to an API token, counted by day, route and status.
+        """List the last errors returned to an API token, and its calls to deprecated routes.
 
-        The calls to an unknown route or method are not counted."""
+        They are counted by day, route and status. A status below 400 is a call to a deprecated
+        route. The calls to an unknown route or method are not counted."""
         if api_token.user != current_user():
             api.abort(404, "Token not found")
         return ApiTokenCall.apply_pagination(ApiTokenCall.objects(token=api_token))

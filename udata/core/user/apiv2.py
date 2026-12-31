@@ -1,4 +1,5 @@
 from udata.api import API, apiv2
+from udata.api.deprecation import DUPLICATED_LISTINGS_DEPRECATED_SINCE
 from udata.auth import current_user
 from udata.core.topic.apiv2 import topic_page_fields
 from udata.core.topic.parsers import TopicApiParser
@@ -13,6 +14,10 @@ topic_parser = TopicApiParser()
 class MyOrgTopicsAPI(API):
     @apiv2.secure
     @apiv2.doc("my_org_topics")
+    @apiv2.deprecated_route(
+        replacement="`/api/2/topics/?owner=<your id>`, and `?organization=<id>` for each organization",
+        since=DUPLICATED_LISTINGS_DEPRECATED_SINCE,
+    )
     @apiv2.expect(topic_parser.parser)
     @apiv2.marshal_list_with(topic_page_fields)
     def get(self):
