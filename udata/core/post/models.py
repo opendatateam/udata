@@ -285,6 +285,15 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     def path(self) -> str:
         return "/".join(post.slug for post in [*self.ancestors, self])
 
+    def validate(self, clean=True):
+        # An owner is a producer, with every right on what they own. A site post belongs to
+        # the platform and an organization page to its organization: neither has one.
+        # Raised here rather than in `clean()`, whose errors are not attached to a field, and
+        # before `Owned` handles the owner: it would clear or blame the organization of a page.
+        if self.owner:
+            raise FieldValidationError(_("This content cannot have an owner"), field="owner")
+        super().validate(clean=clean)
+
     def clean(self):
         super().clean()
         if self._created:

@@ -308,16 +308,17 @@ class DiscussionsTest(APITestCase):
         assert discussion.closed_by_organization == org
 
     def test_close_discussion_on_a_post(self):
-        """The owner of a site post has no moderation rights by virtue of ownership."""
+        """A site post has no producer: besides sysadmins, only the author of the discussion
+        closes it."""
         author = UserFactory()
-        post = PostFactory(owner=UserFactory())
+        post = PostFactory()
         discussion = DiscussionFactory(
             subject=post,
             user=author,
             discussion=[Message(content="bla bla", posted_by=author)],
         )
 
-        self.login(post.owner)
+        self.login(UserFactory())
         self.assert403(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
 
         self.login(author)
@@ -485,8 +486,9 @@ class DiscussionsTest(APITestCase):
         self.assertFalse(self.has_spam_report(discussion.reload()))
 
     @pytest.mark.options(SPAM_WORDS=["spam"], CDATA_BASE_URL="https://data.gouv.fr")
-    def test_site_post_author_is_not_whitelisted(self):
-        post = PostFactory(owner=self.login())
+    def test_discussion_on_a_site_post_is_checked_for_spam(self):
+        post = PostFactory()
+        self.login()
         with assert_emit(on_new_potential_spam):
             response = self.post(
                 url_for("api.discussions"),
@@ -2073,6 +2075,25 @@ class NotifyDiscussionsTest(APITestCase):
         self.assertEqual(len(notifications), 1)
         self.assertEqual(notifications[0].type, NotificationType.DISCUSSION_COMMENT)
         self.assertEqual(notifications[0].details.message_id, new_message.id)
+
+    def test_new_discussion_comment_mail_names_the_kind_of_post(self):
+        for kind, label in [("news", "article"), ("page", "page")]:
+            with self.subTest(kind=kind):
+                poster = UserFactory(prefered_language="fr")
+                discussion = DiscussionFactory(
+                    subject=PostFactory(kind=kind, name="Bilan"),
+                    user=poster,
+                    discussion=[
+                        Message(content=faker.sentence(), posted_by=poster),
+                        Message(content=faker.sentence(), posted_by=UserFactory()),
+                    ],
+                )
+
+                with capture_mails() as mails:
+                    notify_new_discussion_comment(discussion.id, message=1)
+
+                assert [mail.recipients for mail in mails] == [[poster.email]]
+                assert f"{label} Bilan" in mails[0].body
 
     def test_new_discussion_comment_handle_previous_notifications(self):
         owner = UserFactory()

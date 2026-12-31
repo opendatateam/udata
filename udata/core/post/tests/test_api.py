@@ -328,13 +328,12 @@ class PostsAPITest(APITestCase):
 
     def test_post_api_get(self):
         """It should fetch a post from the API"""
-        admin = AdminFactory()
-        post = PostFactory(owner=admin)
+        post = PostFactory()
         response = self.get(url_for("api.post", post=post))
         assert200(response)
-        owner = response.json["owner"]
-        assert isinstance(owner, dict)
-        assert owner["id"] == str(admin.id)
+        assert response.json["id"] == str(post.id)
+        assert response.json["owner"] is None
+        assert response.json["organization"] is None
 
     def test_post_api_get_draft(self):
         """An unpublished post should only be readable by a sysadmin"""
@@ -349,6 +348,18 @@ class PostsAPITest(APITestCase):
         response = self.get(url_for("api.post", post=draft))
         assert200(response)
         assert response.json["id"] == str(draft.id)
+
+    def test_post_api_update_draft(self):
+        """A site draft belongs to nobody: any sysadmin edits it, and nobody else"""
+        draft = PostFactory(published=None)
+        url = url_for("api.post", post=draft)
+
+        self.login(UserFactory())
+        assert403(self.put(url, {"name": "Denied"}))
+
+        self.login(AdminFactory())
+        assert200(self.put(url, {"name": "Renamed"}))
+        assert draft.reload().name == "Renamed"
 
     def test_post_api_get_with_dangling_dataset_reference(self):
         """Getting a post should not crash when one of its datasets was hard-deleted,
@@ -427,6 +438,26 @@ class PostsAPITest(APITestCase):
             assert str(dataset.id) == expected
         for reuse, expected in zip(post.reuses, data["reuses"]):
             assert str(reuse.id) == expected
+        assert post.owner is None
+        assert response.json["owner"] is None
+
+    def test_post_api_create_with_owner(self):
+        """A post has no owner, not even the sysadmin who writes it"""
+        admin = self.login(AdminFactory())
+        response = self.post(
+            url_for("api.posts"), {"name": "News", "content": "x", "owner": str(admin.id)}
+        )
+        assert400(response)
+        assert "owner" in response.json["errors"]
+        assert Post.objects.count() == 0
+
+    def test_post_api_update_with_owner(self):
+        post = PostFactory()
+        admin = self.login(AdminFactory())
+        response = self.put(url_for("api.post", post=post), {"owner": str(admin.id)})
+        assert400(response)
+        assert "owner" in response.json["errors"]
+        assert post.reload().owner is None
 
     def test_post_api_update(self):
         """It should update a post from the API"""

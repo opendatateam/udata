@@ -409,12 +409,10 @@ def import_fixtures(source):
     # explorer bloc requires the resource it explores.
     for post_data in json_fixtures.get("posts", []):
         post_data = remove_unwanted_keys(post_data, "post")
-        user = UserFactory()
         blocs = patch(Post(), {"blocs": post_data.pop("blocs", [])}).blocs
         if not Post.objects(id=post_data["id"]).first():
             PostFactory(
                 **post_data,
-                owner=user,
                 blocs=blocs,
                 datasets=[],
                 reuses=[],
