@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from udata.api import API, api
 from udata.auth import current_user
+from udata.auth.grants import Action
 from udata.models import Follow
 from udata.utils import id_or_404
 
@@ -30,7 +31,7 @@ class FollowAPI(API):
 
         return Follow.apply_pagination(Follow.apply_sort_filters(Follow.objects.followers(model)))
 
-    @api.secure
+    @api.require(current_user, Action.MANAGE_FOLLOWS)
     @api.doc(description=NOTE)
     def post(self, id):
         """Follow an object given its ID"""
@@ -41,7 +42,7 @@ class FollowAPI(API):
         count = Follow.objects.followers(model).count()
         return {"followers": count}, 201 if created else 200
 
-    @api.secure
+    @api.require(current_user, Action.MANAGE_FOLLOWS)
     @api.doc(description=NOTE)
     def delete(self, id):
         """Unfollow an object given its ID"""

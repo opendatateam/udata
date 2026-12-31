@@ -31,7 +31,9 @@ class DateField(BaseField):
     def to_mongo(self, value):
         if not value:
             return None
-        return value.isoformat()
+        # Read before the validation to compare two versions of a document: an unreadable
+        # date is left as is for `validate` to refuse.
+        return value.isoformat() if isinstance(value, date) else value
 
     def prepare_query_value(self, op, value):
         if isinstance(value, date):

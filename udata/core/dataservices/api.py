@@ -7,12 +7,13 @@ from mongoengine import Q
 from mongoengine.errors import ValidationError
 
 from udata.api import API, api, fields
-from udata.api_fields import patch
-from udata.auth import admin_permission, current_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core.access_type.constants import AccessType
 from udata.core.dataset.models import Dataset
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
+from udata.core.owned import new_content, patch_content
 from udata.frontend.markdown import md
 from udata.i18n import gettext as _
 from udata.rdf import RDF_EXTENSIONS, graph_response, negociate_content
@@ -63,9 +64,7 @@ class DataservicesAPI(API):
     @api.expect(Dataservice.__write_fields__)
     @api.marshal_with(Dataservice.__read_fields__, code=201)
     def post(self):
-        dataservice = patch(Dataservice(), request)
-        if not dataservice.owner and not dataservice.organization:
-            dataservice.owner = current_user()
+        dataservice = new_content(Dataservice(), request)
         if dataservice.access_type != AccessType.RESTRICTED:
             dataservice.access_audiences = []
         dataservice.save()
@@ -137,7 +136,7 @@ class DataserviceAPI(API):
     @api.doc("get_dataservice")
     @api.marshal_with(Dataservice.__read_fields__)
     def get(self, dataservice):
-        if not dataservice.permissions["read"].can():
+        if not Access(dataservice).can():
             if not dataservice.private and dataservice.deleted_at:
                 api.abort(410, "Dataservice has been deleted")
             api.abort(404)
@@ -155,9 +154,7 @@ class DataserviceAPI(API):
         ):
             api.abort(410, "dataservice has been deleted")
 
-        dataservice.permissions["edit"].test()
-
-        patch(dataservice, request)
+        patch_content(dataservice, request)
         dataservice.metadata_modified_at = datetime.now(UTC)
         if dataservice.access_type != AccessType.RESTRICTED:
             dataservice.access_audiences = []
@@ -165,7 +162,7 @@ class DataserviceAPI(API):
         dataservice.save()
         return dataservice
 
-    @api.secure
+    @api.require("dataservice", Action.DELETE_DATASERVICE)
     @api.doc("delete_dataservice")
     @api.expect(dataservice_delete_parser)
     @api.response(204, "dataservice deleted")
@@ -174,7 +171,6 @@ class DataserviceAPI(API):
         if dataservice.deleted_at:
             api.abort(410, "dataservice has been deleted")
 
-        dataservice.permissions["delete"].test()
         send_legal_notice_on_deletion(dataservice, args)
 
         dataservice.deleted_at = datetime.now(UTC)
@@ -187,7 +183,7 @@ class DataserviceAPI(API):
 @api.doc(**common_doc)
 class ReuseFeaturedAPI(API):
     @api.doc("feature_dataservice")
-    @api.secure(admin_permission)
+    @api.require("dataservice", Action.FEATURE_DATASERVICE)
     @api.marshal_with(Dataservice.__read_fields__)
     def post(self, dataservice):
         """Mark a dataservice as featured"""
@@ -196,7 +192,7 @@ class ReuseFeaturedAPI(API):
         return dataservice
 
     @api.doc("unfeature_dataservice")
-    @api.secure(admin_permission)
+    @api.require("dataservice", Action.FEATURE_DATASERVICE)
     @api.marshal_with(Dataservice.__read_fields__)
     def delete(self, dataservice):
         """Unmark a dataservice as featured"""
@@ -216,7 +212,7 @@ dataservice_add_datasets_fields = api.model(
 
 @ns.route("/<dataservice:dataservice>/datasets/", endpoint="dataservice_datasets", doc=common_doc)
 class DataserviceDatasetsAPI(API):
-    @api.secure
+    @api.require("dataservice", Action.UPDATE_DATASERVICE)
     @api.doc("dataservice_datasets_create")
     @api.expect([dataservice_add_datasets_fields])
     @api.marshal_with(Dataservice.__read_fields__)
@@ -229,8 +225,6 @@ class DataserviceDatasetsAPI(API):
     def post(self, dataservice):
         if dataservice.deleted_at:
             api.abort(410, "Dataservice has been deleted")
-
-        dataservice.permissions["edit"].test()
 
         data = request.json
 
@@ -259,14 +253,12 @@ class DataserviceDatasetsAPI(API):
     doc=common_doc,
 )
 class DataserviceDatasetAPI(API):
-    @api.secure
+    @api.require("dataservice", Action.UPDATE_DATASERVICE)
     @api.response(404, "Dataservice not found")
     @api.response(404, "Dataset not found in dataservice")
     def delete(self, dataservice, dataset):
         if dataservice.deleted_at:
             api.abort(410, "Dataservice has been deleted")
-
-        dataservice.permissions["edit"].test()
 
         if dataset not in dataservice.datasets:
             api.abort(404, "Dataset not found in dataservice")
@@ -296,7 +288,7 @@ class DataserviceRdfAPI(API):
 class DataserviceRdfFormatAPI(API):
     @api.doc("rdf_dataservice_format")
     def get(self, dataservice: Dataservice, _format):
-        if not dataservice.permissions["read"].can():
+        if not Access(dataservice).can():
             if not dataservice.private and dataservice.deleted_at:
                 api.abort(410)
             api.abort(404)

@@ -57,12 +57,7 @@ class HarvestNotificationsTest(MockBackendsMixin, PytestOnlyDBTestCase):
     def test_validate_source_creates_notification_for_org_admins(self):
         org_admin = UserFactory()
         org_member = UserFactory()
-        org = OrganizationFactory(
-            members=[
-                {"user": org_admin, "role": "admin"},
-                {"user": org_member, "role": "editor"},
-            ]
-        )
+        org = OrganizationFactory(admins=[org_admin], editors=[org_member])
         source = HarvestSourceFactory(organization=org)
 
         actions.validate_source(source)
@@ -77,7 +72,7 @@ class HarvestNotificationsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         assert member_notifications.count() == 0
 
     def test_following_the_organization_does_not_bring_the_outcome_of_its_sources(self):
-        org = OrganizationFactory(members=[{"user": UserFactory(), "role": "admin"}])
+        org = OrganizationFactory(admins=[UserFactory()])
         follower = UserFactory()
         NotificationSetting.objects.create(user=follower, scope=org, enabled=True)
         source = HarvestSourceFactory(organization=org)
@@ -89,7 +84,7 @@ class HarvestNotificationsTest(MockBackendsMixin, PytestOnlyDBTestCase):
     def test_stopping_the_harvests_of_an_organization_stops_them(self):
         """Asked through /follow/, which only writes a no when something is heard."""
         admin = UserFactory()
-        org = OrganizationFactory(members=[{"user": admin, "role": "admin"}])
+        org = OrganizationFactory(admins=[admin])
 
         set_follow(admin, org, "harvest", False)
         actions.validate_source(HarvestSourceFactory(organization=org))
@@ -110,7 +105,7 @@ class HarvestNotificationsTest(MockBackendsMixin, PytestOnlyDBTestCase):
 
     def test_refuse_source_creates_notification_for_org_admins(self):
         org_admin = UserFactory()
-        org = OrganizationFactory(members=[{"user": org_admin, "role": "admin"}])
+        org = OrganizationFactory(admins=[org_admin])
         source = HarvestSourceFactory(organization=org)
 
         actions.reject_source(source, comment="Invalid source")
@@ -190,7 +185,7 @@ class HarvestNotificationsTest(MockBackendsMixin, PytestOnlyDBTestCase):
     def test_validate_source_with_org_handles_existing_pending_notifications(self):
         """Test that existing VALIDATION_PENDING notifications are handled for org admins when source is validated"""
         org_admin = UserFactory()
-        org = OrganizationFactory(members=[{"user": org_admin, "role": "admin"}])
+        org = OrganizationFactory(admins=[org_admin])
         source = HarvestSourceFactory(organization=org)
 
         # Create a VALIDATION_PENDING notification manually
@@ -227,7 +222,7 @@ class HarvestNotificationsTest(MockBackendsMixin, PytestOnlyDBTestCase):
     def test_refuse_source_with_org_handles_existing_pending_notifications(self):
         """Test that existing VALIDATION_PENDING notifications are handled for org admins when source is refused"""
         org_admin = UserFactory()
-        org = OrganizationFactory(members=[{"user": org_admin, "role": "admin"}])
+        org = OrganizationFactory(admins=[org_admin])
         source = HarvestSourceFactory(organization=org)
 
         # Create a VALIDATION_PENDING notification manually

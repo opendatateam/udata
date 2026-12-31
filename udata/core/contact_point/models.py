@@ -67,9 +67,8 @@ class ContactPoint(Owned, Document):
             raise ValidationError(
                 _("At least an email or a contact form is required for a contact point")
             )
-        # `only_creation` says the same but lets sysadmins through, and a contact point that
-        # moves leaves the objects referencing it pointing at somebody else's, which they
-        # now reject: they could never be saved again. `for_owner` is the way to move.
+        # Moving a shared contact point would invalidate every object still referencing
+        # it under the previous owner. Use `for_owner` to copy it instead.
         moved = {"owner", "organization"} & set(self._get_changed_fields())
         if moved and not self._created:
             raise FieldValidationError(

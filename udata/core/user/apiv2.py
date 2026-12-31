@@ -1,5 +1,6 @@
 from udata.api import API, apiv2
 from udata.auth import current_user
+from udata.auth.grants import Action
 from udata.core.topic.apiv2 import topic_page_fields
 from udata.core.topic.parsers import TopicApiParser
 from udata.models import Topic
@@ -11,7 +12,7 @@ topic_parser = TopicApiParser()
 
 @me.route("/org_topics/", endpoint="my_org_topics")
 class MyOrgTopicsAPI(API):
-    @apiv2.secure
+    @apiv2.require(current_user, Action.READ_PROFILE)
     @apiv2.doc("my_org_topics")
     @apiv2.expect(topic_parser.parser)
     @apiv2.marshal_list_with(topic_page_fields)

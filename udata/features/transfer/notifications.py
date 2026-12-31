@@ -5,10 +5,15 @@ from mongoengine.fields import GenericReferenceField
 from mongoengine.signals import post_delete
 
 from udata.api_fields import field, generate_fields
+from udata.auth.grants import Action
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
 from udata.features.notifications.constants import NotificationType
-from udata.features.notifications.events import NotificationEvent, Recipient
+from udata.features.notifications.events import (
+    NotificationEvent,
+    Recipient,
+    members_with_permission,
+)
 from udata.models import Transfer
 
 from .models import TRANSFER_PERSONS, TRANSFERABLE_SUBJECTS
@@ -61,7 +66,7 @@ class TransferRequested(NotificationEvent):
             # type already says.
             return [Recipient(recipient)]
         if isinstance(recipient, Organization):
-            return [Recipient.from_member(member) for member in recipient.by_role("admin")]
+            return members_with_permission(recipient, Action.RESPOND)
         return []
 
     def via_app(self, recipient):

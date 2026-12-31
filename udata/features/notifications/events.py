@@ -7,8 +7,10 @@ from bson import ObjectId
 from flask_babel import LazyString
 from mongoengine import Document, EmbeddedDocument
 
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
+from udata.auth.grants import resolve as resolve_grants
 from udata.core.discussions.models import Discussion
-from udata.core.organization.assignment import Assignment
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
 from udata.features.notifications.constants import (
@@ -57,7 +59,12 @@ class Recipient:
     @classmethod
     def from_member(cls, member) -> "Recipient":
         """An organization member, concerned on the ground of their role."""
-        return cls(member.user, frozenset({REASON_BY_ORGANIZATION_ROLE[member.role]}))
+        roles = member.roles
+        reason = next(
+            (reason for role, reason in REASON_BY_ORGANIZATION_ROLE.items() if role in roles),
+            NotificationReason.ORGANIZATION_MEMBER,
+        )
+        return cls(member.user, frozenset({reason}))
 
     @property
     def key(self) -> ObjectId | str:
@@ -87,11 +94,21 @@ def merge_recipients(recipients: Iterable[Recipient]) -> list[Recipient]:
     return list(merged.values())
 
 
+def members_with_permission(organization: Organization, action: Action) -> list[Recipient]:
+    # Other memberships cannot grant rights here, so no need to query them for each member.
+    access = Access(organization, action)
+    return [
+        Recipient.from_member(member)
+        for member in organization.members
+        if access.allows(resolve_grants(member.grants, organization.id)) or member.user.sysadmin
+    ]
+
+
 def responsible_recipients(subject) -> list[Recipient]:
     """Who is answerable for a subject, and on what ground: its owner, or the members of
     its organization, or of the organization it is.
 
-    Partial editors are scoped to the objects handed to them: belonging to an
+    Members without edit rights across the organization hear about assigned objects: belonging to an
     organization whose datasets one cannot even edit is not a reason to hear about
     them. Everybody else, editors included, is concerned by the whole organization;
     whether that makes them hear about it is for their rules to say.
@@ -103,11 +120,15 @@ def responsible_recipients(subject) -> list[Recipient]:
 
     organization = getattr(subject, "organization", None)
     if organization:
-        assigned = {assignment.user.id for assignment in Assignment.objects(subject=subject)}
+        scope = Scope.for_model(type(subject))
         return [
             Recipient.from_member(member)
             for member in organization.members
-            if member.role != "partial_editor" or member.user.id in assigned
+            if member.edits_all
+            or any(
+                grant.is_assignment and grant.scope == scope and grant.target == subject.id
+                for grant in member.grants
+            )
         ]
     if getattr(subject, "owner", None):
         return [Recipient(subject.owner, frozenset({NotificationReason.OWNER}))]

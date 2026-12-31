@@ -484,11 +484,8 @@ class DatasetAPITest(APITestCase):
         assert dataset_in_response(response, private_user_dataset)
 
         # Authenticated user is now also member of the organization
-        member = Member(user=owner, role="editor")
-        org.members = [member]
+        org.members = [Member(user=owner)]
         org.save()
-        del owner.organizations  # clear user.organizations cached property
-        owner.reload()
 
         # Public and 2 private dataset for the owner + organization member
         response = self.get(url_for("api.datasets"))
@@ -622,8 +619,7 @@ class DatasetAPITest(APITestCase):
         """It should create a dataset as organization from the API"""
         self.login()
         data = DatasetFactory.as_dict()
-        member = Member(user=self.user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[self.user])
         data["organization"] = str(org.id)
 
         response = self.post(url_for("api.datasets"), data)
@@ -892,12 +888,10 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_org(self):
         """It shouldn't update the dataset org"""
         user = self.login()
-        original_member = Member(user=user, role="editor")
-        original_org = OrganizationFactory(members=[original_member])
+        original_org = OrganizationFactory(editors=[user])
         dataset = DatasetFactory(organization=original_org)
 
-        new_member = Member(user=self.user, role="admin")
-        new_org = OrganizationFactory(members=[new_member])
+        new_org = OrganizationFactory(admins=[self.user])
 
         data = dataset.to_dict()
         data["organization"] = {"id": new_org.id}
@@ -917,7 +911,7 @@ class DatasetAPITest(APITestCase):
     def test_dataset_api_update_org_editor_cannot_take_ownership(self):
         """An organization editor cannot move an organization dataset to themselves"""
         editor = self.login()
-        org = OrganizationFactory(members=[Member(user=editor, role="editor")])
+        org = OrganizationFactory(editors=[editor])
         dataset = DatasetFactory(organization=org)
 
         data = dataset.to_dict()
@@ -1417,11 +1411,12 @@ class DatasetAPITest(APITestCase):
         }
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
+            self.assert201(response)
 
-        dataset = Dataset.objects.first()
-        data = dataset.to_dict()
-        del data["extras"]
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
+            dataset = Dataset.objects.first()
+            data = dataset.to_dict()
+            del data["extras"]
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         self.assertEqual(Dataset.objects.count(), 1)
 
@@ -1443,11 +1438,12 @@ class DatasetAPITest(APITestCase):
         }
         with self.api_user():
             response = self.post(url_for("api.datasets"), data)
+            self.assert201(response)
 
-        dataset = Dataset.objects.first()
-        data = dataset.to_dict()
-        data["extras"] = {}
-        response = self.put(url_for("api.dataset", dataset=dataset), data)
+            dataset = Dataset.objects.first()
+            data = dataset.to_dict()
+            data["extras"] = {}
+            response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
         self.assertEqual(Dataset.objects.count(), 1)
 
@@ -1550,7 +1546,7 @@ class DatasetAPITest(APITestCase):
 
     def test_create_as_organization(self):
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         data = DatasetFactory.as_dict()
         data["organization"] = str(org.id)
         response = self.post(url_for("api.datasets"), data)
@@ -1562,7 +1558,7 @@ class DatasetAPITest(APITestCase):
     def test_owner_and_organization_sent_together_are_rejected(self):
         """As for the other owned objects: a dataset belongs to one of them."""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         both = {"organization": str(org.id), "owner": str(user.id)}
         response = self.post(url_for("api.datasets"), {**DatasetFactory.as_dict(), **both})
         self.assert400(response)
@@ -1581,20 +1577,10 @@ class DatasetAPITest(APITestCase):
         dataset = Dataset.objects.get(id=response.json["id"])
         assert dataset.frequency == UpdateFrequency.UNKNOWN
 
-    def test_update_moves_own_dataset_to_an_organization(self):
-        user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
-        dataset = DatasetFactory(owner=user)
-        response = self.put(url_for("api.dataset", dataset=dataset), {"organization": str(org.id)})
-        self.assert200(response)
-        dataset.reload()
-        assert dataset.organization == org
-        assert dataset.owner is None
-
     def test_update_cannot_move_a_dataset_to_another_organization(self):
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
-        other = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
+        other = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
         response = self.put(
             url_for("api.dataset", dataset=dataset), {"organization": str(other.id)}
@@ -1808,7 +1794,7 @@ class DatasetAPITest(APITestCase):
 
     def test_update_with_an_empty_owner_or_organization_keeps_them(self):
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         for owner, organization, data in (
             (user, None, {"owner": ""}),
             (None, org, {"organization": ""}),
@@ -1890,8 +1876,7 @@ class DatasetAPITest(APITestCase):
         self.login()
 
         # Org and contact point creation
-        member = Member(user=self.user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[self.user])
         contact_point_data = {
             "email": "mooneywayne@cobb-cochran.com",
             "name": "Martin Schultz",
@@ -1940,8 +1925,7 @@ class DatasetAPITest(APITestCase):
         self.login()
 
         # Org and contact point creation
-        member = Member(user=self.user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[self.user])
         contact_point_data = {
             "email": "mooneywayne@cobb-cochran.com",
             "name": "Martin Schultz",
@@ -2676,7 +2660,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_create_with_file(self):
         """It should create a resource from the API with a file"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
         response = self.post(
             url_for("api.upload_new_dataset_resource", dataset=dataset),
@@ -2731,7 +2715,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_create_with_file_chunks(self):
         """It should create a resource from the API with a chunked file"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
 
         uuid = str(uuid4())
@@ -2786,7 +2770,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_create_with_file_chunks_unauthorized_extension(self):
         """It should reject a chunked upload whose extension is not allowed"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
 
         uuid = str(uuid4())
@@ -2835,7 +2819,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_create_with_file_chunk_bad_size(self):
         """It should reject a chunk whose size does not match chunksize"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
 
         response = self.post(
@@ -2860,7 +2844,7 @@ class DatasetResourceAPITest(APITestCase):
     def test_create_with_file_missing_file(self):
         """It should return an error when no file is provided"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
 
         response = self.post(
@@ -3631,7 +3615,7 @@ class DatasetResourceAPITest(APITestCase):
         """It should update a resource from the API with a file"""
         user = self.login()
         resource = ResourceFactory()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(resources=[resource], organization=org)
         response = self.post(
             url_for("api.upload_dataset_resource", dataset=dataset, rid=resource.id),
@@ -4621,7 +4605,7 @@ class CommunityResourceAPITest(APITestCase):
         """
         dataset = DatasetFactory()
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         data = CommunityResourceFactory.as_dict()
         data.update(
             filetype="remote",
@@ -4654,7 +4638,7 @@ class CommunityResourceAPITest(APITestCase):
         """It should create a community resource as org from the API"""
         dataset = DatasetFactory()
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         response = self.post(
             url_for("api.upload_new_community_resource", dataset=dataset),
             {"file": (BytesIO(b"aaa"), "test.txt")},
@@ -4676,7 +4660,7 @@ class CommunityResourceAPITest(APITestCase):
         """The PUT cdata sends after the upload moves the resource to the organization"""
         dataset = DatasetFactory()
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         response = self.post(
             url_for("api.upload_new_community_resource", dataset=dataset),
             {"file": (BytesIO(b"aaa"), "test.txt")},
@@ -4701,8 +4685,8 @@ class CommunityResourceAPITest(APITestCase):
     def test_community_resource_api_update_cannot_change_organization(self):
         """Once published by an organization, a community resource keeps it"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
-        other_org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
+        other_org = OrganizationFactory(admins=[user])
         community_resource = CommunityResourceFactory(organization=org)
         response = self.put(
             url_for("api.community_resource", community=community_resource),
@@ -4714,7 +4698,7 @@ class CommunityResourceAPITest(APITestCase):
     def test_community_resource_api_update_cannot_move_back_to_user(self):
         """Once published by an organization, a community resource cannot go back to a user"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         community_resource = CommunityResourceFactory(organization=org)
         response = self.put(
             url_for("api.community_resource", community=community_resource),
@@ -4921,7 +4905,7 @@ class CommunityResourceAPITest(APITestCase):
     def test_community_resource_upload_with_metadata(self):
         """The metadata sent with the file are saved with it, publisher included"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        org = OrganizationFactory(editors=[user])
         dataset = DatasetFactory()
         response = self.post(
             url_for("api.upload_new_community_resource", dataset=dataset),
@@ -4951,7 +4935,7 @@ class CommunityResourceAPITest(APITestCase):
     def test_community_resource_upload_with_metadata_echoing_the_uploader(self):
         """A client sending back the uploading user with an organization publishes as it"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        org = OrganizationFactory(editors=[user])
         dataset = DatasetFactory()
         response = self.post(
             url_for("api.upload_new_community_resource", dataset=dataset),
@@ -5150,7 +5134,7 @@ class CommunityResourceAPITest(APITestCase):
     def test_community_resource_reupload_with_metadata_moving_it_to_an_organization(self):
         """A re-upload can publish the community resource of a user as their organization"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        org = OrganizationFactory(editors=[user])
         community_resource = CommunityResourceFactory(dataset=DatasetFactory(), owner=user)
         response = self.post(
             url_for("api.upload_community_resource", community=community_resource),
@@ -5190,7 +5174,7 @@ class CommunityResourceAPITest(APITestCase):
     def test_community_resource_of_an_organization_reupload_with_metadata(self):
         """The organization keeps the community resource its editor re-uploads"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        org = OrganizationFactory(editors=[user])
         community_resource = CommunityResourceFactory(dataset=DatasetFactory(), organization=org)
         response = self.post(
             url_for("api.upload_community_resource", community=community_resource),

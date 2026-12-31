@@ -9,7 +9,7 @@ from udata.core.organization.factories import (
 from udata.core.user.factories import UserFactory
 from udata.db import migrations
 from udata.features.notifications.models import Notification
-from udata.models import Member, MembershipRequest
+from udata.models import MembershipRequest
 from udata.tests.api import PytestOnlyDBTestCase
 
 MIGRATION = "2026-10-15-remove-deleted-users-membership-requests.py"
@@ -27,7 +27,7 @@ class RemoveDeletedUsersMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         refused = MembershipRequest(user=user_a, comment="Please add me", status="refused")
         pending_b = MembershipRequest(user=user_b, comment="Please add me too")
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            admins=[admin],
             requests=[
                 MembershipRequest(user=user_a, comment="Please add me"),
                 refused,
@@ -37,7 +37,7 @@ class RemoveDeletedUsersMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         # An account can only have one pending entry per organization, so the
         # invitation lives in another one.
         inviting_organization = OrganizationFactory(
-            requests=[MembershipRequest(kind="invitation", user=user_a, role="editor")]
+            requests=[MembershipRequest(kind="invitation", user=user_a)]
         )
         # Simulate an account deleted before the `mark_as_deleted` fix: flag it directly,
         # calling `mark_as_deleted` would remove the pending requests itself.
@@ -57,11 +57,11 @@ class RemoveDeletedUsersMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         user_a = UserFactory()
         user_b = UserFactory()
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            admins=[admin],
             requests=[MembershipRequest(user=user_a, comment="Please add me")],
         )
         inviting_organization = OrganizationFactory(
-            requests=[MembershipRequest(kind="invitation", user=user_a, role="editor")]
+            requests=[MembershipRequest(kind="invitation", user=user_a)]
         )
         request_notification = MembershipRequestNotificationFactory(
             user=admin, request_organization=organization, request_user=user_a
@@ -108,7 +108,7 @@ class RemoveDeletedUsersMembershipRequestsMigrationTest(PytestOnlyDBTestCase):
         user_b = UserFactory()
         pending_b = MembershipRequest(user=user_b, comment="Please add me too")
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            admins=[admin],
             requests=[
                 MembershipRequest(user=user_a, comment="Please add me"),
                 pending_b,

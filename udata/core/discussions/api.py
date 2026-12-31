@@ -5,11 +5,15 @@ from flask_restx.inputs import boolean
 from udata.api import API, api, fields
 from udata.api_fields import patch, patch_and_save, wrap_primary_key
 from udata.auth import current_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
 from udata.utils import id_or_404
 
 from .models import (
+    UPDATE_DISCUSSION,
+    UPDATE_MESSAGE,
     Discussion,
     Message,
     check_organization_voice,
@@ -17,6 +21,11 @@ from .models import (
 )
 
 ns = api.namespace("discussions", "Discussion related operations")
+
+
+def require_action(obj: Discussion | Message, action: str):
+    if action not in obj.permissions:
+        api.abort(403, f"Requires {action}")
 
 
 # Input model only used for the POST /discussions/ payload, which doesn't match
@@ -109,11 +118,13 @@ class DiscussionAPI(API):
         )
         check_organization_voice(organization, discussion)
 
+        user = current_user()
+        if data.get("comment") or not close:
+            Access(user, Action.PARTICIPATE).test()
         message = patch(
-            Message(posted_by=current_user().id, posted_by_organization=organization),
+            Message(posted_by=user.id, posted_by_organization=organization),
             {"content": data.get("comment")},
         )
-
         if not close and not message.content:
             api.abort(
                 400, "Can only close without message. Please provide either `close` or a `comment`."
@@ -125,8 +136,8 @@ class DiscussionAPI(API):
             message_idx = len(discussion.discussion) - 1
 
         if close:
-            discussion.permissions["close"].test()
-            discussion.closed_by = current_user()
+            require_action(discussion, Action.CLOSE)
+            discussion.closed_by = user
             discussion.closed_by_organization = organization
             discussion.closed = datetime.now(UTC)
 
@@ -145,7 +156,7 @@ class DiscussionAPI(API):
     def put(self, id):
         """Update a discussion given its ID"""
         discussion = Discussion.objects.get_or_404(id=id_or_404(id))
-        discussion.permissions["edit"].test()
+        require_action(discussion, UPDATE_DISCUSSION)
 
         return patch_and_save(discussion, {"title": api.json_payload().get("title")})
 
@@ -157,7 +168,7 @@ class DiscussionAPI(API):
         """Delete a discussion given its ID"""
         args = discussion_delete_parser.parse_args()
         discussion = Discussion.objects.get_or_404(id=id_or_404(id))
-        discussion.permissions["delete"].test()
+        require_action(discussion, Action.DELETE_DISCUSSION)
         send_legal_notice_on_deletion(discussion, args)
 
         discussion.delete()
@@ -196,7 +207,7 @@ class DiscussionCommentAPI(API):
         """Edit a comment given its index or UUID"""
         discussion = Discussion.objects.get_or_404(id=id_or_404(id))
         message = self._resolve_message(discussion, cidx)
-        message.permissions["edit"].test()
+        require_action(message, UPDATE_MESSAGE)
 
         patch(message, {"content": api.json_payload().get("comment")})
         message.last_modified_at = datetime.now(UTC)
@@ -212,10 +223,10 @@ class DiscussionCommentAPI(API):
         args = message_delete_parser.parse_args()
         discussion = Discussion.objects.get_or_404(id=id_or_404(id))
         message = self._resolve_message(discussion, cidx)
-        if message == discussion.discussion[0]:
+        if not message.is_reply:
             api.abort(400, "You cannot delete the first comment of a discussion")
 
-        message.permissions["delete"].test()
+        require_action(message, Action.DELETE_MESSAGE)
         send_legal_notice_on_deletion(message, args)
 
         discussion.remove_message(message.id)
@@ -235,7 +246,7 @@ class DiscussionsAPI(API):
         """List all Discussions"""
         return Discussion.apply_pagination(Discussion.apply_sort_filters(Discussion.objects))
 
-    @api.secure
+    @api.require(current_user, Action.PARTICIPATE)
     @api.doc("create_discussion")
     @api.expect(start_discussion_fields)
     @api.marshal_with(Discussion.__read_fields__, code=201)

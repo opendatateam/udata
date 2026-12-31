@@ -45,16 +45,9 @@ from udata.core.harvest import HarvestMetadata
 from udata.core.linkable import Linkable
 from udata.core.metrics.helpers import get_stock_metrics
 from udata.core.metrics.models import WithMetrics
-from udata.core.organization.models import Organization
-from udata.core.owned import (
-    Owned,
-    OwnedQuerySet,
-    check_organization_is_valid_for_current_user,
-    check_owner_is_current_user,
-)
+from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.spam.models import SpamMixin
 from udata.core.spatial.models import SpatialCoverage, check_granularity
-from udata.core.user.models import User
 from udata.frontend.markdown import mdstrip
 from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
 from udata.http import http_session
@@ -76,13 +69,14 @@ from udata.utils import hash_url, to_naive_datetime
 from .constants import (
     CHECKSUM_TYPES,
     CLOSED_FORMATS,
-    DCAT_EXTRAS_KEY,
+    DATASET_EXTRAS,
     DEFAULT_LICENSE,
     DESCRIPTION_SHORT_SIZE_LIMIT,
     DESCRIPTION_SIZE_LIMIT,
     INSPIRE,
     MAX_DISTANCE,
     PIVOTAL_DATA,
+    RESOURCE_EXTRAS,
     RESOURCE_FILETYPES,
     RESOURCE_TYPES,
     SCHEMA_CACHE_DURATION,
@@ -141,15 +135,6 @@ dataset_internal_fields = api.model(
         "last_modified_internal": fields.ISODateTime(
             description="The dataset's internal last modification date", required=True
         ),
-    },
-)
-
-dataset_permissions_fields = api.model(
-    "DatasetPermissions",
-    {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-        "edit_resources": fields.Permission(),
     },
 )
 
@@ -525,17 +510,6 @@ def check_schema_in_catalog(value, field, **_kwargs):
             raise FieldValidationError(err.raw_message, field=field)
 
 
-def check_filetype_unchanged(_value, is_update, field, **_kwargs):
-    # Only an upload turns a link into a hosted file: it sets the filetype itself, before
-    # `patch` writes the metadata sent with the file. Checks only run on a value that differs
-    # from the stored one, so a client echoing back the filetype it read is accepted.
-    # Creations are checked by the API, as an absent filetype must be rejected too.
-    if is_update:
-        raise FieldValidationError(
-            _("Cannot modify %(field)s after creation", field=field), field=field
-        )
-
-
 def check_given(value, field, **_kwargs):
     # For a required field with a default, which the forms refused empty: MongoEngine turns
     # the `None` into the default before `required` is checked, so a client sending `null`
@@ -559,7 +533,8 @@ class ResourceMixin:
     )
     filetype = field(
         StringField(choices=list(RESOURCE_FILETYPES), default="file", required=True),
-        checks=[check_filetype_unchanged],
+        # Only an upload can turn a link into a hosted file, before patching metadata.
+        checks=[only_creation],
         description="Whether the resource is an uploaded file, a remote file or an API",
     )
     type = field(
@@ -604,13 +579,7 @@ class ResourceMixin:
             # rendered but resolves which resource the export job overwrites, so a forged
             # one redirects that write. `apidocUrl` and `datafairOrigin` stay user
             # writable, hence their URL type above.
-            reserved=(
-                "analysis:*",
-                "check:*",
-                "csv-export:*",
-                "validation-report:*",
-                DCAT_EXTRAS_KEY,
-            ),
+            reserved=RESOURCE_EXTRAS,
         ),
         description="Extra attributes as key-value pairs",
     )
@@ -808,43 +777,6 @@ class DatasetBadge(Badge):
     kind = StringField(required=True, validation=validate_badge)
 
 
-def only_creation_or_first_organization(value, obj, field, is_update, **kwargs):
-    """`only_creation`, except for giving an organization to an object that has none.
-
-    An object owned by a user can be published by one of their organizations at any time,
-    as the dataset and resource forms allowed: once it has an organization, it keeps it.
-
-    The two-request creation of a hosted community resource relies on it: an upload
-    without metadata creates the resource owned by the uploading user, and the client sets
-    the metadata, including the publishing organization, with a PUT right after.
-    """
-    moves_to_organization = obj.organization and (field != "owner" or value is None)
-    if is_update and moves_to_organization:
-        stored = type(obj).objects.only("organization").get(pk=obj.pk)
-        if stored.organization is None:
-            return
-    only_creation(value, is_update=is_update, field=field, **kwargs)
-
-
-class OwnedUntilFirstOrganization(Owned):
-    """`Owned`, except for `only_creation_or_first_organization`."""
-
-    owner = field(
-        ReferenceField(User, reverse_delete_rule=NULLIFY),
-        description="Only present if organization is not set. Can only be set to the current authenticated user.",
-        checks=[check_owner_is_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
-    organization = field(
-        ReferenceField(Organization, reverse_delete_rule=NULLIFY),
-        description="Only present if owner is not set. Can only be set to an organization of the current authenticated user.",
-        checks=[check_organization_is_valid_for_current_user, only_creation_or_first_organization],
-        allow_null=True,
-        filterable={},
-    )
-
-
 def check_temporal_coverage_start(value, field, **_kwargs):
     # Compatibility with the dataset form, which read a coverage without start as invalid.
     # Harvesters may still store one, the model does not require it.
@@ -870,7 +802,7 @@ class Dataset(
     WithMetrics,
     WithAccessType,
     DatasetBadgeMixin,
-    OwnedUntilFirstOrganization,
+    Owned,
     Linkable,
     Document[DatasetQuerySet],
 ):
@@ -974,13 +906,7 @@ class Dataset(
     extras = field(
         ExtrasField(
             {"datafairOrigin": URLField, "transport:url": URLField},
-            reserved=(
-                "analysis:spatial:*",
-                "transport:*",
-                "ecologie:*",
-                "recommendations*",
-                DCAT_EXTRAS_KEY,
-            ),
+            reserved=DATASET_EXTRAS,
         ),
         auditable=False,
         description="Extras attributes as key-value pairs",
@@ -1213,22 +1139,6 @@ class Dataset(
                 raise MongoEngineValidationError(
                     "Dataset's organization did not define the requested custom metadata."
                 )
-
-    @property
-    @field(nested_fields=dataset_permissions_fields)
-    def permissions(self):
-        from .permissions import (
-            DatasetEditPermission,
-            OwnableReadPermission,
-            ResourceEditPermission,
-        )
-
-        return {
-            "delete": DatasetEditPermission(self),
-            "edit": DatasetEditPermission(self),
-            "edit_resources": ResourceEditPermission(self),
-            "read": OwnableReadPermission(self),
-        }
 
     def self_web_url(self, **kwargs):
         return cdata_url(f"/datasets/{self._link_id(**kwargs)}", **kwargs)
@@ -1697,19 +1607,8 @@ post_save.connect(Dataset.post_save, sender=Dataset)
 post_save.connect(SpamMixin.post_save, sender=Dataset)
 
 
-community_resource_permissions_fields = api.model(
-    "CommunityResourcePermissions",
-    {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-    },
-)
-
-
 @generate_fields()
-class CommunityResource(
-    ResourceMixin, WithMetrics, OwnedUntilFirstOrganization, Document[OwnedQuerySet]
-):
+class CommunityResource(ResourceMixin, WithMetrics, Owned, Document[OwnedQuerySet]):
     """
     Local file, remote file or API added by the community of the users to the
     original dataset
@@ -1734,16 +1633,6 @@ class CommunityResource(
     @property
     def from_community(self):
         return True
-
-    @property
-    @field(nested_fields=community_resource_permissions_fields)
-    def permissions(self):
-        from .permissions import ResourceEditPermission
-
-        return {
-            "delete": ResourceEditPermission(self),
-            "edit": ResourceEditPermission(self),
-        }
 
 
 # `CommunityResource` renders its dataset with `Dataset.__ref_fields__`, so it can only be

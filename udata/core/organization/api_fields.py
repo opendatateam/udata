@@ -1,6 +1,7 @@
 from udata.api import api, fields
+from udata.auth.grant_api import new_grant_fields
 
-from .constants import BIGGEST_LOGO_SIZE, DEFAULT_ROLE, ORG_ROLES
+from .constants import BIGGEST_LOGO_SIZE
 from .models import MembershipRequest, Organization
 
 invite_fields = api.model(
@@ -8,14 +9,8 @@ invite_fields = api.model(
     {
         "user": fields.String(description="User ID to invite"),
         "email": fields.String(description="Email to invite (if user not registered)"),
-        "role": fields.String(
-            description="The role to assign", enum=list(ORG_ROLES), default=DEFAULT_ROLE
-        ),
         "comment": fields.String(description="Invitation message"),
-        "assignments": fields.List(
-            fields.Nested(api.model_reference),
-            description="Objects to assign on acceptance (for partial_editor invitations)",
-        ),
+        "grants": fields.List(fields.Nested(new_grant_fields)),
     },
 )
 
@@ -25,27 +20,19 @@ pending_invitation_fields = api.model(
     "PendingInvitation",
     {
         "organization": fields.Nested(Organization.__ref_fields__),
-        **{
-            key: MembershipRequest.__read_fields__[key]
-            for key in ("id", "role", "comment", "created", "assignments")
-        },
+        "grants": fields.List(fields.Nested(new_grant_fields, skip_none=True)),
+        **{key: MembershipRequest.__read_fields__[key] for key in ("id", "comment", "created")},
     },
+)
+
+accept_membership_fields = api.model(
+    "AcceptMembership", {"grants": fields.List(fields.Nested(new_grant_fields))}
 )
 
 refuse_membership_fields = api.model(
     "RefuseMembership",
     {
         "comment": fields.String(description="The refusal comment."),
-    },
-)
-
-
-org_role_fields = api.model(
-    "OrganizationRole",
-    {
-        "id": fields.String(description="The role identifier"),
-        "label": fields.String(description="The role label"),
-        "description": fields.String(description="What the role allows, for display in the UI"),
     },
 )
 

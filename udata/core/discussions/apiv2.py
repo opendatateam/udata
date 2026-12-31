@@ -5,12 +5,7 @@ from udata.api import API, apiv2
 from udata.core.organization.models import Organization
 from udata.core.user.models import User
 
-from .models import (
-    Discussion,
-    Message,
-    discussion_permissions_fields,
-    message_permissions_fields,
-)
+from .models import Discussion, Message
 from .search import DiscussionSearch
 
 ns = apiv2.namespace("discussions", "Discussion related operations")
@@ -20,9 +15,7 @@ search_parser = DiscussionSearch.as_request_parser(store_missing=False)
 # Register nested models in apiv2
 apiv2.inherit("UserReference", User.__ref_fields__)
 apiv2.inherit("OrganizationReference", Organization.__ref_fields__)
-apiv2.inherit("DiscussionMessagePermissions", message_permissions_fields)
 apiv2.inherit("Message (read)", Message.__read_fields__)
-apiv2.inherit("DiscussionPermissions", discussion_permissions_fields)
 apiv2.inherit("Discussion (read)", Discussion.__read_fields__)
 apiv2.inherit("DiscussionSearchPage", Discussion.__search_page_fields__)
 

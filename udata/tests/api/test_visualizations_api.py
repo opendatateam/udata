@@ -7,7 +7,6 @@ from flask import url_for
 
 from udata.core import storages
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.core.visualizations.constants import MAX_CHART_SERIES
 from udata.core.visualizations.factories import (
@@ -374,9 +373,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_create_for_org(self):
         """It should create a visualization for an organization"""
         user = self.login()
-        org = OrganizationFactory()
-        org.members.append(Member(user=user, role="admin"))
-        org.save()
+        org = OrganizationFactory(admins=[user])
         chart = VisualizationFactory.build(organization=org)
         chart.organization = str(org.id)
         response = self.post(
@@ -427,7 +424,7 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
     def test_visualization_api_update_as_org_editor(self):
         """It should allow an org editor to update an org-owned visualization"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="editor")])
+        org = OrganizationFactory(editors=[user])
         visualization = VisualizationFactory(organization=org)
 
         response = self.patch(
@@ -481,12 +478,12 @@ class VisualizationAPITest(PytestOnlyAPITestCase):
         assert response.status_code == 403
 
     def test_visualization_api_delete_already_deleted(self):
-        """It should return 410 when deleting already deleted chart"""
         user = self.login()
         visualization = VisualizationFactory(owner=user, deleted_at=datetime.now(UTC))
-
-        response = self.delete(url_for("api.visualization", visualization=visualization))
-        assert response.status_code == 410
+        url = url_for("api.visualization", visualization=visualization)
+        assert self.delete(url).status_code == 410
+        self.login()
+        assert self.delete(url).status_code == 403
 
 
 class ChartAPITest(PytestOnlyAPITestCase):

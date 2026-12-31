@@ -48,14 +48,6 @@ BADGES: dict[str, LazyString] = {
     HVD: _("Dataservice serving high value datasets"),
 }
 
-dataservice_permissions_fields = api.model(
-    "DataservicePermissions",
-    {
-        "delete": fields.Permission(),
-        "edit": fields.Permission(),
-    },
-)
-
 dataservice_quality_fields = api.model(
     "DataserviceQuality",
     {
@@ -376,21 +368,6 @@ class Dataservice(
     @property
     def is_hidden(self):
         return self.private or self.deleted_at or self.archived_at
-
-    @property
-    @field(
-        nested_fields=dataservice_permissions_fields,
-    )
-    def permissions(self):
-        from udata.core.dataset.permissions import OwnableReadPermission
-
-        from .permissions import DataserviceEditPermission
-
-        return {
-            "delete": DataserviceEditPermission(self),
-            "edit": DataserviceEditPermission(self),
-            "read": OwnableReadPermission(self),
-        }
 
     @property
     @field(nested_fields=dataservice_quality_fields)

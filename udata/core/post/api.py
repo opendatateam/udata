@@ -3,14 +3,16 @@ from datetime import UTC, datetime
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
 from flask_restx.inputs import boolean
+from mongoengine import Q
 
 from udata.api import API, api
-from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.api_fields import patch_and_save
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.discussions.models import Discussion
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
-from udata.core.organization.assignment import Assignment
 from udata.core.organization.models import Organization
+from udata.core.owned import new_content
 from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.frontend.markdown import md
 from udata.i18n import gettext as _
@@ -49,12 +51,12 @@ class PostsAPI(API):
             if not organization:
                 return Post.apply_pagination(posts.none())
             posts = posts(is_site=False)
-            can_read_drafts = organization.permissions["private"]
         else:
             posts = posts.site()
-            can_read_drafts = admin_permission
 
-        if not (args["with_drafts"] and can_read_drafts.can()):
+        if args["with_drafts"]:
+            posts = posts.visible_by_current_user(Q(published__ne=None))
+        else:
             posts = posts.visible()
 
         return Post.apply_pagination(posts)
@@ -68,14 +70,8 @@ class PostsAPI(API):
         """Create a post"""
         # Tested before validation, which would otherwise tell anyone which slugs site drafts use.
         if not api.json_payload().get("organization"):
-            admin_permission.test()
-        # Any member creates a page for their organization: the `organization` field checks
-        # the membership, and a partial editor is then assigned the page.
-        post = patch(Post(), request)
-
-        if not post.organization:
-            post.owner = current_user()
-
+            Access(Scope.PLATFORM, Action.CREATE_POST).test()
+        post = new_content(Post(), request)
         post.save()
         return post, 201
 
@@ -116,28 +112,25 @@ class PostAPI(API):
     @api.marshal_with(Post.__read_fields__)
     def get(self, post):
         """Get a given post"""
-        if not post.permissions["read"].can():
+        if not Access(post).can():
             api.abort(404)
         return post
 
     @api.doc("update_post")
-    @api.secure
+    @api.require("post", Action.UPDATE_POST)
     @api.expect(Post.__write_fields__)
     @api.marshal_with(Post.__read_fields__)
     @api.response(400, "Validation error")
     def put(self, post):
         """Update a given post"""
-        post.permissions["edit"].test()
-        post = patch_and_save(post, request)
-        return post
+        return patch_and_save(post, request)
 
-    @api.secure
+    @api.require("post", Action.DELETE_POST)
     @api.doc("delete_post")
     @api.expect(post_delete_parser)
     @api.response(204, "Object deleted")
     def delete(self, post):
         """Delete a given post"""
-        post.permissions["delete"].test()
         args = post_delete_parser.parse_args()
         # Checked before anything is deleted: the DENY rule on `parent` only fires on
         # `post.delete()`, after the discussions would already be gone.
@@ -145,29 +138,26 @@ class PostAPI(API):
             api.abort(400, _("This page has sub-pages: move or delete them first"))
         send_legal_notice_on_deletion(post, args)
         Discussion.objects(subject=post).delete()
-        Assignment.objects(subject=post).delete()
         post.delete()
         return "", 204
 
 
 @ns.route("/<post:post>/publish/", endpoint="publish_post")
 class PublishPostAPI(API):
-    @api.secure
+    @api.require("post", Action.UPDATE_POST)
     @api.doc("publish_post")
     @api.marshal_with(Post.__read_fields__)
     def post(self, post):
         """Publish an existing post"""
-        post.permissions["edit"].test()
         post.published = datetime.now(UTC)
         post.save()
         return post
 
-    @api.secure
+    @api.require("post", Action.UPDATE_POST)
     @api.doc("unpublish_post")
     @api.marshal_with(Post.__read_fields__)
     def delete(self, post):
         """Unpublish an existing post"""
-        post.permissions["edit"].test()
         post.published = None
         post.save()
         return post
@@ -175,11 +165,10 @@ class PublishPostAPI(API):
 
 @ns.route("/<post:post>/image/", endpoint="post_image")
 class PostImageAPI(API):
-    @api.secure
+    @api.require("post", Action.UPDATE_POST)
     @api.doc("post_image")
     @image_upload
     def post(self, post):
         """Upload a new image"""
-        post.permissions["edit"].test()
         replace_uploaded_image(post)
         return post

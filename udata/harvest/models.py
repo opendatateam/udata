@@ -21,7 +21,8 @@ from werkzeug.utils import cached_property
 
 from udata.api import fields
 from udata.api_fields import field, generate_fields, required_if
-from udata.auth import admin_permission
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
 from udata.core.jobs.models import PeriodicTask
@@ -32,7 +33,6 @@ from udata.mongo.errors import FieldValidationError
 from udata.mongo.slug_fields import SlugField
 from udata.mongo.url_field import URLField
 
-from .api_fields import source_permissions_fields
 from .signals import harvest_source_created
 
 log = logging.getLogger(__name__)
@@ -90,8 +90,8 @@ class HarvestError(EmbeddedDocument):
     details = field(
         StringField(),
         readonly=True,
-        visible_if=lambda _error: admin_permission.can(),
-        description="Optional details (only for super-admins)",
+        visible_if=lambda _error: Access(Scope.PLATFORM, Action.READ_HARVEST_ERROR_DETAILS).can(),
+        description="Optional details requiring harvest_error:read_details",
     )
 
 
@@ -345,20 +345,6 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
         if not self.periodic_task:
             return None
         return str(self.periodic_task.crontab)
-
-    @property
-    @field(nested_fields=source_permissions_fields, readonly=True)
-    def permissions(self):
-        from .permissions import HarvestSourceAdminPermission, HarvestSourcePermission
-
-        return {
-            "edit": HarvestSourceAdminPermission(self),
-            "delete": HarvestSourceAdminPermission(self),
-            "run": HarvestSourceAdminPermission(self),
-            "preview": HarvestSourcePermission(self),
-            "validate": admin_permission,
-            "schedule": admin_permission,
-        }
 
     meta = {
         "indexes": [

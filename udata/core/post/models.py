@@ -31,9 +31,8 @@ from udata.mongo.slug_fields import SlugField
 from udata.mongo.url_field import URLField
 from udata.uris import cdata_url
 
-from .api_fields import post_ancestor_fields, post_permissions_fields
+from .api_fields import post_ancestor_fields
 from .constants import BODY_TYPES, IMAGE_SIZES, POST_KINDS
-from .permissions import PostEditPermission, PostReadPermission
 
 __all__ = ("Post",)
 
@@ -244,22 +243,13 @@ class Post(Datetimed, Linkable, Owned, SpamMixin, Document[PostQuerySet]):
     def is_visible(self):
         return self.published is not None and (self.is_site or self.has_active_organization)
 
-    @property
-    @field(
-        nested_fields=post_permissions_fields,
-        description="What the current user may do with the post",
-    )
-    def permissions(self):
-        edit = PostEditPermission(self)
-        return {"read": PostReadPermission(self), "edit": edit, "delete": edit}
-
     def fields_to_check_for_spam(self):
         fields = {"name": self.name, "headline": self.headline}
         fields.update(bloc_fields_to_check_for_spam(self.blocs))
         return fields
 
     def spam_is_whitelisted(self) -> bool:
-        # Site posts are written by sysadmins.
+        # Site publishing requires an explicit platform privilege.
         return self.is_site or bool(self.organization and self.organization.certified)
 
     @property

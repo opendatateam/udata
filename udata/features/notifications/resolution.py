@@ -146,11 +146,11 @@ def resolved_for(
                 if event_for_type(type).reaches_subscribers
                 else set()
             )
-        # On the organization, a partial editor is only concerned by what is about the
+        # A member without organization-wide edit rights is concerned by the
         # organization itself: the rest reaches them through what was assigned.
         held = {
             type: (
-                roles - {NotificationReason.ORGANIZATION_PARTIAL_EDITOR}
+                roles - {NotificationReason.ORGANIZATION_MEMBER}
                 if isinstance(subject, Organization) and not type.startswith("organization.")
                 else roles
             )

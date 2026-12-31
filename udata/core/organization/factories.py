@@ -1,5 +1,7 @@
 import factory
+from bson import ObjectId
 
+from udata.auth.grants import Grant, Role
 from udata.core.user.factories import UserFactory
 from udata.factories import ModelFactory
 from udata.features.notifications.constants import NotificationType
@@ -13,20 +15,29 @@ class OrganizationFactory(ModelFactory):
     class Meta:
         model = Organization
 
+    id = factory.LazyFunction(ObjectId)
     name = factory.Faker("sentence")
     description = factory.Faker("text")
     members = factory.LazyAttribute(
         lambda o: (
-            [Member(user=user, role="admin") for user in o.admins]
-            + [Member(user=user, role="editor") for user in o.editors]
-            + [Member(user=user, role="partial_editor") for user in o.partial_editors]
+            [
+                Member(user=user, grants=[Grant.organization_role(o.id, role)])
+                for role, users in (
+                    (Role.ADMIN, o.admins),
+                    (Role.EDITOR, o.editors),
+                    (Role.CONTRIBUTOR, o.contributors),
+                )
+                for user in users
+            ]
+            + [Member(user=user) for user in o.readers]
         )
     )
 
     class Params:
         admins = []
         editors = []
-        partial_editors = []
+        contributors = []
+        readers = []
 
 
 class TeamFactory(ModelFactory):

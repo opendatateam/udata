@@ -5,11 +5,13 @@ import pytest
 from authlib.oauth2.rfc6749 import OAuth2Token
 from flask import redirect, url_for
 
+from udata.auth.grants import Action
 from udata.core.dataset.factories import (
     DatasetFactory,
     HiddenDatasetFactory,
     ResourceFactory,
 )
+from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import UserFactory
 from udata.geopf.api import DATASET_SESSION_KEY
 from udata.geopf.models import (
@@ -22,6 +24,7 @@ from udata.geopf.models import (
     GeopfToken,
 )
 from udata.tests.api import APITestCase
+from udata.tests.api.permission_helpers import grantee
 from udata.tests.geopf import TEST_API_BASE, TEST_GEOPF_CONF, create_geopf_token
 
 CDATA_BASE_URL = "https://cdata.example.com"
@@ -210,6 +213,17 @@ class GeopfDatastoresApiTest(APITestCase):
 
 @TEST_GEOPF_CONF
 class GeopfPushApiTest(APITestCase):
+    def test_replace_allows_push_but_not_pull(self):
+        resource = ResourceFactory.build(format="gpkg")
+        dataset = DatasetFactory(resources=[resource], organization=OrganizationFactory())
+        self.login(grantee(Action.REPLACE_RESOURCE, target=dataset))
+
+        self.assert200(self.get(url_for("api.geopf_dataset_status", dataset=dataset)))
+        self.assertStatus(
+            self.post(url_for("api.geopf_push", dataset=dataset, rid=resource.id)), 424
+        )
+        self.assert403(self.post(url_for("api.geopf_pull_offerings", dataset=dataset)))
+
     def test_requires_edit_permission(self):
         owner = UserFactory()
         self.login()  # a different user, no rights on the dataset
@@ -423,6 +437,17 @@ class GeopfPushApiTest(APITestCase):
 
 @TEST_GEOPF_CONF
 class GeopfPullOfferingsApiTest(APITestCase):
+    def test_pull_requires_creating_replacing_and_deleting_resources(self):
+        dataset = DatasetFactory(organization=OrganizationFactory())
+        actions = {Action.CREATE_RESOURCE, Action.REPLACE_RESOURCE, Action.DELETE_RESOURCE}
+        url = url_for("api.geopf_pull_offerings", dataset=dataset)
+        for missing in actions:
+            self.login(grantee(*(actions - {missing}), target=dataset))
+            self.assert403(self.post(url))
+            self.logout()
+        self.login(grantee(*actions, target=dataset))
+        self.assertStatus(self.post(url), 424)
+
     def test_requires_edit_permission(self):
         owner = UserFactory()
         self.login()  # a different user, no rights on the dataset

@@ -36,16 +36,20 @@ from mongoengine.queryset.visitor import Q
 from udata.api import API, add_pagination_arguments, api, errors
 from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, read_boolean
-from udata.auth import admin_permission, current_user, current_user_or_none
+from udata.auth import current_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core import storages
 from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
+from udata.core.dataset.access import check_dataset_change, check_resource_change
 from udata.core.followers.api import FollowAPI
 from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
+from udata.core.owned import new_content
 from udata.core.reuse.models import Reuse
 from udata.core.storages.api import handle_upload, upload_parser
 from udata.core.storages.utils import CHECKSUM_TYPE
@@ -271,22 +275,19 @@ class DatasetApiParser(ModelApiParser):
             else:
                 datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
         if args.get("archived") is not None:
-            if current_user_or_none() is None:
-                abort(401)
+            current_user()
             if args["archived"] is True:
                 datasets = datasets.filter(archived__exists=True)
             else:
                 datasets = datasets.filter(archived=None)
         if args.get("deleted") is not None:
-            if current_user_or_none() is None:
-                abort(401)
+            current_user()
             if args["deleted"] is True:
                 datasets = datasets.filter(deleted__exists=True)
             else:
                 datasets = datasets.filter(deleted=None)
         if args.get("private") is not None:
-            if current_user_or_none() is None:
-                abort(401)
+            current_user()
             datasets = datasets.filter(private=args["private"])
         return datasets
 
@@ -346,11 +347,14 @@ class DatasetListAPI(API):
     @api.expect(Dataset.__write_fields__)
     @api.marshal_with(Dataset.__read_fields__, code=201)
     def post(self):
-        """Create a new dataset"""
+        """Create a dataset including its initial resources with dataset:create."""
+        payload = api.json_payload()
+        # Written last: the reserved extras the client may write depend on the producer.
+        last = {key: payload[key] for key in ("extras", "resources") if key in payload}
+        first = {key: value for key, value in payload.items() if key not in last}
         dataset = Dataset()
-        patch(dataset, dataset_input(dataset, api.json_payload()))
-        if not dataset.organization:
-            dataset.owner = dataset.owner or current_user()
+        new_content(dataset, dataset_input(dataset, first))
+        patch(dataset, dataset_input(dataset, last))
         # The dataset form defaulted to it, and the search index and the exports tell it
         # apart from a missing frequency.
         dataset.frequency = dataset.frequency or UpdateFrequency.UNKNOWN
@@ -433,29 +437,42 @@ class DatasetAPI(API):
     @api.marshal_with(Dataset.__read_fields__)
     def get(self, dataset: Dataset):
         """Get a dataset given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410, "Dataset has been deleted")
             api.abort(404)
         return dataset
 
-    @api.secure
+    @api.require(
+        "dataset",
+        Action.UPDATE_DATASET,
+        Action.ARCHIVE_DATASET,
+        Action.DATASET_VISIBILITY,
+        Action.RESTORE_DATASET,
+        Action.DELETE_DATASET,
+        Action.UPDATE_RESOURCE,
+        Action.CREATE_RESOURCE,
+        Action.REPLACE_RESOURCE,
+        Action.DELETE_RESOURCE,
+        Action.REORDER_RESOURCES,
+    )
     @api.doc("update_dataset")
     @api.expect(Dataset.__write_fields__)
     @api.marshal_with(Dataset.__read_fields__)
     @api.response(400, errors.VALIDATION_ERROR)
     def put(self, dataset: Dataset):
         """Update a dataset given its identifier"""
-        request_deleted = api.json_payload().get("deleted", True)
-        if dataset.deleted and request_deleted is not None:
+        payload = api.json_payload()
+        if dataset.deleted and payload.get("deleted", True) is not None:
             api.abort(410, "Dataset has been deleted")
-        dataset.permissions["edit"].test()
+        before = dataset.to_mongo()
+        patch(dataset, dataset_input(dataset, payload))
+        check_dataset_change(dataset, before)
         dataset.last_modified_internal = datetime.now(UTC)
-        patch(dataset, dataset_input(dataset, api.json_payload()))
         dataset.save()
         return dataset
 
-    @api.secure
+    @api.require("dataset", Action.DELETE_DATASET)
     @api.doc("delete_dataset")
     @api.expect(dataset_delete_parser)
     @api.response(204, "Dataset deleted")
@@ -464,7 +481,6 @@ class DatasetAPI(API):
         args = dataset_delete_parser.parse_args()
         if dataset.deleted:
             api.abort(410, "Dataset has been deleted")
-        dataset.permissions["delete"].test()
         if dataset.doi:
             # A DOI is permanent and has to keep resolving, so the dataset page must survive.
             api.abort(409, "Dataset has a DOI and can only be archived, not deleted")
@@ -479,7 +495,7 @@ class DatasetAPI(API):
 @ns.route("/<dataset:dataset>/doi/", endpoint="dataset_doi")
 @api.doc(**common_doc)
 class DatasetDoiAPI(API):
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.MINT_DOI)
     @api.doc("mint_dataset_doi")
     @api.response(409, "Dataset already has a DOI")
     @api.marshal_with(Dataset.__read_fields__)
@@ -498,7 +514,7 @@ class DatasetDoiAPI(API):
 @ns.route("/<dataset:dataset>/featured/", endpoint="dataset_featured")
 @api.doc(**common_doc)
 class DatasetFeaturedAPI(API):
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.FEATURE_DATASET)
     @api.doc("feature_dataset")
     @api.marshal_with(Dataset.__read_fields__)
     def post(self, dataset):
@@ -507,7 +523,7 @@ class DatasetFeaturedAPI(API):
         dataset.save()
         return dataset
 
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.FEATURE_DATASET)
     @api.doc("unfeature_dataset")
     @api.marshal_with(Dataset.__read_fields__)
     def delete(self, dataset):
@@ -534,7 +550,7 @@ class DatasetRdfAPI(API):
 class DatasetRdfFormatAPI(API):
     @api.doc("rdf_dataset_format")
     def get(self, dataset, _format):
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410)
             api.abort(404)
@@ -558,7 +574,7 @@ class DatasetBadgesAPI(API):
     @api.doc("add_dataset_badge", **common_doc)
     @api.expect(Badge.__write_fields__)
     @api.marshal_with(Badge.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.DATASET_BADGES)
     def post(self, dataset):
         """Create a new badge for a given dataset"""
         return badges_api.add(dataset)
@@ -567,7 +583,7 @@ class DatasetBadgesAPI(API):
 @ns.route("/<dataset:dataset>/badges/<badge_kind>/", endpoint="dataset_badge")
 class DatasetBadgeAPI(API):
     @api.doc("delete_dataset_badge", **common_doc)
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.DATASET_BADGES)
     def delete(self, dataset, badge_kind):
         """Delete a badge for a given dataset"""
         return badges_api.remove(dataset, badge_kind)
@@ -584,7 +600,9 @@ class ResourceRedirectAPI(API):
         return redirect(resource.url.strip()) if resource else abort(404, "Resource not found")
 
 
-def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
+def resource_input(
+    resource: Resource | CommunityResource, data: dict, *, dataset: Dataset | None
+) -> dict:
     """The part of a client payload that may be written on `resource`.
 
     Clients send back the resource they read: the upload-computed fields of a hosted
@@ -606,7 +624,7 @@ def resource_input(resource: Resource | CommunityResource, data: dict) -> dict:
         stored_type = resource.checksum.type if resource.checksum else None
         checksum_type = stored_type or DEFAULT_CHECKSUM_TYPE
         data = {**data, "checksum": {**data["checksum"], "type": checksum_type}}
-    return extras_input(resource, data)
+    return extras_input(resource, data, dataset=dataset)
 
 
 def dataset_input(dataset: Dataset, data: dict) -> dict:
@@ -615,7 +633,7 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     The resources it carries are written here, on `dataset.resources`: they are matched to
     the existing ones by id, and the ones left out are removed.
     """
-    data = extras_input(dataset, data)
+    data = extras_input(dataset, data, dataset=dataset)
     # The dataset form read an empty object as `null`, as the resource forms did for the
     # schema and the checksum (see `resource_input`).
     if data.get("temporal_coverage") == {}:
@@ -651,7 +669,7 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
                 errors={"resources": {str(index): _("Expected an object")}},
             )
         try:
-            resources.append(nested_resource(existing, item))
+            resources.append(nested_resource(dataset, existing, item))
         except mongoengine.errors.ValidationError as error:
             # Says which resource of the payload is invalid.
             raise mongoengine.errors.ValidationError(
@@ -662,7 +680,7 @@ def dataset_input(dataset: Dataset, data: dict) -> dict:
     return {key: value for key, value in data.items() if key != "resources"}
 
 
-def nested_resource(existing: dict[UUID, Resource], item: dict) -> Resource:
+def nested_resource(dataset: Dataset, existing: dict[UUID, Resource], item: dict) -> Resource:
     """The resource a dataset payload item describes, updated or created from it.
 
     The submitted id is only read, to find the existing resource: a new resource always
@@ -682,22 +700,25 @@ def nested_resource(existing: dict[UUID, Resource], item: dict) -> Resource:
     if resource is None:
         # Created as by the resources endpoint, which only creates links.
         resource = Resource(type="other")
-        patch(resource, resource_input(resource, item))
+        patch(resource, resource_input(resource, item, dataset=dataset))
         if resource.filetype != "remote":
             raise FieldValidationError(
                 _("Only remote resources can be created without an upload"), field="filetype"
             )
     else:
-        patch(resource, resource_input(resource, item))
+        patch(resource, resource_input(resource, item, dataset=dataset))
     resource.validate()
     return resource
 
 
-def extras_input(document: Dataset | Resource | CommunityResource, data: dict) -> dict:
+def extras_input(
+    document: Dataset | Resource | CommunityResource, data: dict, *, dataset: Dataset | None
+) -> dict:
     """The payload with the extras that may be written on `document`.
 
     Clients send back the extras they read: the platform-reserved ones they cannot write
-    are dropped from their payload, and the stored ones kept.
+    are dropped from their payload, and the stored ones kept. The rights on the extras of a
+    dataset and its resources come from `dataset`, None for a community resource.
     """
     if "extras" not in data:
         return data
@@ -705,7 +726,13 @@ def extras_input(document: Dataset | Resource | CommunityResource, data: dict) -
         raise FieldValidationError(_("Expected an object"), field="extras")
     # A null `extras` clears the extras the client may write, not the reserved ones.
     payload = data["extras"] or {}
-    merged = type(document).extras.merge_input(document.extras or {}, payload, admin_permission.can)
+
+    def can_write(pattern):
+        if dataset is None:
+            return Access(document, Action.COMMUNITY_EXTRAS).can()
+        return Access(dataset, type(document).extras.reserved[pattern]).can()
+
+    merged = type(document).extras.merge_input(document.extras or {}, payload, can_write)
     # Only the values the caller sent are parsed: the stored ones are already typed.
     sent = {key: value for key, value in merged.items() if value is payload.get(key)}
     return {**data, "extras": merged | parse_extras(type(document).extras, sent)}
@@ -763,14 +790,9 @@ def parse_extras(extras_field: ExtrasField, extras: dict) -> dict:
 
 def assign_community_owner(community: CommunityResource) -> None:
     if community.organization:
-        # Both fields end up written when an organization is given: an upload first makes
-        # the uploading user the owner, and a client moving the resource to an
-        # organization echoes back the user it read (see
-        # `only_creation_or_first_organization`). `Owned.clean` only clears a field
-        # left unwritten.
+        # Clients may echo the uploader when setting the publishing organization.
+        # Owned.clean only clears a field left unwritten.
         community.owner = None
-    elif not community.owner:
-        community.owner = current_user()
 
 
 def check_created_without_upload(resource: Resource | CommunityResource) -> None:
@@ -783,29 +805,27 @@ def check_created_without_upload(resource: Resource | CommunityResource) -> None
 
 @ns.route("/<dataset:dataset>/resources/", endpoint="resources")
 class ResourcesAPI(API):
-    @api.secure
+    @api.require("dataset", Action.CREATE_RESOURCE)
     @api.doc("create_resource", **common_doc, responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__, code=201)
     def post(self, dataset):
         """Create a new resource for a given dataset"""
-        dataset.permissions["edit_resources"].test()
         # Resources created through the API are of type "other" unless told otherwise,
         # unlike the "main" default of the model that harvesters rely on.
         resource = Resource(type="other")
-        patch(resource, resource_input(resource, api.json_payload()))
+        patch(resource, resource_input(resource, api.json_payload(), dataset=dataset))
         check_created_without_upload(resource)
         dataset.add_resource(resource)
         return resource, 201
 
-    @api.secure
+    @api.require("dataset", Action.REORDER_RESOURCES)
     @api.doc("update_resources", **common_doc, responses={400: "Validation error"})
     # The read model documents the `id` each resource must carry to be reordered.
     @api.expect([Resource.__read_fields__])
     @api.marshal_list_with(Resource.__read_fields__)
     def put(self, dataset):
         """Reorder resources"""
-        dataset.permissions["edit_resources"].test()
         resources = request.json
         if len(dataset.resources) != len(resources):
             api.abort(
@@ -823,7 +843,9 @@ class ResourcesAPI(API):
             if isinstance(item, dict):
                 resource = existing[item["id"]]
                 try:
-                    patch(resource, resource_input(resource, item))
+                    before = resource.to_mongo()
+                    patch(resource, resource_input(resource, item, dataset=dataset))
+                    check_resource_change(dataset, before, resource.to_mongo())
                     resource.validate()
                 except mongoengine.errors.ValidationError as error:
                     # Says which resource of the payload is invalid.
@@ -878,7 +900,7 @@ class UploadMixin:
             metadata = None
         if not isinstance(metadata, dict):
             api.abort(400, errors={"metadata": _("Expecting a JSON object")})
-        # `check_filetype_unchanged` only runs on an update: on a new resource, this is
+        # `only_creation` only rejects updates: on a new resource, this is
         # what keeps a hosted file from being recorded as a link. On a re-upload, it
         # would answer that the filetype cannot change, while turning a link into a
         # hosted file is precisely what the upload does.
@@ -930,7 +952,7 @@ class UploadMixin:
 @ns.route("/<dataset:dataset>/upload/", endpoint="upload_new_dataset_resource")
 @api.doc(**common_doc)
 class UploadNewDatasetResource(UploadMixin, API):
-    @api.secure
+    @api.require("dataset", Action.CREATE_RESOURCE)
     @api.doc(
         "upload_new_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -939,14 +961,13 @@ class UploadNewDatasetResource(UploadMixin, API):
     @api.marshal_with(upload_fields, code=201)
     def post(self, dataset):
         """Upload a file for a new dataset resource"""
-        dataset.permissions["edit_resources"].test()
         metadata = self.parse_metadata()
         resource_id = uuid4()
         infos = self.handle_upload(dataset, resource_id)
         with self.dropping_file_on_error(infos["fs_filename"]):
             resource = Resource(id=resource_id, **infos)
             if metadata is not None:
-                patch(resource, resource_input(resource, metadata))
+                patch(resource, resource_input(resource, metadata, dataset=dataset))
             resource.validate()
         dataset.add_resource(resource)
         return resource, 201
@@ -967,17 +988,17 @@ class UploadNewCommunityResources(UploadMixin, API):
         metadata = self.parse_metadata()
         community_resource_id = uuid4()
         infos = self.handle_upload(dataset, community_resource_id)
-        infos["owner"] = current_user()
         infos["dataset"] = dataset
         with self.dropping_file_on_error(infos["fs_filename"]):
             community_resource = CommunityResource(id=community_resource_id, **infos)
-            if metadata is not None:
-                patch(community_resource, resource_input(community_resource, metadata))
-                if community_resource.dataset != dataset:
-                    api.abort(
-                        400, errors={"dataset": _("The dataset must be the one of the upload URL")}
-                    )
-                assign_community_owner(community_resource)
+            new_content(
+                community_resource, resource_input(community_resource, metadata or {}, dataset=None)
+            )
+            if community_resource.dataset != dataset:
+                api.abort(
+                    400, errors={"dataset": _("The dataset must be the one of the upload URL")}
+                )
+            assign_community_owner(community_resource)
             community_resource.validate()
         community_resource.save(force_insert=True)
         return community_resource, 201
@@ -998,7 +1019,7 @@ class ResourceMixin:
 )
 @api.param("rid", "The resource unique identifier")
 class UploadDatasetResource(ResourceMixin, UploadMixin, API):
-    @api.secure
+    @api.require("dataset", Action.REPLACE_RESOURCE)
     @api.doc(
         "upload_dataset_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -1007,21 +1028,21 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
     @api.marshal_with(upload_fields)
     def post(self, dataset, rid):
         """Upload a file related to a given resource on a given dataset"""
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
         metadata = self.parse_metadata()
+        if metadata:
+            Access(dataset, Action.UPDATE_RESOURCE).test()
         fs_filename_to_remove = resource.fs_filename
         infos = self.handle_upload(dataset, resource.id)
-        if metadata is not None:
-            # The metadata update the resource as the PUT does, leaving out a title they
-            # do not send. Not writing the file name at all, rather than writing it then
-            # their title, also keeps the activity from recording a title change.
+        if metadata is not None or not Access(dataset, Action.UPDATE_RESOURCE).can():
+            # A filename can supply a title only for uploaders allowed to edit metadata.
+            # With explicit metadata the caller controls whether the title changes.
             del infos["title"]
         with self.dropping_file_on_error(infos["fs_filename"]):
             for k, v in infos.items():
                 resource[k] = v
             if metadata is not None:
-                patch(resource, resource_input(resource, metadata))
+                patch(resource, resource_input(resource, metadata, dataset=dataset))
             resource.validate()
         dataset.update_resource(resource)
         if fs_filename_to_remove is not None:
@@ -1036,7 +1057,7 @@ class UploadDatasetResource(ResourceMixin, UploadMixin, API):
 )
 @api.param("community", "The community resource unique identifier")
 class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
-    @api.secure
+    @api.require("community", Action.UPDATE_COMMUNITY)
     @api.doc(
         "upload_community_resource",
         responses={415: "Incorrect file content type", 400: "Upload error"},
@@ -1045,7 +1066,6 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
     @api.marshal_with(upload_community_fields)
     def post(self, community):
         """Update the file related to a given community resource"""
-        community.permissions["edit"].test()
         metadata = self.parse_metadata()
         fs_filename_to_remove = community.fs_filename
         infos = self.handle_upload(community.dataset, community.id)
@@ -1056,7 +1076,7 @@ class ReuploadCommunityResource(ResourceMixin, UploadMixin, API):
             for k, v in infos.items():
                 community[k] = v
             if metadata is not None:
-                patch(community, resource_input(community, metadata))
+                patch(community, resource_input(community, metadata, dataset=None))
                 assign_community_owner(community)
             community.validate()
         try:
@@ -1078,32 +1098,32 @@ class ResourceAPI(ResourceMixin, API):
     @api.marshal_with(Resource.__read_fields__)
     def get(self, dataset, rid):
         """Get a resource given its identifier"""
-        if not dataset.permissions["read"].can():
+        if not Access(dataset).can():
             if not dataset.private and dataset.deleted:
                 api.abort(410, "Dataset has been deleted")
             api.abort(404)
         resource = self.get_resource_or_404(dataset, rid)
         return resource
 
-    @api.secure
+    @api.require("dataset", Action.UPDATE_RESOURCE, Action.REPLACE_RESOURCE)
     @api.doc("update_resource", responses={400: "Validation error"})
     @api.expect(Resource.__write_fields__)
     @api.marshal_with(Resource.__read_fields__)
     def put(self, dataset, rid):
         """Update a given resource on a given dataset"""
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
-        patch(resource, resource_input(resource, api.json_payload()))
+        before = resource.to_mongo()
+        patch(resource, resource_input(resource, api.json_payload(), dataset=dataset))
+        check_resource_change(dataset, before, resource.to_mongo())
         resource.last_modified_internal = datetime.now(UTC)
         resource.validate()
         dataset.update_resource(resource)
         return resource
 
-    @api.secure
+    @api.require("dataset", Action.DELETE_RESOURCE)
     @api.doc("delete_resource")
     def delete(self, dataset, rid):
         """Delete a given resource on a given dataset"""
-        dataset.permissions["edit_resources"].test()
         resource = self.get_resource_or_404(dataset, rid)
         dataset.remove_resource(resource)
         return "", 204
@@ -1116,7 +1136,7 @@ class ResourceAPI(ResourceMixin, API):
 )
 @api.param("rid", "The resource unique identifier")
 class ResourceAnalysisAPI(ResourceMixin, API):
-    @api.secure(admin_permission)
+    @api.require("dataset", Action.ANALYZE)
     @api.doc("force_resource_analysis")
     @api.response(202, "Analysis queued")
     @api.response(502, "The analyser failed or could not reach the resource")
@@ -1177,10 +1197,8 @@ class CommunityResourcesAPI(API):
         """Create a new community resource"""
         # Same "other" default as the resources of a dataset created through the API.
         resource = CommunityResource(type="other")
-        patch(resource, resource_input(resource, api.json_payload()))
+        new_content(resource, resource_input(resource, api.json_payload(), dataset=None))
         check_created_without_upload(resource)
-        if not resource.organization:
-            resource.owner = current_user()
         resource.last_modified_internal = datetime.now(UTC)
         resource.save()
         return resource, 201
@@ -1195,24 +1213,22 @@ class CommunityResourceAPI(API):
         """Retrieve a community resource given its identifier"""
         return community
 
-    @api.secure
+    @api.require("community", Action.UPDATE_COMMUNITY)
     @api.doc("update_community_resource", responses={400: "Validation error"})
     @api.expect(CommunityResource.__write_fields__)
     @api.marshal_with(CommunityResource.__read_fields__)
     def put(self, community):
         """Update a given community resource"""
-        community.permissions["edit"].test()
-        patch(community, resource_input(community, api.json_payload()))
+        patch(community, resource_input(community, api.json_payload(), dataset=None))
         assign_community_owner(community)
         community.last_modified_internal = datetime.now(UTC)
         community.save()
         return community
 
-    @api.secure
+    @api.require("community", Action.DELETE_COMMUNITY)
     @api.doc("delete_community_resource")
     def delete(self, community):
         """Delete a given community resource"""
-        community.permissions["delete"].test()
         # Deletes community resource's file from file storage
         if community.fs_filename is not None:
             storages.resources.delete(community.fs_filename)

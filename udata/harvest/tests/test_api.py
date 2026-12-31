@@ -14,7 +14,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.db import migrations
 from udata.harvest.backends import get_enabled_backends
-from udata.models import Member, PeriodicTask
+from udata.models import PeriodicTask
 from udata.routing import HarvestJobConverter, HarvestJobWithoutItemsConverter
 from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.helpers import (
@@ -245,8 +245,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_create_source_with_org(self):
         """It should create and attach a new source to an organization"""
         user = self.login()
-        member = Member(user=user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[user])
         data = {
             "name": faker.word(),
             "url": faker.url(),
@@ -265,8 +264,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_create_source_with_org_not_member(self):
         """It should create and attach a new source to an organization"""
         user = self.login()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         data = {
             "name": faker.word(),
             "url": faker.url(),
@@ -517,7 +515,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert source.url == new_url
 
         # Source is now owned by orga, with user as admin
-        source.organization = OrganizationFactory(members=[Member(user=user, role="admin")])
+        source.organization = OrganizationFactory(admins=[user])
         source.save()
         api_url = url_for("api.harvest_source", source=source)
         response = self.put(api_url, data)
@@ -603,7 +601,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
     def test_update_source_resending_its_producer(self):
         """Clients resend the unchanged producer on every save: that is not a change"""
         user = self.login()
-        org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        org = OrganizationFactory(admins=[user])
         source = HarvestSourceFactory(organization=org)
 
         api_url = url_for("api.harvest_source", source=source)
@@ -617,7 +615,7 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         """The producer is set at creation and cannot be transferred through an update"""
         user = self.login()
         source = HarvestSourceFactory(owner=user)
-        new_org = OrganizationFactory(members=[Member(user=user, role="admin")])
+        new_org = OrganizationFactory(admins=[user])
 
         api_url = url_for("api.harvest_source", source=source)
         response = self.put(api_url, {"organization": str(new_org.id)})
@@ -806,6 +804,9 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         )
 
         url = url_for("api.run_harvest_source", source=source)
+        permissions = self.get(url_for("api.harvest_source", source=source)).json["permissions"]
+        assert "harvest_source:run" in permissions
+        assert "harvest_source:force_run" not in permissions
         response = self.post(url)
         assert400(response)
 
@@ -1291,111 +1292,58 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         response = self.get(url_for("api.harvest_job_items", job=job, status="bogus"))
         assert400(response)
 
-    def test_get_source_permissions_as_anonymous(self):
-        """It should return all permissions as False for anonymous users"""
+    @pytest.mark.parametrize("authenticated", [False, True])
+    def test_get_source_permissions_as_outsider(self, authenticated):
+        if authenticated:
+            self.login()
         source = HarvestSourceFactory()
 
-        url = url_for("api.harvest_source", source=source)
-        response = self.get(url)
+        response = self.get(url_for("api.harvest_source", source=source))
         assert200(response)
+        assert response.json["permissions"] == []
 
-        assert "permissions" in response.json
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is False
-        assert permissions["delete"] is False
-        assert permissions["run"] is False
-        assert permissions["preview"] is False
-        assert permissions["validate"] is False
-        assert permissions["schedule"] is False
-
-    def test_get_source_permissions_as_owner(self):
-        """It should return owner permissions as True for source owner"""
+    @pytest.mark.parametrize("as_organization", [False, True])
+    def test_get_source_permissions_as_producer(self, as_organization):
         user = self.login()
-        source = HarvestSourceFactory(owner=user)
+        if as_organization:
+            source = HarvestSourceFactory(organization=OrganizationFactory(admins=[user]))
+        else:
+            source = HarvestSourceFactory(owner=user)
 
-        url = url_for("api.harvest_source", source=source)
-        response = self.get(url)
+        response = self.get(url_for("api.harvest_source", source=source))
         assert200(response)
-
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is True
-        assert permissions["delete"] is True
-        assert permissions["run"] is True
-        assert permissions["preview"] is True
-        assert permissions["validate"] is False
-        assert permissions["schedule"] is False
-
-    def test_get_source_permissions_as_org_admin(self):
-        """It should return owner permissions as True for org admins"""
-        user = self.login()
-        member = Member(user=user, role="admin")
-        org = OrganizationFactory(members=[member])
-        source = HarvestSourceFactory(organization=org)
-
-        url = url_for("api.harvest_source", source=source)
-        response = self.get(url)
-        assert200(response)
-
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is True
-        assert permissions["delete"] is True
-        assert permissions["run"] is True
-        assert permissions["preview"] is True
-        assert permissions["validate"] is False
-        assert permissions["schedule"] is False
+        assert [p for p in response.json["permissions"] if p.startswith("harvest_source:")] == [
+            "harvest_source:delete",
+            "harvest_source:preview",
+            "harvest_source:run",
+            "harvest_source:update",
+        ]
 
     def test_get_source_permissions_as_org_editor(self):
-        """It should return only preview permission as True for org editors"""
-        user = self.login()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[self.login()])
         source = HarvestSourceFactory(organization=org)
 
-        url = url_for("api.harvest_source", source=source)
-        response = self.get(url)
+        response = self.get(url_for("api.harvest_source", source=source))
         assert200(response)
-
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is False
-        assert permissions["delete"] is False
-        assert permissions["run"] is False
-        assert permissions["preview"] is True
-        assert permissions["validate"] is False
-        assert permissions["schedule"] is False
+        assert [p for p in response.json["permissions"] if p.startswith("harvest_source:")] == [
+            "harvest_source:preview"
+        ]
 
     def test_get_source_permissions_as_superadmin(self):
-        """It should return all permissions as True for admin users"""
         self.login(AdminFactory())
         source = HarvestSourceFactory()
 
-        url = url_for("api.harvest_source", source=source)
-        response = self.get(url)
+        response = self.get(url_for("api.harvest_source", source=source))
         assert200(response)
-
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is True
-        assert permissions["delete"] is True
-        assert permissions["run"] is True
-        assert permissions["preview"] is True
-        assert permissions["validate"] is True
-        assert permissions["schedule"] is True
-
-    def test_get_source_permissions_as_other_user(self):
-        """It should return all permissions as False for non-owner users"""
-        self.login()
-        source = HarvestSourceFactory()  # owned by another user
-
-        url = url_for("api.harvest_source", source=source)
-        response = self.get(url)
-        assert200(response)
-
-        permissions = response.json["permissions"]
-        assert permissions["edit"] is False
-        assert permissions["delete"] is False
-        assert permissions["run"] is False
-        assert permissions["preview"] is False
-        assert permissions["validate"] is False
-        assert permissions["schedule"] is False
+        assert [p for p in response.json["permissions"] if p.startswith("harvest_source:")] == [
+            "harvest_source:delete",
+            "harvest_source:force_run",
+            "harvest_source:preview",
+            "harvest_source:run",
+            "harvest_source:schedule",
+            "harvest_source:update",
+            "harvest_source:validate",
+        ]
 
     def test_preview_source_require_permission(self):
         """It should not allow preview if not the owner"""
