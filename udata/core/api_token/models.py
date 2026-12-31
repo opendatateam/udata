@@ -1,17 +1,23 @@
+import re
 import secrets
 from datetime import UTC, datetime
+from typing import Self
 
-from flask import current_app
+from flask import Request, Response, current_app
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
 from udata.core.api_token.hashing import hash_token
 from udata.core.user.permissions import UserEditPermission
 from udata.models import db
+from udata.mongo.document import UDataDocument
 
 TOKEN_BYTE_LENGTH = 48
 PREFIX_DISPLAY_LENGTH = 8
 MAX_USER_AGENTS = 20
+MAX_RECORDED_URL_LENGTH = 1000
+# Validation errors listing the allowed values go over 1000 characters.
+MAX_RECORDED_RESPONSE_LENGTH = 5000
 
 
 def parse_future_datetime(value):
@@ -117,14 +123,18 @@ class ApiToken(db.Document):
         return token, plaintext
 
     @classmethod
+    def find(cls, plaintext_token) -> Self | None:
+        """The token, even revoked or expired: it doesn't authenticate its holder."""
+        return cls.objects(token_hash=hash_token(plaintext_token)).first()
+
+    @classmethod
     def authenticate(cls, plaintext_token):
         """Lookup a token by hashing the plaintext.
 
         Returns (ApiToken, None) on success, or (None, error_reason) on failure.
         error_reason is one of: "invalid", "revoked", "expired".
         """
-        token_hash = hash_token(plaintext_token)
-        token = cls.objects(token_hash=token_hash).first()
+        token = cls.find(plaintext_token)
         if token is None:
             return None, "invalid"
         if token.revoked_at is not None:
@@ -147,3 +157,98 @@ class ApiToken(db.Document):
         if user_agent and len(agents) < MAX_USER_AGENTS:
             update_kwargs["add_to_set__user_agents"] = user_agent
         type(self).objects(id=self.id).update_one(**update_kwargs)
+
+
+@generate_fields()
+class ApiTokenCall(UDataDocument):
+    """The calls a token made in a day to the same route, with the same status.
+
+    Counted rather than stored one by one: a client retrying the same failing request in a
+    loop takes a single document. Only the errors are recorded for now.
+
+    The responses repeat the values sent, personal data included: only the token's owner
+    reads them, and `purge-api-token-calls` deletes them after API_TOKEN_CALLS_RETENTION_DAYS.
+    """
+
+    token = db.ReferenceField(ApiToken, required=True, reverse_delete_rule=db.CASCADE)
+    day = field(
+        db.DateTimeField(required=True),
+        readonly=True,
+        description="The day of the calls, at midnight UTC",
+    )
+    method = field(
+        db.StringField(required=True),
+        readonly=True,
+        description="The HTTP method of the calls",
+    )
+    route = field(
+        db.StringField(required=True),
+        readonly=True,
+        description="The route called, e.g. `/api/1/datasets/<dataset>/`",
+    )
+    status = field(
+        db.IntField(required=True),
+        readonly=True,
+        description="The HTTP status code returned",
+    )
+    count = field(
+        db.IntField(required=True),
+        readonly=True,
+        description="How many of these calls were made that day",
+    )
+    last_called_at = field(
+        db.DateTimeField(required=True),
+        readonly=True,
+        description="When the last of these calls was made",
+    )
+    last_url = field(
+        db.StringField(required=True),
+        readonly=True,
+        description="The path of the last of these calls and the names of its query parameters",
+    )
+    last_response = field(
+        db.StringField(),
+        readonly=True,
+        description=(
+            f"The first {MAX_RECORDED_RESPONSE_LENGTH} characters of the last response, "
+            "for the 4xx only"
+        ),
+    )
+
+    meta = {
+        "collection": "api_token_call",
+        "indexes": [
+            # MongoDB retries by itself an upsert losing the race to create the document, as
+            # long as this index is unique on exactly the fields `record` filters on.
+            {"fields": ["token", "day", "method", "route", "status"], "unique": True},
+            "day",
+        ],
+        "ordering": ["-last_called_at"],
+    }
+
+    @classmethod
+    def record(cls, token: ApiToken, request: Request, response: Response):
+        now = datetime.now(UTC)
+        url = request.path
+        if request.args:
+            # Without the values, which can be personal data (a name in `q`).
+            url += "?" + "&".join(f"{name}=…" for name in request.args)
+
+        last_response = None
+        if 400 <= response.status_code < 500:
+            last_response = response.get_data(as_text=True)[:MAX_RECORDED_RESPONSE_LENGTH]
+
+        cls.objects(
+            token=token,
+            day=now.replace(hour=0, minute=0, second=0, microsecond=0),
+            method=request.method,
+            # `<dataset:dataset>` is how we resolve the parameter, not its name.
+            route=re.sub(r"<[^<>]+:([^<>:]+)>", r"<\1>", request.url_rule.rule),
+            status=response.status_code,
+        ).update_one(
+            upsert=True,
+            inc__count=1,
+            set__last_called_at=now,
+            set__last_url=url[:MAX_RECORDED_URL_LENGTH],
+            set__last_response=last_response,
+        )

@@ -38,12 +38,25 @@ The scope is enforced on API keys only: OAuth2 tokens still grant their owner's 
 
 Deleting a token marks it as revoked (`revoked_at` timestamp) rather than removing the record from the database. This keeps an audit trail (who created what, when it was revoked). No cleanup job for now (see Future work).
 
+### Errors kept for the token's owner
+
+Many API clients only log the status of a failed call, not the response explaining it. The errors returned to a token are kept in the `api_token_call` collection and listed on `GET /api/1/me/api_tokens/<id>/calls/`. They are counted by day, method, route and status, with the last response only: a script failing in a loop takes a single document.
+
+These responses can repeat personal data sent by the client (an invalid email address, a URL):
+
+- the body of the request is never stored, nor are the values of the query string
+- only the token's owner reads them, not the sysadmins
+- they are deleted after `API_TOKEN_CALLS_RETENTION_DAYS` by the `purge-api-token-calls` job. **It must be scheduled every day** (`udata job schedule "0 4 * * *" purge-api-token-calls`), otherwise they are kept forever
+
+An unknown route or method, and the errors returned to an OAuth2 token, are not recorded.
+
 ## Configuration
 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `API_TOKEN_PREFIX` | `udata_` | Prefix for secret scanning tool detection. |
 | `API_TOKEN_SECRET` | *(empty — must be set)* | HMAC key for token hashing. The app refuses to start without it. |
+| `API_TOKEN_CALLS_RETENTION_DAYS` | `14` | How long the errors returned to a token are kept. |
 
 ## Future work
 

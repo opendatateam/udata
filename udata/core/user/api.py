@@ -9,7 +9,7 @@ from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.core.api_token.api import apitoken_created_fields
-from udata.core.api_token.models import ApiToken, parse_future_datetime
+from udata.core.api_token.models import ApiToken, ApiTokenCall, parse_future_datetime
 from udata.core.discussions.actions import discussions_for
 from udata.core.discussions.models import Discussion
 from udata.core.followers.api import FollowAPI
@@ -293,6 +293,22 @@ class ApiTokenAPI(API):
             api.abort(410, "Token already revoked")
         api_token.revoke()
         return "", 204
+
+
+@me.route("/api_tokens/<api_token:api_token>/calls/", endpoint="my_api_token_calls")
+class ApiTokenCallsAPI(API):
+    @api.secure
+    @api.doc("list_api_token_calls")
+    @api.expect(ApiTokenCall.__index_parser__)
+    @api.marshal_with(ApiTokenCall.__page_fields__)
+    @api.response(404, "Token not found")
+    def get(self, api_token):
+        """List the last errors returned to an API token, counted by day, route and status.
+
+        The calls to an unknown route or method are not counted."""
+        if api_token.user != current_user():
+            api.abort(404, "Token not found")
+        return ApiTokenCall.apply_pagination(ApiTokenCall.objects(token=api_token))
 
 
 @me.route("/org_invitations/", endpoint="my_org_invitations")
