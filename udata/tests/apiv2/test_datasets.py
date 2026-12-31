@@ -562,7 +562,8 @@ class DatasetExtrasAPITest(APITestCase):
         )
 
         self.assert403(response)
-        assert "message" in response.json
+        # The whole body: flask-restx adds a `message` of its own when the documented model has none.
+        assert response.json == {"message": "You do not have the permission to modify that object."}
         someone_else_dataset.reload()
         assert "test::extra" not in someone_else_dataset.extras
 

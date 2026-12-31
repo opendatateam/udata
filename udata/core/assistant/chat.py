@@ -120,6 +120,8 @@ def _check_new_turn(messages: list[UIMessage]) -> list[UIMessage]:
             for part in message.parts
         ):
             api.abort(400, _("Only text messages are accepted."))
+        # pydantic-ai would store it with the question, past the length check.
+        message.metadata = None
         if not any(part.text.strip() for part in message.parts):
             api.abort(400, _("A user message cannot be empty."))
         length = sum(len(part.text) for part in message.parts)
@@ -132,6 +134,14 @@ def _check_new_turn(messages: list[UIMessage]) -> list[UIMessage]:
                 ),
             )
     return new_turn
+
+
+def _check_edited_question(new_turn: list[UIMessage], history: list[ModelMessage]) -> None:
+    """Only the last question can be sent again: pydantic-ai cuts the history before any stored one."""
+    questions = [m.id for m in VercelAIAdapter.dump_messages(history) if m.role == "user"]
+    # pydantic-ai merges the turn's user messages and cuts on the last one's id.
+    if new_turn[-1].id in questions[:-1]:
+        api.abort(400, _("Only the last question can be edited."))
 
 
 def _stored_history(conversation: AssistantConversation) -> list[ModelMessage]:
@@ -545,6 +555,7 @@ def stream_reply(body: bytes) -> Response:
     else:
         model = _conversation_model(conversation, chat_context.model)
     message_history = _stored_history(conversation)
+    _check_edited_question(run_input.messages, message_history)
     _check_daily_tokens(user)
     if conversation.id is None:
         _create_conversation(conversation)
