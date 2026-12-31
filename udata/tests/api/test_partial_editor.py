@@ -9,7 +9,7 @@ from udata.core.organization.assignment import (  # noqa: F401
     clean_assignments_on_owner_change,
 )
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member, MembershipRequest
+from udata.core.organization.models import Member, MembershipRequest, Organization
 from udata.core.user.factories import UserFactory
 from udata.features.transfer.actions import accept_transfer
 from udata.features.transfer.factories import TransferFactory
@@ -503,6 +503,28 @@ class PartialEditorInvitationAssignmentTest(APITestCase):
         assignments = Assignment.objects(user=invited_user, organization=self.org)
         self.assertEqual(assignments.count(), 1)
         self.assertEqual(assignments.first().subject, self.dataset2)
+
+    def test_accept_invitation_of_an_organization_with_an_invalid_field(self):
+        """An old value that no longer validates must not leave the acceptance half done."""
+        invited_user = UserFactory()
+        invitation = MembershipRequest(
+            kind="invitation",
+            user=invited_user,
+            created_by=self.admin_user,
+            role="partial_editor",
+            assignments=[self.dataset1],
+        )
+        self.org.requests.append(invitation)
+        self.org.save()
+        Organization.objects(id=self.org.id).update_one(__raw__={"$set": {"url": "not a url"}})
+
+        self.login(invited_user)
+        response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
+        self.assert200(response)
+
+        assert self.org.reload().is_member(invited_user)
+        assert self.org.metrics["members"] == len(self.org.members)
+        assert Assignment.objects(user=invited_user, subject=self.dataset1).count() == 1
 
 
 class AssignmentIntegrityTest(APITestCase):

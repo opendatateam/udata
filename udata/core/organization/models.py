@@ -668,8 +668,19 @@ class Organization(
         return invitation
 
     def count_members(self):
-        self.metrics["members"] = len(self.members)
-        self.save(signal_kwargs={"ignores": ["post_save"]})
+        # MongoDB counts, since `self.members` may be outdated. No `save()`: it validates every
+        # field, and an old invalid value would raise after the membership has been written.
+        Organization.objects(id=self.id).update_one(
+            __raw__=[
+                {
+                    "$set": {
+                        "metrics.members": {"$size": {"$ifNull": ["$members", []]}},
+                        "last_modified": "$$NOW",
+                    }
+                }
+            ]
+        )
+        self.reload("metrics", "last_modified")
 
     def count_datasets(self):
         from udata.models import Dataset, Follow, Reuse

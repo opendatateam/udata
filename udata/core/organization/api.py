@@ -116,8 +116,8 @@ class OrganizationListAPI(API):
         user = current_user()
         member = Member(user=user, role="admin")
         organization.members.append(member)
+        organization.save(signal_kwargs={"ignores": ["post_save"]})
         organization.count_members()
-        organization.save()
         return organization, 201
 
 
@@ -549,7 +549,6 @@ class MemberAPI(API):
         if member:
             Organization.objects(id=org.id).update_one(pull__members=member)
             Assignment.objects(user=user, organization=org).delete()
-            org.reload()
             org.count_members()
             return "", 204
         else:

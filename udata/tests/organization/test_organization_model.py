@@ -40,6 +40,22 @@ class OrganizationModelTest(DBTestCase):
         assert len(org.accepted_requests) == 2
         assert org.metrics["members"] == 3
 
+    def test_member_count_is_right_when_acceptances_interleave(self):
+        admin, alice, bob = UserFactory.create_batch(3)
+        org = OrganizationFactory(
+            admins=[admin],
+            requests=[MembershipRequest(user=user, comment="Join") for user in (alice, bob)],
+        )
+        stale = Organization.objects.get(id=org.id)
+        org.accept_membership_request(org.requests[0], handled_by=admin)
+        org.accept_membership_request(org.requests[1], handled_by=admin)
+
+        # `stale` counts last, from a copy loaded before both acceptances.
+        stale.count_members()
+
+        assert stale.metrics["members"] == 3
+        assert org.reload().metrics["members"] == 3
+
     def test_stale_acceptance_does_not_restore_a_canceled_invitation(self):
         admin, applicant = UserFactory.create_batch(2)
         invitation = MembershipRequest(user=applicant, kind="invitation", created_by=admin)
