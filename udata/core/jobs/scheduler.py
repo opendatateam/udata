@@ -14,8 +14,7 @@ class Scheduler(BaseScheduler):
 
     def setup_schedule(self):
         # A job that never ran starts counting from its first load. Kept in memory only,
-        # that starting point would move on every restart and on every edit of any job,
-        # pushing back a rarely run job for as long as those happen more often.
+        # that starting point would move to now on every tick, and the job would never be due.
         PeriodicTask.objects(last_run_at=None).update(set__last_run_at=self.app.now())
         self.data = {
             task.name: ScheduleEntry(
