@@ -5,7 +5,8 @@ from udata.auth import Permission
 from udata.core.dataset.permissions import OwnablePermission
 
 
-# A function named like a class: it keeps the constructor API of the other permissions.
+# A function named like a class: it keeps the constructor API of the other permissions while
+# returning a different permission for the pages of a deleted organization.
 def PostEditPermission(post):
     # The pages of a deleted organization are frozen until it is restored or purged.
     if post.organization and post.organization.deleted:
