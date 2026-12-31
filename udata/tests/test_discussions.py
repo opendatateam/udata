@@ -2076,6 +2076,25 @@ class NotifyDiscussionsTest(APITestCase):
         self.assertEqual(notifications[0].type, NotificationType.DISCUSSION_COMMENT)
         self.assertEqual(notifications[0].details.message_id, new_message.id)
 
+    def test_new_discussion_comment_mail_names_the_kind_of_post(self):
+        for kind, label in [("news", "article"), ("page", "page")]:
+            with self.subTest(kind=kind):
+                poster = UserFactory(prefered_language="fr")
+                discussion = DiscussionFactory(
+                    subject=PostFactory(kind=kind, name="Bilan"),
+                    user=poster,
+                    discussion=[
+                        Message(content=faker.sentence(), posted_by=poster),
+                        Message(content=faker.sentence(), posted_by=UserFactory()),
+                    ],
+                )
+
+                with capture_mails() as mails:
+                    notify_new_discussion_comment(discussion.id, message=1)
+
+                assert [mail.recipients for mail in mails] == [[poster.email]]
+                assert f"sur votre {label} Bilan" in mails[0].body
+
     def test_new_discussion_comment_handle_previous_notifications(self):
         owner = UserFactory()
         poster = UserFactory()
