@@ -7,6 +7,7 @@ from mongoengine.context_managers import query_counter
 from PIL import Image
 
 import udata.core.organization.constants as org_constants
+from udata.api_fields import patch
 from udata.core import csv, storages
 from udata.core.badges.factories import badge_factory
 from udata.core.badges.signals import on_badge_added, on_badge_removed
@@ -2056,6 +2057,27 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization.reload()
         assert organization.is_member(updated_user)
         assert organization.is_admin(updated_user)
+
+    @pytest.mark.parametrize("target_leaves", [False, True])
+    def test_update_member_while_another_request_removes_one(self, monkeypatch, target_leaves):
+        """The role must not go to whoever took the position of the member in the list."""
+        user = self.login()
+        first, target, last = UserFactory.create_batch(3)
+        organization = OrganizationFactory(admins=[user], editors=[first, target, last])
+        leaving = target if target_leaves else first
+
+        def patch_while_a_member_leaves(member, request):
+            Organization.objects(id=organization.id).update_one(pull__members__user=leaving)
+            return patch(member, request)
+
+        monkeypatch.setattr("udata.core.organization.api.patch", patch_while_a_member_leaves)
+        api_url = url_for("api.member", org=organization, user=target)
+        response = self.put(api_url, {"role": "admin"})
+
+        assert_status(response, 404 if target_leaves else 200)
+        organization.reload()
+        assert organization.is_admin(target) is not target_leaves
+        assert organization.member(last).role == "editor"
 
     def test_update_member_not_in_organization(self):
         user = self.login()

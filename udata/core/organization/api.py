@@ -533,7 +533,18 @@ class MemberAPI(API):
             api.abort(404)
         old_role = member.role
         patch(member, request)
-        org.save()
+        if member.role != old_role:
+            # `save()` would write to the position of the member in the loaded list, which is
+            # somebody else's once a member listed before them has left.
+            updated = org.modify(
+                query={"members__user": user},
+                set__members__S__role=member.role,
+                set__last_modified=datetime.now(UTC),
+            )
+            if not updated:
+                api.abort(404, "This user is no longer a member of this organization")
+            # Atomic updates send no signal, and the activity feed relies on this one.
+            org.on_update.send(org, changed_fields=["members"])
 
         if old_role == "partial_editor" and member.role != "partial_editor":
             Assignment.objects(user=user, organization=org).delete()
