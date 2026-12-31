@@ -1,47 +1,38 @@
-from datetime import timedelta
-
 from celery.beat import ScheduleEntry
 from celery.beat import Scheduler as BaseScheduler
-from celery.schedules import crontab, schedule
+from celery.schedules import crontab
 
 from udata.core.jobs.models import PeriodicTask
 
 
-def celery_schedule(task: PeriodicTask) -> schedule:
-    if task.interval:
-        return schedule(timedelta(**{task.interval.period: task.interval.every}))
-    return crontab(
-        minute=task.crontab.minute,
-        hour=task.crontab.hour,
-        day_of_week=task.crontab.day_of_week,
-        day_of_month=task.crontab.day_of_month,
-        month_of_year=task.crontab.month_of_year,
-    )
-
-
 class Scheduler(BaseScheduler):
-    """A Celery beat scheduler running the enabled `PeriodicTask`s.
+    """A Celery beat scheduler running the `PeriodicTask`s.
 
-    The schedule is reloaded on every tick, so that jobs created, edited or disabled
-    through the API are picked up without restarting the beat.
+    The schedule is reloaded on every tick, so that a job scheduled, rescheduled or
+    unscheduled meanwhile is picked up without restarting the beat.
     """
 
     def setup_schedule(self):
         # A job that never ran starts counting from its first load. Kept in memory only,
-        # that starting point would move on every restart and on every edit of any job,
-        # pushing back a long interval job for as long as those happen more often.
-        PeriodicTask.objects(enabled=True, last_run_at=None).update(set__last_run_at=self.app.now())
+        # that starting point would move to now on every tick, and the job would never be due.
+        PeriodicTask.objects(last_run_at=None).update(set__last_run_at=self.app.now())
         self.data = {
             task.name: ScheduleEntry(
                 name=task.name,
                 task=task.task,
-                schedule=celery_schedule(task),
+                schedule=crontab(
+                    minute=task.crontab.minute,
+                    hour=task.crontab.hour,
+                    day_of_week=task.crontab.day_of_week,
+                    day_of_month=task.crontab.day_of_month,
+                    month_of_year=task.crontab.month_of_year,
+                ),
                 args=task.args,
                 kwargs=task.kwargs,
                 last_run_at=task.last_run_at,
                 app=self.app,
             )
-            for task in PeriodicTask.objects(enabled=True)
+            for task in PeriodicTask.objects
         }
 
     def tick(self, *args, **kwargs):

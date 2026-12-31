@@ -338,13 +338,13 @@ class HarvestSource(Owned, Document[HarvestSourceQuerySet]):
 
     @property
     @field(
-        description="The source schedule (interval or cron expression)",
+        description="The source schedule (cron expression)",
         readonly=True,
     )
     def schedule(self):
         if not self.periodic_task:
             return None
-        return self.periodic_task.schedule_display
+        return str(self.periodic_task.crontab)
 
     @property
     @field(nested_fields=source_permissions_fields, readonly=True)

@@ -200,7 +200,6 @@ def schedule(
                 task="harvest",
                 name=f"Harvest {source.name} ({source.id})",
                 description="Periodic Harvesting",
-                enabled=True,
                 args=[str(source.id)],
                 crontab=crontab,
             )

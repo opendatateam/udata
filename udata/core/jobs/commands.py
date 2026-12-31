@@ -75,7 +75,7 @@ def schedule(cron, name, params):
     Jobs args and kwargs are given as parameters without dashes.
 
     Ex:
-        udata job schedule "* * 0 * *" my-job arg1 arg2 key1=value key2=value
+        udata job schedule "0 * * * *" my-job arg1 arg2 key1=value key2=value
     """
     if name not in celery.tasks:
         exit_with_error("Job %s not found", name)
@@ -92,14 +92,13 @@ def schedule(cron, name, params):
             task=name,
             name=label,
             description=f"Periodic {name} job",
-            enabled=True,
             args=args,
             kwargs=kwargs,
             crontab=PeriodicTask.Crontab.parse(cron),
         )
 
     msg = "Scheduled {label} with the following crontab: {cron}"
-    log.info(msg.format(label=label, cron=task.schedule_display))
+    log.info(msg.format(label=label, cron=task.crontab))
 
 
 @grp.command()
@@ -127,7 +126,7 @@ def unschedule(name, params):
 
     task.delete()
     msg = "Unscheduled {label} with the following crontab: {cron}"
-    log.info(msg.format(label=label, cron=task.schedule_display))
+    log.info(msg.format(label=label, cron=task.crontab))
 
 
 @grp.command()
@@ -139,9 +138,7 @@ def scheduled():
     """
     for task in PeriodicTask.objects.order_by("task"):
         label = job_label(task.task, task.args, task.kwargs)
-        line = SCHEDULE_LINE.format(
-            name=white(task.name), label=label, schedule=task.schedule_display
-        )
+        line = SCHEDULE_LINE.format(name=white(task.name), label=label, schedule=task.crontab)
         if task.task not in celery.tasks:
             line += " " + red("(unknown job)")
         echo(line)

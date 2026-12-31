@@ -234,7 +234,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         assert periodic_task.crontab.day_of_week == "*"
         assert periodic_task.crontab.day_of_month == "*"
         assert periodic_task.crontab.month_of_year == "*"
-        assert periodic_task.enabled
         assert periodic_task.name == f"Harvest {source.name} ({source.id})"
 
     def test_double_schedule_with_same_name(self):
@@ -260,7 +259,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         assert periodic_task.crontab.day_of_month == "2"
         assert periodic_task.crontab.month_of_year == "3"
         assert periodic_task.crontab.day_of_week == "sunday"
-        assert periodic_task.enabled
         assert periodic_task.name == f"Harvest {source.name} ({source.id})"
 
     def test_reschedule(self):
@@ -280,7 +278,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
         assert periodic_task.crontab.day_of_week == "*"
         assert periodic_task.crontab.day_of_month == "*"
         assert periodic_task.crontab.month_of_year == "*"
-        assert periodic_task.enabled
         assert periodic_task.name == f"Harvest {source.name} ({source.id})"
 
     def test_unschedule(self):
@@ -288,7 +285,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
             task="harvest",
             name=faker.name(),
             description=faker.sentence(),
-            enabled=True,
             crontab=PeriodicTask.Crontab(),
         )
         source = HarvestSourceFactory(periodic_task=periodic_task)
@@ -304,7 +300,6 @@ class HarvestActionsTest(MockBackendsMixin, PytestOnlyDBTestCase):
             task="harvest",
             name=faker.name(),
             description=faker.sentence(),
-            enabled=True,
             crontab=PeriodicTask.Crontab(),
         )
         deleted_at = datetime.now(UTC)

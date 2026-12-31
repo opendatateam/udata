@@ -140,14 +140,14 @@ $ udata job scheduled
 $ udata job schedule "0 * * * *" count-tags
 ➢ Scheduled Job count-tags with the following crontab: 0 * * * *
 $ udata job scheduled
-Count tags: count-tags ↦ 0 * * * *
+Job count-tags: count-tags ↦ 0 * * * *
 # Same command to reschedule
 $ udata job schedule "1 * * * *" count-tags
 ➢ Scheduled Job count-tags with the following crontab: 1 * * * *
 $ udata job scheduled
-Count tags: count-tags ↦ 1 * * * *
+Job count-tags: count-tags ↦ 1 * * * *
 $ udata job unschedule count-tags
-➢ Unscheduled Job count-tags with the following crontab: 0 * * * *
+➢ Unscheduled Job count-tags with the following crontab: 1 * * * *
 $ udata job scheduled
 # No scheduled jobs
 ```
@@ -156,7 +156,7 @@ Because a job can be scheduled multiple times with different parameters,
 you need to provide the same parameters to unschedule:
 
 ```shell
-$ udata job schedule my-job "0 * * * *" arg key=value
+$ udata job schedule "0 * * * *" my-job arg key=value
 ➢ Scheduled Job my-job(arg, key=value) with the following crontab: 0 * * * *
 $ udata job unschedule my-job
 ✘ No scheduled job match Job my-job
