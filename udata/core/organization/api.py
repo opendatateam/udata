@@ -403,6 +403,7 @@ class MembershipAPI(API):
 class MembershipAcceptAPI(MembershipAPI):
     @api.secure
     @api.doc("accept_membership", **common_doc)
+    @api.response(409, "Already a member, or the request is no longer pending")
     @api.marshal_with(Member.__read_fields__)
     def post(self, org, id):
         """Accept user membership to a given organization."""

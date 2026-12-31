@@ -331,6 +331,7 @@ class AcceptOrgInvitationAPI(API):
     @api.response(200, "Invitation accepted")
     @api.response(400, "Invitation is not pending")
     @api.response(404, "Invitation not found")
+    @api.response(409, "Already a member, or the invitation is no longer pending")
     def post(self, id):
         """Accept an organization invitation."""
         user = current_user()

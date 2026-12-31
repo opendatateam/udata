@@ -69,7 +69,7 @@ class OrganizationModelTest(DBTestCase):
         admin, applicant = UserFactory.create_batch(2)
         request = MembershipRequest(user=applicant, comment="Join", status="refused")
         org = OrganizationFactory(admins=[admin], requests=[request])
-        with pytest.raises(Conflict):
+        with pytest.raises(Conflict, match="no longer pending"):
             org.accept_membership_request(request, handled_by=admin)
         assert not org.reload().is_member(applicant)
 

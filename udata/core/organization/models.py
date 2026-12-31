@@ -581,7 +581,9 @@ class Organization(
             set__requests__S__handled_on=handled_on,
         )
         if not accepted:
-            raise Conflict("Membership changed. Reload the organization and try again.")
+            if self.reload().is_member(member.user):
+                raise Conflict("This user is already a member of this organization")
+            raise Conflict("This membership request is no longer pending")
         membership_request.status = "accepted"
         membership_request.handled_by = handled_by
         membership_request.handled_on = handled_on
