@@ -140,12 +140,12 @@ $ udata job scheduled
 $ udata job schedule "0 * * * *" count-tags
 ➢ Scheduled Job count-tags with the following crontab: 0 * * * *
 $ udata job scheduled
-Count tags: count-tags ↦ 0 * * * *
+Job count-tags: count-tags ↦ 0 * * * *
 # Same command to reschedule
 $ udata job schedule "1 * * * *" count-tags
 ➢ Scheduled Job count-tags with the following crontab: 1 * * * *
 $ udata job scheduled
-Count tags: count-tags ↦ 1 * * * *
+Job count-tags: count-tags ↦ 1 * * * *
 $ udata job unschedule count-tags
 ➢ Unscheduled Job count-tags with the following crontab: 1 * * * *
 $ udata job scheduled
