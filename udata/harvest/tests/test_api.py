@@ -139,6 +139,25 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         for url in self.deleted_source_urls(deleted):
             assert200(self.get(url))
 
+    @pytest.mark.parametrize("reader", ["member", "sysadmin"])
+    def test_list_deleted_sources_keeps_the_other_filters(self, reader):
+        user = self.login(AdminFactory() if reader == "sysadmin" else None)
+        members = [Member(user=user, role="admin")] if reader == "member" else []
+        org, other_org = OrganizationFactory.create_batch(2, members=members)
+        now = datetime.now(UTC)
+        rennes = HarvestSourceFactory(name="Rennes", organization=org, deleted=now)
+        brest = HarvestSourceFactory(name="Brest", organization=org, deleted=now)
+        # The reader may read this one too: only the `organization` filter leaves it out.
+        HarvestSourceFactory(name="Rennes", organization=other_org, deleted=now)
+
+        def listed(**filters) -> set[str]:
+            response = self.get(url_for("api.harvest_sources", deleted=True, **filters))
+            assert200(response)
+            return {source["id"] for source in response.json["data"]}
+
+        assert listed(organization=org.id) == {str(rennes.id), str(brest.id)}
+        assert listed(organization=org.id, q="rennes") == {str(rennes.id)}
+
     def test_list_sources_for_owner(self):
         owner = UserFactory()
         sources = HarvestSourceFactory.create_batch(3, owner=owner)
