@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: i18n@opendata.team\n"
-"POT-Creation-Date: 2026-12-29 14:18+0100\n"
-"PO-Revision-Date: 2026-12-29 14:18+0100\n"
+"POT-Creation-Date: 2026-12-31 09:49+0100\n"
+"PO-Revision-Date: 2026-12-31 09:49+0100\n"
 "Last-Translator: Open Data Team <i18n@opendata.team>\n"
 "Language: en\n"
 "Language-Team: Open Data Team <i18n@opendata.team>\n"
@@ -19,17 +19,17 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: udata/api_fields.py:1070 udata/core/dataset/api.py:652
-#: udata/core/dataset/api.py:706 udata/tests/api/test_datasets_api.py:1845
+#: udata/api_fields.py:1064 udata/core/dataset/api.py:651
+#: udata/core/dataset/api.py:705 udata/tests/api/test_datasets_api.py:1856
 msgid "Expected an object"
 msgstr ""
 
-#: udata/api_fields.py:1079 udata/core/dataset/api.py:645
-#: udata/core/spatial/models.py:192 udata/tests/apiv2/test_topics.py:638
+#: udata/api_fields.py:1073 udata/core/dataset/api.py:644
+#: udata/core/spatial/models.py:198 udata/tests/apiv2/test_topics.py:638
 msgid "Expected a list"
 msgstr ""
 
-#: udata/api_fields.py:1132
+#: udata/api_fields.py:1126
 msgid "Expected a string"
 msgstr ""
 
@@ -66,7 +66,7 @@ msgstr ""
 msgid "Invalid URL \"{url}\": {reason}"
 msgstr ""
 
-#: udata/tests/api/test_datasets_api.py:2048 udata/tests/test_model.py:442
+#: udata/tests/api/test_datasets_api.py:2059 udata/tests/test_model.py:465
 #: udata/uris.py:62
 #, python-brace-format
 msgid "Invalid URL \"{url}\""
@@ -100,7 +100,7 @@ msgstr ""
 msgid "{0} is a multicast IP"
 msgstr ""
 
-#: udata/tests/test_model.py:460 udata/uris.py:191
+#: udata/tests/test_model.py:483 udata/uris.py:191
 msgid "is a private URL"
 msgstr ""
 
@@ -162,7 +162,7 @@ msgstr ""
 msgid "This account signs in with ProConnect only."
 msgstr ""
 
-#: udata/auth/forms.py:104 udata/tests/api/test_security_api.py:283
+#: udata/auth/forms.py:104 udata/tests/api/test_security_api.py:323
 msgid "Password must be changed for security reasons"
 msgstr ""
 
@@ -172,7 +172,7 @@ msgid ""
 "sign in with ProConnect to set up another one."
 msgstr ""
 
-#: udata/auth/forms.py:174 udata/tests/api/test_security_api.py:145
+#: udata/auth/forms.py:174 udata/tests/api/test_security_api.py:185
 msgid "This account has no password."
 msgstr ""
 
@@ -184,7 +184,7 @@ msgstr ""
 msgid "Retype email"
 msgstr ""
 
-#: udata/auth/forms.py:184
+#: udata/auth/forms.py:184 udata/tests/api/test_security_api.py:124
 msgid "Email does not match"
 msgstr ""
 
@@ -193,7 +193,7 @@ msgstr ""
 msgid "Change email"
 msgstr ""
 
-#: udata/auth/forms.py:173
+#: udata/auth/forms.py:196 udata/tests/api/test_security_api.py:130
 msgid "Your new email must be different than your previous email"
 msgstr ""
 
@@ -361,7 +361,7 @@ msgstr ""
 msgid "URLs not allowed in this field"
 msgstr ""
 
-#: udata/core/checks.py:25 udata/core/dataset/models.py:557
+#: udata/core/checks.py:25 udata/core/dataset/models.py:535
 #, python-format
 msgid "Cannot modify %(field)s after creation"
 msgstr ""
@@ -484,107 +484,107 @@ msgstr ""
 msgid "You can only set one condition for a given access audience role"
 msgstr ""
 
-#: udata/core/assistant/api.py:114
+#: udata/core/assistant/api.py:101 udata/core/assistant/api.py:104
+#: udata/core/assistant/chat.py:366
+msgid "The assistant is not available."
+msgstr ""
+
+#: udata/core/assistant/chat.py:115
 msgid "The conversation has no user message."
 msgstr ""
 
-#: udata/core/assistant/api.py:121
+#: udata/core/assistant/chat.py:122
 msgid "Only text messages are accepted."
 msgstr ""
 
-#: udata/core/assistant/api.py:123
+#: udata/core/assistant/chat.py:124
 msgid "A user message cannot be empty."
 msgstr ""
 
-#: udata/core/assistant/api.py:129
+#: udata/core/assistant/chat.py:130
 #, python-format
 msgid "Your message is too long (%(max)s characters maximum)."
 msgstr ""
 
-#: udata/core/assistant/api.py:142
+#: udata/core/assistant/chat.py:143
 msgid "This conversation can no longer be read. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:151 udata/core/assistant/api.py:276
+#: udata/core/assistant/chat.py:152 udata/core/assistant/chat.py:277
 msgid "Unknown assistant model."
 msgstr ""
 
-#: udata/core/assistant/api.py:162
+#: udata/core/assistant/chat.py:163
 msgid ""
 "This conversation cannot continue: its model is no longer offered. Start a "
 "new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:167
+#: udata/core/assistant/chat.py:168
 msgid "This conversation uses another model. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:178
+#: udata/core/assistant/chat.py:179
 msgid "This conversation was continued elsewhere in the meantime. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:203
+#: udata/core/assistant/chat.py:204
 #, python-format
 msgid ""
 "You have reached the assistant's usage limit for today. Try again in "
 "%(delay)s."
 msgstr ""
 
-#: udata/core/assistant/api.py:274
+#: udata/core/assistant/chat.py:275
 msgid "Invalid resource_id: a resource UUID is expected."
 msgstr ""
 
-#: udata/core/assistant/api.py:277
+#: udata/core/assistant/chat.py:278
 msgid "Invalid visualization context."
 msgstr ""
 
-#: udata/core/assistant/api.py:366
+#: udata/core/assistant/chat.py:360
 #, python-format
 msgid "The AI service is receiving too many requests. Try again in %(delay)s."
 msgstr ""
 
-#: udata/core/assistant/api.py:369
+#: udata/core/assistant/chat.py:363
 msgid "The AI service is receiving too many requests. Try again in a few moments."
 msgstr ""
 
-#: udata/core/assistant/api.py:372 udata/core/assistant/api.py:613
-#: udata/core/assistant/api.py:616
-msgid "The assistant is not available."
-msgstr ""
-
-#: udata/core/assistant/api.py:374
+#: udata/core/assistant/chat.py:368
 msgid "The response was too long and was interrupted. Ask for a simpler chart."
 msgstr ""
 
-#: udata/core/assistant/api.py:377
+#: udata/core/assistant/chat.py:371
 msgid "The request needed too many steps. Rephrase it or split it into simpler ones."
 msgstr ""
 
-#: udata/core/assistant/api.py:381
+#: udata/core/assistant/chat.py:375
 msgid "The AI service is temporarily unavailable. Try again later."
 msgstr ""
 
-#: udata/core/assistant/api.py:383
+#: udata/core/assistant/chat.py:377
 msgid "The conversation is too long for the assistant. Start a new one."
 msgstr ""
 
-#: udata/core/assistant/api.py:384 udata/core/assistant/api.py:520
+#: udata/core/assistant/chat.py:378 udata/core/assistant/chat.py:514
 msgid "An error occurred while generating the response."
 msgstr ""
 
-#: udata/core/assistant/api.py:434
+#: udata/core/assistant/chat.py:428
 msgid "The response took too long and was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:436
+#: udata/core/assistant/chat.py:430
 msgid "The response was interrupted."
 msgstr ""
 
-#: udata/core/assistant/api.py:628
+#: udata/core/assistant/chat.py:534
 msgid "Invalid request body."
 msgstr ""
 
-#: udata/core/assistant/api.py:633
+#: udata/core/assistant/chat.py:539
 msgid "Invalid conversation id."
 msgstr ""
 
@@ -648,7 +648,7 @@ msgstr ""
 msgid "A contact point cannot change owner."
 msgstr ""
 
-#: udata/core/contact_point/models.py:114 udata/tests/api/test_datasets_api.py:1956
+#: udata/core/contact_point/models.py:114 udata/tests/api/test_datasets_api.py:1967
 #, python-brace-format
 msgid "Contact point {id} does not belong to the owner of this object"
 msgstr ""
@@ -677,12 +677,12 @@ msgstr ""
 msgid "dataservice"
 msgstr ""
 
-#: udata/core/dataservices/models.py:312 udata/core/dataset/models.py:1046
+#: udata/core/dataservices/models.py:311 udata/core/dataset/models.py:1025
 #: udata/mongo/datetime_fields.py:76
 msgid "Creation date"
 msgstr ""
 
-#: udata/core/dataservices/models.py:319 udata/core/dataset/models.py:1049
+#: udata/core/dataservices/models.py:318 udata/core/dataset/models.py:1028
 #: udata/mongo/datetime_fields.py:83
 msgid "Last modification date"
 msgstr ""
@@ -715,48 +715,48 @@ msgstr ""
 msgid "removed a resource from a dataset"
 msgstr ""
 
-#: udata/core/dataset/api.py:378
+#: udata/core/dataset/api.py:377
 #, python-brace-format
 msgid "Datasets search: {q}"
 msgstr ""
 
-#: udata/core/dataset/api.py:380
+#: udata/core/dataset/api.py:379
 msgid "Filtered datasets"
 msgstr ""
 
-#: udata/core/dataset/api.py:382
+#: udata/core/dataset/api.py:381
 msgid "Latest datasets"
 msgstr ""
 
-#: udata/core/dataset/api.py:682
+#: udata/core/dataset/api.py:681
 msgid "Invalid resource identifier"
 msgstr ""
 
-#: udata/core/dataset/api.py:689 udata/core/dataset/api.py:781
+#: udata/core/dataset/api.py:688 udata/core/dataset/api.py:780
 msgid "Only remote resources can be created without an upload"
 msgstr ""
 
-#: udata/core/dataset/api.py:719
+#: udata/core/dataset/api.py:718
 msgid "Not a valid integer"
 msgstr ""
 
-#: udata/core/dataset/api.py:730
+#: udata/core/dataset/api.py:729
 msgid "Not a valid URL"
 msgstr ""
 
-#: udata/core/dataset/api.py:872
+#: udata/core/dataset/api.py:871
 msgid "Expecting a form field, not a file"
 msgstr ""
 
-#: udata/core/dataset/api.py:881
+#: udata/core/dataset/api.py:880
 msgid "Expecting a JSON object"
 msgstr ""
 
-#: udata/core/dataset/api.py:891
+#: udata/core/dataset/api.py:890
 msgid "An upload always makes a hosted file: filetype can only be 'file'"
 msgstr ""
 
-#: udata/core/dataset/api.py:979
+#: udata/core/dataset/api.py:978
 msgid "The dataset must be the one of the upload URL"
 msgstr ""
 
@@ -977,54 +977,54 @@ msgstr ""
 msgid "Statistical series of general interest"
 msgstr ""
 
-#: udata/core/dataset/models.py:295
+#: udata/core/dataset/models.py:260
 msgid "A schema must contains a name or an URL when a version is provided."
 msgstr ""
 
-#: udata/core/dataset/models.py:327 udata/tests/api/test_datasets_api.py:2056
-#: udata/tests/api/test_datasets_api.py:2067
+#: udata/core/dataset/models.py:292 udata/tests/api/test_datasets_api.py:2067
+#: udata/tests/api/test_datasets_api.py:2078
 #, python-brace-format
 msgid "Schema name \"{schema}\" is not an allowed value. Allowed values: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:344 udata/tests/api/test_datasets_api.py:2078
+#: udata/core/dataset/models.py:309 udata/tests/api/test_datasets_api.py:2089
 #, python-brace-format
 msgid ""
 "Version \"{version}\" is not an allowed value for the schema \"{name}\". "
 "Allowed versions: {values}"
 msgstr ""
 
-#: udata/core/dataset/models.py:568
+#: udata/core/dataset/models.py:546
 msgid "This field is required"
 msgstr ""
 
-#: udata/core/dataset/models.py:751 udata/core/dataset/rdf.py:760
+#: udata/core/dataset/models.py:729 udata/core/dataset/rdf.py:760
 #: udata/tests/dataset/test_dataset_rdf.py:1123
 #: udata/tests/dataset/test_dataset_rdf.py:1136
 msgid "Nameless resource"
 msgstr ""
 
-#: udata/core/dataset/models.py:874
+#: udata/core/dataset/models.py:852
 msgid "A temporal coverage needs a start date"
 msgstr ""
 
-#: udata/core/dataset/models.py:958
+#: udata/core/dataset/models.py:938
 msgid "Future date of update"
 msgstr ""
 
-#: udata/core/dataset/models.py:1055
+#: udata/core/dataset/models.py:1034
 msgid "Last update of the dataset resources"
 msgstr ""
 
-#: udata/core/dataset/models.py:1129
+#: udata/core/dataset/models.py:1108
 msgid "dataset"
 msgstr ""
 
-#: udata/core/dataset/models.py:1193
+#: udata/core/dataset/models.py:1172
 msgid "A dataset with a DOI cannot be deleted, it can only be archived"
 msgstr ""
 
-#: udata/core/dataset/models.py:1198
+#: udata/core/dataset/models.py:1177
 msgid "A dataset with a DOI cannot be made private"
 msgstr ""
 
@@ -1227,18 +1227,18 @@ msgstr ""
 msgid "Can create content and edit only some of the content."
 msgstr ""
 
-#: udata/core/organization/constants.py:29 udata/features/transfer/models.py:18
+#: udata/core/organization/constants.py:29 udata/features/transfer/models.py:19
 #: udata/harvest/models.py:51 udata/harvest/models.py:63
 #: udata/harvest/models.py:146
 msgid "Pending"
 msgstr ""
 
-#: udata/core/organization/constants.py:30 udata/features/transfer/models.py:19
+#: udata/core/organization/constants.py:30 udata/features/transfer/models.py:20
 #: udata/harvest/models.py:147
 msgid "Accepted"
 msgstr ""
 
-#: udata/core/organization/constants.py:31 udata/features/transfer/models.py:20
+#: udata/core/organization/constants.py:31 udata/features/transfer/models.py:21
 #: udata/harvest/models.py:148
 msgid "Refused"
 msgstr ""
@@ -1397,17 +1397,17 @@ msgid "You have been invited to join an organization"
 msgstr ""
 
 #: udata/core/organization/models.py:77
-#: udata/tests/api/test_organizations_api.py:434
+#: udata/tests/api/test_organizations_api.py:547
 msgid "A siret number is made of 14 digits"
 msgstr ""
 
 #: udata/core/organization/models.py:87
-#: udata/tests/api/test_organizations_api.py:446
+#: udata/tests/api/test_organizations_api.py:559
 msgid "A siret number is only made of digits"
 msgstr ""
 
 #: udata/core/organization/models.py:89
-#: udata/tests/api/test_organizations_api.py:440
+#: udata/tests/api/test_organizations_api.py:553
 msgid "Invalid Siret number"
 msgstr ""
 
@@ -1431,7 +1431,7 @@ msgstr ""
 msgid "Local authority"
 msgstr ""
 
-#: udata/core/organization/models.py:361
+#: udata/core/organization/models.py:386
 msgid "organization"
 msgstr ""
 
@@ -1447,11 +1447,11 @@ msgstr ""
 msgid "Refused memberships"
 msgstr ""
 
-#: udata/core/post/api.py:92
+#: udata/core/post/api.py:84
 msgid "Latests posts"
 msgstr ""
 
-#: udata/core/post/api.py:149
+#: udata/core/post/api.py:141
 msgid "This page has sub-pages: move or delete them first"
 msgstr ""
 
@@ -1499,6 +1499,10 @@ msgstr ""
 msgid "post"
 msgstr ""
 
+#: udata/core/post/models.py:294
+msgid "A post has no owner"
+msgstr ""
+
 #: udata/core/reports/constants.py:25
 msgid "Auto-detected spam"
 msgstr ""
@@ -1543,7 +1547,7 @@ msgstr ""
 msgid "deleted a reuse"
 msgstr ""
 
-#: udata/core/reuse/api.py:112
+#: udata/core/reuse/api.py:108
 msgid "Latests reuses"
 msgstr ""
 
@@ -1575,7 +1579,7 @@ msgstr ""
 msgid "Connected device"
 msgstr ""
 
-#: udata/core/reuse/constants.py:15 udata/tests/reuse/test_reuse_model.py:109
+#: udata/core/reuse/constants.py:15 udata/tests/reuse/test_reuse_model.py:110
 msgid "Health"
 msgstr ""
 
@@ -1664,12 +1668,12 @@ msgstr ""
 msgid "POI"
 msgstr ""
 
-#: udata/core/spatial/models.py:213 udata/tests/apiv2/test_topics.py:627
+#: udata/core/spatial/models.py:219 udata/tests/apiv2/test_topics.py:627
 #, python-brace-format
 msgid "Unknown geoid(s): {identifiers}"
 msgstr ""
 
-#: udata/core/spatial/models.py:222
+#: udata/core/spatial/models.py:228
 #, python-format
 msgid "Unknown granularity: %(value)s"
 msgstr ""
@@ -1799,7 +1803,7 @@ msgstr ""
 msgid "followed an organization"
 msgstr ""
 
-#: udata/core/user/mails.py:10 udata/tests/api/test_me_api.py:632
+#: udata/core/user/mails.py:10 udata/tests/api/test_me_api.py:648
 msgid "Account deletion"
 msgstr ""
 
@@ -1862,7 +1866,7 @@ msgstr ""
 msgid "Site moderator"
 msgstr ""
 
-#: udata/core/visualizations/models.py:314
+#: udata/core/visualizations/models.py:347
 msgid "visualization"
 msgstr ""
 
@@ -2275,19 +2279,19 @@ msgstr ""
 msgid "Home"
 msgstr ""
 
-#: udata/tests/search/test_adapter.py:44
+#: udata/tests/search/test_adapter.py:45
 msgid "Never reused"
 msgstr ""
 
-#: udata/tests/search/test_adapter.py:45
+#: udata/tests/search/test_adapter.py:46
 msgid "Little reused"
 msgstr ""
 
-#: udata/tests/search/test_adapter.py:46
+#: udata/tests/search/test_adapter.py:47
 msgid "Quite reused"
 msgstr ""
 
-#: udata/tests/search/test_adapter.py:47
+#: udata/tests/search/test_adapter.py:48
 msgid "Heavily reused"
 msgstr ""
 
