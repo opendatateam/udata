@@ -1,4 +1,5 @@
 from flask import current_app, request
+from mongoengine import Q
 from werkzeug.exceptions import BadRequest
 
 from udata.api import API, api, fields
@@ -6,6 +7,7 @@ from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.models import Dataset
+from udata.core.dataset.permissions import OwnableReadPermission
 from udata.flask_mongoengine.pagination import Pagination
 from udata.harvest.backends import get_enabled_backends
 from udata.mongo.queryset import DBPaginator
@@ -130,8 +132,15 @@ source_parser.add_argument(
     type=bool,
     location="args",
     default=False,
-    help="Include sources flagged as deleted",
+    help="Include the sources flagged as deleted that the current user may read",
 )
+
+
+def check_source_is_readable(source: HarvestSource) -> None:
+    """A deleted source, its jobs and their items are only served to whoever may read the
+    hidden objects of its producer, like a deleted dataset."""
+    if not OwnableReadPermission(source).can():
+        api.abort(410, "Harvest source has been deleted")
 
 
 def source_from_payload(request) -> HarvestSource:
@@ -155,8 +164,10 @@ class SourcesAPI(API):
     @api.marshal_list_with(HarvestSource.__page_fields__)
     def get(self):
         """List all harvest sources"""
-        deleted = source_parser.parse_args()["deleted"]
-        base = HarvestSource.objects() if deleted else HarvestSource.objects().visible()
+        if source_parser.parse_args()["deleted"]:
+            base = HarvestSource.objects().visible_by_current_user(Q(deleted=None))
+        else:
+            base = HarvestSource.objects().visible()
         # owner/organization/q/sort handled by the auto-generated index parser.
         sources = HarvestSource.apply_sort_filters(base)
         return HarvestSource.apply_pagination(sources)
@@ -175,9 +186,11 @@ class SourcesAPI(API):
 @ns.route("/source/<harvest_source:source>/", endpoint="harvest_source")
 class SourceAPI(API):
     @api.doc("get_harvest_source")
+    @api.response(410, "Harvest source has been deleted")
     @api.marshal_with(HarvestSource.__read_fields__)
     def get(self, source: HarvestSource):
         """Get a single source given an ID or a slug"""
+        check_source_is_readable(source)
         return source
 
     @api.secure
@@ -309,10 +322,12 @@ page_parser = api.page_parser()
 @ns.route("/source/<harvest_source:source>/jobs/", endpoint="harvest_jobs")
 class JobsAPI(API):
     @api.doc("list_harvest_jobs")
+    @api.response(410, "Harvest source has been deleted")
     @api.expect(page_parser)
     @api.marshal_with(HarvestJob.__page_fields__)
     def get(self, source: HarvestSource):
         """List all jobs for a given source"""
+        check_source_is_readable(source)
         args = page_parser.parse_args()
         # Items are exposed as a counters link (read from stored metrics) and
         # `data` is a large blob never serialized here: exclude both so listing
@@ -325,19 +340,23 @@ class JobsAPI(API):
 @ns.route("/job/<harvest_job_without_items:job>/", endpoint="harvest_job")
 class JobAPI(API):
     @api.doc("get_harvest_job")
+    @api.response(410, "Harvest source has been deleted")
     @api.marshal_with(HarvestJob.__read_fields__)
     def get(self, job: HarvestJob):
         """Get a single job given an ID"""
+        check_source_is_readable(job.source)
         return job
 
 
 @ns.route("/job/<harvest_job:job>/items/", endpoint="harvest_job_items")
 class JobItemsAPI(API):
     @api.doc("list_harvest_job_items")
+    @api.response(410, "Harvest source has been deleted")
     @api.expect(HarvestItem.__index_parser__)
     @api.marshal_with(HarvestItem.__page_fields__)
     def get(self, job: HarvestJob):
         """List the items of a given harvest job (paginated)"""
+        check_source_is_readable(job.source)
         args = HarvestItem.__index_parser__.parse_args()
         # Items are embedded documents on the job, so the auto-generated
         # apply_sort_filters (which calls queryset.filter) does not apply here.
