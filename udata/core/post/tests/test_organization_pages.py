@@ -385,6 +385,22 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert len(mails) == 0
         assert Post.objects.count() == 0
 
+    def test_organization_page_refuses_an_owner(self):
+        admin = self.login(AdminFactory())
+        org = OrganizationFactory()
+        owner = {"owner": str(admin.id)}
+
+        response = self.post(url_for("api.posts"), page_data(org, **owner))
+        assert400(response)
+        assert "owner" in response.json["errors"]
+        assert Post.objects.count() == 0
+
+        page = PostFactory(organization_page=True, organization=org)
+        response = self.put(url_for("api.post", post=page), owner)
+        assert400(response)
+        assert "owner" in response.json["errors"]
+        assert page.reload().organization == org
+
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())
         org = OrganizationFactory()
