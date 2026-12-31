@@ -120,7 +120,25 @@ class ProConnectIdentity(EmbeddedDocument):
     )
 
 
-@generate_fields()
+def search_users(users, text):
+    """Search the users having any of the words, the ones having the most of them first.
+
+    Unlike a `searchable` model, which wants all of them.
+    """
+    return users.search_text(text).order_by("$text_score")
+
+
+@generate_fields(
+    standalone_filters=[
+        {"key": "q", "query": search_users, "type": str, "help": "The search query"},
+    ],
+    additional_sorts=[
+        {"key": "datasets", "value": "metrics.datasets"},
+        {"key": "reuses", "value": "metrics.reuses"},
+        {"key": "followers", "value": "metrics.followers"},
+        {"key": "views", "value": "metrics.views"},
+    ],
+)
 class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
     slug = field(
         SlugField(max_length=255, required=True, populate_from="fullname"),
@@ -150,11 +168,13 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
 
     first_name = field(
         StringField(max_length=255, required=True),
+        sortable=True,
         show_as_ref=True,
         checks=[check_no_urls],
     )
     last_name = field(
         StringField(max_length=255, required=True),
+        sortable=True,
         show_as_ref=True,
         checks=[check_no_urls],
     )
@@ -181,6 +201,7 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
 
     created_at = field(
         DateTimeField(default=lambda: datetime.now(UTC), required=True),
+        sortable="created",
         auditable=False,
         readonly=True,
         rename="since",

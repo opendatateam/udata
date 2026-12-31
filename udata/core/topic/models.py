@@ -1,7 +1,8 @@
 from typing import Self
 
 from blinker import Signal
-from flask import url_for
+from flask import abort, url_for
+from mongoengine import Q
 from mongoengine.errors import DoesNotExist
 from mongoengine.fields import (
     BooleanField,
@@ -16,11 +17,13 @@ from mongoengine.signals import post_delete, post_save
 
 from udata.api import api
 from udata.api_fields import field, generate_fields
+from udata.auth import current_user_or_none
 from udata.core.auditable import Auditable
 from udata.core.linkable import Linkable
 from udata.core.owned import Owned, OwnedQuerySet
 from udata.core.spatial.models import SpatialCoverage
 from udata.i18n import lazy_gettext as _
+from udata.mongo import db
 from udata.mongo.datetime_fields import Datetimed
 from udata.mongo.document import UDataDocument as Document
 from udata.mongo.errors import FieldValidationError
@@ -60,19 +63,40 @@ class TopicQuerySet(OwnedQuerySet):
         topic_ids = TopicElement.objects(element=element).no_dereference().distinct("topic")
         return self(id__in=topic_ids)
 
+    def search_text(self, text):
+        """Search the topics by their own content or by the one of their elements."""
+        topic_ids = TopicElement.objects.search_text(text).no_dereference().distinct("topic")
+        # Not `super().search_text()`, whose `$text` has to match every result.
+        return self(Q(__raw__={"$text": {"$search": text}}) | Q(id__in=topic_ids))
 
-@generate_fields()
+
+def filter_by_element_class(elements, class_name):
+    return elements.filter(
+        __raw__={"element": None} if class_name == "None" else {"element._cls": class_name}
+    )
+
+
+@generate_fields(
+    searchable=True,
+    standalone_filters=[
+        {
+            "key": "class",
+            "query": filter_by_element_class,
+            "type": str,
+            "help": "The class of elements to fetch (eg. Dataset or Reuse)",
+        },
+    ],
+)
 class TopicElement(Auditable, Document):
     title = field(StringField(required=False))
     description = field(
         StringField(required=False),
         markdown=True,
     )
-    tags = field(ListField(StringField()))
+    tags = field(ListField(StringField()), filterable={"key": "tag"})
     extras = field(ExtrasField())
     element = field(
-        # If modifying choices list below , also look at core/topic/parsers.py's
-        # parse_filters for filtering support
+        # If modifying choices list below, also look at the filters of `Topic`
         GenericReferenceField(choices=["Dataset", "Reuse", "Dataservice"]),
         nested_fields=api.model_reference,
         allow_null=True,
@@ -160,11 +184,43 @@ class TopicElementsWriter:
         self.written = True
 
 
-@generate_fields()
+def filter_by_private(topics, is_private: bool):
+    if is_private and current_user_or_none() is None:
+        abort(401)
+    return topics.filter(private=is_private)
+
+
+def element_filter(class_name: str) -> dict:
+    """Filter the topics containing the given object."""
+
+    def query(topics, object_id):
+        element = db.resolve_model(class_name).objects(id=object_id).only("id").first()
+        return topics.for_element(element) if element else topics.none()
+
+    key = class_name.lower()
+    return {
+        "key": key,
+        "constraints": ["objectid"],
+        "query": query,
+        "type": str,
+        "help": f"A {key} id to filter topics containing it",
+    }
+
+
+@generate_fields(
+    searchable=True,
+    standalone_filters=[
+        {"key": "geozone", "column": "spatial__zones", "type": str},
+        {"key": "granularity", "column": "spatial__granularity", "type": str},
+        element_filter("Dataset"),
+        element_filter("Reuse"),
+        element_filter("Dataservice"),
+    ],
+)
 class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
     verbose_name = _("collection")
 
-    name = field(StringField(required=True), show_as_ref=True)
+    name = field(StringField(required=True), sortable=True, show_as_ref=True)
     slug = field(
         SlugField(max_length=255, required=True, populate_from="name", update=True, follow=True),
         auditable=False,
@@ -174,11 +230,17 @@ class Topic(Datetimed, Auditable, Linkable, Owned, Document[TopicQuerySet]):
         StringField(),
         markdown=True,
     )
-    tags = field(ListField(StringField()))
+    tags = field(ListField(StringField()), filterable={"key": "tag"})
     color = field(IntField())
 
-    featured = field(BooleanField(default=False), readonly=True, auditable=False)
-    private = field(BooleanField())
+    featured = field(BooleanField(default=False), filterable={}, readonly=True, auditable=False)
+    private = field(
+        BooleanField(),
+        filterable={
+            "query": filter_by_private,
+            "help": "If set to true, it will filter on private topics only. If set to false, it will exclude private topics. User must be authenticated and results are limited to user visibility",
+        },
+    )
     extras = field(ExtrasField(), auditable=False)
 
     spatial = field(

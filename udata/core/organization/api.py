@@ -12,8 +12,7 @@ from udata.core.badges.models import Badge
 from udata.core.contact_point.models import ContactPoint
 from udata.core.dataservices.csv import DataserviceCsvAdapter
 from udata.core.dataservices.models import Dataservice
-from udata.core.dataservices.search import parse_dataservice_filters
-from udata.core.dataset.api import DatasetApiParser, catalog_parser
+from udata.core.dataset.api import catalog_parser, filter_catalog_dataservices
 from udata.core.dataset.csv import DatasetCsvAdapter, ResourcesCsvAdapter
 from udata.core.dataset.models import Dataset
 from udata.core.discussions.csv import DiscussionCsvAdapter
@@ -241,11 +240,9 @@ class OrganizationRdfFormatAPI(API):
         if org.deleted:
             api.abort(410)
         params = catalog_parser.parse_args()
-        datasets = DatasetApiParser.parse_filters(
-            Dataset.objects(organization=org).visible(), params
-        )
+        datasets = Dataset.apply_filters(Dataset.objects(organization=org).visible(), params)
         datasets = datasets.paginate(params["page"], params["page_size"])
-        dataservices = parse_dataservice_filters(
+        dataservices = filter_catalog_dataservices(
             Dataservice.objects(organization=org).visible(), params
         )
         dataservices = dataservices.filter_by_dataset_pagination(datasets, params["page"])
@@ -683,21 +680,18 @@ class OrganizationBannerAPI(API):
         return "", 204
 
 
-dataset_parser = DatasetApiParser()
-
-
 @ns.route("/<org:org>/datasets/", endpoint="org_datasets")
 class OrgDatasetsAPI(API):
     @api.doc("list_organization_datasets")
-    @api.expect(dataset_parser.parser)
+    @api.expect(Dataset.__index_parser__)
     @api.marshal_with(Dataset.__page_fields__)
     def get(self, org):
         """List organization datasets (including private ones when member)"""
-        args = dataset_parser.parse()
+        args = Dataset.__index_parser__.parse_args()
         qs = Dataset.objects.owned_by(org)
         if not org.permissions["private"].can():
             qs = qs(private__ne=True)
-        return qs.order_by(args["sort"]).paginate(args["page"], args["page_size"])
+        return Dataset.apply_pagination(Dataset.apply_sort(qs, args))
 
 
 @ns.route("/<org:org>/reuses/", endpoint="org_reuses")

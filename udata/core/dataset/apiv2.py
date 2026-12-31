@@ -17,7 +17,7 @@ from udata.geopf.models import GeopfDatasetMetadata, GeopfResourceMetadata
 from udata.mongo.datetime_fields import DateRange
 from udata.mongo.queryset import paginate_embedded_list
 
-from .api import DEFAULT_SORTING, DatasetApiParser, ResourceMixin
+from .api import ResourceMixin
 from .api_fields import catalog_schema_fields
 from .models import (
     Checksum,
@@ -185,25 +185,19 @@ class DatasetSearchAPI(API):
             abort(500, "Internal search service error")
 
 
-dataset_parser = DatasetApiParser()
-
-
 @ns.route("/", endpoint="datasets")
 class DatasetListAPI(API):
     """Datasets collection endpoint"""
 
     @apiv2.doc("list_datasets")
-    @apiv2.expect(dataset_parser.parser)
+    @apiv2.expect(Dataset.__index_parser__)
     @apiv2.marshal_with(dataset_page_fields)
     def get(self):
         """List or search all datasets"""
-        args = dataset_parser.parse()
         datasets = Dataset.objects.exclude("resources").visible_by_current_user(
             mongoengine.Q(private=False, archived=None, deleted=None)
         )
-        datasets = dataset_parser.parse_filters(datasets, args)
-        sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
-        return datasets.order_by(sort).paginate(args["page"], args["page_size"])
+        return Dataset.apply_pagination(Dataset.apply_sort_filters(datasets))
 
 
 @ns.route("/<dataset_without_resources:dataset>/", endpoint="dataset", doc=common_doc)

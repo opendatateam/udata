@@ -566,7 +566,9 @@ def generate_fields(**kwargs) -> Callable:
 
     It will also
     - generate an API parameter parser
-    - sort and filter a list of documents with the provided params using the `apply_sort_filters` helper
+    - sort and filter a list of documents with the provided params using the `apply_sort_filters` helper,
+      or only one of the two with `apply_sort` and `apply_filters`, which take the params already parsed
+      (by another parser, for a search or a catalog)
     - apply a pagination with page and page size args with the `apply_pagination` helper
 
     """
@@ -782,15 +784,13 @@ def generate_fields(**kwargs) -> Callable:
                 choices=filterable.get("choices", None),
                 help=filterable.get("help", None),
                 # A list field accepts the parameter several times, and
-                # `apply_sort_filters` then requires all the values (`__all`).
+                # `apply_filters` then requires all the values (`__all`).
                 action="append" if filterable.get("is_list") else "store",
             )
 
         cls.__index_parser__ = parser
 
-        def apply_sort_filters(base_query) -> UDataQuerySet:
-            args = cls.__index_parser__.parse_args()
-
+        def apply_sort(base_query, args) -> UDataQuerySet:
             if sortables and args["sort"]:
                 negate: bool = args["sort"].startswith("-")
                 sort_key: str = args["sort"][1:] if negate else args["sort"]
@@ -805,12 +805,13 @@ def generate_fields(**kwargs) -> Callable:
 
                     base_query = base_query.order_by(sort_by)
 
+            return base_query
+
+        def apply_filters(base_query, args) -> UDataQuerySet:
             if searchable and args.get("q"):
+                # `search_text` matches any of the words, unless each one is quoted.
                 phrase_query: str = " ".join([f'"{elem}"' for elem in args["q"].split(" ")])
                 base_query = base_query.search_text(phrase_query)
-
-                if "sort" not in request.args:
-                    base_query = base_query.order_by("$text_score")
 
             for filterable in filterables:
                 # If it's from an `nested_filter`, use the custom label instead of the key,
@@ -843,6 +844,14 @@ def generate_fields(**kwargs) -> Callable:
 
             return base_query
 
+        def apply_sort_filters(base_query) -> UDataQuerySet:
+            args = cls.__index_parser__.parse_args()
+            base_query = apply_filters(base_query, args)
+
+            if searchable and args.get("q") and "sort" not in request.args:
+                return base_query.order_by("$text_score")
+            return apply_sort(base_query, args)
+
         def apply_pagination(base_query) -> DBPaginator:
             args = cls.__index_parser__.parse_args()
 
@@ -850,6 +859,8 @@ def generate_fields(**kwargs) -> Callable:
                 base_query = base_query.paginate(args["page"], args["page_size"])
             return base_query
 
+        cls.apply_sort = apply_sort
+        cls.apply_filters = apply_filters
         cls.apply_sort_filters = apply_sort_filters
         cls.apply_pagination = apply_pagination
         cls.__additional_class_info__ = kwargs

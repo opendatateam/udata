@@ -5,7 +5,6 @@ from flask_security import logout_user
 from slugify import slugify
 
 from udata.api import API, api
-from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user, fresh_session_required
 from udata.core.api_token.api import apitoken_created_fields
@@ -60,22 +59,8 @@ def _apply_admin_only_fields(user: User, data: dict) -> None:
         user.active = data["active"]
 
 
-class UserApiParser(ModelApiParser):
-    sorts = {
-        "last_name": "last_name",
-        "first_name": "first_name",
-        "datasets": "metrics.datasets",
-        "reuses": "metrics.reuses",
-        "followers": "metrics.followers",
-        "views": "metrics.views",
-        "created": "created_at",
-    }
-
-
 ns = api.namespace("users", "User related operations")
 me = api.namespace("me", "Connected user related operations")
-
-user_parser = UserApiParser()
 
 filter_parser = api.parser()
 filter_parser.add_argument(
@@ -396,23 +381,11 @@ class UserListAPI(API):
 
     @api.secure(admin_permission)
     @api.doc("list_users")
-    @api.expect(user_parser.parser)
+    @api.expect(User.__index_parser__)
     @api.marshal_with(User.__page_fields__)
     def get(self):
         """List all users"""
-        args = user_parser.parse()
-        users = User.objects(deleted=None)
-        if args["q"]:
-            search_users = users.search_text(args["q"])
-            if args["sort"]:
-                return search_users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
-            else:
-                return search_users.order_by("$text_score").paginate(
-                    args["page"], args["page_size"]
-                )
-        if args["sort"]:
-            return users.order_by(args["sort"]).paginate(args["page"], args["page_size"])
-        return users.order_by(DEFAULT_SORTING).paginate(args["page"], args["page_size"])
+        return User.apply_pagination(User.apply_sort_filters(User.objects(deleted=None)))
 
     @api.secure(admin_permission)
     @api.doc("create_user")

@@ -26,30 +26,22 @@ from uuid import UUID, uuid4
 
 import mongoengine
 import requests
-from bson.objectid import ObjectId
 from dateutil.parser import parse as parse_dt
 from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import abort, current_app, make_response, redirect, request, url_for
-from flask_restx.inputs import boolean
 from mongoengine.queryset.visitor import Q
 
 from udata.api import API, add_pagination_arguments, api, errors
-from udata.api.parsers import ModelApiParser
 from udata.api_fields import patch, read_boolean
-from udata.auth import admin_permission, current_user, current_user_or_none
+from udata.auth import admin_permission, current_user
 from udata.core import storages
-from udata.core.access_type.constants import AccessType
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
 from udata.core.followers.api import FollowAPI
-from udata.core.followers.models import Follow
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
-from udata.core.organization.models import Organization
-from udata.core.reuse.models import Reuse
 from udata.core.storages.api import handle_upload, upload_parser
 from udata.core.storages.utils import CHECKSUM_TYPE
-from udata.core.topic.models import Topic
 from udata.frontend.markdown import md
 from udata.http import http_session
 from udata.i18n import gettext as _
@@ -90,229 +82,14 @@ DEFAULT_SORTING = "-created_at_internal"
 SUGGEST_SORTING = "-metrics.followers"
 
 
-# Declares filters by hand, in parallel with the generic system that derives them
-# from the model's `filterable=` fields. `owner` and `organization` (from `Owned`)
-# and `access_type` (from `WithAccessType`) are declared in both places and must be
-# kept in sync, or a filter silently works on one path only; the others have no
-# `filterable=` counterpart yet. Meant to disappear once the callers use
-# `Dataset.apply_sort_filters()`.
-class DatasetApiParser(ModelApiParser):
-    sorts = {
-        "title": "title",
-        "created": "created_at_internal",
-        "last_update": "last_update",
-        "reuses": "metrics.reuses",
-        "followers": "metrics.followers",
-        "views": "metrics.views",
-    }
-
-    def __init__(self, *, page_size: int = 20, max_page_size: int | None = None):
-        super().__init__(page_size=page_size, max_page_size=max_page_size)
-        self.parser.add_argument("tag", type=str, location="args", action="append")
-        self.parser.add_argument("license", type=str, location="args")
-        self.parser.add_argument(
-            "featured",
-            type=boolean,
-            location="args",
-            help="If set to true, it will filter on featured datasets only. If set to false, it will exclude featured datasets.",
-        )
-        self.parser.add_argument("geozone", type=str, location="args")
-        self.parser.add_argument("granularity", type=str, location="args")
-        self.parser.add_argument("temporal_coverage", type=str, location="args")
-        self.parser.add_argument("access_type", type=str, choices=list(AccessType), location="args")
-        self.parser.add_argument("organization", type=str, location="args")
-        # Uses __badges__ (not available_badges) so that users can still filter
-        # by any existing badge, even hidden ones.
-        self.parser.add_argument(
-            "badge",
-            type=str,
-            choices=list(Dataset.__badges__),
-            location="args",
-        )
-        self.parser.add_argument(
-            "organization_badge",
-            type=str,
-            choices=list(Organization.__badges__),
-            location="args",
-        )
-        self.parser.add_argument("owner", type=str, location="args")
-        self.parser.add_argument(
-            "followed_by",
-            type=str,
-            location="args",
-            help="(beta, subject to change/be removed)",
-        )
-        self.parser.add_argument("format", type=str, location="args")
-        self.parser.add_argument("schema", type=str, location="args")
-        self.parser.add_argument("schema_version", type=str, location="args")
-        self.parser.add_argument(
-            "access_type", choices=[elem.value for elem in AccessType], location="args"
-        )
-        self.parser.add_argument("topic", type=str, location="args")
-        self.parser.add_argument("credit", type=str, location="args")
-        self.parser.add_argument("parent", type=str, location="args")
-        self.parser.add_argument("dataservice", type=str, location="args")
-        self.parser.add_argument("reuse", type=str, location="args")
-        self.parser.add_argument(
-            "archived",
-            type=boolean,
-            location="args",
-            help="If set to true, it will filter on archived datasets only. If set to false, it will exclude archived datasets. User must be authenticated and results are limited to user visibility",
-        )
-        self.parser.add_argument(
-            "deleted",
-            type=boolean,
-            location="args",
-            help="If set to true, it will filter on deleted datasets only. If set to false, it will exclude deleted datasets. User must be authenticated and results are limited to user visibility",
-        )
-        self.parser.add_argument(
-            "private",
-            type=boolean,
-            location="args",
-            help="If set to true, it will filter on private datasets only. If set to false, it will exclude private datasets. User must be authenticated and results are limited to user visibility",
-        )
-
-    @staticmethod
-    def parse_filters(datasets, args):
-        if args.get("q"):
-            # Following code splits the 'q' argument by spaces to surround
-            # every word in it with quotes before rebuild it.
-            # This allows the search_text method to tokenise with an AND
-            # between tokens whereas an OR is used without it.
-            phrase_query = " ".join([f'"{elem}"' for elem in args["q"].split(" ")])
-            datasets = datasets.search_text(phrase_query)
-        if args.get("tag"):
-            datasets = datasets.filter(tags__all=args["tag"])
-        if args.get("license"):
-            datasets = datasets.filter(license__in=License.objects.filter(id=args["license"]))
-        if args.get("geozone"):
-            datasets = datasets.filter(spatial__zones=args["geozone"])
-        if args.get("granularity"):
-            datasets = datasets.filter(spatial__granularity=args["granularity"])
-        if args.get("temporal_coverage"):
-            datasets = datasets.filter(
-                temporal_coverage__start__gte=args["temporal_coverage"][:9],
-                temporal_coverage__start__lte=args["temporal_coverage"][11:],
-            )
-        if args.get("access_type"):
-            datasets = datasets.filter(access_type=args["access_type"])
-        if args.get("featured") is not None:
-            datasets = datasets.filter(featured=args["featured"])
-        if args.get("badge"):
-            datasets = datasets.with_badge(args["badge"])
-        if args.get("organization"):
-            if not ObjectId.is_valid(args["organization"]):
-                api.abort(400, "Organization arg must be an identifier")
-            datasets = datasets.filter(organization=args["organization"])
-        if args.get("organization_badge"):
-            orgs = Organization.objects.with_badge(args["organization_badge"]).only("id")
-            datasets = datasets.filter(organization__in=orgs)
-        if args.get("owner"):
-            if not ObjectId.is_valid(args["owner"]):
-                api.abort(400, "Owner arg must be an identifier")
-            datasets = datasets.filter(owner=args["owner"])
-        if args.get("followed_by"):
-            if not ObjectId.is_valid(args["followed_by"]):
-                api.abort(400, "`followed_by` arg must be an identifier")
-            ids = [
-                f.following.id
-                for f in Follow.objects(follower=args["followed_by"]).filter(
-                    __raw__={"following._cls": Dataset._class_name}
-                )
-            ]
-            datasets = datasets.filter(id__in=ids)
-        if args.get("format"):
-            datasets = datasets.filter(resources__format=args["format"])
-        if args.get("schema"):
-            datasets = datasets.filter(resources__schema__name=args["schema"])
-        if args.get("schema_version"):
-            datasets = datasets.filter(resources__schema__version=args["schema_version"])
-        if args.get("access_type"):
-            datasets = datasets.filter(access_type=args["access_type"])
-        if parent_id := args.get("parent"):
-            if not ObjectId.is_valid(parent_id):
-                api.abort(400, "Parent arg must be an identifier")
-            datasets = datasets.filter(parent=parent_id)
-        if args.get("topic"):
-            if not ObjectId.is_valid(args["topic"]):
-                api.abort(400, "Topic arg must be an identifier")
-            try:
-                topic = Topic.objects.get(id=args["topic"])
-            except Topic.DoesNotExist:
-                pass
-            else:
-                datasets = datasets.filter(id__in=topic.get_nested_elements_ids("Dataset"))
-        if args.get("dataservice"):
-            if not ObjectId.is_valid(args["dataservice"]):
-                api.abort(400, "Dataservice arg must be an identifier")
-            try:
-                # no_dereference: we only need the referenced ObjectIds, not the full
-                # Dataset documents (dereferencing would load their embedded resources).
-                dataservice = (
-                    Dataservice.objects(id=args["dataservice"])
-                    .only("datasets")
-                    .no_dereference()
-                    .get()
-                )
-            except Dataservice.DoesNotExist:
-                pass
-            else:
-                datasets = datasets.filter(id__in=[ref.id for ref in dataservice.datasets])
-        if args.get("reuse"):
-            if not ObjectId.is_valid(args["reuse"]):
-                api.abort(400, "Reuse arg must be an identifier")
-            try:
-                # no_dereference: we only need the referenced ObjectIds, not the full
-                # Dataset documents (dereferencing would load their embedded resources,
-                # which can be megabytes for a dataset with thousands of resources).
-                reuse = Reuse.objects(id=args["reuse"]).only("datasets").no_dereference().get()
-            except Reuse.DoesNotExist:
-                pass
-            else:
-                datasets = datasets.filter(id__in=[ref.id for ref in reuse.datasets])
-        if args.get("archived") is not None:
-            if current_user_or_none() is None:
-                abort(401)
-            if args["archived"] is True:
-                datasets = datasets.filter(archived__exists=True)
-            else:
-                datasets = datasets.filter(archived=None)
-        if args.get("deleted") is not None:
-            if current_user_or_none() is None:
-                abort(401)
-            if args["deleted"] is True:
-                datasets = datasets.filter(deleted__exists=True)
-            else:
-                datasets = datasets.filter(deleted=None)
-        if args.get("private") is not None:
-            if current_user_or_none() is None:
-                abort(401)
-            datasets = datasets.filter(private=args["private"])
-        return datasets
-
-
 log = logging.getLogger(__name__)
 
 ns = api.namespace("datasets", "Dataset related operations")
 
-dataset_parser = DatasetApiParser()
-
-community_parser = api.parser()
+# Any field sorts the community resources, where a generated `sort` only takes declared ones.
+community_parser = CommunityResource.__index_parser__.copy()
 community_parser.add_argument(
     "sort", type=str, default="-created_at_internal", location="args", help="The sorting attribute"
-)
-add_pagination_arguments(community_parser)
-community_parser.add_argument(
-    "organization",
-    type=str,
-    help="Filter activities for that particular organization",
-    location="args",
-)
-community_parser.add_argument(
-    "dataset", type=str, help="Filter activities for that particular dataset", location="args"
-)
-community_parser.add_argument(
-    "owner", type=str, help="Filter activities for that particular user", location="args"
 )
 
 common_doc = {"params": {"dataset": "The dataset ID or slug"}}
@@ -321,7 +98,21 @@ common_doc = {"params": {"dataset": "The dataset ID or slug"}}
 # exhausts the worker memory.
 CATALOG_MAX_PAGE_SIZE = 1000
 
-catalog_parser = DatasetApiParser(page_size=100, max_page_size=CATALOG_MAX_PAGE_SIZE).parser
+catalog_parser = Dataset.__index_parser__.copy()
+catalog_parser.remove_argument("page")
+catalog_parser.remove_argument("page_size")
+add_pagination_arguments(catalog_parser, page_size=100, max_page_size=CATALOG_MAX_PAGE_SIZE)
+
+# The catalog parameters that also filter its dataservices. The others say something of the
+# datasets: no dataservice has a dataset `badge`, for example.
+CATALOG_DATASERVICE_FILTERS = ("q", "tag", "organization", "access_type", "featured")
+
+
+def filter_catalog_dataservices(dataservices, params):
+    # `featured=false` leaves the dataservices alone: they have no value until featured once.
+    return Dataservice.apply_filters(
+        dataservices, {key: params[key] for key in CATALOG_DATASERVICE_FILTERS if params[key]}
+    )
 
 
 @ns.route("/", endpoint="datasets")
@@ -329,17 +120,14 @@ class DatasetListAPI(API):
     """Datasets collection endpoint"""
 
     @api.doc("list_datasets")
-    @api.expect(dataset_parser.parser)
+    @api.expect(Dataset.__index_parser__)
     @api.marshal_with(Dataset.__page_fields__)
     def get(self):
         """List or search all datasets"""
-        args = dataset_parser.parse()
         datasets = Dataset.objects.visible_by_current_user(
             mongoengine.Q(private=False, archived=None, deleted=None)
         )
-        datasets = dataset_parser.parse_filters(datasets, args)
-        sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
-        return datasets.order_by(sort).paginate(args["page"], args["page_size"])
+        return Dataset.apply_pagination(Dataset.apply_sort_filters(datasets))
 
     @api.secure
     @api.doc("create_dataset", responses={400: "Validation error"})
@@ -361,11 +149,10 @@ class DatasetListAPI(API):
 @ns.route("/recent.atom", endpoint="recent_datasets_atom_feed")
 class DatasetsAtomFeedAPI(API):
     @api.doc("recent_datasets_atom_feed")
-    @api.expect(dataset_parser.parser)
+    @api.expect(Dataset.__index_parser__)
     def get(self):
-        args = dataset_parser.parse()
-        queryset = Dataset.objects.visible()
-        queryset = DatasetApiParser.parse_filters(queryset, args)
+        args = Dataset.__index_parser__.parse_args()
+        queryset = Dataset.apply_filters(Dataset.objects.visible(), args)
 
         q = args.get("q").strip() if args.get("q") else ""
 
@@ -390,10 +177,8 @@ class DatasetsAtomFeedAPI(API):
         # Map sort parameter to a date field for RSS ordering
         # Only date fields make sense for chronological feeds
         sort_field = DEFAULT_SORTING.lstrip("-")
-        if args.get("sort"):
-            sort_value = args["sort"].lstrip("-")
-            if sort_value in ("last_update", "created_at_internal"):
-                sort_field = sort_value
+        if args["sort"] in ("last_update", "-last_update"):
+            sort_field = "last_update"
 
         datasets: list[Dataset] = get_rss_feed_list(queryset, sort_field)
 
@@ -1158,16 +943,8 @@ class CommunityResourcesAPI(API):
     def get(self):
         """List all community resources"""
         args = community_parser.parse_args()
-        community_resources = CommunityResource.objects
-        if args["owner"]:
-            community_resources = community_resources(owner=args["owner"])
-        if args["dataset"]:
-            community_resources = community_resources(dataset=args["dataset"])
-        if args["organization"]:
-            community_resources = community_resources(organization=args["organization"])
-        return community_resources.order_by(args["sort"], "id").paginate(
-            args["page"], args["page_size"]
-        )
+        community_resources = CommunityResource.apply_filters(CommunityResource.objects, args)
+        return CommunityResource.apply_pagination(community_resources.order_by(args["sort"], "id"))
 
     @api.secure
     @api.doc("create_community_resource", responses={400: "Validation error"})

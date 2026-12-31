@@ -10,7 +10,6 @@ from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
 from udata.core.topic import DEFAULT_PAGE_SIZE
 from udata.core.topic.models import Topic, TopicElement, TopicElementsWriter
-from udata.core.topic.parsers import TopicApiParser, TopicElementsParser
 from udata.core.topic.search import TopicSearch
 from udata.features.transfer.models import Transfer
 from udata.mongo.errors import FieldValidationError
@@ -55,14 +54,9 @@ topic_input_fields = apiv2.clone(
     },
 )
 
-DEFAULT_SORTING = "-created_at"
-
 log = logging.getLogger(__name__)
 
 ns = apiv2.namespace("topics", "Topics related operations")
-
-topic_parser = TopicApiParser()
-elements_parser = TopicElementsParser()
 
 common_doc = {"params": {"topic": "The topic ID"}}
 
@@ -90,15 +84,12 @@ class TopicSearchAPI(API):
 
 @ns.route("/", endpoint="topics_list")
 class TopicsAPI(API):
-    @apiv2.expect(topic_parser.parser)
+    @apiv2.expect(Topic.__index_parser__)
     @apiv2.marshal_with(topic_page_fields)
     def get(self):
         """List all topics"""
-        args = topic_parser.parse()
         topics = Topic.objects.visible_by_current_user(mongoengine.Q(private__ne=True))
-        topics = topic_parser.parse_filters(topics, args)
-        sort = args["sort"] or ("$text_score" if args["q"] else None) or DEFAULT_SORTING
-        return topics.order_by(sort).paginate(args["page"], args["page_size"])
+        return Topic.apply_pagination(Topic.apply_sort_filters(topics))
 
     @apiv2.secure
     @apiv2.doc("create_topic")
@@ -189,16 +180,11 @@ class TopicAPI(API):
 @ns.route("/<topic:topic>/elements/", endpoint="topic_elements", doc=common_doc)
 class TopicElementsAPI(API):
     @apiv2.doc("topic_elements")
-    @apiv2.expect(elements_parser.parser)
+    @apiv2.expect(TopicElement.__index_parser__)
     @apiv2.marshal_with(TopicElement.__page_fields__)
     def get(self, topic):
         """Get a given topic's elements with pagination."""
-        args = elements_parser.parse()
-        elements = elements_parser.parse_filters(
-            topic.elements,
-            args,
-        )
-        return elements.paginate(args["page"], args["page_size"])
+        return TopicElement.apply_pagination(TopicElement.apply_sort_filters(topic.elements))
 
     @apiv2.secure
     @apiv2.doc("topic_elements_create")

@@ -1,4 +1,3 @@
-from bson import ObjectId
 from flask import abort
 
 from udata.api import API, api, base_reference, fields
@@ -6,7 +5,7 @@ from udata.features.transfer.permissions import TransferReadPermission
 from udata.utils import id_or_404
 
 from .actions import accept_transfer, refuse_transfer, request_transfer
-from .models import TRANSFER_PERSONS, TRANSFER_STATUS, TRANSFERABLE_SUBJECTS, Transfer
+from .models import TRANSFER_PERSONS, TRANSFERABLE_SUBJECTS, Transfer
 
 RESPONSE_TYPES = ["accept", "refuse"]
 
@@ -40,54 +39,18 @@ transfer_response_fields = api.model(
 
 ns = api.namespace("transfer")
 
-requests_parser = api.parser()
-requests_parser.add_argument(
-    "subject", type=str, help="ID of dataset, dataservice, reuse…", location="args"
-)
-requests_parser.add_argument(
-    "subject_type",
-    choices=TRANSFERABLE_SUBJECTS,
-    type=str,
-    help="Type of the transferred object",
-    location="args",
-)
-requests_parser.add_argument(
-    "recipient", type=str, help="ID of user or organization", location="args"
-)
-requests_parser.add_argument(
-    "status",
-    type=str,
-    choices=list(TRANSFER_STATUS),
-    help="Status of the transfer request",
-    location="args",
-)
-
 
 @ns.route("/", endpoint="transfers")
 class TransferRequestsAPI(API):
     @api.doc("list_transfers")
-    @api.expect(requests_parser)
+    @api.expect(Transfer.__index_parser__)
     @api.marshal_list_with(Transfer.__read_fields__)
     def get(self):
-        args = requests_parser.parse_args()
-
-        transfers = Transfer.objects
-        if args["subject"]:
-            if not ObjectId.is_valid(args["subject"]):
-                api.abort(400, "`subject` must be an identifier")
-            transfers = transfers.generic_in(subject=args["subject"])
-        if args["subject_type"]:
-            transfers = transfers.filter(__raw__={"subject._cls": args["subject_type"]})
-        if args["recipient"]:
-            if not ObjectId.is_valid(args["recipient"]):
-                api.abort(400, "`recipient` must be an identifier")
-            transfers = transfers.generic_in(recipient=args["recipient"])
-        if args["status"]:
-            transfers = transfers.filter(status=args["status"])
-
+        args = Transfer.__index_parser__.parse_args()
         if not (args["subject"] or args["recipient"]):
             api.abort(400, "Please provide at least a `subject` or a `recipient`")
 
+        transfers = Transfer.apply_filters(Transfer.objects, args)
         return [transfer for transfer in transfers if TransferReadPermission(transfer).can()]
 
     @api.secure

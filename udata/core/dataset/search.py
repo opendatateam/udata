@@ -1,6 +1,6 @@
 import datetime
 
-from udata.core.dataset.api import DEFAULT_SORTING, DatasetApiParser
+from udata.core.dataset.api import DEFAULT_SORTING
 from udata.core.dataset.constants import FormatFamily, get_format_family
 from udata.core.organization.constants import PRODUCER_TYPES
 from udata.core.organization.helpers import get_producer_type
@@ -108,7 +108,7 @@ class DatasetSearch(ModelSearchAdapter):
         if isinstance(args.get("geozone"), list):
             # Expanded by prepare_filters (include_geozone_ancestors)
             datasets = datasets.filter(spatial__zones__in=args.pop("geozone"))
-        datasets = DatasetApiParser.parse_filters(datasets, args)
+        datasets = Dataset.apply_filters(datasets, args)
 
         sort = (
             cls.parse_sort(args["sort"])
