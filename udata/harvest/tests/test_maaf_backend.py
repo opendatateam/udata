@@ -49,7 +49,7 @@ MAAF_XML = """<?xml version="1.0" encoding="UTF-8"?>
 RESOURCE_XML = """<resources>
             <description>Données brutes</description>
             <format>{format}</format>
-            <last_modified>2018-10-22</last_modified>
+            <last_modified>{last_modified}</last_modified>
             <name>{name}</name>
             <url>{url}</url>
         </resources>"""
@@ -61,22 +61,27 @@ PDF_URL = f"{SOURCE_URL}test.pdf"
 SECRET = "s3cr3t-content-that-must-not-leak"
 
 
-def build_xml(doctype="", notes="A description", urls=(CSV_URL,)):
+def build_xml(doctype="", notes="A description", urls=(CSV_URL,), last_modified="2018-10-22"):
     """Build a MAAF descriptor as bytes, the way the backend receives it over HTTP."""
     resources = "\n".join(
-        RESOURCE_XML.format(format=url.rsplit(".", 1)[1], name=url.rsplit("/", 1)[1], url=url)
+        RESOURCE_XML.format(
+            format=url.rsplit(".", 1)[1],
+            last_modified=last_modified,
+            name=url.rsplit("/", 1)[1],
+            url=url,
+        )
         for url in urls
     )
     return MAAF_XML.format(doctype=doctype, notes=notes, resources=resources).encode("utf-8")
 
 
-def mock_source(rmock, urls):
+def mock_source(rmock, urls, last_modified="2018-10-22"):
     """Serve the source index, listing a single descriptor that publishes `urls`."""
     rmock.get(
         SOURCE_URL,
         text='<ul><li><a href="../">Parent</a></li><li><a href="test.xml">test.xml</a></li></ul>',
     )
-    rmock.get(f"{SOURCE_URL}test.xml", content=build_xml(urls=urls))
+    rmock.get(f"{SOURCE_URL}test.xml", content=build_xml(urls=urls, last_modified=last_modified))
 
 
 @pytest.fixture
@@ -155,6 +160,32 @@ class MaafResourcesTest(PytestOnlyDBTestCase):
         resource = Dataset.objects.get().resources[0]
         assert resource.harvest.modified_at == datetime(2018, 10, 22)
         assert resource.last_modified == datetime(2018, 10, 22)
+
+    @pytest.mark.parametrize("last_modified", ["2999-01-01", "not a date"])
+    def test_an_unusable_date_is_ignored(self, rmock, last_modified):
+        source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
+        mock_source(rmock, [CSV_URL], last_modified=last_modified)
+
+        actions.run(source)
+
+        resource = Dataset.objects.get().resources[0]
+        assert resource.url == CSV_URL
+        assert resource.harvest.modified_at is None
+
+    def test_the_checksum_file_is_downloaded_once(self, rmock):
+        source = HarvestSourceFactory(backend="maaf", url=SOURCE_URL)
+        cle_url = f"{SOURCE_URL}test.cle"
+        checksum = "a" * 64
+        mock_source(rmock, [CSV_URL, f"{SOURCE_URL}other.csv", PDF_URL, cle_url])
+        cle = rmock.get(cle_url, text=checksum)
+
+        actions.run(source)
+
+        csv, other_csv, pdf = Dataset.objects.get().resources
+        assert csv.checksum.value == checksum
+        assert other_csv.checksum.value == checksum
+        assert pdf.checksum is None
+        assert cle.call_count == 1
 
     def test_reharvest_updates_a_resource_without_harvest_metadata(self, rmock):
         """The resources harvested before the backend set `harvest` are found by their url too."""
