@@ -2123,6 +2123,27 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert not organization.is_member(deleted_user)
         assert organization.get_metrics()["members"] == 1
 
+    def test_delete_member_while_another_request_changes_their_role(self, monkeypatch):
+        user = self.login()
+        deleted_user = UserFactory()
+        organization = OrganizationFactory(admins=[user], editors=[deleted_user])
+        load_member = Organization.member
+
+        def load_member_before_a_promotion(org, user):
+            member = load_member(org, user)
+            Organization.objects(id=org.id, members__user=deleted_user).update_one(
+                set__members__S__role="admin"
+            )
+            return member
+
+        monkeypatch.setattr(Organization, "member", load_member_before_a_promotion)
+        api_url = url_for("api.member", org=organization, user=deleted_user)
+        assert204(self.delete(api_url))
+        monkeypatch.undo()
+
+        organization.reload()
+        assert not organization.is_member(deleted_user)
+
     def test_only_admin_can_delete_member(self):
         user = self.login()
         deleted_user = UserFactory()

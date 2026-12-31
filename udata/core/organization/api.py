@@ -558,7 +558,7 @@ class MemberAPI(API):
         org.permissions["members"].test()
         member = org.member(user)
         if member:
-            Organization.objects(id=org.id).update_one(pull__members=member)
+            Organization.objects(id=org.id).update_one(pull__members__user=user)
             Assignment.objects(user=user, organization=org).delete()
             org.reload()
             org.count_members()
