@@ -79,8 +79,9 @@ class DelegationTest(PytestOnlyAPITestCase):
         self.assert201(self.post(url, data))
         target.organization = OrganizationFactory()
         target.save()
-        assert self.get(url).json["grants"] == []
-        self.assert400(self.post(url, data))
+        [kept] = self.get(url).json["grants"]
+        assert kept["permission"] == "dataset:update"
+        self.assert400(self.post(url, {**data, "permission": "dataset:delete"}))
 
     def test_role_manager_cannot_promote_themselves(self):
         manager = self.login()
