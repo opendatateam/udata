@@ -945,7 +945,6 @@ class ScopedDatasetTest(APITestCase):
         self.dataset.reload()
         self.dataset.organization = OrganizationFactory()
         self.dataset.save()
-        assert not self.org.reload().member(user).grants
         self.assert200(self.put(self.url, {"description": "Transferred"}, headers=headers))
         self.login(user)
         self.assert200(self.put(self.url, {"description": "Updated by user"}))
@@ -967,7 +966,7 @@ class ScopedDatasetTest(APITestCase):
         self.assert403(self.put(self.url, {"title": "Denied"}, headers=headers))
         assert self.dataset.reload().description == "Allowed"
 
-    def test_organization_key_survives_creator_and_stops_at_transfer(self):
+    def test_organization_key_survives_creator_and_only_applies_to_its_organization(self):
         user = UserFactory()
         self.add_member(user, grant(Role.ADMIN, self.org))
         headers = key_headers(
@@ -982,12 +981,13 @@ class ScopedDatasetTest(APITestCase):
         self.assert403(self.get(url_for("api.me"), headers=headers))
         self.dataset.reload()
         assert self.dataset.resources[0].url == "https://example.org/forecast.csv"
-        for destination in (OrganizationFactory(), self.org):
+        for destination, expected in ((OrganizationFactory(), 403), (self.org, 200)):
             self.dataset.organization = destination
             self.dataset.save()
-            self.assert403(
-                self.put(self.resource, {"url": "https://example.org/other.csv"}, headers=headers)
+            response = self.put(
+                self.resource, {"url": "https://example.org/other.csv"}, headers=headers
             )
+            assert response.status_code == expected
 
     def test_organization_key_is_suspended_only_while_deleted(self):
         token, headers = token_key(self.org, Action.UPDATE_DATASET)

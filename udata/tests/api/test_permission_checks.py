@@ -389,15 +389,22 @@ class PermissionChecksTest(MockBackendsMixin, PytestOnlyAPITestCase):
         org = OrganizationFactory(admins=[admin], requests=[refused])
         self.assert400(self.post(url_for("api.accept_membership", org=org, id=refused.id)))
 
-    def test_transferred_target_does_not_block_member_removal(self):
+    @pytest.mark.parametrize("removal", ["member", "grant"])
+    def test_transferred_target_does_not_block_removal(self, removal):
         manager = self.login()
         user = UserFactory()
         org = OrganizationFactory(admins=[manager], editors=[user])
         target = DatasetFactory(organization=org)
-        org.member(user).grants = [grant(Action.UPDATE_DATASET, target)]
+        dormant = grant(Action.UPDATE_DATASET, target)
+        org.member(user).grants = [dormant]
         org.save()
-        target.update(set__organization=OrganizationFactory())
-        self.assert204(self.delete(url_for("api.member", org=org, user=user)))
+        target.organization = OrganizationFactory()
+        target.save()
+        if removal == "member":
+            url = url_for("api.member", org=org, user=user)
+        else:
+            url = url_for("api.member_grant", org=org, user=user, id=dormant.id)
+        self.assert204(self.delete(url))
 
     def test_service_key_activity(self):
         manager = self.login()

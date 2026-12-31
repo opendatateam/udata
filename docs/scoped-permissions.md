@@ -7,7 +7,7 @@
 | Give Alice `dataset:update` on organization A through her user account | She can list and edit A's drafts without joining A. She cannot publish, archive or delete them. |
 | Give a reader the editor role on D and a direct update permission on E | Both are editable. Only D makes the member responsible for notifications by default. |
 | Grant a reader `discussion:speak_as_organization` on D | They can speak for D's organization on D independently of metadata changes. |
-| Transfer D from A to B and back | Platform-issued grants follow D. A's assignments and object-specific grants on members and organization keys are removed when D leaves A. Organization-wide rights apply again if D returns. |
+| Transfer D from A to B and back | Platform-issued grants follow D. A's assignments and object-specific grants on members and organization keys are kept but stop applying while D is outside A. They apply again if D returns, like organization-wide rights. |
 | Remove a member who issued two keys | Their personal key loses membership rights. A's own key continues to work. |
 | Delete and restore A | Keys are suspended while A is deleted. Restoration never revives a revoked or expired key. |
 

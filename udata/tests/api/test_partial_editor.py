@@ -297,15 +297,15 @@ class AssignmentIntegrityTest(PytestOnlyAPITestCase):
         self.org.add_member_grant(self.contributor, Grant.editor(self.dataset))
 
     @pytest.mark.parametrize("to_organization", [True, False], ids=["organization", "user"])
-    def test_transfer_permanently_revokes_assignments(self, assigned_dataset, to_organization):
+    def test_assignments_only_apply_while_the_dataset_is_in_the_organization(
+        self, assigned_dataset, to_organization
+    ):
         user = UserFactory()
         recipient = OrganizationFactory(admins=[user]) if to_organization else user
         transfer = TransferFactory(owner=self.org, recipient=recipient, subject=self.dataset)
         self.login(user)
         accept_transfer(transfer)
 
-        grants = self.org.reload().member(self.contributor).grants
-        assert not any(g.is_assignment for g in grants)
         dataset = self.dataset.reload()
         self.login(self.contributor)
         url = url_for("api.dataset", dataset=dataset)
@@ -313,7 +313,7 @@ class AssignmentIntegrityTest(PytestOnlyAPITestCase):
         dataset.owner = None
         dataset.organization = self.org
         dataset.save()
-        self.assert403(self.put(url, {"description": "Back in the organization"}))
+        self.assert200(self.put(url, {"description": "Back in the organization"}))
 
     def test_role_changes_preserve_explicit_grants(self, assigned_dataset):
         other = DatasetFactory(organization=self.org)

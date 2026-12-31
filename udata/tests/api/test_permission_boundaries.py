@@ -6,7 +6,6 @@ from werkzeug.exceptions import Conflict
 from udata.auth.access import Access, effective_permissions
 from udata.auth.grant_api import check_organization_grants
 from udata.auth.grants import CREATE, Action, Grant, Scope
-from udata.core.api_token.models import ApiToken
 from udata.core.dataset.factories import CommunityResourceFactory, DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory
 from udata.core.organization.factories import OrganizationFactory
@@ -16,7 +15,7 @@ from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
 from udata.tests.api import PytestOnlyAPITestCase
 
-from .permission_helpers import grant, grantee, key_headers, token_key
+from .permission_helpers import grant, grantee, key_headers
 
 
 class PermissionBoundaryTest(PytestOnlyAPITestCase):
@@ -126,7 +125,7 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
         )
         assert (response.status_code, len(org.reload().requests)) == (201, 1)
 
-    def test_organization_key_targets_one_community_resource_until_transfer(self):
+    def test_organization_key_targets_one_community_resource_while_it_owns_it(self):
         org = OrganizationFactory(admins=[self.login()])
         resource = CommunityResourceFactory(organization=org)
         other = CommunityResourceFactory(organization=org, dataset=resource.dataset)
@@ -148,17 +147,10 @@ class PermissionBoundaryTest(PytestOnlyAPITestCase):
 
         resource.organization = OrganizationFactory()
         resource.save()
-        assert ApiToken.objects.get(id=response.json["id"]).grants == []
         self.assert403(self.put(url, {"title": "Transferred"}, headers=headers))
-
-    def test_transfer_from_organization_without_members(self):
-        org = OrganizationFactory()
-        dataset = DatasetFactory(organization=org)
-        key, _ = token_key(org, Action.UPDATE_DATASET, target=dataset)
-        org.update(unset__members=1)
-        dataset.organization = OrganizationFactory()
-        dataset.save()
-        assert key.reload().grants == []
+        resource.organization = org
+        resource.save()
+        self.assert200(self.put(url, {"title": "Returned"}, headers=headers))
 
     def test_manager_can_add_rights_but_not_remove_those_they_lack(self):
         manager = grantee(Action.ROLES, Action.MEMBERS)
