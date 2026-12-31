@@ -165,7 +165,7 @@ class PeriodicTaskMigrationTest(PytestOnlyDBTestCase):
     def test_stops_on_a_job_it_can_not_convert(self):
         unsupported = {
             "disabled": {**LEGACY_CRONTAB_JOB, "enabled": False},
-            "interval": {**LEGACY_INTERVAL_JOB, "interval": {"every": 5, "period": "minutes"}},
+            "interval": {**LEGACY_INTERVAL_JOB, "interval": {"every": 1, "period": "days"}},
         }
         for name, document in unsupported.items():
             get_db().schedules.insert_one({**document, "name": name})
