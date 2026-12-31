@@ -1,4 +1,5 @@
 import logging
+from collections import ChainMap
 from functools import wraps
 from typing import NamedTuple
 
@@ -261,6 +262,12 @@ apiv2 = UDataApi(
     default_label="Site global namespace",
 )
 
+# flask-restx refuses to document a model its API doesn't know, and most models of the API v2
+# are the ones of the v1. Its own models come first and are written there only: `DatasetPage`
+# doesn't describe the same page in both. The lookup is by name, so a v2 endpoint returning the
+# `DatasetPage` of the v1 would be documented with the one of the v2, without any error.
+apiv2.models = ChainMap(apiv2.models, api.models)
+
 
 api.model_reference = api.model(
     "ModelReference",
@@ -295,7 +302,6 @@ def set_api_language():
 
 
 default_error = api.model("Error", {"message": fields.String})
-default_error_v2 = apiv2.inherit("Error", default_error)
 
 
 @api.errorhandler(PermissionDenied)
@@ -326,8 +332,6 @@ validation_error_fields = api.model(
     "ValidationError",
     {"errors": fields.Raw, "message": fields.String},
 )
-
-validation_error_fields_v2 = apiv2.inherit("ValidationError", validation_error_fields)
 
 
 def convert_object_of_exceptions_to_object_of_strings(exceptions: dict):
@@ -365,14 +369,14 @@ def handle_validation_error(error: mongoengine.errors.ValidationError):
 
 
 @apiv2.errorhandler(PermissionDenied)
-@apiv2.marshal_with(default_error_v2, code=403)
+@apiv2.marshal_with(default_error, code=403)
 def handle_permission_denied_v2(error):
     """Error occuring when the user does not have the required permissions"""
     return handle_permission_denied(error)
 
 
 @apiv2.errorhandler(mongoengine.errors.ValidationError)
-@apiv2.marshal_with(validation_error_fields_v2, code=400)
+@apiv2.marshal_with(validation_error_fields, code=400)
 def handle_validation_error_v2(error: mongoengine.errors.ValidationError):
     """Error returned when validation failed."""
     return handle_validation_error(error)

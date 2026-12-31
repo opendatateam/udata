@@ -42,3 +42,9 @@ class SwaggerBlueprintTest(PytestOnlyAPITestCase):
         for path, expected in expectations.items():
             documented = {param["name"] for param in paths[path]["get"]["parameters"]}
             assert expected <= documented, f"{path} misses {expected - documented}"
+
+    def test_each_version_documents_its_own_page_of_datasets(self):
+        for endpoint, item in (("api.specs", "Dataset (read)"), ("apiv2.specs", "Dataset")):
+            definitions = self.get(url_for(endpoint)).json["definitions"]
+            items = definitions["DatasetPage"]["properties"]["data"]["items"]
+            assert items == {"$ref": f"#/definitions/{item}"}, endpoint

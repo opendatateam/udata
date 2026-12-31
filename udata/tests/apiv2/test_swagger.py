@@ -8,6 +8,17 @@ from udata.tests.api import PytestOnlyAPITestCase
 from udata.tests.helpers import assert200
 
 
+def documented_properties(definitions: dict, name: str) -> set[str]:
+    """The properties of a model, including those of the models it inherits from (`allOf`)."""
+    properties = set()
+    for part in definitions[name].get("allOf", [definitions[name]]):
+        if "$ref" in part:
+            properties |= documented_properties(definitions, part["$ref"].rsplit("/", 1)[-1])
+        else:
+            properties |= set(part["properties"])
+    return properties
+
+
 class SwaggerBlueprintTest(PytestOnlyAPITestCase):
     def test_swagger_resource_type(self):
         response = self.get(url_for("apiv2.specs"))
@@ -29,11 +40,22 @@ class SwaggerBlueprintTest(PytestOnlyAPITestCase):
         definitions = self.get(url_for("apiv2.specs")).json["definitions"]
         documented = definitions["Dataset"]["properties"]["parent"]
         assert documented["allOf"] == [{"$ref": "#/definitions/DatasetReference"}]
-        reference = definitions["DatasetReference"]
+        reference = documented_properties(definitions, "DatasetReference")
 
         child = DatasetFactory(parent=DatasetFactory())
         response = self.get(url_for("apiv2.dataset", dataset=child.id))
         assert200(response)
 
-        assert set(reference.get("required", [])) <= set(response.json["parent"])
-        assert set(reference["properties"]) <= set(response.json["parent"])
+        assert reference == set(response.json["parent"])
+
+    def test_references_document_their_id_and_class(self):
+        definitions = self.get(url_for("apiv2.specs")).json["definitions"]
+        for name in (
+            "DatasetReference",
+            "GeoZoneReference",
+            "OrganizationReference",
+            "ReuseReference",
+            "UserReference",
+            "UserReferenceWithEmail",
+        ):
+            assert {"id", "class"} <= documented_properties(definitions, name), name

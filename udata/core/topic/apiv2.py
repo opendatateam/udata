@@ -5,7 +5,7 @@ from flask import abort, request, url_for
 
 from udata import search
 from udata.api import API, api, apiv2, fields
-from udata.api_fields import lazy_reference, patch, patch_and_save
+from udata.api_fields import patch, patch_and_save
 from udata.auth import admin_permission, current_user
 from udata.core.discussions.models import Discussion
 from udata.core.topic import DEFAULT_PAGE_SIZE
@@ -14,11 +14,6 @@ from udata.core.topic.parsers import TopicApiParser, TopicElementsParser
 from udata.core.topic.search import TopicSearch
 from udata.features.transfer.models import Transfer
 from udata.mongo.errors import FieldValidationError
-
-apiv2.inherit("ModelReference", api.model_reference)
-apiv2.inherit("LazyReference", lazy_reference)
-apiv2.inherit("TopicElement (read)", TopicElement.__read_fields__)
-apiv2.inherit("TopicElement (write)", TopicElement.__write_fields__)
 
 topic_fields = apiv2.clone(
     "Topic",
@@ -43,7 +38,6 @@ topic_fields = apiv2.clone(
 )
 
 topic_page_fields, topic_search_page_fields = apiv2.page_models("Topic", topic_fields)
-apiv2.inherit("TopicElementPage", TopicElement.__page_fields__)
 
 topic_input_fields = apiv2.clone(
     "TopicInput",
