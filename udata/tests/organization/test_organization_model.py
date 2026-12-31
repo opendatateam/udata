@@ -65,6 +65,15 @@ class OrganizationModelTest(DBTestCase):
             org.accept_membership_request(invitation, handled_by=applicant)
         assert not org.reload().is_member(applicant)
 
+    def test_accepting_a_request_leaves_the_other_ones_pending(self):
+        admin, alice, bob = UserFactory.create_batch(3)
+        org = OrganizationFactory(
+            admins=[admin],
+            requests=[MembershipRequest(user=user, comment="Join") for user in (alice, bob)],
+        )
+        org.accept_membership_request(org.requests[1], handled_by=admin)
+        assert [r.status for r in org.reload().requests] == ["pending", "accepted"]
+
     def test_only_a_pending_request_can_be_accepted(self):
         admin, applicant = UserFactory.create_batch(2)
         request = MembershipRequest(user=applicant, comment="Join", status="refused")
