@@ -186,6 +186,7 @@ class SourcesAPI(API):
 @ns.route("/source/<harvest_source:source>/", endpoint="harvest_source")
 class SourceAPI(API):
     @api.doc("get_harvest_source")
+    @api.response(410, "Harvest source has been deleted")
     @api.marshal_with(HarvestSource.__read_fields__)
     def get(self, source: HarvestSource):
         """Get a single source given an ID or a slug"""
@@ -321,6 +322,7 @@ page_parser = api.page_parser()
 @ns.route("/source/<harvest_source:source>/jobs/", endpoint="harvest_jobs")
 class JobsAPI(API):
     @api.doc("list_harvest_jobs")
+    @api.response(410, "Harvest source has been deleted")
     @api.expect(page_parser)
     @api.marshal_with(HarvestJob.__page_fields__)
     def get(self, source: HarvestSource):
@@ -338,6 +340,7 @@ class JobsAPI(API):
 @ns.route("/job/<harvest_job_without_items:job>/", endpoint="harvest_job")
 class JobAPI(API):
     @api.doc("get_harvest_job")
+    @api.response(410, "Harvest source has been deleted")
     @api.marshal_with(HarvestJob.__read_fields__)
     def get(self, job: HarvestJob):
         """Get a single job given an ID"""
@@ -348,6 +351,7 @@ class JobAPI(API):
 @ns.route("/job/<harvest_job:job>/items/", endpoint="harvest_job_items")
 class JobItemsAPI(API):
     @api.doc("list_harvest_job_items")
+    @api.response(410, "Harvest source has been deleted")
     @api.expect(HarvestItem.__index_parser__)
     @api.marshal_with(HarvestItem.__page_fields__)
     def get(self, job: HarvestJob):
