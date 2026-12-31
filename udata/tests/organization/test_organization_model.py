@@ -14,7 +14,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import Organization, OrganizationBadge
 from udata.core.reuse.factories import ReuseFactory, VisibleReuseFactory
 from udata.core.user.factories import UserFactory
-from udata.models import Dataset, Follow, Member, Reuse
+from udata.models import Dataset, Follow, Reuse
 from udata.tests.api import DBTestCase
 from udata.tests.helpers import assert_emit
 
@@ -29,8 +29,7 @@ class OrganizationModelTest(DBTestCase):
         metrics.init_app(current_app)
         # Members count update are in API calls, thus being tested in API dedicated tests
 
-        member = Member(user=UserFactory(), role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[UserFactory()])
 
         with assert_emit(Reuse.on_create):
             reuse = VisibleReuseFactory(organization=org)

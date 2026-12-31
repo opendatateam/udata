@@ -9,6 +9,8 @@ import logging
 from flask import current_app, request
 
 from udata.api import API, api, fields
+from udata.auth import current_user
+from udata.auth.grants import Action
 from udata.core.assistant.ai_models import AIModel
 from udata.i18n import gettext as _
 
@@ -41,7 +43,7 @@ model_fields = api.model(
 
 @ns.route("/models/", endpoint="assistant_models")
 class AssistantModelsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_ASSISTANT)
     @api.doc("assistant_models")
     @api.marshal_list_with(model_fields)
     def get(self):
@@ -79,7 +81,7 @@ chat_fields = api.model(
 
 @ns.route("/chat/", endpoint="assistant_chat")
 class AssistantChatAPI(API):
-    @api.secure
+    @api.require(current_user, Action.USE_ASSISTANT)
     @api.doc("assistant_chat")
     @api.expect(chat_fields)
     @api.response(

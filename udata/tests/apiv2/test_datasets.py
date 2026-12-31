@@ -18,7 +18,7 @@ from udata.core.dataset.factories import (
     ResourceFactory,
 )
 from udata.core.dataset.models import ResourceMixin
-from udata.core.organization.factories import Member, OrganizationFactory
+from udata.core.organization.factories import OrganizationFactory
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.storages import images
 from udata.core.user.factories import AdminFactory, UserFactory
@@ -562,8 +562,7 @@ class DatasetExtrasAPITest(APITestCase):
         )
 
         self.assert403(response)
-        # The whole body: flask-restx adds a `message` of its own when the documented model has none.
-        assert response.json == {"message": "You do not have the permission to modify that object."}
+        assert response.json["message"].startswith("Requires one of dataset:update, ")
         someone_else_dataset.reload()
         assert "test::extra" not in someone_else_dataset.extras
 
@@ -719,8 +718,7 @@ class DatasetExtrasAPITest(APITestCase):
         assert self.dataset.extras["test::extra"] == "test-value"
 
     def test_dataset_custom_extras_str(self):
-        member = Member(user=self.user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[self.user])
         org.extras = {
             "custom": [
                 {
@@ -753,8 +751,7 @@ class DatasetExtrasAPITest(APITestCase):
         assert dataset.extras["custom:color"] == "FFFFFFF"
 
     def test_dataset_custom_extras_choices(self):
-        member = Member(user=self.user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[self.user])
         org.extras = {
             "custom": [
                 {

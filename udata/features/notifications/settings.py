@@ -2,7 +2,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from bson import ObjectId
-from flask_principal import Identity, RoleNeed, UserNeed
 from flask_restx.inputs import boolean
 from mongoengine import CASCADE, Document, Q, ValidationError
 from mongoengine.fields import (
@@ -16,9 +15,9 @@ from mongoengine.fields import (
 from udata.api import api, fields
 from udata.api_fields import field, generate_fields
 from udata.core.discussions.constants import DISCUSSION_SUBJECTS
-from udata.core.discussions.models import Discussion
+from udata.core.discussions.models import Discussion, subject_is_readable, subject_read_permission
 from udata.core.organization.models import Organization
-from udata.core.organization.permissions import organization_needs
+from udata.core.organization.permissions import user_rights
 from udata.core.user.models import User
 from udata.features.notifications.constants import (
     ORGANIZATION_BADGES,
@@ -51,8 +50,7 @@ def subject_summary(scope) -> SubjectSummary | None:
     naming it."""
     if scope is None:
         return None
-    read = read_permission(scope)
-    if read is not None and not read.can():
+    if not subject_is_readable(subject_of(scope)):
         return None
     return SubjectSummary(
         title=str(scope),
@@ -190,10 +188,8 @@ def heard_by_default(reason: NotificationReason, events: Sequence[str]) -> bool:
     touched, and mailing them every discussion of a 400-dataset organization is what
     this whole thing is meant to stop.
 
-    Partial editors are heard, which only looks inconsistent: on a dataset, a reuse or an
-    API, they are only given this reason when it was assigned to them, so "everything
-    concerning me" is already a short list. On the organization itself (a badge), every
-    member is concerned, partial editors included.
+    Members without organization-wide editing rights only hear about assigned
+    content. Events on the organization itself, such as badges, concern all members.
     """
     if reason == NotificationReason.ORGANIZATION_EDITOR:
         return HEARD_BY_EDITORS in events
@@ -357,24 +353,13 @@ def subject_of(scope):
     return scope.subject if isinstance(scope, Discussion) else scope
 
 
-def read_permission(scope):
-    """Who may read what a rule on `scope` is about: its `read` permission, `None` when
-    anybody may (an organization, a topic)."""
-    return getattr(subject_of(scope), "permissions", {}).get("read")
-
-
 def readable_by(user: User, scope) -> bool:
-    """Whether `user` may read the subject of `scope`, as its `read` permission says.
+    """Whether `user` may read the subject of `scope`.
 
     A follow reaches people the event would not reach by itself, and anybody can follow
     an organization: without this, its private datasets would leak through their
-    discussions. The permission is checked against the needs `user` would have once
-    logged in, not against `current_user`, who is whoever triggered the event."""
-    read = read_permission(scope)
-    if read is None:
+    discussions. Check the recipient's rights independently of whoever triggered the event."""
+    read = subject_read_permission(subject_of(scope))
+    if read is None or read.allows(()):
         return True
-    identity = Identity(user.id)
-    identity.provides.add(UserNeed(user.fs_uniquifier))
-    identity.provides.update(RoleNeed(role.name) for role in user.roles)
-    identity.provides.update(organization_needs(user))
-    return read.allows(identity)
+    return read.allows(user_rights(user))

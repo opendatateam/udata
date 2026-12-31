@@ -14,12 +14,6 @@ def check_no_urls(value, field, **_kwargs):
 
 
 def only_creation(_value, is_update, field, **_kwargs):
-    from udata.auth import admin_permission, current_user_or_none
-
-    # Super-admins can modify only creation fields
-    if current_user_or_none() is not None and admin_permission:
-        return
-
     if is_update:
         raise FieldValidationError(
             _("Cannot modify %(field)s after creation", field=field), field=field

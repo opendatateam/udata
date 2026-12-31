@@ -1,53 +1,49 @@
-from collections import namedtuple
-from functools import partial
+from flask import g
 
-from udata.auth import Permission, current_user_or_none, identity_loaded
+from udata.auth import current_api_key, current_user_or_none, identity_loaded
+from udata.auth.grants import (
+    CONTENT_ACTIONS,
+    CREATE,
+    MEMBER,
+    PERSONAL_ACTIONS,
+    PRODUCER,
+    READ,
+    Action,
+    Entitlement,
+    Role,
+    resolve,
+)
 from udata.core.organization.models import Organization
-from udata.utils import get_by
-
-OrganizationNeed = namedtuple("organization", ("role", "value"))
-OrganizationAdminNeed = partial(OrganizationNeed, "admin")
-OrganizationEditorNeed = partial(OrganizationNeed, "editor")
-OrganizationPartialEditorNeed = partial(OrganizationNeed, "partial_editor")
-
-AssignmentNeed = namedtuple("assignment", ("object_class", "object_id"))
 
 
-class EditOrganizationPermission(Permission):
-    """Permissions to edit organization assets"""
-
-    def __init__(self, org):
-        need = OrganizationAdminNeed(org.id)
-        super().__init__(need)
-
-
-class OrganizationPrivatePermission(Permission):
-    """Permission to see organization private assets"""
-
-    def __init__(self, org):
-        super().__init__(
-            OrganizationAdminNeed(org.id),
-            OrganizationEditorNeed(org.id),
-            OrganizationPartialEditorNeed(org.id),
+def user_rights(user, *, grants=None) -> set[Entitlement]:
+    rights = resolve(user.grants if grants is None else grants)
+    rights.add(
+        Entitlement(
+            PERSONAL_ACTIONS | CONTENT_ACTIONS | CREATE | PRODUCER | READ | {Action.CREATE_SOURCE},
+            owner=user.id,
         )
-
-
-def organization_needs(user) -> set:
-    """What `user` may do as a member of organizations: a role in each, and the objects
-    assigned to them as a partial editor."""
-    from udata.core.organization.assignment import Assignment
-
-    needs = set()
-    for org in Organization.objects(members__user=user.id).only("members"):
-        membership = get_by(org.members, user=user)
-        needs.add(OrganizationNeed(membership.role, org.id))
-    for raw in Assignment.objects(user=user.id).only("subject").no_dereference().as_pymongo():
-        subject = raw["subject"]
-        needs.add(AssignmentNeed(subject["_cls"], subject["_ref"].id))
-    return needs
+    )
+    organizations = Organization.objects(members__user=user.id).fields(
+        elemMatch__members={"user": user.id}
+    )
+    for org in organizations:
+        membership = org.members[0]
+        rights.update(resolve(membership.grants, org.id))
+        rights.add(Entitlement(MEMBER, organization=org.id))
+    return rights
 
 
 @identity_loaded.connect
-def inject_organization_needs(sender, identity, **kwargs):
-    if user := current_user_or_none():
-        identity.provides.update(organization_needs(user))
+def inject_user_rights(sender, identity, **kwargs):
+    # Flask-Security switches to an anonymous identity before clearing the logged-in user.
+    if identity.id is None or not (user := current_user_or_none()):
+        return
+    if key := current_api_key():
+        identity.rights = key.effective_rights()
+        return
+    grants = user.grants
+    if hasattr(g, "api_credential"):
+        # OAuth retains the sysadmin role but excludes other direct grants.
+        grants = (grant for grant in grants if grant.role == Role.SYSADMIN)
+    identity.rights = user_rights(user, grants=grants)

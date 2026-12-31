@@ -19,13 +19,14 @@ from mongoengine.fields import (
 from mongoengine.signals import post_save
 
 from udata import uris
-from udata.api import api, fields
+from udata.api import api
 from udata.api_fields import field, generate_fields
-from udata.auth import Permission, current_user_or_none
-from udata.core.checks import only_creation
+from udata.auth import current_user_or_none
+from udata.auth.access import Access
+from udata.auth.grants import Action, Scope
 from udata.core.linkable import Linkable
 from udata.core.organization.models import Organization
-from udata.core.owned import check_organization_is_valid_for_current_user
+from udata.core.owned import check_producer_change
 from udata.core.spam.models import SpamMixin, spam_protected
 from udata.i18n import lazy_gettext as _
 from udata.mongo.document import UDataDocument as Document
@@ -45,15 +46,21 @@ from .signals import (
 log = logging.getLogger(__name__)
 
 
-message_permissions_fields = api.model(
-    "DiscussionMessagePermissions",
-    {"delete": fields.Permission(), "edit": fields.Permission()},
-)
+# Editing is reserved for the author. These actions cannot be granted to a moderator.
+UPDATE_DISCUSSION = "discussion:update"
+UPDATE_MESSAGE = "discussion:update_message"
 
-discussion_permissions_fields = api.model(
-    "DiscussionPermissions",
-    {"delete": fields.Permission(), "edit": fields.Permission(), "close": fields.Permission()},
-)
+
+def speak_as(organization, subject) -> Access:
+    """A grant on the subject only allows speaking for its producer."""
+    target = subject if subject is None or subject.organization == organization else organization
+    return Access(target, Action.SPEAK)
+
+
+def can_edit(subject, user, organization):
+    if organization:
+        return speak_as(organization, subject).can()
+    return Access(user, Action.PARTICIPATE).can()
 
 
 @generate_fields()
@@ -90,14 +97,21 @@ class Message(SpamMixin, EmbeddedDocument):
     )
 
     @property
-    @field(nested_fields=message_permissions_fields)
-    def permissions(self):
-        from .permissions import DiscussionMessagePermission
+    def is_reply(self) -> bool:
+        messages = getattr(self._instance, "discussion", None)
+        return bool(messages) and messages[0].id != self.id
 
-        return {
-            "delete": DiscussionMessagePermission(self),
-            "edit": DiscussionMessagePermission(self),
-        }
+    @property
+    @field(description="Actions the current credential may perform on this message")
+    def permissions(self) -> list[str]:
+        subject = getattr(self._instance, "subject", None)
+        author = can_edit(subject, self.posted_by, self.posted_by_organization)
+        actions = []
+        if self.is_reply and (author or Access(subject, Action.DELETE_MESSAGE).can()):
+            actions.append(Action.DELETE_MESSAGE)
+        if author:
+            actions.append(UPDATE_MESSAGE)
+        return actions
 
     @property
     def posted_by_name(self):
@@ -209,13 +223,16 @@ def filter_by_closed(base_query, filter_value):
     return base_query(closed=None)
 
 
-def subject_is_readable(subject) -> bool:
-    """Whether the current user may see `subject`, like the subject's own API decides.
+def subject_read_permission(subject) -> Access | None:
+    """Organizations are public and topic drafts can be shared by link."""
+    if subject is None or Scope.of(subject) in {Scope.TOPIC, Scope.ORGANIZATION}:
+        return None
+    return Access(subject)
 
-    `Topic` carries no read permission: its API serves private topics to anyone.
-    """
-    permissions = getattr(subject, "permissions", None) or {}
-    return "read" not in permissions or permissions["read"].can()
+
+def subject_is_readable(subject) -> bool:
+    read = subject_read_permission(subject)
+    return read is None or read.can()
 
 
 def check_subject_is_readable(subject, field, **_kwargs):
@@ -229,10 +246,12 @@ def check_organization_voice(organization, obj, **_kwargs):
 
     Also run on replies, whose organization is not a `Discussion` field.
     """
-    from .permissions import organization_voice_needs
-
-    check_organization_is_valid_for_current_user(organization)
-    if organization and not Permission(*organization_voice_needs(organization, obj.subject)).can():
+    if not organization:
+        return
+    organization = Organization.objects(id=organization.id).first()
+    if not organization:
+        raise FieldValidationError(_("Unknown organization"), field="organization")
+    if not speak_as(organization, obj.subject).can():
         raise FieldValidationError(
             _("Permission denied for this organization"), field="organization"
         )
@@ -278,7 +297,7 @@ class Discussion(SpamMixin, Linkable, Document):
         ReferenceField("Organization"),
         allow_null=True,
         description="The organization to publish on behalf of",
-        checks=[check_organization_voice, only_creation],
+        checks=[check_organization_voice, check_producer_change],
     )
 
     subject = field(
@@ -344,16 +363,15 @@ class Discussion(SpamMixin, Linkable, Document):
     }
 
     @property
-    @field(nested_fields=discussion_permissions_fields)
-    def permissions(self):
-        from udata.core.discussions.permissions import DiscussionAuthorPermission
-
-        author = DiscussionAuthorPermission(self)
-        return {
-            "delete": author,
-            "edit": author,
-            "close": self.subject.permissions["edit"].union(author),
-        }
+    @field(description="Actions the current credential may perform on this discussion")
+    def permissions(self) -> list[str]:
+        if can_edit(self.subject, self.user, self.organization):
+            return [Action.CLOSE, Action.DELETE_DISCUSSION, UPDATE_DISCUSSION]
+        return [
+            action
+            for action in (Action.CLOSE, Action.DELETE_DISCUSSION)
+            if Access(self.subject, action).can()
+        ]
 
     @property
     def closed_by_name(self):
@@ -392,7 +410,7 @@ class Discussion(SpamMixin, Linkable, Document):
 
         # On creation the subject may only carry its id.
         self.subject.reload()
-        return self.subject.permissions["edit"].can()
+        return Access(self.subject, Action(f"{Scope.of(self.subject)}:update")).can()
 
     def __str__(self):
         return self.title or ""

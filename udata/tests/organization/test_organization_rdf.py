@@ -16,7 +16,7 @@ from udata.utils import faker
 
 class OrganizationToRdfTest(APITestCase):
     def test_minimal(self):
-        org = OrganizationFactory.build()  # Does not have an URL
+        org = OrganizationFactory.build(id=None)
         o = organization_to_rdf(org)
         g = o.graph
 

@@ -65,7 +65,7 @@ class AdminMailsOnDeleteTest(APITestCase):
         """Deleting org-owned dataset should send email to org admins"""
         self.login(AdminFactory())
         org_admin = UserFactory()
-        org = OrganizationFactory(members=[{"user": org_admin, "role": "admin"}])
+        org = OrganizationFactory(admins=[org_admin])
         dataset = DatasetFactory(organization=org)
 
         with capture_mails() as mails:
@@ -125,7 +125,7 @@ class AdminMailsOnDeleteTest(APITestCase):
         """Admin deleting organization with send_legal_notice=True should send email to org admins"""
         self.login(AdminFactory())
         org_admin = UserFactory()
-        org = OrganizationFactory(members=[{"user": org_admin, "role": "admin"}])
+        org = OrganizationFactory(admins=[org_admin])
 
         with capture_mails() as mails:
             response = self.delete(url_for("api.organization", org=org) + "?send_legal_notice=true")
@@ -241,7 +241,7 @@ class AdminMailsOnDeleteTest(APITestCase):
         """Deleting organization without admin members should not send email"""
         self.login(AdminFactory())
         editor = UserFactory()
-        org = OrganizationFactory(members=[{"user": editor, "role": "editor"}])
+        org = OrganizationFactory(editors=[editor])
 
         with capture_mails() as mails:
             response = self.delete(url_for("api.organization", org=org) + "?send_legal_notice=true")

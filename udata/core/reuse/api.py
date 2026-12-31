@@ -6,14 +6,15 @@ from feedgenerator.django.utils.feedgenerator import Atom1Feed
 from flask import make_response, request
 
 from udata.api import API, api, errors
-from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.core.badges import api as badges_api
 from udata.core.badges.models import Badge
 from udata.core.dataservices.models import Dataservice
 from udata.core.followers.api import FollowAPI
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.models import Organization
+from udata.core.owned import new_content, patch_content
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
 from udata.core.storages.api import image_upload, replace_uploaded_image
 from udata.frontend.markdown import md
@@ -90,14 +91,7 @@ class ReuseListAPI(API):
     @api.response(400, "Validation error")
     @api.marshal_with(Reuse.__read_fields__, code=201)
     def post(self):
-        reuse = patch(Reuse(), request)
-
-        if not reuse.owner and not reuse.organization:
-            reuse.owner = current_user()
-
-        reuse.save()
-
-        return patch_and_save(reuse, request), 201
+        return new_content(Reuse(), request).save(), 201
 
 
 @ns.route("/recent.atom", endpoint="recent_reuses_atom_feed")
@@ -148,7 +142,7 @@ class ReuseAPI(API):
     @api.marshal_with(Reuse.__read_fields__)
     def get(self, reuse):
         """Fetch a given reuse"""
-        if not reuse.permissions["read"].can():
+        if not Access(reuse).can():
             if not reuse.private and reuse.deleted:
                 api.abort(410, "This reuse has been deleted")
             api.abort(404)
@@ -164,12 +158,10 @@ class ReuseAPI(API):
         request_deleted = api.json_payload().get("deleted", True)
         if reuse.deleted and request_deleted is not None:
             api.abort(410, "This reuse has been deleted")
-        reuse.permissions["edit"].test()
+        patch_content(reuse, request)
+        return reuse.save()
 
-        # This is a patch but old API acted like PATCH on PUT requests.
-        return patch_and_save(reuse, request)
-
-    @api.secure
+    @api.require("reuse", Action.DELETE_REUSE)
     @api.doc("delete_reuse")
     @api.expect(reuse_delete_parser)
     @api.response(204, "Reuse deleted")
@@ -178,7 +170,6 @@ class ReuseAPI(API):
         args = reuse_delete_parser.parse_args()
         if reuse.deleted:
             api.abort(410, "This reuse has been deleted")
-        reuse.permissions["delete"].test()
         send_legal_notice_on_deletion(reuse, args)
 
         reuse.deleted = datetime.now(UTC)
@@ -188,7 +179,7 @@ class ReuseAPI(API):
 
 @ns.route("/<reuse:reuse>/datasets/", endpoint="reuse_add_dataset")
 class ReuseDatasetsAPI(API):
-    @api.secure
+    @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_add_dataset", **common_doc)
     @api.expect(Dataset.__ref_fields__)
     @api.response(200, "The dataset is already present", Reuse.__read_fields__)
@@ -196,7 +187,6 @@ class ReuseDatasetsAPI(API):
     @api.marshal_with(Reuse.__read_fields__, code=201)
     def post(self, reuse):
         """Add a dataset to a given reuse"""
-        reuse.permissions["edit"].test()
         payload = api.json_payload()
         if "id" not in payload:
             api.abort(400, "Expect a dataset identifier")
@@ -215,7 +205,7 @@ class ReuseDatasetsAPI(API):
 
 @ns.route("/<reuse:reuse>/dataservices/", endpoint="reuse_add_dataservice")
 class ReuseDataservicesAPI(API):
-    @api.secure
+    @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_add_dataservice", **common_doc)
     @api.expect(Dataservice.__ref_fields__)
     @api.response(200, "The dataservice is already present", Reuse.__read_fields__)
@@ -223,7 +213,6 @@ class ReuseDataservicesAPI(API):
     @api.marshal_with(Reuse.__read_fields__, code=201)
     def post(self, reuse):
         """Add a dataservice to a given reuse"""
-        reuse.permissions["edit"].test()
         payload = api.json_payload()
         if "id" not in payload:
             api.abort(400, "Expect a dataservice identifier")
@@ -253,7 +242,7 @@ class ReuseBadgesAPI(API):
     @api.doc("add_reuse_badge", **common_doc)
     @api.expect(Badge.__write_fields__)
     @api.marshal_with(Badge.__read_fields__)
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.REUSE_BADGES)
     def post(self, reuse):
         """Create a new badge for a given reuse"""
         return badges_api.add(reuse)
@@ -262,7 +251,7 @@ class ReuseBadgesAPI(API):
 @ns.route("/<reuse:reuse>/badges/<badge_kind>/", endpoint="reuse_badge")
 class ReuseBadgeAPI(API):
     @api.doc("delete_reuse_badge", **common_doc)
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.REUSE_BADGES)
     def delete(self, reuse, badge_kind):
         """Delete a badge for a given reuse"""
         return badges_api.remove(reuse, badge_kind)
@@ -272,7 +261,7 @@ class ReuseBadgeAPI(API):
 @api.doc(**common_doc)
 class ReuseFeaturedAPI(API):
     @api.doc("feature_reuse")
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.FEATURE_REUSE)
     @api.marshal_with(Reuse.__read_fields__)
     def post(self, reuse):
         """Mark a reuse as featured"""
@@ -281,7 +270,7 @@ class ReuseFeaturedAPI(API):
         return reuse
 
     @api.doc("unfeature_reuse")
-    @api.secure(admin_permission)
+    @api.require("reuse", Action.FEATURE_REUSE)
     @api.marshal_with(Reuse.__read_fields__)
     def delete(self, reuse):
         """Unmark a reuse as featured"""
@@ -333,12 +322,11 @@ class ReusesSuggestAPI(API):
 @ns.route("/<reuse:reuse>/image/", endpoint="reuse_image")
 @api.doc(**common_doc)
 class ReuseImageAPI(API):
-    @api.secure
+    @api.require("reuse", Action.UPDATE_REUSE)
     @api.doc("reuse_image")
     @image_upload
     def post(self, reuse):
         """Upload a new reuse image"""
-        reuse.permissions["edit"].test()
         replace_uploaded_image(reuse)
 
         return reuse

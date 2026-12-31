@@ -106,7 +106,8 @@ class NotificationReason(StrEnum):
     OWNER = "owner"
     ORGANIZATION_ADMIN = "organization.admin"
     ORGANIZATION_EDITOR = "organization.editor"
-    ORGANIZATION_PARTIAL_EDITOR = "organization.partial_editor"
+    # This reason is stored on notifications sent before role grants.
+    ORGANIZATION_MEMBER = "organization.partial_editor"
     DISCUSSION_PARTICIPANT = "discussion.participant"
     # Asked for it on this very subject, without being concerned otherwise. The only
     # way somebody outside an organization can follow a thread or a dataset.
@@ -128,9 +129,9 @@ class FollowOrigin(StrEnum):
     DISCUSSED = "discussed"
 
 
-# `Organization.members` holds bare role strings, so the mapping is spelled out here.
+# A member can hold several roles. Prefer the most inclusive one for delivery.
 REASON_BY_ORGANIZATION_ROLE: dict[str, NotificationReason] = {
     "admin": NotificationReason.ORGANIZATION_ADMIN,
     "editor": NotificationReason.ORGANIZATION_EDITOR,
-    "partial_editor": NotificationReason.ORGANIZATION_PARTIAL_EDITOR,
+    "contributor": NotificationReason.ORGANIZATION_MEMBER,
 }

@@ -1,7 +1,7 @@
 from flask import url_for
 
 from udata.core.organization.constants import PUBLIC_SERVICE
-from udata.core.organization.factories import Member, OrganizationFactory
+from udata.core.organization.factories import OrganizationFactory
 from udata.tests.api import APITestCase
 
 
@@ -35,8 +35,7 @@ class OrganizationSearchAPIV2Test(APITestCase):
 class OrganizationExtrasAPITest(APITestCase):
     def setUp(self):
         self.login()
-        member = Member(user=self.user, role="admin")
-        self.org = OrganizationFactory(members=[member])
+        self.org = OrganizationFactory(admins=[self.user])
 
     def test_get_organization_extras(self):
         self.org.extras = {"test::extra": "test-value"}

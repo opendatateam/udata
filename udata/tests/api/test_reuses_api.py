@@ -16,7 +16,7 @@ from udata.core.organization.factories import OrganizationFactory
 from udata.core.reuse.constants import REUSE_TOPICS, REUSE_TYPES
 from udata.core.reuse.factories import ReuseFactory
 from udata.core.user.factories import AdminFactory, UserFactory
-from udata.models import Follow, Member, Reuse
+from udata.models import Follow, Reuse
 from udata.tests.api import APITestCase, PytestOnlyAPITestCase
 from udata.tests.helpers import (
     assert200,
@@ -255,8 +255,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
     def test_reuse_api_list_filter_private_only_owned_by_user(self) -> None:
         """Should only return private reuses that are owned."""
         user = UserFactory()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         private_owned: Reuse = ReuseFactory(private=True, owner=user)
         private_owned_through_org: Reuse = ReuseFactory(private=True, organization=org)
         private_not_owned: Reuse = ReuseFactory(private=True)
@@ -291,8 +290,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
     def test_reuse_api_list_filter_private_only_owned_by_user_no_user(self) -> None:
         """Shouldn't return any private reuses for non logged in users."""
         user = UserFactory()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         public_owned: Reuse = ReuseFactory(owner=user)
         public_not_owned: Reuse = ReuseFactory()
         _private_owned: Reuse = ReuseFactory(private=True, owner=user)
@@ -367,8 +365,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should create a reuse as organization from the API"""
         user = self.login()
         data = ReuseFactory.as_dict()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         data["organization"] = str(org.id)
         response = self.post(url_for("api.reuses"), data)
         assert201(response)
@@ -432,8 +429,7 @@ class ReuseAPITest(PytestOnlyAPITestCase):
     def test_reuse_api_update_org_with_full_object(self):
         """We can send the full org object (not only the ID) to update to an org"""
         user = self.login()
-        member = Member(user=user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[user])
         reuse = ReuseFactory(organization=org)
 
         data = reuse.to_dict()
@@ -469,11 +465,11 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         assert Reuse.objects[0].deleted is None
 
     def test_reuse_api_delete_deleted(self):
-        """It should not delete a deleted reuse from the API and raise 410"""
+        reuse = ReuseFactory(owner=self.login(), deleted=datetime.now(UTC))
+        url = url_for("api.reuse", reuse=reuse)
+        assert410(self.delete(url))
         self.login()
-        reuse = ReuseFactory(deleted=datetime.now(UTC))
-        response = self.delete(url_for("api.reuse", reuse=reuse))
-        assert410(response)
+        assert403(self.delete(url))
 
     def test_reuse_api_filter_by_dataset(self):
         user = self.login()
@@ -659,7 +655,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -670,7 +667,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to feature an already featured reuse"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.post(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -681,7 +679,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It should mark the reuse featured on POST"""
         reuse = ReuseFactory(featured=True)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 
@@ -692,7 +691,8 @@ class ReuseAPITest(PytestOnlyAPITestCase):
         """It shouldn't do anything to unfeature a not featured reuse"""
         reuse = ReuseFactory(featured=False)
 
-        with self.api_user(AdminFactory(), scopes=["sysadmin"]):
+        admin = AdminFactory()
+        with self.api_user(admin, grants=admin.grants):
             response = self.delete(url_for("api.reuse_featured", reuse=reuse))
         assert200(response)
 

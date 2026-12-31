@@ -337,7 +337,7 @@ class PostsAPITest(APITestCase):
         assert owner["id"] == str(admin.id)
 
     def test_post_api_get_draft(self):
-        """An unpublished post should only be readable by a sysadmin"""
+        """A regular user cannot read another author's unpublished site post."""
         draft = PostFactory(published=None)
 
         assert404(self.get(url_for("api.post", post=draft)))

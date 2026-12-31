@@ -1,11 +1,13 @@
-from mongoengine.fields import ReferenceField
+from mongoengine.fields import GenericReferenceField, ReferenceField
 
+from udata.auth.grant_api import describe_grants
 from udata.core.dataservices.activities import DataserviceRelatedActivity
 from udata.core.dataservices.models import Dataservice
 from udata.core.dataset.activities import DatasetRelatedActivity
 from udata.core.discussions.signals import on_new_discussion, on_new_discussion_comment
 from udata.core.followers.signals import on_follow
 from udata.core.organization.activities import OrgRelatedActivity
+from udata.core.organization.models import MembershipRequest
 from udata.core.reuse.activities import ReuseRelatedActivity
 from udata.i18n import lazy_gettext as _
 from udata.models import Activity, Dataset, Organization, Reuse, User
@@ -18,6 +20,44 @@ __all__ = (
     "UserFollowedReuse",
     "UserFollowedUser",
 )
+
+
+class GrantChanges:
+    @classmethod
+    def record(cls, user, org=None, *, added=(), removed=()):
+        if added or removed:
+            extras = {"added": describe_grants(added), "removed": describe_grants(removed)}
+            cls.emit(user, org, extras=extras)
+
+
+class UserPermissionsChanged(GrantChanges, Activity):
+    key = "user:permissions"
+    label = _("changed a user's permissions")
+    related_to = ReferenceField(User)
+
+
+class MemberPermissionsChanged(GrantChanges, Activity):
+    key = "organization:member_permissions"
+    label = _("changed a member's permissions")
+    related_to = ReferenceField(User)
+
+
+@MembershipRequest.after_handle.connect
+def record_membership_grants(request, org, **kwargs):
+    if request.status == "accepted" and request.grants:
+        MemberPermissionsChanged.record(request.user, org, added=org.member(request.user).grants)
+
+
+class ServiceKeyCreated(Activity):
+    key = "api_token:created"
+    label = _("created a service API key")
+    related_to = ReferenceField(User)
+
+
+class ServiceKeyRevoked(Activity):
+    key = "api_token:revoked"
+    label = _("revoked a service API key")
+    related_to = GenericReferenceField(choices=[Organization, User])
 
 
 class FollowActivity:

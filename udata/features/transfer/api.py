@@ -2,7 +2,8 @@ from bson import ObjectId
 from flask import abort
 
 from udata.api import API, api, base_reference, fields
-from udata.features.transfer.permissions import TransferReadPermission
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.utils import id_or_404
 
 from .actions import accept_transfer, refuse_transfer, request_transfer
@@ -63,6 +64,14 @@ requests_parser.add_argument(
 )
 
 
+def _can_read_transfer(transfer: Transfer) -> bool:
+    # A later owner of the subject is not a party to the original transfer.
+    return (
+        Access(transfer.owner, Action.TRANSFER).can()
+        or Access(transfer.recipient, Action.RESPOND).can()
+    )
+
+
 @ns.route("/", endpoint="transfers")
 class TransferRequestsAPI(API):
     @api.doc("list_transfers")
@@ -88,7 +97,7 @@ class TransferRequestsAPI(API):
         if not (args["subject"] or args["recipient"]):
             api.abort(400, "Please provide at least a `subject` or a `recipient`")
 
-        return [transfer for transfer in transfers if TransferReadPermission(transfer).can()]
+        return [transfer for transfer in transfers if _can_read_transfer(transfer)]
 
     @api.secure
     @api.doc("request_transfer")
@@ -117,7 +126,8 @@ class TransferRequestAPI(API):
     def get(self, id):
         """Fetch a transfer request given its identifier"""
         transfer = Transfer.objects.get_or_404(id=id_or_404(id))
-        TransferReadPermission(transfer).test()
+        if not _can_read_transfer(transfer):
+            abort(403)
         return transfer
 
     @api.secure

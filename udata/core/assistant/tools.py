@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
+from udata.auth.access import Access
 from udata.core.assistant.charts import (
     CHART_CLASS,
     ChartChanges,
@@ -166,7 +167,7 @@ def load_active_resource(resource_id: str, tabular: TabularClient) -> ActiveReso
     `profile_error` says it would fail the same way.
     """
     dataset, resource = get_dataset_and_resource_by_id(resource_id)
-    if dataset is None or resource is None or not dataset.permissions["read"].can():
+    if dataset is None or resource is None or not Access(dataset).can():
         return None
     try:
         return ActiveResource(dataset, resource, tabular.get_profile(resource.id))

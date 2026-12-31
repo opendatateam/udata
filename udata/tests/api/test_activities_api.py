@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 from bson import ObjectId
 from flask import url_for
@@ -7,6 +8,7 @@ from werkzeug.test import TestResponse
 
 from udata.api.factories import OAuth2TokenFactory
 from udata.api.oauth2 import OAuth2Client
+from udata.auth.grants import Action
 from udata.core.activity.models import Activity
 from udata.core.api_token.models import ApiToken
 from udata.core.dataset.activities import UserUpdatedDataset
@@ -25,6 +27,8 @@ from udata.harvest.tests.factories import HarvestSourceFactory
 from udata.i18n import lazy_gettext as _
 from udata.tests.api import APITestCase
 from udata.tests.helpers import assert200, assert400
+
+from .permission_helpers import grant, key_headers
 
 
 class FakeDatasetActivity(Activity):
@@ -45,6 +49,18 @@ class FakeTopicActivity(Activity):
 
 
 class ActivityAPITest(APITestCase):
+    def test_purge_deletes_activities_in_bulk(self):
+        dataset = DatasetFactory()
+        for _index in range(3):
+            FakeDatasetActivity.objects.create(actor=UserFactory(), related_to=dataset)
+        collection = type(Activity._get_collection())
+        with patch.object(
+            collection, "delete_many", autospec=True, side_effect=collection.delete_many
+        ) as delete:
+            Activity.objects(related_to=dataset).delete()
+        assert not Activity.objects(related_to=dataset).count()
+        delete.assert_called_once()
+
     def test_activity_api_list(self) -> None:
         """It should fetch an activity list from the API"""
         activities: list[Activity] = [
@@ -183,6 +199,26 @@ class ActivityAPITest(APITestCase):
             token
         ]
 
+    def test_an_organization_key_is_the_actor_even_without_a_user(self) -> None:
+        manager = UserFactory()
+        org = OrganizationFactory(admins=[manager])
+        dataset = DatasetFactory(organization=org)
+        token, secret = ApiToken.generate(
+            org, name="CI prod", grants=[grant(Action.UPDATE_DATASET, org)]
+        )
+        url = url_for("api.dataset", dataset=dataset)
+        assert200(self.put(url, {"title": "Correction"}, headers={"X-API-KEY": secret}))
+        assert UserUpdatedDataset.objects.get(related_to=dataset).actor == token
+        response = self.get(url_for("api.activity"))
+        assert200(response)
+        actor = response.json["data"][0]["actor"]
+        assert actor["owner_type"] == "organization"
+        assert actor["organization"]["id"] == str(org.id)
+        assert actor["owner"] is None and actor["name"] is None
+        for viewer in (manager, AdminFactory()):
+            self.login(viewer)
+            assert self.get(url_for("api.activity")).json["data"][0]["actor"]["name"] == "CI prod"
+
     def test_an_api_token_actor_shows_its_owner_but_hides_its_name_from_the_public(self) -> None:
         owner = UserFactory()
         token, _plaintext = ApiToken.generate(owner, name="CI prod")
@@ -193,6 +229,8 @@ class ActivityAPITest(APITestCase):
         assert response.json["data"][0]["actor"] == {
             "id": str(token.id),
             "class": "ApiToken",
+            "owner_type": "user",
+            "organization": None,
             "name": None,
             "owner": {
                 "id": str(owner.id),
@@ -208,33 +246,26 @@ class ActivityAPITest(APITestCase):
             },
         }
 
-    def test_an_api_token_name_is_hidden_from_another_user(self) -> None:
-        token, _plaintext = ApiToken.generate(UserFactory(), name="CI prod")
+    def test_only_the_owner_and_sysadmins_can_read_a_personal_key_name(self) -> None:
+        owner = UserFactory()
+        token, _ = ApiToken.generate(owner, name="CI prod")
         FakeDatasetActivity.objects.create(actor=token, related_to=DatasetFactory())
-        self.login()
 
-        response: TestResponse = self.get(url_for("api.activity"))
+        url = url_for("api.activity")
+        restricted = key_headers(owner, Action.UPDATE_DATASET, target=owner)
+        response = self.get(url, headers=restricted)
         assert200(response)
         assert response.json["data"][0]["actor"]["name"] is None
 
-    def test_an_api_token_name_is_shown_to_its_owner(self) -> None:
-        owner = UserFactory()
-        token, _plaintext = ApiToken.generate(owner, name="CI prod")
-        FakeDatasetActivity.objects.create(actor=token, related_to=DatasetFactory())
-        self.login(owner)
-
-        response: TestResponse = self.get(url_for("api.activity"))
-        assert200(response)
-        assert response.json["data"][0]["actor"]["name"] == "CI prod"
-
-    def test_an_api_token_name_is_shown_to_a_sysadmin(self) -> None:
-        token, _plaintext = ApiToken.generate(UserFactory(), name="CI prod")
-        FakeDatasetActivity.objects.create(actor=token, related_to=DatasetFactory())
-        self.login(AdminFactory())
-
-        response: TestResponse = self.get(url_for("api.activity"))
-        assert200(response)
-        assert response.json["data"][0]["actor"]["name"] == "CI prod"
+        for viewer, expected in (
+            (UserFactory(), None),
+            (owner, "CI prod"),
+            (AdminFactory(), "CI prod"),
+        ):
+            self.login(viewer)
+            response = self.get(url)
+            assert200(response)
+            assert response.json["data"][0]["actor"]["name"] == expected
 
     def test_activity_api_list_filtered_by_user_includes_their_api_tokens(self) -> None:
         """What a token did on someone's behalf belongs to their activity, revoked or not."""

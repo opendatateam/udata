@@ -5,8 +5,9 @@ from flask import request
 from udata.api import API, api, fields
 from udata.api_fields import patch
 from udata.auth import current_user
+from udata.auth.access import Access
+from udata.auth.grants import Action
 from udata.features.notifications.constants import is_event_name
-from udata.features.notifications.permissions import EditNotificationPermission
 
 from .models import Notification
 from .resolution import resolved_for, set_follow
@@ -22,7 +23,7 @@ notifs = api.namespace("notifications", "Notifications API")
 
 @notifs.route("/", endpoint="notifications")
 class NotificationsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_NOTIFICATIONS)
     @api.doc("list_notifications")
     @api.expect(Notification.__index_parser__)
     @api.marshal_with(Notification.__page_fields__)
@@ -35,7 +36,7 @@ class NotificationsAPI(API):
 
 @notifs.route("/settings/", endpoint="notification_settings")
 class NotificationSettingsAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_NOTIFICATIONS)
     @api.doc("list_notification_settings")
     @api.expect(NotificationSetting.__index_parser__)
     @api.marshal_with(NotificationSetting.__page_fields__)
@@ -52,7 +53,7 @@ class NotificationSettingsAPI(API):
             NotificationSetting.apply_sort_filters(settings)
         )
 
-    @api.secure
+    @api.require(current_user, Action.MANAGE_NOTIFICATIONS)
     @api.doc("set_notification_setting")
     @api.expect(NotificationSetting.__write_fields__)
     @api.response(204, "Rule set or removed: the list says what applies now")
@@ -133,7 +134,7 @@ def parse_subject(value: str):
 
 @notifs.route("/resolved/", endpoint="notification_resolved")
 class NotificationResolvedAPI(API):
-    @api.secure
+    @api.require(current_user, Action.READ_NOTIFICATIONS)
     @api.doc("resolve_notifications")
     @api.expect(resolved_parser)
     @api.marshal_list_with(resolved_fields)
@@ -172,7 +173,7 @@ follow_fields = api.model(
 
 @notifs.route("/follow/", endpoint="notification_follow")
 class NotificationFollowAPI(API):
-    @api.secure
+    @api.require(current_user, Action.MANAGE_FOLLOWS)
     @api.doc("follow_notifications")
     @api.expect(follow_fields)
     @api.marshal_with(resolved_fields)
@@ -205,7 +206,7 @@ class NotificationsReadAPI(API):
     @api.marshal_with(Notification.__read_fields__)
     def post(self, notification: Notification):
         """Read a notification."""
-        EditNotificationPermission(notification).test()
+        Access(notification.user, Action.MANAGE_NOTIFICATIONS).test()
 
         notification.handled_at = datetime.now()
         notification.save()

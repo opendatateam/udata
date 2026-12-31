@@ -3,8 +3,9 @@ from datetime import UTC, datetime
 import pytest
 from flask import url_for
 
+from udata.auth.grants import Action, Grant, Scope
 from udata.core.dataset.factories import DatasetFactory
-from udata.core.organization.assignment import Assignment
+from udata.core.discussions.factories import DiscussionFactory
 from udata.core.organization.constants import CERTIFIED
 from udata.core.organization.factories import OrganizationFactory
 from udata.core.organization.models import OrganizationBadge
@@ -213,30 +214,44 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert400(self.post(url_for("api.posts"), page_data(org)))
         assert not Post.objects.count()
 
-    def test_partial_editor_manages_only_their_own_pages(self):
-        partial_editor = UserFactory()
+    def test_contributor_cannot_create_pages(self):
+        contributor = self.login()
+        org = OrganizationFactory(contributors=[contributor])
+        assert400(self.post(url_for("api.posts"), page_data(org)))
+
+    def test_member_with_post_create_manages_only_their_own_pages(self):
+        creator = UserFactory()
         editor = UserFactory()
-        org = OrganizationFactory(editors=[editor], partial_editors=[partial_editor])
+        org = OrganizationFactory(editors=[editor], readers=[creator])
+        org.member(creator).grants.append(
+            Grant(scope=Scope.ORGANIZATION, target=org.id, permission=Action.CREATE_POST)
+        )
+        org.save()
         self.login(editor)
         assert201(self.post(url_for("api.posts"), page_data(org, name="Budget")))
         colleague_page = Post.objects.get()
 
-        self.login(partial_editor)
+        self.login(creator)
         assert201(self.post(url_for("api.posts"), page_data(org)))
         page = Post.objects.get(id__ne=colleague_page.id)
         url = url_for("api.post", post=page)
-        assert self.get(url).json["permissions"] == {"edit": True, "delete": True}
-        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == {
-            "edit": False,
-            "delete": False,
-        }
+        assert self.get(url).json["permissions"] == [
+            "discussion:close",
+            "discussion:speak_as_organization",
+            "post:delete",
+            "post:read",
+            "post:update",
+        ]
+        assert self.get(url_for("api.post", post=colleague_page)).json["permissions"] == [
+            "post:read"
+        ]
         assert200(self.put(url, {"name": "Results"}))
         assert200(self.post(url_for("api.publish_post", post=page)))
         assert403(self.put(url_for("api.post", post=colleague_page), {"name": "Changed"}))
         assert403(self.post(url_for("api.publish_post", post=colleague_page)))
         assert403(self.delete(url_for("api.post", post=colleague_page)))
         assert204(self.delete(url))
-        assert not Assignment.objects(user=partial_editor.id).count()
+        assert not any(grant.is_assignment for grant in org.reload().member(creator).grants)
 
     def test_site_post_creation_is_refused_before_validation(self):
         # Validating first would answer 400 on a slug taken by a site draft and 403 otherwise.
@@ -423,7 +438,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert400(self.post(url_for("api.posts"), data))
         assert not Post.objects.count()
 
-    def test_editors_lose_their_pages_with_their_deleted_organization(self):
+    def test_editors_can_delete_but_not_update_pages_of_a_deleted_organization(self):
         editor = UserFactory()
         org = OrganizationFactory(editors=[editor])
         self.login(editor)
@@ -431,9 +446,26 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         page = Post.objects.get()
         org.update(set__deleted=datetime.now(UTC))
         url = url_for("api.post", post=page)
-        assert403(self.put(url, {"name": "Changed"}))
-        assert403(self.delete(url))
-        assert Post.objects.count() == 1
+        assert200(self.get(url))
+        assert400(self.put(url, {"name": "Changed"}))
+        assert page.reload().name == "Élections"
+        assert204(self.delete(url))
+        assert not Post.objects.count()
+
+    @pytest.mark.parametrize("purge", [False, True], ids=["deleted", "purged"])
+    def test_sysadmin_can_moderate_pages_after_organization_deletion(self, purge):
+        org = OrganizationFactory()
+        page = PostFactory(organization_page=True, organization=org)
+        discussion = DiscussionFactory(subject=page)
+        org.update(set__deleted=datetime.now(UTC))
+        if purge:
+            purge_organizations()
+
+        self.login(AdminFactory())
+        url = url_for("api.post", post=page)
+        assert200(self.get(url))
+        assert204(self.delete(url_for("api.discussion", id=discussion.id)))
+        assert204(self.delete(url))
 
     def test_deleted_organization_never_promotes_a_page(self):
         org = OrganizationFactory()

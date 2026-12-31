@@ -1,7 +1,6 @@
 from flask import url_for
 
 from udata.core.organization.factories import OrganizationFactory
-from udata.core.organization.models import Member
 from udata.features.notifications.constants import NotificationType
 
 from . import PytestOnlyAPITestCase
@@ -19,7 +18,7 @@ class NotificationsAPITest(PytestOnlyAPITestCase):
         # Test that a user has notifications
         admin = self.login()
         self.login()
-        organization = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        organization = OrganizationFactory(admins=[admin])
         data = {"comment": "a comment"}
 
         response = self.post(url_for("api.request_membership", org=organization), data)
@@ -38,7 +37,7 @@ class NotificationsAPITest(PytestOnlyAPITestCase):
         """Test marking a notification as read"""
         # Create a certified organization which should create a notification
         admin = self.login()
-        organization = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        organization = OrganizationFactory(admins=[admin])
 
         # Add CERTIFIED badge to organization to trigger notification
         organization.add_badge("certified")
@@ -68,7 +67,7 @@ class NotificationsAPITest(PytestOnlyAPITestCase):
         """Test that only the user of a notification can mark it as read"""
         # Create a certified organization which should create a notification
         admin = self.login()
-        organization = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        organization = OrganizationFactory(admins=[admin])
 
         # Add CERTIFIED badge to organization to trigger notification
         organization.add_badge("certified")

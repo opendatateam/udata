@@ -1,0 +1,181 @@
+"""Evaluate the same rights for requests and notification recipients."""
+
+from collections.abc import Collection
+from datetime import UTC, datetime
+
+from flask import g
+from mongoengine import Q
+
+from udata.auth import PermissionDenied
+from udata.auth.grants import CREATE, PERSONAL_ACTIONS, SUBJECT_ACTIONS, Action, Entitlement, Scope
+
+
+def current_rights() -> Collection[Entitlement]:
+    # Flask-Principal replaces the identity on every login, logout and new request.
+    return getattr(g.identity, "rights", ())
+
+
+def authorizes(rights, action, organization=None, subject=None, owner=None):
+    return any(action in r.actions and r.covers(organization, subject, owner) for r in rights)
+
+
+def readable(right, scope, deleted):
+    """Whether a right shows the hidden objects of a type: `<type>:read` shows them all,
+    an action on a draft shows that draft, and restoring a deleted object shows it."""
+    # A site post's owner is its author, not its producer.
+    if scope == Scope.POST and right.owner:
+        return False
+    if scope is None:
+        return False
+    if right.subject and right.subject[0] != scope:
+        return False
+    if f"{scope}:read" in right.actions:
+        return True
+    if deleted:
+        return f"{scope}:restore" in right.actions
+    return any(scope.accepts(a) for a in right.actions - CREATE - SUBJECT_ACTIONS)
+
+
+class Access:
+    """Without an action, check whether the object is visible."""
+
+    def __init__(self, obj, action: Action | None = None):
+        self.obj = obj
+        self.action = Action(action) if action is not None else None
+
+    def can(self):
+        return self.allows(current_rights())
+
+    def test(self):
+        if not self.can():
+            raise PermissionDenied(self)
+
+    def allows(self, rights: Collection[Entitlement]):
+        obj = self.obj
+        if obj is Scope.PLATFORM:
+            return authorizes(rights, self.action)
+        if obj is None:
+            return False
+        kind = type(obj).__name__
+        if kind == "User":
+            if self.action is None:
+                return (obj.active and not obj.deleted) or authorizes(rights, Action.LIST_USERS)
+            if self.action in PERSONAL_ACTIONS:
+                return any(r.owner == obj.id and self.action in r.actions for r in rights)
+            return authorizes(rights, self.action, owner=obj.id)
+        if kind == "Organization":
+            if self.action is None:
+                return not obj.deleted or any(
+                    r.covers(obj.id) and readable(r, Scope.ORGANIZATION, obj.deleted)
+                    for r in rights
+                )
+            return authorizes(rights, self.action, obj.id)
+        org = obj.organization
+        scope = Scope.for_model(type(obj))
+        subject = (scope, obj.id)
+        organization = org.id if org else None
+        owner = obj.owner.id if not org and obj.owner else None
+        if (
+            self.action
+            and scope
+            and not scope.accepts(self.action)
+            and self.action != f"{scope}:create"
+        ):
+            return False
+        if scope == Scope.POST:
+            if self.action is None and obj.is_visible:
+                return True
+            if not obj.is_organization_page:
+                owner = None
+        if self.action:
+            return authorizes(rights, self.action, organization, subject, owner)
+        deleted = getattr(obj, "deleted", None) or getattr(obj, "deleted_at", None)
+        if scope != Scope.POST and not getattr(obj, "private", False) and not deleted:
+            return True
+        return any(
+            r.covers(organization, subject, owner) and readable(r, scope, deleted) for r in rights
+        )
+
+
+reassign_permission = Access(Scope.PLATFORM, Action.REASSIGN)
+legal_notice_permission = Access(Scope.PLATFORM, Action.SEND_NOTICE)
+
+
+def effective_permissions(obj, rights: Collection[Entitlement] | None = None) -> list[str]:
+    scope = Scope.PLATFORM if obj is Scope.PLATFORM else Scope.of(obj)
+    if rights is None:
+        rights = current_rights()
+    candidates = {action for right in rights for action in right.actions}
+    return sorted(
+        action
+        for action in candidates
+        if scope.accepts(action) and Access(obj, action).allows(rights)
+    )
+
+
+def comparable(value):
+    """Blank values are all unset, and MongoDB returns UTC dates without a timezone."""
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value or None
+
+
+def changed_fields(before, after):
+    return {
+        k
+        for k in before.keys() | after.keys()
+        if comparable(before.get(k)) != comparable(after.get(k))
+    }
+
+
+def check_content_changes(obj, changes):
+    """Authorize each operation in a mixed update, ignoring unchanged fields."""
+    target = obj
+    if changes & {"owner", "organization"}:
+        reassign_permission.test()
+        # A new owner must not supply the rights used to authorize the same request.
+        target = type(obj).objects.only("owner", "organization").get(pk=obj.pk)
+    scope = Scope.of(obj)
+    verbs = set()
+    for name in changes:
+        if name == "private":
+            verbs.add("change_visibility")
+        elif name in {"archived", "archived_at"}:
+            verbs.add("archive")
+        elif name in {"deleted", "deleted_at"}:
+            verbs.add("delete" if getattr(obj, name) else "restore")
+        else:
+            verbs.add("update")
+    for verb in verbs:
+        Access(target, Action(f"{scope}:{verb}")).test()
+    return target
+
+
+def visible_query_for(model, public):
+    available = current_rights()
+    scope = Scope.for_model(model)
+    deleted = next((name for name in ("deleted", "deleted_at") if name in model._fields), None)
+    # A right on one object adds nothing where another one already reads the whole organization.
+    read_entirely = {
+        r.organization
+        for r in available
+        if r.organization and not r.subject and readable(r, scope, True)
+    }
+    for right in available:
+        if right.subject and right.organization in read_entirely:
+            continue
+        if not readable(right, scope, False):
+            continue
+        filters = Q()
+        if right.organization:
+            filters &= Q(organization=right.organization)
+        if right.owner:
+            filters &= Q(owner=right.owner, organization=None)
+        if right.subject:
+            filters &= Q(id=right.subject[1])
+        if deleted and not readable(right, scope, True):
+            filters &= Q(**{deleted: None})
+        if not filters:
+            return Q()
+        public |= filters
+    return public

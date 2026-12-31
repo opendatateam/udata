@@ -293,6 +293,27 @@ msgstr "L'utilisateur ne peut pas accéder à son compte mail"
 msgid "%(email)s can not access mail account"
 msgstr "%(email)s ne peut pas accéder à son compte mail"
 
+#: udata/auth/mails.py:194
+msgid "A new service API key was created"
+msgstr "Une nouvelle clé d’API de service a été créée"
+
+#: udata/auth/mails.py:197
+#, python-format
+msgid "%(creator)s created the API key %(name)s for %(owner)s."
+msgstr "%(creator)s a créé la clé d’API %(name)s pour %(owner)s."
+
+#: udata/auth/mails.py:198
+msgid "Deleted user"
+msgstr "Utilisateur supprimé"
+
+#: udata/auth/mails.py:202
+msgid "If you don't recognize this key, revoke it and contact us."
+msgstr "Si vous ne reconnaissez pas cette clé, révoquez-la et contactez-nous."
+
+#: udata/auth/mails.py:203
+msgid "Manage API keys"
+msgstr "Gérer les clés d’API"
+
 #: udata/auth/mails.py:191
 msgid "A new API key was created on your account"
 msgstr "Une nouvelle clé d'API a été créée sur votre compte"
@@ -382,6 +403,12 @@ msgstr "Impossible de modifier %(field)s après la création"
 #: udata/core/checks.py:35
 msgid "Invalid email address"
 msgstr "Adresse e-mail invalide"
+
+#: udata/core/owned.py:65
+msgid "Cannot change owner after creation. Please use transfer feature."
+msgstr ""
+"Impossible de modifier le propriétaire après la création. Veuillez utiliser "
+"la fonctionnalité de transfert."
 
 #: udata/core/owned.py:65 udata/tests/api/test_dataservices_api.py:643
 msgid "You can only set yourself as owner"
@@ -1165,6 +1192,15 @@ msgstr ""
 "La discussion à laquelle vous avez participé sur %(type)s %(object)s a "
 "été clôturée par %(user_or_org)s."
 
+#: udata/core/discussions/mails.py:60
+#, python-format
+msgid ""
+"The discussion you participated in on the %(type)s %(object)s has been "
+"closed."
+msgstr ""
+"La discussion à laquelle vous avez participé sur %(type)s %(object)s a "
+"été clôturée."
+
 #: udata/core/discussions/mails.py:62
 msgid "View the discussion"
 msgstr "Voir la discussion"
@@ -1315,29 +1351,45 @@ msgstr "a mis à jour une organisation"
 msgid "updated an organization"
 msgstr "a mis à jour une organisation"
 
-#: udata/core/organization/constants.py:13
+#: udata/auth/grants.py:303
+msgid "Platform administrator"
+msgstr "Administrateur de la plateforme"
+
+#: udata/auth/grants.py:304
+msgid "Can manage the entire platform."
+msgstr "Peut administrer toute la plateforme."
+
+#: udata/auth/grants.py:308
 msgid "Administrator"
 msgstr "Administrateur"
 
-#: udata/core/organization/constants.py:14
+#: udata/auth/grants.py:309
 msgid "Can manage the organization, its members and all its content."
 msgstr "Peut gérer l'organisation, les membres et tous les contenus."
 
-#: udata/core/organization/constants.py:17
+#: udata/auth/grants.py:313
 msgid "Editor"
 msgstr "Éditeur"
 
-#: udata/core/organization/constants.py:18
-msgid "Can create and edit all the content of the organization."
-msgstr "Peut créer et modifier tous les contenus de l'organisation."
+#: udata/auth/grants.py:314
+msgid "Can create and edit content."
+msgstr "Peut créer et modifier des contenus."
 
-#: udata/core/organization/constants.py:21
-msgid "Partial editor"
-msgstr "Éditeur partiel"
+#: udata/auth/grants.py:318
+msgid "Contributor"
+msgstr "Contributeur"
 
-#: udata/core/organization/constants.py:22
-msgid "Can create content and edit only some of the content."
-msgstr "Peut créer des contenus et modifier seulement certains contenus."
+#: udata/auth/grants.py:319
+msgid "Can create content."
+msgstr "Peut créer des contenus."
+
+#: udata/auth/grants.py:323
+msgid "Moderator"
+msgstr "Modérateur"
+
+#: udata/auth/grants.py:324
+msgid "Can edit catalogue metadata and review harvest sources."
+msgstr "Peut corriger les métadonnées du catalogue et examiner les sources de moissonnage."
 
 #: udata/core/organization/constants.py:29 udata/features/transfer/models.py:18
 #: udata/harvest/models.py:51 udata/harvest/models.py:63
@@ -1905,6 +1957,20 @@ msgstr "Un élément de thématique doit avoir un titre ou un élément."
 msgid "collection"
 msgstr "collection"
 
+#: udata/core/user/activities.py:25
+msgid "changed a user's permissions"
+msgstr "a modifié les permissions d’un utilisateur"
+
+#: udata/core/user/activities.py:31
+msgid "changed a member's permissions"
+msgstr "a modifié les permissions d’un membre"
+
+msgid "created a service API key"
+msgstr "a créé une clé d’API de service"
+
+msgid "revoked a service API key"
+msgstr "a révoqué une clé d’API de service"
+
 #: udata/core/user/activities.py:35
 msgid "followed a user"
 msgstr "a suivi un utilisateur"
@@ -2046,10 +2112,10 @@ msgstr ""
 #: udata/features/notifications/mails.py:34
 #, python-format
 msgid ""
-"You receive this email because you are a partial editor of "
+"You receive this email because you are a member of "
 "%(organization)s."
 msgstr ""
-"Vous recevez cet e-mail car vous êtes éditeur partiel de l'organisation "
+"Vous recevez cet e-mail car vous êtes membre de l'organisation "
 "%(organization)s."
 
 #: udata/features/notifications/mails.py:39
@@ -2815,12 +2881,6 @@ msgstr "Suppression de votre compte {site} inactif"
 
 #~ msgid "Unable to parse date range"
 #~ msgstr "Incapable de comprendre la date"
-
-#~ msgid "Cannot change owner after creation. Please use transfer feature."
-#~ msgstr ""
-#~ "Impossible de modifier le propriétaire "
-#~ "après la création. Veuillez utiliser la"
-#~ " fonctionnalité de transfert."
 
 #~ msgid "You must be authenticated"
 #~ msgstr "Vous devez être authentifié"

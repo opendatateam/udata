@@ -1,29 +1,5 @@
-from typing import NamedTuple
-
+from udata.auth.grants import Scope
 from udata.i18n import lazy_gettext as _
-
-
-class OrgRole(NamedTuple):
-    label: str
-    description: str
-
-
-ORG_ROLES = {
-    "admin": OrgRole(
-        _("Administrator"),
-        _("Can manage the organization, its members and all its content."),
-    ),
-    "editor": OrgRole(
-        _("Editor"),
-        _("Can create and edit all the content of the organization."),
-    ),
-    "partial_editor": OrgRole(
-        _("Partial editor"),
-        _("Can create content and edit only some of the content."),
-    ),
-}
-DEFAULT_ROLE = "editor"
-
 
 MEMBERSHIP_STATUS = {
     "pending": _("Pending"),
@@ -64,7 +40,7 @@ PRODUCER_TYPES = frozenset(
 )
 
 
-ASSIGNABLE_OBJECT_TYPES = {"Dataset", "Dataservice", "Reuse", "Post"}
+ASSIGNABLE_OBJECT_TYPES = {scope.model_name for scope in Scope if scope.targeted}
 
 TITLE_SIZE_LIMIT = 350
 DESCRIPTION_SIZE_LIMIT = 100000

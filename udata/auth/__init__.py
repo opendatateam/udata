@@ -5,10 +5,7 @@ from functools import wraps
 from flask import abort, current_app, g, render_template
 from flask_mail import Message
 from flask_principal import Identity, identity_changed
-from flask_principal import Permission as BasePermission
 from flask_principal import PermissionDenied as PermissionDenied
-from flask_principal import RoleNeed as RoleNeed
-from flask_principal import UserNeed as UserNeed
 from flask_principal import identity_loaded as identity_loaded
 from flask_security import Security as Security
 from flask_security import current_user as _current_user_proxy  # noqa: TID251
@@ -22,6 +19,7 @@ from udata.mail import mail_sent
 from . import mails
 
 if t.TYPE_CHECKING:
+    from udata.core.api_token.models import ApiToken
     from udata.core.user.models import User
 
 log = logging.getLogger(__name__)
@@ -37,6 +35,18 @@ def current_user_or_none() -> "User | None":
     if not _current_user_proxy or not _current_user_proxy.is_authenticated:
         return None
     return _current_user_proxy._get_current_object()
+
+
+def current_api_key() -> "ApiToken | None":
+    from udata.core.api_token.models import ApiToken
+
+    credential = getattr(g, "api_credential", None)
+    return credential if isinstance(credential, ApiToken) else None
+
+
+def require_user_or_key():
+    if current_user_or_none() is None and not hasattr(g, "api_credential"):
+        abort(401)
 
 
 def current_user() -> "User":
@@ -56,17 +66,8 @@ def render_security_template(template_name_or_list, **kwargs):
     return render_template(template_name_or_list, **kwargs)
 
 
-class Permission(BasePermission):
-    def __init__(self, *needs):
-        """Let administrator bypass all permissions"""
-        super().__init__(RoleNeed("admin"), *needs)
-
-
-admin_permission = Permission()
-
-
-def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
-    """Authenticate `user` for this request only.
+def authenticate_request(credential) -> bool:
+    """Authenticate the credential's holder for this request only.
 
     An API key or an OAuth2 token stands for its holder on the request it comes with. Unlike
     `login_user`, nothing goes in the session: its cookie would let whoever sent the
@@ -74,20 +75,16 @@ def authenticate_request(user, *, drop_sysadmin_permission: bool) -> bool:
     Nor is it a login: `current_login_at` stays the date of the last one, the token records
     its own use.
 
-    `drop_sysadmin_permission` withholds a sysadmin's rights from the request: a sysadmin can
-    hand a script a key that does no more than what they could do as a plain user. It has
-    no default so that each credential says whether it grants them.
-
     Flask-Security has no public API for this: these two calls are the ones its own basic auth
     makes (`flask_security.decorators._check_http_auth`).
     """
-    if not user.active:
+    user = credential.user
+    if not user.active or user.deleted:
         return False
     current_app.extensions["security"].login_manager._update_request_context_with_user(user)
-    # Sent synchronously: the identity is loaded, with the user's roles, once it returns.
+    # Identity loading is synchronous and must see the credential's limits.
+    g.api_credential = credential
     identity_changed.send(current_app._get_current_object(), identity=Identity(user.fs_uniquifier))
-    if drop_sysadmin_permission:
-        g.identity.provides.discard(RoleNeed("admin"))
     return True
 
 
@@ -100,9 +97,11 @@ def fresh_session_required(func):
 
     @wraps(func)
     def wrapper(*args, **kwargs):
+        if hasattr(g, "api_credential") and current_user_or_none() is None:
+            abort(403, "This operation requires a fresh session")
         within = current_app.config["SECURITY_FRESHNESS"]
         grace = current_app.config["SECURITY_FRESHNESS_GRACE_PERIOD"]
-        if not check_and_update_authn_fresh(within, grace):
+        if hasattr(g, "api_credential") or not check_and_update_authn_fresh(within, grace):
             return current_app.extensions["security"]._reauthn_handler(within, grace)
         return func(*args, **kwargs)
 

@@ -5,7 +5,7 @@ from udata.core.user.factories import UserFactory
 from udata.db.migrations import load_migration
 from udata.features.notifications.constants import NotificationType
 from udata.features.notifications.models import Notification
-from udata.models import Member, MembershipRequest
+from udata.models import MembershipRequest
 from udata.tests.api import PytestOnlyDBTestCase
 
 
@@ -17,7 +17,7 @@ class CreateMembershipRequestNotificationsMigrationTest(PytestOnlyDBTestCase):
         admin = UserFactory()
         applicant = UserFactory()
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            admins=[admin],
             requests=[MembershipRequest(user=applicant, comment="Let me in")],
         )
 
@@ -35,7 +35,7 @@ class CreateMembershipRequestNotificationsMigrationTest(PytestOnlyDBTestCase):
         admin = UserFactory()
         invited = UserFactory()
         OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            admins=[admin],
             requests=[MembershipRequest(kind="invitation", user=invited, created_by=admin)],
         )
 

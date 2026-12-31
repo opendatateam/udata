@@ -1,15 +1,17 @@
 from datetime import timedelta
 from unittest import mock
 
+from bson import ObjectId
 from flask import current_app, url_for
 from flask_security.utils import hash_data
 
+from udata.auth.grants import Grant, Role
 from udata.core.organization.factories import (
     MembershipRequestNotificationFactory,
     OrganizationFactory,
 )
 from udata.core.user.factories import AdminFactory, UserFactory
-from udata.models import Member, MembershipRequest
+from udata.models import MembershipRequest
 from udata.tests.api import APITestCase
 from udata.tests.helpers import capture_mails
 
@@ -61,7 +63,7 @@ class AuthTest(APITestCase):
     def test_change_mail_drops_email_invitations_of_organizations_already_joined(self):
         user = self.login()
         organization = OrganizationFactory(
-            members=[Member(user=user, role="editor")],
+            editors=[user],
             requests=[MembershipRequest(kind="invitation", email="new@example.com")],
         )
 
@@ -89,11 +91,15 @@ class AuthTest(APITestCase):
         """The invitation carries the role and assignments an admin chose, a request does not."""
         admin = UserFactory()
         user = self.login()
+        org_id = ObjectId()
         invitation = MembershipRequest(
-            kind="invitation", email="new@example.com", role="partial_editor"
+            kind="invitation",
+            email="new@example.com",
+            grants=[Grant.organization_role(org_id, Role.CONTRIBUTOR)],
         )
         organization = OrganizationFactory(
-            members=[Member(user=admin, role="admin")],
+            id=org_id,
+            admins=[admin],
             requests=[MembershipRequest(user=user, comment="Please add me"), invitation],
         )
         request_notification = MembershipRequestNotificationFactory(
@@ -105,7 +111,7 @@ class AuthTest(APITestCase):
         organization.reload()
         assert [r.id for r in organization.requests] == [invitation.id]
         assert organization.requests[0].user == user
-        assert organization.requests[0].role == "partial_editor"
+        assert organization.requests[0].grants[0].role == Role.CONTRIBUTOR
         request_notification.reload()
         assert request_notification.handled_at is not None
 

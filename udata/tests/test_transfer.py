@@ -2,6 +2,7 @@ import pytest
 from mongoengine.errors import ValidationError
 
 from udata.auth import PermissionDenied, login_user
+from udata.auth.grants import Action
 from udata.core.contact_point.factories import ContactPointFactory
 from udata.core.contact_point.models import ContactPoint
 from udata.core.dataservices.factories import DataserviceFactory
@@ -20,8 +21,8 @@ from udata.features.notifications.models import Notification
 from udata.features.transfer.actions import accept_transfer, refuse_transfer, request_transfer
 from udata.features.transfer.factories import TransferFactory
 from udata.features.transfer.models import TRANSFERABLE_SUBJECTS, Transfer
-from udata.models import Member
 from udata.tests.api import DBTestCase, PytestOnlyDBTestCase
+from udata.tests.api.permission_helpers import grantee
 from udata.tests.helpers import assert_equal_dates
 from udata.utils import faker
 
@@ -47,8 +48,7 @@ class TransferStartTest(PytestOnlyDBTestCase):
 
     def test_request_transfer_organization_to_user(self):
         user = UserFactory()
-        member = Member(user=user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
         recipient = UserFactory()
         comment = faker.sentence()
@@ -77,8 +77,7 @@ class TransferStartTest(PytestOnlyDBTestCase):
 
     def test_request_transfer_not_authorized_not_admin(self):
         user = UserFactory()
-        member = Member(user=user, role="editor")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(editors=[user])
         dataset = DatasetFactory(organization=org)
         recipient = UserFactory()
         comment = faker.sentence()
@@ -109,8 +108,7 @@ class TransferStartTest(PytestOnlyDBTestCase):
 
     def test_request_transfer_to_same_organization(self):
         user = UserFactory()
-        member = Member(user=user, role="admin")
-        org = OrganizationFactory(members=[member])
+        org = OrganizationFactory(admins=[user])
         dataset = DatasetFactory(organization=org)
         comment = faker.sentence()
 
@@ -150,7 +148,7 @@ class TransferAcceptTest(PytestOnlyDBTestCase):
     def test_org_admin_can_accept_transfer(self):
         owner = UserFactory()
         admin = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
         subject = DatasetFactory(owner=owner)
         transfer = TransferFactory(owner=owner, recipient=org, subject=subject)
 
@@ -184,7 +182,7 @@ class TransferAcceptTest(PytestOnlyDBTestCase):
     def test_org_editor_cant_accept_transfer(self):
         owner = UserFactory()
         editor = UserFactory()
-        org = OrganizationFactory(members=[Member(user=editor, role="editor")])
+        org = OrganizationFactory(editors=[editor])
         subject = DatasetFactory(organization=org)
         transfer = TransferFactory(owner=owner, recipient=org, subject=subject)
 
@@ -196,7 +194,7 @@ class TransferAcceptTest(PytestOnlyDBTestCase):
 class TransferContactPointsTest(PytestOnlyDBTestCase):
     def test_dataset_contact_points_follow_the_recipient_organization(self):
         owner = UserFactory()
-        recipient = OrganizationFactory(members=[Member(user=owner, role="admin")])
+        recipient = OrganizationFactory(admins=[owner])
         contact_point = ContactPointFactory(owner=owner, role="contact")
         subject = DatasetFactory(owner=owner, contact_points=[contact_point])
         transfer = TransferFactory(owner=owner, recipient=recipient, subject=subject)
@@ -232,7 +230,7 @@ class TransferContactPointsTest(PytestOnlyDBTestCase):
 
     def test_dataservice_contact_points_follow_the_recipient(self):
         owner = UserFactory()
-        recipient = OrganizationFactory(members=[Member(user=owner, role="admin")])
+        recipient = OrganizationFactory(admins=[owner])
         contact_point = ContactPointFactory(owner=owner, role="contact")
         subject = DataserviceFactory(owner=owner, contact_points=[contact_point])
         transfer = TransferFactory(owner=owner, recipient=recipient, subject=subject)
@@ -246,7 +244,7 @@ class TransferContactPointsTest(PytestOnlyDBTestCase):
     def test_contact_point_is_copied_not_moved(self):
         """A contact point is shared, so the datasets left behind must keep theirs."""
         owner = UserFactory()
-        recipient = OrganizationFactory(members=[Member(user=owner, role="admin")])
+        recipient = OrganizationFactory(admins=[owner])
         contact_point = ContactPointFactory(owner=owner, role="contact")
         staying = DatasetFactory(owner=owner, contact_points=[contact_point])
         subject = DatasetFactory(owner=owner, contact_points=[contact_point])
@@ -263,7 +261,7 @@ class TransferContactPointsTest(PytestOnlyDBTestCase):
 
     def test_existing_contact_point_of_the_recipient_is_reused(self):
         owner = UserFactory()
-        recipient = OrganizationFactory(members=[Member(user=owner, role="admin")])
+        recipient = OrganizationFactory(admins=[owner])
         contact_point = ContactPointFactory(owner=owner, role="contact")
         already_there = ContactPointFactory(
             organization=recipient,
@@ -284,7 +282,7 @@ class TransferContactPointsTest(PytestOnlyDBTestCase):
 
     def test_transfering_a_reuse_has_no_contact_points_to_move(self):
         owner = UserFactory()
-        recipient = OrganizationFactory(members=[Member(user=owner, role="admin")])
+        recipient = OrganizationFactory(admins=[owner])
         subject = ReuseFactory(owner=owner)
         transfer = TransferFactory(owner=owner, recipient=recipient, subject=subject)
 
@@ -298,7 +296,7 @@ class TransferContactPointsTest(PytestOnlyDBTestCase):
         """The API refuses to respond twice to a transfer, so a failure here would leave it
         accepted with the subject never transferred, and no way to retry."""
         owner = UserFactory()
-        recipient = OrganizationFactory(members=[Member(user=owner, role="admin")])
+        recipient = OrganizationFactory(admins=[owner])
         contact_point = ContactPointFactory(owner=owner, role="contact")
         subject = DatasetFactory(owner=owner, contact_points=[contact_point])
         # A contact point the model rejects: a `contact` reaches nobody without an email nor a
@@ -366,29 +364,22 @@ class TransferRequestNotificationTest(DBTestCase):
             assert len(notifications) == 1, f"no notification for a {class_name} transfer"
             assert notifications[0].details.transfer_subject == subject
 
-    def test_notification_created_for_org_admins_only(self):
-        """Notifications are created for all admin users of recipient org, not editors"""
-        owner = UserFactory()
-        admin1 = UserFactory()
+    def test_transfer_notifies_recipient_members_who_can_respond(self):
+        owner = grantee(Action.RESPOND)
+        admin1 = grantee(Action.RESPOND)
         admin2 = UserFactory()
-        editor = UserFactory()
-        members = [
-            Member(user=editor, role="editor"),
-            Member(user=admin1, role="admin"),
-            Member(user=admin2, role="admin"),
-        ]
-        org = OrganizationFactory(members=members)
+        editor = grantee(Action.RESPOND, target=OrganizationFactory())
+        delegate = grantee(Action.RESPOND)
+        org = OrganizationFactory(editors=[editor], admins=[admin1, admin2], readers=[delegate])
         dataset = DatasetFactory(owner=owner)
 
         login_user(owner)
         transfer = request_transfer(dataset, org, faker.sentence())
 
         notifications = Notification.objects.all()
-        assert len(notifications) == 2
-
-        admin_users = [notif.user for notif in notifications]
-        self.assertIn(admin1, admin_users)
-        self.assertIn(admin2, admin_users)
+        self.assertCountEqual(
+            [notif.user.id for notif in notifications], [admin1.id, admin2.id, delegate.id]
+        )
 
         for notification in notifications:
             assert notification.details.transfer_owner == owner
@@ -432,7 +423,7 @@ class TransferRequestNotificationTest(DBTestCase):
     def test_notification_created_if_previous_handled(self):
         """Notification is created when transferring from org to user"""
         admin = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
         dataset = DatasetFactory(organization=org)
         recipient = UserFactory()
 
@@ -454,7 +445,7 @@ class TransferRequestNotificationTest(DBTestCase):
     def test_notification_created_for_org_to_user_transfer(self):
         """Notification is created when transferring from org to user"""
         admin = UserFactory()
-        org = OrganizationFactory(members=[Member(user=admin, role="admin")])
+        org = OrganizationFactory(admins=[admin])
         dataset = DatasetFactory(organization=org)
         recipient = UserFactory()
 
