@@ -78,6 +78,8 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert len(response.json["data"]) == len(sources)
 
     def test_list_sources_exclude_deleted(self):
+        # A sysadmin may read the deleted sources: only the default of `deleted` leaves them out.
+        self.login(AdminFactory())
         sources = HarvestSourceFactory.create_batch(3)
         HarvestSourceFactory.create_batch(2, deleted=datetime.now(UTC))
 
