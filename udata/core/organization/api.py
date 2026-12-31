@@ -116,8 +116,8 @@ class OrganizationListAPI(API):
         user = current_user()
         member = Member(user=user, role="admin")
         organization.members.append(member)
+        organization.save(signal_kwargs={"ignores": ["post_save"]})
         organization.count_members()
-        organization.save()
         return organization, 201
 
 
@@ -403,6 +403,7 @@ class MembershipAPI(API):
 class MembershipAcceptAPI(MembershipAPI):
     @api.secure
     @api.doc("accept_membership", **common_doc)
+    @api.response(409, "Already a member, or the request is no longer pending")
     @api.marshal_with(Member.__read_fields__)
     def post(self, org, id):
         """Accept user membership to a given organization."""
@@ -549,7 +550,6 @@ class MemberAPI(API):
         if member:
             Organization.objects(id=org.id).update_one(pull__members=member)
             Assignment.objects(user=user, organization=org).delete()
-            org.reload()
             org.count_members()
             return "", 204
         else:

@@ -20,6 +20,7 @@ from mongoengine.fields import (
     StringField,
 )
 from mongoengine.signals import post_save, pre_save
+from werkzeug.exceptions import Conflict
 from werkzeug.utils import cached_property
 
 from udata.api import api
@@ -567,13 +568,26 @@ class Organization(
         return self.metrics.get("views", 0)
 
     def accept_membership_request(self, membership_request, handled_by):
+        member = Member(user=membership_request.user, role=membership_request.role)
+        handled_on = datetime.now(UTC)
+        accepted = self.modify(
+            query={
+                "members__user__ne": member.user,
+                "requests__match": {"id": membership_request.id, "status": "pending"},
+            },
+            push__members=member,
+            set__requests__S__status="accepted",
+            set__requests__S__handled_by=handled_by,
+            set__requests__S__handled_on=handled_on,
+        )
+        if not accepted:
+            if self.reload().is_member(member.user):
+                raise Conflict("This user is already a member of this organization")
+            raise Conflict("This membership request is no longer pending")
         membership_request.status = "accepted"
         membership_request.handled_by = handled_by
-        membership_request.handled_on = datetime.now(UTC)
-        member = Member(user=membership_request.user, role=membership_request.role)
-        self.members.append(member)
+        membership_request.handled_on = handled_on
         self.count_members()
-        self.save()
         MembershipRequest.after_handle.send(membership_request, org=self)
         return member
 
@@ -653,8 +667,19 @@ class Organization(
         return invitation
 
     def count_members(self):
-        self.metrics["members"] = len(self.members)
-        self.save(signal_kwargs={"ignores": ["post_save"]})
+        # MongoDB counts, since `self.members` may be outdated. No `save()`: it validates every
+        # field, and an old invalid value would raise after the membership has been written.
+        Organization.objects(id=self.id).update_one(
+            __raw__=[
+                {
+                    "$set": {
+                        "metrics.members": {"$size": {"$ifNull": ["$members", []]}},
+                        "last_modified": "$$NOW",
+                    }
+                }
+            ]
+        )
+        self.reload("metrics", "last_modified")
 
     def count_datasets(self):
         from udata.models import Dataset, Follow, Reuse

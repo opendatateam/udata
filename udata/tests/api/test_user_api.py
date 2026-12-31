@@ -926,6 +926,17 @@ class OrgInvitationsAPITest(APITestCase):
         response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
         self.assert400(response)
 
+    def test_accept_org_invitation_when_already_a_member(self):
+        user = self.login()
+        invitation = MembershipRequest(kind="invitation", user=user, role="admin")
+        organization = OrganizationFactory(editors=[user], requests=[invitation])
+
+        response = self.post(url_for("api.accept_org_invitation", id=invitation.id))
+        self.assertStatus(response, 409)
+        assert response.json["message"] == "This user is already a member of this organization"
+
+        assert [m.role for m in organization.reload().members] == ["editor"]
+
     def test_refuse_org_invitation(self):
         """Test refusing an organization invitation."""
         user = self.login()

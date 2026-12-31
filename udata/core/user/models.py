@@ -547,10 +547,9 @@ class User(SpamMixin, WithMetrics, UserMixin, Linkable, Document):
             revoke_token(geopf_token)
             geopf_token.delete()
         for organization in self.organizations:
-            organization.members = [
-                member for member in organization.members if member.user != self
-            ]
-            organization.save()
+            if organization.modify(query={"members__user": self}, pull__members__user=self):
+                organization.count_members()
+                organization.on_update.send(organization, changed_fields=["members"])
         # A deleted account must not leave pending requests or invitations behind in organizations.
         from udata.core.organization.models import Organization
 
