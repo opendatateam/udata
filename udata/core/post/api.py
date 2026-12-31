@@ -6,7 +6,7 @@ from flask_restx.inputs import boolean
 
 from udata.api import API, api
 from udata.api_fields import patch, patch_and_save
-from udata.auth import admin_permission, current_user
+from udata.auth import admin_permission
 from udata.core.discussions.models import Discussion
 from udata.core.legal.mails import add_send_legal_notice_argument, send_legal_notice_on_deletion
 from udata.core.organization.assignment import Assignment
@@ -72,10 +72,6 @@ class PostsAPI(API):
         # Any member creates a page for their organization: the `organization` field checks
         # the membership, and a partial editor is then assigned the page.
         post = patch(Post(), request)
-
-        if not post.organization:
-            post.owner = current_user()
-
         post.save()
         return post, 201
 

@@ -308,16 +308,17 @@ class DiscussionsTest(APITestCase):
         assert discussion.closed_by_organization == org
 
     def test_close_discussion_on_a_post(self):
-        """The owner of a site post has no moderation rights by virtue of ownership."""
+        """A site post has no producer: besides sysadmins, only the author of the discussion
+        closes it."""
         author = UserFactory()
-        post = PostFactory(owner=UserFactory())
+        post = PostFactory()
         discussion = DiscussionFactory(
             subject=post,
             user=author,
             discussion=[Message(content="bla bla", posted_by=author)],
         )
 
-        self.login(post.owner)
+        self.login(UserFactory())
         self.assert403(self.post(url_for("api.discussion", id=discussion.id), {"close": True}))
 
         self.login(author)
@@ -485,8 +486,9 @@ class DiscussionsTest(APITestCase):
         self.assertFalse(self.has_spam_report(discussion.reload()))
 
     @pytest.mark.options(SPAM_WORDS=["spam"], CDATA_BASE_URL="https://data.gouv.fr")
-    def test_site_post_author_is_not_whitelisted(self):
-        post = PostFactory(owner=self.login())
+    def test_discussion_on_a_site_post_is_checked_for_spam(self):
+        post = PostFactory()
+        self.login()
         with assert_emit(on_new_potential_spam):
             response = self.post(
                 url_for("api.discussions"),

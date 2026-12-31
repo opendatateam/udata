@@ -5,12 +5,14 @@ from udata.auth import Permission
 from udata.core.dataset.permissions import OwnablePermission
 
 
-# A function named like a class: it keeps the constructor API of the other permissions while
-# returning a different permission for organization pages and site posts.
+# A function named like a class: it keeps the constructor API of the other permissions.
 def PostEditPermission(post):
-    if post.is_organization_page and post.has_active_organization:
-        return OwnablePermission(post)
-    return Permission()
+    # The pages of a deleted organization are frozen until it is restored or purged.
+    if post.organization and post.organization.deleted:
+        return Permission()
+    # A site post has no producer, like a page whose organization was purged: nobody but
+    # the sysadmins holds a right on it.
+    return OwnablePermission(post)
 
 
 class PostReadPermission(BasePermission):

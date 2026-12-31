@@ -191,7 +191,7 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         # Posts created before organization pages have no `is_site` in MongoDB.
         editor = UserFactory()
         OrganizationFactory(editors=[editor])
-        site = PostFactory(kind="page", published=None, owner=editor)
+        site = PostFactory(kind="page", published=None)
         Post.objects(id=site.id).update(unset__is_site=1)
         self.login(editor)
         assert404(self.get(url_for("api.post", post=site)))
@@ -375,15 +375,15 @@ class OrganizationPagesTest(PytestOnlyAPITestCase):
         assert mails[0].subject == "Suppression de votre page"
         assert "Nous avons supprimé votre page." in mails[0].body
 
-    @pytest.mark.parametrize(("kind", "label"), [("page", "page"), ("news", "article")])
-    def test_site_post_deletion_notice_uses_post_kind(self, kind, label):
-        post = PostFactory(kind=kind, owner=UserFactory(prefered_language="fr"))
+    def test_site_post_deletion_sends_no_notice(self):
+        # A site post belongs to the platform: there is nobody to notify of its deletion.
+        post = PostFactory()
         self.login(AdminFactory())
         with capture_mails() as mails:
             assert204(self.delete(url_for("api.post", post=post, send_legal_notice=True)))
 
-        assert mails[0].subject == f"Suppression de votre {label}"
-        assert f"Nous avons supprimé votre {label}." in mails[0].body
+        assert len(mails) == 0
+        assert Post.objects.count() == 0
 
     def test_site_and_organization_pages_cannot_be_mixed(self):
         self.login(AdminFactory())

@@ -71,7 +71,6 @@ class FixturesTest(PytestOnlyAPITestCase):
         PostFactory(
             name="Test Post",
             headline="A test post",
-            owner=user,
             content="Some content",
         )
         sub_page = PostFactory(kind="page", parent=PostFactory(kind="page"))
