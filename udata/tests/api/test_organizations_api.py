@@ -7,6 +7,7 @@ from mongoengine.context_managers import query_counter
 from PIL import Image
 
 import udata.core.organization.constants as org_constants
+from udata.api_fields import patch
 from udata.core import csv, storages
 from udata.core.badges.factories import badge_factory
 from udata.core.badges.signals import on_badge_added, on_badge_removed
@@ -21,6 +22,7 @@ from udata.core.edito_blocs.models import (
     SectionBloc,
     TitleBloc,
 )
+from udata.core.organization.activities import UserUpdatedOrganization
 from udata.core.organization.factories import (
     MembershipRequestNotificationFactory,
     OrganizationFactory,
@@ -2045,6 +2047,9 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization = OrganizationFactory(
             members=[Member(user=user, role="admin"), Member(user=updated_user, role="editor")]
         )
+        Organization.objects(id=organization.id).update_one(
+            set__last_modified=datetime(2020, 1, 1, tzinfo=UTC)
+        )
 
         api_url = url_for("api.member", org=organization, user=updated_user)
         response = self.put(api_url, {"role": "admin"})
@@ -2056,16 +2061,57 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization.reload()
         assert organization.is_member(updated_user)
         assert organization.is_admin(updated_user)
+        assert organization.last_modified.year > 2020
+        activity = UserUpdatedOrganization.objects.get(related_to=organization)
+        assert activity.actor == user
+        assert activity.changes == ["members"]
 
-    def test_update_member_not_in_organization(self):
+    def test_update_member_with_the_same_role(self):
+        user = self.login()
+        updated_user = UserFactory()
+        organization = OrganizationFactory(admins=[user], editors=[updated_user])
+
+        api_url = url_for("api.member", org=organization, user=updated_user)
+        with assert_not_emit(Organization.on_update):
+            response = self.put(api_url, {"role": "editor"})
+
+        assert200(response)
+        assert response.json["role"] == "editor"
+
+    @pytest.mark.parametrize("target_leaves", [False, True])
+    def test_update_member_while_another_request_removes_one(self, monkeypatch, target_leaves):
+        """The role must not go to whoever took the position of the member in the list."""
+        user = self.login()
+        first, target, last = UserFactory.create_batch(3)
+        organization = OrganizationFactory(admins=[user], editors=[first, target, last])
+        leaving = target if target_leaves else first
+
+        def patch_while_a_member_leaves(member, request):
+            Organization.objects(id=organization.id).update_one(pull__members__user=leaving)
+            return patch(member, request)
+
+        monkeypatch.setattr("udata.core.organization.api.patch", patch_while_a_member_leaves)
+        api_url = url_for("api.member", org=organization, user=target)
+        response = self.put(api_url, {"role": "admin"})
+
+        assert_status(response, 404 if target_leaves else 200)
+        organization.reload()
+        assert organization.is_admin(target) is not target_leaves
+        assert organization.member(last).role == "editor"
+
+    def test_update_or_delete_member_not_in_organization(self):
         user = self.login()
         other_user = UserFactory()
         organization = OrganizationFactory(members=[Member(user=user, role="admin")])
 
         api_url = url_for("api.member", org=organization, user=other_user)
-        response = self.put(api_url, {"role": "admin"})
-
-        assert404(response)
+        for response in (self.put(api_url, {"role": "admin"}), self.delete(api_url)):
+            assert404(response)
+            # Flask-RESTX appends a "did you mean" when the URL, made of random slugs, looks like
+            # another route.
+            assert response.json["message"].startswith(
+                "This user is not a member of this organization"
+            )
 
         organization.reload()
         assert not organization.is_member(other_user)
@@ -2100,6 +2146,27 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         organization.reload()
         assert not organization.is_member(deleted_user)
         assert organization.get_metrics()["members"] == 1
+
+    def test_delete_member_while_another_request_changes_their_role(self, monkeypatch):
+        user = self.login()
+        deleted_user = UserFactory()
+        organization = OrganizationFactory(admins=[user], editors=[deleted_user])
+        load_member = Organization.member
+
+        def load_member_before_a_promotion(org, user):
+            member = load_member(org, user)
+            Organization.objects(id=org.id, members__user=deleted_user).update_one(
+                set__members__S__role="admin"
+            )
+            return member
+
+        monkeypatch.setattr(Organization, "member", load_member_before_a_promotion)
+        api_url = url_for("api.member", org=organization, user=deleted_user)
+        assert204(self.delete(api_url))
+        monkeypatch.undo()
+
+        organization.reload()
+        assert not organization.is_member(deleted_user)
 
     def test_only_admin_can_delete_member(self):
         user = self.login()

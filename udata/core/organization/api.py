@@ -519,21 +519,37 @@ class MemberInviteAPI(API):
         return invitation, 201
 
 
+NOT_A_MEMBER_MESSAGE = "This user is not a member of this organization"
+
+
 @ns.route("/<org:org>/member/<user:user>/", endpoint="member", doc=common_doc)
 class MemberAPI(API):
     @api.secure
     @api.expect(Member.__write_fields__)
     @api.marshal_with(Member.__read_fields__)
-    @api.doc("update_organization_member", responses={403: "Not Authorized"})
+    @api.doc(
+        "update_organization_member", responses={403: "Not Authorized", 404: NOT_A_MEMBER_MESSAGE}
+    )
     def put(self, org, user):
         """Update member status into a given organization."""
         org.permissions["members"].test()
         member = org.member(user)
         if not member:
-            api.abort(404)
+            api.abort(404, NOT_A_MEMBER_MESSAGE)
         old_role = member.role
         patch(member, request)
-        org.save()
+        if member.role != old_role:
+            # `save()` would write to the position of the member in the loaded list, which is
+            # somebody else's once a member listed before them has left.
+            updated = org.modify(
+                query={"members__user": user},
+                set__members__S__role=member.role,
+                set__last_modified=datetime.now(UTC),
+            )
+            if not updated:
+                api.abort(404, NOT_A_MEMBER_MESSAGE)
+            # Atomic updates send no signal, and the activity feed relies on this one.
+            org.on_update.send(org, changed_fields=["members"])
 
         if old_role == "partial_editor" and member.role != "partial_editor":
             Assignment.objects(user=user, organization=org).delete()
@@ -541,19 +557,21 @@ class MemberAPI(API):
         return member
 
     @api.secure
-    @api.doc("delete_organization_member", responses={403: "Not Authorized"})
+    @api.doc(
+        "delete_organization_member", responses={403: "Not Authorized", 404: NOT_A_MEMBER_MESSAGE}
+    )
     def delete(self, org, user):
         """Delete member from an organization"""
         org.permissions["members"].test()
         member = org.member(user)
         if member:
-            Organization.objects(id=org.id).update_one(pull__members=member)
+            Organization.objects(id=org.id).update_one(pull__members__user=user)
             Assignment.objects(user=user, organization=org).delete()
             org.reload()
             org.count_members()
             return "", 204
         else:
-            api.abort(404)
+            api.abort(404, NOT_A_MEMBER_MESSAGE)
 
 
 @ns.route("/<org:org>/assignments/", endpoint="organization_assignments", doc=common_doc)
