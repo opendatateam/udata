@@ -65,6 +65,14 @@ class OrganizationModelTest(DBTestCase):
             org.accept_membership_request(invitation, handled_by=applicant)
         assert not org.reload().is_member(applicant)
 
+    def test_only_a_pending_request_can_be_accepted(self):
+        admin, applicant = UserFactory.create_batch(2)
+        request = MembershipRequest(user=applicant, comment="Join", status="refused")
+        org = OrganizationFactory(admins=[admin], requests=[request])
+        with pytest.raises(Conflict):
+            org.accept_membership_request(request, handled_by=admin)
+        assert not org.reload().is_member(applicant)
+
     def test_account_deletion_preserves_concurrent_role_change(self):
         departing, remaining = UserFactory.create_batch(2)
         org = OrganizationFactory(editors=[departing, remaining])

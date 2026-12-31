@@ -573,10 +573,7 @@ class Organization(
         accepted = self.modify(
             query={
                 "members__user__ne": member.user,
-                "requests__match": {
-                    "id": membership_request.id,
-                    "status": membership_request.status,
-                },
+                "requests__match": {"id": membership_request.id, "status": "pending"},
             },
             push__members=member,
             set__requests__S__status="accepted",
