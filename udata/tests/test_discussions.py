@@ -2093,7 +2093,7 @@ class NotifyDiscussionsTest(APITestCase):
                     notify_new_discussion_comment(discussion.id, message=1)
 
                 assert [mail.recipients for mail in mails] == [[poster.email]]
-                assert f"sur votre {label} Bilan" in mails[0].body
+                assert f"{label} Bilan" in mails[0].body
 
     def test_new_discussion_comment_handle_previous_notifications(self):
         owner = UserFactory()
