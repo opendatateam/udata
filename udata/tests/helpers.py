@@ -26,6 +26,12 @@ requires_s3_service = pytest.mark.skipif(
 )
 
 
+def configure_storages(app):
+    """Apply the current config of the app to its storages, without registering them again."""
+    for storage in app.extensions["fs"].values():
+        storage.configure(app)
+
+
 def assert_equal_dates(datetime1, datetime2, limit=1):  # Seconds.
     """Lax date comparison, avoid comparing milliseconds and seconds."""
     __tracebackhide__ = True

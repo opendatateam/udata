@@ -18,14 +18,6 @@ feature_collection_fields = api.model(
     },
 )
 
-level_fields = api.model(
-    "GeoLevel",
-    {
-        "id": fields.String(description="The level identifier", required=True),
-        "name": fields.String(description="The level name", required=True),
-    },
-)
-
 granularity_fields = api.model(
     "GeoGranularity",
     {

@@ -1,10 +1,13 @@
+import shutil
 import unittest
+from copy import deepcopy
 
 import pytest
 from werkzeug import Response
 
 from udata import settings
 from udata.app import UDataApp, create_app
+from udata.core import storages
 
 from . import helpers
 
@@ -12,26 +15,40 @@ from . import helpers
 class TestCaseMixin:
     app: UDataApp
 
-    def get_settings(self, request):
-        """
-        This seems really complicated for what it's doing. I think we want to create
-        an app with the default setting being `settings.Testing` and some overrides
-        from the "options" markers. But to do that `settings.Testing` should inherit from
-        `settings.Default`?
+    @classmethod
+    def build_app(cls) -> UDataApp:
+        """The app shared by the tests of the class: creating one for each test is slow.
 
-        We may also want to prevent loading `udata.cfg` for testing to avoid failing tests
-        locally because some config is changed on our computer. Tests should work only with
-        default settings (or overrides for a specific test) but not with a local `udata.cfg`.
-
-        Not sure if the plugin situation is still relevant now that plugins are integrated
-        into udata.
+        Only its config is restored between two tests, and the stored files are deleted. What
+        a class adds to the app, like routes, is added here, once. An extension that a test
+        configures again, like the cache, stays so for the next tests of the class: the test
+        has to restore it.
         """
-        return settings.Testing
+        # A local `udata.cfg` is loaded too, and can make a test fail on one computer only.
+        # We may want to prevent it: tests should only depend on the default settings.
+        return create_app(settings.Defaults, override=settings.Testing)
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def _class_app(cls, tmp_path_factory):
+        app = cls.build_app()
+        storages.init_app(app)
+        # Whatever a local `udata.cfg` says, the files are stored in a directory of the class:
+        # `_app` applies this config to the storages and empties the directory before each test.
+        app.config["FS_ROOT"] = str(tmp_path_factory.mktemp("fs"))
+        for name in app.extensions["fs"]:
+            app.config[f"{name.upper()}_FS_BACKEND"] = "local"
+            app.config.pop(f"{name.upper()}_FS_ROOT", None)
+        return app, dict(app.config)
 
     @pytest.fixture(autouse=True, name="app")
-    def _app(self, request):
-        test_settings = self.get_settings(request)
-        self.app = create_app(settings.Defaults, override=test_settings)
+    def _app(self, _class_app):
+        self.app, config = _class_app
+        self.app.config.clear()
+        # A deep copy, because a test can also change a list or a dict of the config in place.
+        self.app.config.update(deepcopy(config))
+        shutil.rmtree(self.app.config["FS_ROOT"], ignore_errors=True)
+        helpers.configure_storages(self.app)
         return self.app
 
     def assertEqualDates(self, datetime1, datetime2, limit=1):  # Seconds.

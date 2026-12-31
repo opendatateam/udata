@@ -4,7 +4,7 @@ import json
 from pydantic_ai import Agent
 from pydantic_ai.models.function import DeltaThinkingPart, FunctionModel
 
-from udata.core.assistant.api import AssistantAdapter
+from udata.core.assistant.chat import AssistantAdapter
 
 PAYLOAD = {
     "id": "chat-test",

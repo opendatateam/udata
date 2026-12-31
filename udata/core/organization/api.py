@@ -25,8 +25,8 @@ from udata.core.storages import delete_image_files
 from udata.core.storages.api import (
     get_file_size,
     image_parser,
+    image_upload,
     replace_uploaded_image,
-    uploaded_image_fields,
 )
 from udata.mongo import db
 from udata.mongo.errors import FieldValidationError
@@ -37,7 +37,6 @@ from .api_fields import (
     org_role_fields,
     org_suggestion_fields,
     refuse_membership_fields,
-    request_fields,
 )
 from .assignment import Assignment
 from .constants import (
@@ -339,7 +338,7 @@ class MembershipRequestAPI(API):
     @api.doc("list_membership_requests")
     @api.expect(requests_parser)
     @api.response(403, "Not Authorized")
-    @api.marshal_list_with(request_fields)
+    @api.marshal_list_with(MembershipRequest.__read_fields__)
     def get(self, org):
         """List membership requests for a given organization"""
         args = requests_parser.parse_args()
@@ -365,7 +364,7 @@ class MembershipRequestAPI(API):
     @api.secure
     @api.response(400, "Already a member of or invited to this organization")
     @api.expect(MembershipRequest.__write_fields__)
-    @api.marshal_with(request_fields)
+    @api.marshal_with(MembershipRequest.__read_fields__)
     def post(self, org):
         """Apply for membership to a given organization."""
         user = current_user()
@@ -486,7 +485,7 @@ class MembershipCancelAPI(MembershipAPI):
 class MemberInviteAPI(API):
     @api.secure
     @api.expect(invite_fields)
-    @api.marshal_with(request_fields, code=201)
+    @api.marshal_with(MembershipRequest.__read_fields__, code=201)
     @api.doc("invite_organization_member")
     @api.response(403, "Not Authorized")
     @api.response(400, "Bad Request")
@@ -647,8 +646,7 @@ class OrganizationSuggestAPI(API):
 class AvatarAPI(API):
     @api.secure
     @api.doc("organization_logo")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, org):
         """Upload a new logo"""
         org.permissions["edit"].test()
@@ -661,8 +659,7 @@ class AvatarAPI(API):
 class OrganizationBannerAPI(API):
     @api.secure
     @api.doc("organization_banner_upload")
-    @api.expect(image_parser)  # Swagger 2.0 does not support formData at path level
-    @api.marshal_with(uploaded_image_fields)
+    @image_upload
     def post(self, org):
         """Upload a new banner image"""
         org.permissions["edit"].test()

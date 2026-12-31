@@ -2,14 +2,7 @@ from bson import ObjectId
 from flask import abort
 
 from udata.api import API, api, base_reference, fields
-from udata.core.dataservices.models import Dataservice
-from udata.core.organization.models import Organization
-from udata.core.topic.models import Topic
-from udata.features.transfer.permissions import (
-    TransferPermission,
-    TransferResponsePermission,
-)
-from udata.models import Dataset, Reuse, User
+from udata.features.transfer.permissions import TransferReadPermission
 from udata.utils import id_or_404
 
 from .actions import accept_transfer, refuse_transfer, request_transfer
@@ -22,7 +15,7 @@ transfer_request_fields = api.model(
     "TransferRequest",
     {
         "subject": fields.Nested(
-            base_reference, required=True, description="The transfered subject"
+            base_reference, required=True, description="The transferred subject"
         ),
         "recipient": fields.Nested(
             base_reference,
@@ -41,53 +34,6 @@ transfer_response_fields = api.model(
     {
         "response": fields.String(description="The response", required=True, enum=RESPONSE_TYPES),
         "comment": fields.String(description="An optional comment about the transfer response"),
-    },
-)
-
-person_mapping = {
-    User: User.__ref_fields__,
-    Organization: Organization.__ref_fields__,
-}
-
-subject_mapping = {
-    Dataservice: Dataservice.__ref_fields__,
-    Dataset: Dataset.__ref_fields__,
-    Reuse: Reuse.__ref_fields__,
-    Topic: Topic.__ref_fields__,
-}
-
-transfer_fields = api.model(
-    "Transfer",
-    {
-        "id": fields.String(readonly=True, description="The transfer unique identifier"),
-        "user": fields.Nested(
-            User.__ref_fields__,
-            description="The user who requested the transfer",
-            readonly=True,
-            allow_null=True,
-        ),
-        "owner": fields.Polymorph(
-            person_mapping,
-            readonly=True,
-            description=("The user or organization currently owning the transfered object"),
-        ),
-        "recipient": fields.Polymorph(
-            person_mapping,
-            readonly=True,
-            description=("The user or organization receiving the transfered object"),
-        ),
-        "subject": fields.Polymorph(
-            subject_mapping, readonly=True, description="The transfered object"
-        ),
-        "comment": fields.String(readonly=True, description="A comment about the transfer request"),
-        "created": fields.ISODateTime(description="The transfer request date", readonly=True),
-        "status": fields.String(
-            enum=list(TRANSFER_STATUS), description="The current transfer request status"
-        ),
-        "responded": fields.ISODateTime(description="The transfer response date", readonly=True),
-        "reponse_comment": fields.String(
-            readonly=True, description="A comment about the transfer response"
-        ),
     },
 )
 
@@ -121,7 +67,7 @@ requests_parser.add_argument(
 class TransferRequestsAPI(API):
     @api.doc("list_transfers")
     @api.expect(requests_parser)
-    @api.marshal_list_with(transfer_fields)
+    @api.marshal_list_with(Transfer.__read_fields__)
     def get(self):
         args = requests_parser.parse_args()
 
@@ -142,17 +88,12 @@ class TransferRequestsAPI(API):
         if not (args["subject"] or args["recipient"]):
             api.abort(400, "Please provide at least a `subject` or a `recipient`")
 
-        return [
-            transfer
-            for transfer in transfers
-            if TransferPermission(transfer.subject).can()
-            or TransferResponsePermission(transfer).can()
-        ]
+        return [transfer for transfer in transfers if TransferReadPermission(transfer).can()]
 
     @api.secure
     @api.doc("request_transfer")
     @api.expect(transfer_request_fields)
-    @api.marshal_with(transfer_fields)
+    @api.marshal_with(Transfer.__read_fields__)
     def post(self):
         """Initiate transfer request"""
         data = api.json_payload()
@@ -169,16 +110,20 @@ class TransferRequestsAPI(API):
 
 @ns.route("/<id>/", endpoint="transfer")
 class TransferRequestAPI(API):
+    @api.secure
     @api.doc("get_transfer")
-    @api.marshal_with(transfer_fields)
+    @api.response(403, "Not Authorized")
+    @api.marshal_with(Transfer.__read_fields__)
     def get(self, id):
         """Fetch a transfer request given its identifier"""
-        return Transfer.objects.get_or_404(id=id_or_404(id))
+        transfer = Transfer.objects.get_or_404(id=id_or_404(id))
+        TransferReadPermission(transfer).test()
+        return transfer
 
     @api.secure
     @api.doc("respond_to_transfer")
     @api.expect(transfer_response_fields)
-    @api.marshal_with(transfer_fields)
+    @api.marshal_with(Transfer.__read_fields__)
     def post(self, id):
         """Respond to a transfer request"""
         transfer = Transfer.objects.get_or_404(id=id_or_404(id))

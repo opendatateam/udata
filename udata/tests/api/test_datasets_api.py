@@ -1475,6 +1475,7 @@ class DatasetAPITest(APITestCase):
         }
         response = self.put(url_for("api.dataset", dataset=dataset), data)
         self.assert200(response)
+        assert response.json["temporal_coverage"] == {"start": "2024-01-01", "end": "2024-01-31"}
         dataset.reload()
         self.assertEqual("2024-01-01", str(dataset.temporal_coverage.start))
         self.assertEqual("2024-01-31", str(dataset.temporal_coverage.end))
@@ -2507,10 +2508,6 @@ class DatasetsFeedAPItest(APITestCase):
 class DatasetBadgeAPITest(APITestCase):
     @classmethod
     def setUpClass(cls):
-        # Register at least two badges
-        Dataset.__badges__["test-1"] = "Test 1"
-        Dataset.__badges__["test-2"] = "Test 2"
-
         cls.factory = badge_factory(Dataset)
 
     def setUp(self):
@@ -2526,11 +2523,11 @@ class DatasetBadgeAPITest(APITestCase):
             self.assertEqual(response.json[kind], label)
 
     def test_list_excludes_hidden_badges(self):
-        self.app.config["DATASET_HIDDEN_BADGES"] = ["test-1"]
+        self.app.config["DATASET_HIDDEN_BADGES"] = ["inspire"]
         response = self.get(url_for("api.available_dataset_badges"))
         self.assertStatus(response, 200)
-        self.assertNotIn("test-1", response.json)
-        self.assertIn("test-2", response.json)
+        self.assertNotIn("inspire", response.json)
+        self.assertIn("hvd", response.json)
 
     def test_create(self):
         data = self.factory.as_dict()

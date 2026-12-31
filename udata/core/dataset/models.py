@@ -120,14 +120,6 @@ NON_ASSIGNABLE_SCHEMA_TYPES = ["datapackage"]
 
 log = logging.getLogger(__name__)
 
-temporal_coverage_fields = api.model(
-    "TemporalCoverage",
-    {
-        "start": fields.ISODateTime(description="The temporal coverage start date", required=True),
-        "end": fields.ISODateTime(description="The temporal coverage end date"),
-    },
-)
-
 resource_internal_fields = api.model(
     "ResourceInternals",
     {
@@ -948,10 +940,9 @@ class Dataset(
     )
     temporal_coverage = field(
         EmbeddedDocumentField(DateRange),
-        nested_fields=temporal_coverage_fields,
         allow_null=True,
         checks=[check_temporal_coverage_start],
-        description="The temporal coverage",
+        description="The temporal coverage, whose start date is required",
     )
     spatial = field(
         EmbeddedDocumentField(SpatialCoverage),
@@ -1862,7 +1853,7 @@ def get_dataset_and_resource_by_id(id):
     dataset = get_dataset_by_resource_id(id, exclude_resources=True)
     if not dataset:
         return None, None
-    resources, _ = paginate_embedded_list(
+    page = paginate_embedded_list(
         Dataset,
         dataset.id,
         "resources",
@@ -1871,7 +1862,7 @@ def get_dataset_and_resource_by_id(id):
         page_size=1,
         condition={"$eq": ["$$item._id", str(id)]},
     )
-    return dataset, resources[0] if resources else None
+    return dataset, page.objects[0] if page.objects else None
 
 
 def get_resource(id):

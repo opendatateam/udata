@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 from mongoengine.errors import ValidationError
 
+from udata.core.dataset.factories import DatasetFactory
 from udata.core.discussions.factories import DiscussionFactory
 from udata.core.topic.activities import (
     UserCreatedTopic,
@@ -20,7 +21,7 @@ from udata.core.topic.factories import (
 from udata.core.topic.models import Topic, TopicElement
 from udata.core.user.factories import UserFactory
 from udata.search import reindex
-from udata.tests.api import PytestOnlyDBTestCase
+from udata.tests.api import PytestOnlyAPITestCase, PytestOnlyDBTestCase
 from udata.tests.helpers import assert_emit
 
 
@@ -29,34 +30,43 @@ def job_reindex(mocker):
     return mocker.patch.object(reindex, "delay")
 
 
-@pytest.fixture
-def job_reindex_undelayed(mocker):
-    """Mock the reindex.delay fn to access the underlying reindex fn"""
-    return mocker.patch.object(reindex, "delay", side_effect=reindex)
+# Indexing the datasets of a topic builds their URLs, which needs the API routes.
+class TopicReindexTest(PytestOnlyAPITestCase):
+    @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
+    def test_save_indexes_topic_with_its_elements(self, mocker):
+        """The document sent to Elasticsearch holds the titles of the elements"""
+        client = mocker.patch("udata.search.get_elastic_client").return_value
+
+        topic = TopicWithElementsFactory()
+
+        # reindex only logs the errors of the consumer and of the client
+        client.index_topic.assert_called()
+        indexed = client.index_topic.call_args.args[0]
+        assert indexed.id == str(topic.id)
+        assert indexed.elements_titles == [element.title for element in topic.elements]
 
 
 class TopicModelTest(PytestOnlyDBTestCase):
-    def test_pre_save(self, job_reindex):
+    @pytest.mark.options(AUTO_INDEX=True, ELASTICSEARCH_URL="http://localhost:9200")
+    def test_topic_save_reindexes_topic(self, job_reindex):
         topic = TopicFactory()
 
+        job_reindex.reset_mock()
         topic.name = "new_name"
         topic.save()
-        job_reindex.assert_not_called()
+        job_reindex.assert_called_once_with("Topic", str(topic.id))
 
-        TopicElementDatasetFactory(topic=topic)
-        topic.save()
-        job_reindex.assert_called()
+    def test_topic_element_change_reindexes_its_dataset(self, job_reindex):
+        """The dataset index holds its topics: adding or removing one must reindex it"""
+        topic = TopicFactory()
+        dataset = DatasetFactory()
 
-        topic.elements.delete()
-        topic.save()
-        job_reindex.assert_called()
+        element = TopicElementDatasetFactory(topic=topic, element=dataset)
+        job_reindex.assert_called_once_with("Dataset", str(dataset.id))
 
-    @pytest.mark.options(ELASTICSEARCH_URL="http://localhost:9200")
-    def test_pre_save_reindex(self, job_reindex):
-        """This will call the real reindex method and thus bubble up errors"""
-        # creates a topic with elements, thus calls reindex
-        TopicWithElementsFactory()
-        job_reindex.assert_called()
+        job_reindex.reset_mock()
+        element.delete()
+        job_reindex.assert_called_once_with("Dataset", str(dataset.id))
 
     def test_topic_activities(self, app, mocker):
         # A user must be authenticated for activities to be emitted

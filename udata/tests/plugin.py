@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from udata.tests.fakes import DataCiteFake, ProConnectFake, TabularFake
+from udata.tests.helpers import configure_storages
 
 # The storages the resources migration is about, and the images, where what S3 serves an SVG
 # with matters. The others keep their own tests on the local backend.
@@ -90,31 +91,12 @@ def no_ambient_proxy(monkeypatch):
 
 
 @pytest.fixture
-def instance_path(app, tmpdir):
-    """Use temporary application instance_path"""
-    from udata.core import storages
-
-    app.instance_path = str(tmpdir)
-    app.config["FS_ROOT"] = str(tmpdir / "fs")
-    # Force local storage:
-    for s in "resources", "avatars", "logos", "images", "chunks":
-        key = f"{s.upper()}_FS_{{0}}"
-        app.config[key.format("BACKEND")] = "local"
-        app.config.pop(key.format("ROOT"), None)
-
-    storages.init_app(app)
-
-    return tmpdir
-
-
-@pytest.fixture
-def s3_storages(app, instance_path):
+def s3_storages(app):
     """Store resources and chunks on S3 instead of the local filesystem.
 
-    Mirrors `instance_path`, which forces every storage to the local backend:
-    both rewrite the configuration then reconfigure the storages. Requires a
-    running S3 service, so tests using it must be marked with
-    `requires_s3_service` (see `udata.tests.helpers`).
+    The storages are back on the local filesystem for the next test, like the rest
+    of the config. Requires a running S3 service, so tests using it must be marked
+    with `requires_s3_service` (see `udata.tests.helpers`).
     """
     from udata.core import storages
 
@@ -131,7 +113,7 @@ def s3_storages(app, instance_path):
         app.config[f"{name.upper()}_FS_BACKEND"] = "s3"
         app.config[f"{name.upper()}_FS_BUCKET_NAME"] = f"udata-test-{name}-{suffix}"
 
-    storages.init_app(app)
+    configure_storages(app)
 
     yield
 

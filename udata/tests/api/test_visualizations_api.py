@@ -667,7 +667,6 @@ class VisualizationTypeAPITest(PytestOnlyAPITestCase):
         assert isinstance(visualization.reload().content, Chart)
 
 
-@pytest.mark.usefixtures("instance_path")
 class VisualizationImageOnTypeChangeAPITest(PytestOnlyAPITestCase):
     def visualization_with_an_image(self, **kwargs):
         visualization = VisualizationFactory(owner=self.login(), **kwargs)
@@ -843,7 +842,10 @@ class VisualizationImageAPITest(PytestOnlyAPITestCase):
             json=False,
         )
         assert response.status_code == 200
-        assert response.json["image"] is not None
+        visualization.reload()
+        assert response.json["image"] == storages.images.url(
+            visualization.image.filename, external=True
+        )
 
     def test_upload_image_replaces_previous_files(self):
         """Re-uploading an image should delete the files it replaces"""

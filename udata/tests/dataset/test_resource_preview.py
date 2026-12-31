@@ -52,7 +52,7 @@ class ResourcePreviewTest(PytestOnlyAPITestCase):
 
     @pytest.mark.options(TABULAR_EXPLORE_URL="http://preview.me")
     def test_no_preview_if_no_parsing_table_info(self):
-        extras = DUMMY_EXTRAS
+        extras = {**DUMMY_EXTRAS}
         del extras["analysis:parsing:parsing_table"]
 
         resource = ResourceFactory(extras=extras, filesize=2 * MAX_SIZE)
