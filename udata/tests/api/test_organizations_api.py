@@ -2099,15 +2099,15 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         assert organization.is_admin(target) is not target_leaves
         assert organization.member(last).role == "editor"
 
-    def test_update_member_not_in_organization(self):
+    def test_update_or_delete_member_not_in_organization(self):
         user = self.login()
         other_user = UserFactory()
         organization = OrganizationFactory(members=[Member(user=user, role="admin")])
 
         api_url = url_for("api.member", org=organization, user=other_user)
-        response = self.put(api_url, {"role": "admin"})
-
-        assert404(response)
+        for response in (self.put(api_url, {"role": "admin"}), self.delete(api_url)):
+            assert404(response)
+            assert response.json["message"] == "This user is not a member of this organization"
 
         organization.reload()
         assert not organization.is_member(other_user)
