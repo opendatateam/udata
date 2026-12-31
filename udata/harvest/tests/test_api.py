@@ -25,6 +25,7 @@ from udata.tests.helpers import (
     assert400,
     assert403,
     assert404,
+    assert410,
     assert_emit,
     assert_redirects,
 )
@@ -85,12 +86,58 @@ class HarvestAPITest(MockBackendsMixin, PytestOnlyAPITestCase):
         assert len(response.json["data"]) == len(sources)
 
     def test_list_sources_include_deleted(self):
+        self.login(AdminFactory())
         sources = HarvestSourceFactory.create_batch(3)
         sources.extend(HarvestSourceFactory.create_batch(2, deleted=datetime.now(UTC)))
 
         response = self.get(url_for("api.harvest_sources", deleted=True))
         assert200(response)
         assert len(response.json["data"]) == len(sources)
+
+    def deleted_source_urls(self, source: HarvestSource) -> list[str]:
+        job = HarvestJobFactory(source=source, items=[HarvestItem(dataset=DatasetFactory())])
+        return [
+            url_for("api.harvest_source", source=source),
+            url_for("api.harvest_jobs", source=source),
+            url_for("api.harvest_job", job=job),
+            url_for("api.harvest_job_items", job=job),
+        ]
+
+    @pytest.mark.parametrize("logged_in", [False, True], ids=["anonymous", "other-user"])
+    def test_deleted_source_is_hidden_from_others(self, logged_in):
+        owner = UserFactory()
+        kept = HarvestSourceFactory(owner=owner)
+        deleted = HarvestSourceFactory(owner=owner, deleted=datetime.now(UTC))
+        urls = self.deleted_source_urls(deleted)
+        if logged_in:
+            self.login()
+
+        response = self.get(url_for("api.harvest_sources", deleted=True))
+        assert200(response)
+        assert [source["id"] for source in response.json["data"]] == [str(kept.id)]
+        for url in urls:
+            assert410(self.get(url))
+        assert200(self.get(url_for("api.harvest_source", source=kept)))
+        assert200(self.get(url_for("api.harvest_jobs", source=kept)))
+
+    @pytest.mark.parametrize("reader", ["owner", "member", "sysadmin"])
+    def test_deleted_source_is_readable_by_its_producer_and_sysadmins(self, reader):
+        user = self.login(AdminFactory() if reader == "sysadmin" else None)
+        producer = {"owner": user if reader == "owner" else UserFactory()}
+        if reader == "member":
+            members = [Member(user=user, role="partial_editor")]
+            producer = {"organization": OrganizationFactory(members=members)}
+        deleted = HarvestSourceFactory(deleted=datetime.now(UTC), **producer)
+        # Somebody else's deleted source stays hidden from an owner or a member.
+        HarvestSourceFactory(owner=UserFactory(), deleted=datetime.now(UTC))
+
+        response = self.get(url_for("api.harvest_sources", deleted=True))
+        assert200(response)
+        listed = {source["id"] for source in response.json["data"]}
+        assert str(deleted.id) in listed
+        assert len(listed) == (2 if reader == "sysadmin" else 1)
+        for url in self.deleted_source_urls(deleted):
+            assert200(self.get(url))
 
     def test_list_sources_for_owner(self):
         owner = UserFactory()
