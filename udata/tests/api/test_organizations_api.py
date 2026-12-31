@@ -2107,7 +2107,11 @@ class MembershipAPITest(PytestOnlyAPITestCase):
         api_url = url_for("api.member", org=organization, user=other_user)
         for response in (self.put(api_url, {"role": "admin"}), self.delete(api_url)):
             assert404(response)
-            assert response.json["message"] == "This user is not a member of this organization"
+            # Flask-RESTX appends a "did you mean" when the URL, made of random slugs, looks like
+            # another route.
+            assert response.json["message"].startswith(
+                "This user is not a member of this organization"
+            )
 
         organization.reload()
         assert not organization.is_member(other_user)
